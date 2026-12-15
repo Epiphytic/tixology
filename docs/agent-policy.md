@@ -127,6 +127,15 @@ exit codes.
 
 Set `lifecycle.block_duplicate_submission` to `true` in an applicable
 signed rule to require duplicate reconciliation before submission.
+
+```json
+{
+  "expected_revision": 0,
+  "selector": {"phase": "release"},
+  "lifecycle": {"block_duplicate_submission": true}
+}
+```
+
 The server checks current policy in the same transaction as the write.
 It checks again when a reviewer approves a follow-up. The check ranks
 readable unfinished tix. Pending proposals stay in the proposal review

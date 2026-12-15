@@ -435,7 +435,13 @@ impl Operation<'_> {
         else {
             return Ok(None);
         };
-        let parent = self.task_for_proposal(parent_id)?;
+        let parent = match self.task_for_proposal(parent_id) {
+            Ok(parent) => parent,
+            // Inspection has already authorized access to the saved proposal.
+            // The live parent can have a different path from its saved scope.
+            Err(failure) if preview && failure.status == 404 => return Ok(None),
+            Err(failure) => return Err(failure),
+        };
         let child = child_of(&parent, id, title)?;
         let mut document =
             patch_task_document(json!({}), description.clone(), ticket_fields.clone())?;
