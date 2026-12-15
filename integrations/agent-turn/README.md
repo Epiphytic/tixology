@@ -872,7 +872,14 @@ The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an app
 
 ## Verification
 
-Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. To smoke-test the phase review skill, install the current checkout in an isolated Codex home and use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project. Use the [tix loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes. The live test uses the installed host binaries and disposable native service and keystore.
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests.
+Run `python3 -B qa/plugin_discovery.py` with Codex on PATH to check skill discovery.
+The test installs the checkout in a temporary Codex home and reads the enabled skills from a fresh Codex process.
+It also runs the installed hook commands in an unmanaged workspace and checks for Tix calls and state.
+To smoke-test the phase review skill, install the current checkout in an isolated Codex home.
+Use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project.
+Use the [tix loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes.
+The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native
