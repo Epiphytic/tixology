@@ -344,7 +344,9 @@ tx:keepOperationalDeferralSeparateFromDueDate a tx:Decision ;
 tx:history tx:includes tx:duplicateAwareFindingSubmissionChange .
 
 tx:duplicateAwareFindingSubmissionChange a tx:PullRequest ;
-    tx:number 448 ; tx:state "open" ;
+    tx:number 448 ; tx:state "merged" ;
+    tx:mergeCommit commit:db66ce5e459231604cf99ed8a9abc2b3ca2108c3 ;
+    tx:mergedAt "2026-12-15T21:51:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/448> ;
     rdfs:label "feat(tasks): check duplicates during capture and review" ;
     tx:workItem "au-24" ;
