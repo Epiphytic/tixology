@@ -306,3 +306,165 @@ fn resolution_chain_bound_profile() {
     assert_eq!(report["canonical"], "entry-128");
     resolve(&p, "entry-129", "superseded", Some("entry-0"), 409);
 }
+
+#[test]
+fn search_and_previous_work_distinguish_unsuccessful_resolution_from_completion() {
+    let p = Project::new();
+    p.bootstrap();
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id":"classification","path":"/task/classification/"})),
+        201,
+    );
+    for id in ["active", "success", "unsuccessful"] {
+        p.check(1, "POST", "/nodes", Some(json!({
+            "id":id,"path":format!("/task/classification/{id}/"),"title":format!("Resolutionfixture {id}")
+        })), 201);
+    }
+    p.check(
+        1,
+        "POST",
+        "/phases/classification/accept",
+        Some(json!({"tasks":["active","success","unsuccessful"]})),
+        200,
+    );
+    let lease = p.check(
+        1,
+        "POST",
+        "/tasks/success/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/success/complete",
+        Some(json!({"token":lease["token"]})),
+        200,
+    );
+    resolve(&p, "unsuccessful", "rejected", None, 200);
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"classification-read","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/classification/","actions":["read"]
+        })),
+        201,
+    );
+
+    let lookup = |completion| {
+        p.check(
+            2,
+            "POST",
+            "/search",
+            Some(json!({
+                "query":"Resolutionfixture","mode":"unified","completion":completion
+            })),
+            200,
+        )
+    };
+    let statuses = |items: &Value| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "ticket")
+            .map(|item| {
+                (
+                    item["id"].as_str().unwrap().to_owned(),
+                    item["status"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    assert_eq!(
+        statuses(&lookup("unfinished")["hits"]),
+        [("active".into(), "active".into())].into()
+    );
+    assert_eq!(
+        statuses(&lookup("completed")["hits"]),
+        [("success".into(), "completed".into())].into()
+    );
+    let all = [
+        ("active".into(), "active".into()),
+        ("success".into(), "completed".into()),
+        ("unsuccessful".into(), "resolved".into()),
+    ]
+    .into();
+    assert_eq!(statuses(&lookup("all")["hits"]), all);
+
+    let previous = |kind, value| {
+        p.check(
+            2,
+            "POST",
+            "/search",
+            Some(json!({
+                "mode":"previous_work","selector":{"kind":kind,"value":value},"depth":1
+            })),
+            200,
+        )
+    };
+    assert_eq!(statuses(&previous("phase", "classification")["items"]), all);
+    assert_eq!(
+        statuses(&previous("ticket", "unsuccessful")["items"]),
+        [("unsuccessful".into(), "resolved".into())].into(),
+    );
+}
+
+#[test]
+fn reopen_requires_current_read_access_to_the_stored_replacement() {
+    let p = Project::new();
+    p.bootstrap();
+    node(&p, "source");
+    node(&p, "replacement");
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"source-write","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/source/","actions":["read","write"]
+        })),
+        201,
+    );
+    let record = resolve(&p, "source", "duplicate", Some("replacement"), 200);
+    let request = json!({
+        "outcome":"reopened","expected_version":1,"expected_resolution":record["current"]["event_id"],
+        "reason":"Restore the source","evidence":["urn:fixture:authorized-review"]
+    });
+    let denied = p.check(
+        2,
+        "POST",
+        "/tasks/source/resolve",
+        Some(request.clone()),
+        404,
+    );
+    assert!(!denied.to_string().contains("replacement"));
+    let hidden = view(&p, 2, "source");
+    assert!(hidden["current"].is_null());
+    assert_eq!(hidden["history"], json!([]));
+    assert_eq!(
+        p.check(2, "GET", "/tasks/source/status", None, 200)["status"],
+        "resolved"
+    );
+
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"replacement-read","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/replacement/","actions":["read"]
+        })),
+        201,
+    );
+    p.check(2, "POST", "/tasks/source/resolve", Some(request), 200);
+    assert_eq!(
+        p.check(2, "GET", "/tasks/source/status", None, 200)["status"],
+        "open"
+    );
+}

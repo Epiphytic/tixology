@@ -37,7 +37,11 @@ replacement completes. An accepted phase member with an unsuccessful
 resolution also blocks verified phase integration.
 
 Use the most recent event ID from `tix resolution ORIGINAL` when reopening.
-The service requires that same event ID for any later outcome.
+The service requires that same event ID for any later outcome. Reopening a
+duplicate or superseded ticket also requires current read access to the
+recorded replacement. This authorizes the caller to supersede the recorded
+two-ticket decision and keeps the replacement private if access has changed.
+An operator with access to both tickets can reopen the original.
 
 ```sh
 tix resolve original reopened --expected-version 4 \
@@ -64,7 +68,10 @@ event ID for each visible record.
 Unsuccessful terminal tickets have status `resolved`. They are excluded
 from the default unfinished list, ready queue, and queue summary. Use
 `tix list --status resolved` to read the closed tickets you can see.
-Completed tickets retain status `completed`.
+Completed tickets retain status `completed`. Unified search excludes both
+terminal statuses from its default unfinished filter. Its completed filter
+requires successful completion evidence. The all filter and previous-work
+discovery report unsuccessful terminal tickets as `resolved`.
 
 ## Storage and verification
 
