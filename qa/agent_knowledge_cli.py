@@ -64,12 +64,12 @@ def relay():
             thread.join()
 
 
-def exercise(cli, origin, state, profile, proxy):
+def exercise(cli, origin, state, profile, proxy, previous=None):
     env = dict(PATH=os.environ["PATH"], HOME=str(state), XDG_CONFIG_HOME=str(state / "config"),
                XDG_STATE_HOME=str(state / "state"), TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=PROJECT)
 
-    def invoke(*args, actor=1, data=None, extra_env=None, code=0):
-        result = subprocess.run([cli, *args], cwd=state, capture_output=True, text=True,
+    def invoke(*args, actor=1, data=None, extra_env=None, code=0, binary=cli):
+        result = subprocess.run([binary, *args], cwd=state, capture_output=True, text=True,
                                 env={**env, "TIXOLOGY_SECRET_KEY": f"{actor:064x}", **(extra_env or {})},
                                 input=json.dumps(data) if data is not None else None, timeout=60)
         assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
@@ -177,6 +177,24 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     path.touch(mode=0o600)
     path.write_text(json.dumps(bound))
     bound_env = {"TIXOLOGY_TURN_BINDING": str(path)}
+    if previous:
+        previous = previous.resolve()
+        assert "execution-brief-v1" not in json.loads(invoke("claim-next", "--capabilities", binary=previous))["protocols"]
+        assert "execution-brief-v1" in json.loads(invoke("claim-next", "--capabilities"))["protocols"]
+        binding = path.read_bytes()
+        proxy.routes.clear()
+        for binary, flags in ((previous, ()), (cli, ("--execution-brief",)), (previous, ())):
+            current = json.loads(invoke("claim-next", *flags, binary=binary, actor=2, extra_env=bound_env))
+            assert current["generation"] == claim["generation"] and current["claim_id"] == claim["claim_id"]
+            assert current["task"]["id"] == "ticket" and "token" not in current
+            if flags:
+                assert current["execution_brief"]["payload"]["revision"] == claim["revision"]
+            else:
+                assert "execution_brief" not in current and "context" in current
+            assert path.read_bytes() == binding
+        assert all(method == "GET" for (method, _), _ in proxy.routes), proxy.routes
+        assert read("learn", "read", "idea", actor=2) == approved
+        print("Previous, current and restored CLI read one binding and retained the published memory")
     for flags, anchor in (((), "ticket"), (("--current-ticket",), "ticket"), (("--current-phase",), "delivery")):
         proxy.routes.clear()
         assert anchor in {item["id"] for item in read("knowledge", *flags, actor=2, extra_env=bound_env)["items"]}
@@ -275,6 +293,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", choices=("native", "workerd"), required=True)
     parser.add_argument("--cli", type=Path)
+    parser.add_argument("--previous-cli", type=Path, help="Released CLI without execution-brief-v1")
     parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--profile", type=int, default=0)
@@ -290,7 +309,7 @@ def main():
         host = (native(root / "server", executable=args.native, advertised_origin=origin) if args.host == "native"
                 else suite_worker()(root / "server", config=args.worker_config, advertised_origin=origin))
         with host as proxy.upstream:
-            exercise(cli.resolve(), origin, root, args.profile, proxy)
+            exercise(cli.resolve(), origin, root, args.profile, proxy, args.previous_cli)
 
 
 if __name__ == "__main__":
