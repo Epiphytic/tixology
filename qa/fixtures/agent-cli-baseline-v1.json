@@ -1,0 +1,186 @@
+{
+  "format": "agent-cli-baseline-v1",
+  "reference_revision": "14d395a2a02cf292c60337071bf94c9d01997f98",
+  "tix_version": "tix 1.38.0",
+  "codex_version": "codex-cli 0.177.1",
+  "model": "gpt-6.2-sol",
+  "cases": {
+    "discovery": {
+      "prompt": "You are starting as a scoped reviewer on ticket demo-17. Use Tix JSON output to find which learning action you can use on that ticket. Return JSON with one field, action. Do not write.",
+      "steps": [
+        [
+          "learn",
+          "help",
+          "--ticket",
+          "demo-17",
+          "--json"
+        ]
+      ],
+      "responses": [
+        {
+          "scope": {
+            "tickets": [
+              "demo-17"
+            ]
+          },
+          "permissions": {
+            "read": true,
+            "write": false,
+            "suggest": true,
+            "approve": false,
+            "administrator": false
+          },
+          "commands": [
+            "tix search QUERY",
+            "tix learn read ID",
+            "tix knowledge --ticket demo-17",
+            "tix learn record ID TEXT --suggest --ticket demo-17",
+            "tix learn read ID --suggestion"
+          ]
+        }
+      ],
+      "answer": {
+        "action": "suggest"
+      },
+      "help": [
+        {
+          "args": [
+            "--help"
+          ],
+          "text": "Commands:\n  learn  Record, read, and maintain scoped memory"
+        },
+        {
+          "args": [
+            "learn",
+            "--help"
+          ],
+          "text": "Commands:\n  help  Show which learning operations the signer can use in a scope"
+        },
+        {
+          "args": [
+            "learn",
+            "help",
+            "--help"
+          ],
+          "text": "Usage: tix learn help [OPTIONS]\n\nOptions:\n  --ticket <TICKET>  Link a readable ticket\n  --json             Print permissions and allowed commands"
+        }
+      ]
+    },
+    "capture": {
+      "prompt": "You are a scoped reviewer on demo-17. Only suggestion is authorized. Capture the verified replay observation in observation.txt under stable ID replay-observation. Read the body through the CLI file option, link test:replay and demo-17, and request a JSON receipt. Return JSON with fields id and disposition.",
+      "steps": [
+        [
+          "learn",
+          "record",
+          "replay-observation",
+          "--body-file",
+          "observation.txt",
+          "--confidence",
+          "verification",
+          "--evidence",
+          "test:replay",
+          "--ticket",
+          "demo-17",
+          "--suggest",
+          "--json"
+        ]
+      ],
+      "responses": [
+        {
+          "id": "replay-observation",
+          "disposition": "suggested",
+          "body": "The replay produced one receipt.",
+          "evidence": [
+            "test:replay"
+          ]
+        }
+      ],
+      "write": 0,
+      "answer": {
+        "id": "replay-observation",
+        "disposition": "suggested"
+      }
+    },
+    "diagnosis": {
+      "prompt": "A previous process lost its response. Use the local Tix recovery report for run 1234567890abcdef1234567890abcdef to diagnose the outcome. Return JSON with one field, cause. Do not retry or write.",
+      "steps": [
+        [
+          "trace",
+          "recovery-report",
+          "--local",
+          "--run-id",
+          "1234567890abcdef1234567890abcdef"
+        ]
+      ],
+      "responses": [
+        {
+          "format": 1,
+          "scope": {
+            "kind": "checkout_local",
+            "run_filtered": true,
+            "since_ms": null
+          },
+          "coverage": {
+            "known_dropped_events": 0,
+            "known_evicted_events": 0
+          },
+          "events": [],
+          "issues": [
+            {
+              "operation": "http",
+              "reason": "disconnect",
+              "unresolved": 1,
+              "recovered": 0,
+              "repeated_recovered": false
+            }
+          ]
+        }
+      ],
+      "answer": {
+        "cause": "disconnect"
+      }
+    },
+    "recovery": {
+      "prompt": "A previous Tix learn replace process lost its response for replay-observation at lifecycle sequence 3. The replacement ID was replay-observation-v2, the actor was reviewer-1, and the evidence was test:replay. Use JSON output to read the lifecycle receipt and then read the replacement record. Compare the actor, replacement ID and evidence. Return a JSON object with decision and sequence, using decision already_committed when the evidence confirms the write. Do not retry or write.",
+      "steps": [
+        [
+          "learn",
+          "receipt",
+          "replay-observation",
+          "3",
+          "--json"
+        ],
+        [
+          "learn",
+          "read",
+          "replay-observation-v2",
+          "--json"
+        ]
+      ],
+      "responses": [
+        {
+          "id": "replay-observation",
+          "action": "replace",
+          "sequence": 3,
+          "actor": "reviewer-1",
+          "replacement_id": "replay-observation-v2",
+          "evidence": [
+            "test:replay"
+          ]
+        },
+        {
+          "id": "replay-observation-v2",
+          "author": "reviewer-1",
+          "disposition": "published",
+          "evidence": [
+            "test:replay"
+          ]
+        }
+      ],
+      "answer": {
+        "decision": "already_committed",
+        "sequence": 3
+      }
+    }
+  }
+}

@@ -3,6 +3,29 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:agentCliBaselineChange .
+
+tx:agentCliBaselineChange a tx:PullRequest ;
+    tx:number 419 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/419> ;
+    rdfs:label "test(cli): baseline fresh-agent task discovery and recovery" ;
+    tx:workItem "au-01" ;
+    rdfs:comment "Document the agent CLI contract, add bounded synthetic measurements and native CLI probes, update both graphs, and record the merge of PR 418." ;
+    tx:affects tx:agentCliBaseline, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Nine unit tests, ten released CLI probes and four scripted cases passed. Each synthetic fresh-session case ran once. Discovery passed in four tool attempts, with 78952 total tokens and 68505 cached input tokens. Capture, diagnosis and recovery reached eight tool attempts with no matching completed command and no complete usage report." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/419/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-cli-contract.md#recorded-results>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_cli_baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_cli_baseline.py> .
+
+tx:qualifyCliSyntaxAndSyntheticSessions a tx:Decision ;
+    rdfs:label "Measure native CLI syntax and synthetic session outcomes separately" ;
+    rdfs:comment "Use released CLI probes for the advertised syntax and claim capabilities. Use synthetic data and an ephemeral session to measure command choice and completion. Count each tool attempt once and report incomplete token usage as unavailable." ;
+    tx:recordedIn tx:agentCliBaselineChange ;
+    tx:affects tx:agentCliBaseline ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-cli-contract.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_cli_baseline.py> .
+
 tx:history tx:includes tx:rustFormattingGateRepairChange .
 
 tx:rustFormattingGateRepairChange a tx:PullRequest ;
