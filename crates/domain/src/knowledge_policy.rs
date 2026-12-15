@@ -1,0 +1,619 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use oxrdf::NamedNode;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    Failure, Operation,
+    authority::{ACTIONS, READ},
+    forest::{not_found, tree},
+    validate_id,
+};
+
+const RULES_PATH: &str = "/spec/rules/";
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+const MAX_PATH_BYTES: usize = 1024;
+const MAX_AFFECTED_ITEMS: usize = 256;
+const MAX_REQUIREMENTS: usize = 32;
+const MAX_RULES: usize = 256;
+const MAX_RESULT_BYTES: usize = 256 * 1024;
+
+// Rank before filtering for expiry, revocation, or applicability. An expired
+// or revoked revision must not revive an older rule.
+const APPLICABLE_RULES: &str = "
+WITH latest(id, revision) AS (
+    SELECT id, max(revision) FROM knowledge_policy_revisions
+    WHERE effective_at <= ?1 GROUP BY id
+)
+SELECT edge.id, edge.revision, edge.effective_at, edge.expires_at, edge.policy, edge.actor, edge.event_id
+FROM latest JOIN knowledge_policy_revisions edge USING (id, revision)
+WHERE edge.policy IS NOT NULL AND (edge.expires_at IS NULL OR edge.expires_at > ?1)
+  AND (edge.policy ->> '$.selector.ticket' IS NULL OR edge.policy ->> '$.selector.ticket' = ?2)
+  AND (edge.policy ->> '$.selector.phase' IS NULL OR edge.policy ->> '$.selector.phase' IN (SELECT value FROM json_each(?3)))
+  AND (edge.policy ->> '$.selector.capability' IS NULL OR edge.policy ->> '$.selector.capability' IN (SELECT value FROM json_each(?4)))
+  AND (edge.policy ->> '$.selector.component' IS NULL OR edge.policy ->> '$.selector.component' IN (SELECT value FROM json_each(?5)))
+  AND (edge.policy ->> '$.selector.file' IS NULL OR edge.policy ->> '$.selector.file' IN (SELECT value FROM json_each(?6)))
+ORDER BY edge.id LIMIT ?7";
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Selector {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phase: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ticket: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capability: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    component: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path_pattern: Option<String>,
+}
+
+impl Selector {
+    fn validate(&self, project: &str) -> Result<(), Failure> {
+        if self.project.is_none()
+            && self.phase.is_none()
+            && self.ticket.is_none()
+            && self.capability.is_none()
+            && self.component.is_none()
+            && self.file.is_none()
+            && self.path_pattern.is_none()
+        {
+            return Err(bad_policy("provide at least one policy selector"));
+        }
+        if self
+            .project
+            .as_deref()
+            .is_some_and(|value| value != project)
+        {
+            return Err(bad_policy("policy selector must use the current project"));
+        }
+        for id in [self.phase.as_deref(), self.ticket.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            validate_id(id)?;
+        }
+        if self
+            .capability
+            .as_deref()
+            .is_some_and(|value| !valid_capability(value))
+        {
+            return Err(bad_policy(
+                "policy capability selector must be an absolute IRI",
+            ));
+        }
+        if self
+            .component
+            .as_deref()
+            .is_some_and(|value| !valid_label(value))
+        {
+            return Err(bad_policy("invalid policy component selector"));
+        }
+        if self
+            .file
+            .as_deref()
+            .is_some_and(|file| !valid_repo_path(file, false))
+        {
+            return Err(bad_policy(
+                "policy file selector must use a repository-relative path",
+            ));
+        }
+        if self
+            .path_pattern
+            .as_deref()
+            .is_some_and(|pattern| !valid_repo_path(pattern, true))
+        {
+            return Err(bad_policy("invalid policy path pattern"));
+        }
+        Ok(())
+    }
+
+    fn matches_path_pattern(&self, files: &BTreeSet<String>) -> bool {
+        let Some(pattern) = &self.path_pattern else {
+            return true;
+        };
+        let pattern: Vec<_> = pattern.split('/').collect();
+        match &self.file {
+            Some(file) => path_matches(&pattern, file),
+            None => files.iter().any(|file| path_matches(&pattern, file)),
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Obligation {
+    Permission { action: String, path: String },
+    FollowUpTicket { ticket: String },
+    PairedFileEdit { file: String },
+    Test { test: String },
+    Approval { approval: String },
+    Migration { migration: String },
+}
+
+impl Obligation {
+    fn validate(&self) -> Result<(), Failure> {
+        let valid = match self {
+            Self::Permission { action, path } => {
+                permission_bit(action).is_some() && tixology::validate_path(path).is_ok()
+            }
+            Self::FollowUpTicket { ticket } => tixology::validate_id(ticket).is_ok(),
+            Self::PairedFileEdit { file } => valid_repo_path(file, false),
+            Self::Test { test } => valid_label(test),
+            Self::Approval { approval } => valid_label(approval),
+            Self::Migration { migration } => valid_label(migration),
+        };
+        valid
+            .then_some(())
+            .ok_or_else(|| bad_policy("invalid policy requirement"))
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Effect {
+    #[default]
+    Require,
+    Forbid,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Requirement {
+    #[serde(flatten)]
+    obligation: Obligation,
+    #[serde(default)]
+    effect: Effect,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Policy {
+    selector: Selector,
+    requirements: Vec<Requirement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Promote {
+    expected_revision: i64,
+    effective_at: Option<i64>,
+    expires_at: Option<i64>,
+    selector: Selector,
+    requirements: Vec<Requirement>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revoke {
+    expected_revision: i64,
+}
+
+#[derive(Default)]
+struct Affected {
+    files: BTreeSet<String>,
+    components: BTreeSet<String>,
+    capabilities: BTreeSet<String>,
+}
+
+impl Affected {
+    fn from_ticket(task: &Value) -> Result<Self, Failure> {
+        let mut affected = Self::default();
+        let document = &task["document"];
+        let declared = document.get("affected").unwrap_or(&Value::Null);
+        if !declared.is_null() && !declared.is_object() {
+            return Err(Failure::new(409, "invalid ticket affected metadata"));
+        }
+        for key in ["files", "paths"] {
+            collect_affected(declared.get(key), &mut affected.files, |value| {
+                let path = normalize_relative(value);
+                valid_repo_path(path, false).then_some(path)
+            })?;
+        }
+        collect_affected(
+            declared.get("components"),
+            &mut affected.components,
+            |value| valid_label(value).then_some(value),
+        )?;
+        collect_affected(
+            declared.get("capabilities"),
+            &mut affected.capabilities,
+            |value| valid_capability(value).then_some(value),
+        )?;
+        collect_named_paths(&task["title"], &mut affected.files)?;
+        if let Some(fields) = document.as_object() {
+            for (key, value) in fields {
+                if key != "affected" {
+                    collect_named_paths(value, &mut affected.files)?;
+                }
+            }
+        } else {
+            collect_named_paths(document, &mut affected.files)?;
+        }
+        Ok(affected)
+    }
+}
+
+impl Operation<'_> {
+    pub(super) fn promote_policy(&self, id: &str) -> Result<Value, Failure> {
+        validate_rule_id(id)?;
+        self.require_mutation(RULES_PATH)?;
+        let input: Promote = self.parse()?;
+        input.selector.validate(self.project)?;
+        if input.requirements.is_empty() || input.requirements.len() > MAX_REQUIREMENTS {
+            return Err(bad_policy("invalid policy requirement count"));
+        }
+        for requirement in &input.requirements {
+            requirement.obligation.validate()?;
+        }
+        let effective_at = input.effective_at.unwrap_or(self.req.now);
+        if !(self.req.now..=MAX_SAFE_INTEGER).contains(&effective_at)
+            || input
+                .expires_at
+                .is_some_and(|expiry| expiry <= effective_at || expiry > MAX_SAFE_INTEGER)
+        {
+            return Err(bad_policy("invalid policy effective or expiry time"));
+        }
+        self.record_policy_revision(
+            id,
+            input.expected_revision,
+            effective_at,
+            input.expires_at,
+            Some(Policy {
+                selector: input.selector,
+                requirements: input.requirements,
+            }),
+        )
+    }
+
+    pub(super) fn revoke_policy(&self, id: &str) -> Result<Value, Failure> {
+        validate_rule_id(id)?;
+        self.require_mutation(RULES_PATH)?;
+        let input: Revoke = self.parse()?;
+        self.record_policy_revision(id, input.expected_revision, self.req.now, None, None)
+    }
+
+    fn record_policy_revision(
+        &self,
+        id: &str,
+        expected: i64,
+        effective_at: i64,
+        expires_at: Option<i64>,
+        policy: Option<Policy>,
+    ) -> Result<Value, Failure> {
+        if !(0..MAX_SAFE_INTEGER).contains(&expected) {
+            return Err(bad_policy("invalid expected policy revision"));
+        }
+        let content = policy
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|_| Failure::internal())?;
+        let inserted = self.query(
+            "INSERT INTO knowledge_policy_revisions
+                 (id, revision, effective_at, expires_at, policy, actor, event_id, recorded_at)
+             SELECT ?1, ?2 + 1, ?3, ?4, ?5, ?6, ?7, ?8
+             WHERE coalesce((SELECT max(revision) FROM knowledge_policy_revisions WHERE id = ?1), 0) = ?2
+               AND (?5 IS NOT NULL OR EXISTS (
+                   SELECT 1 FROM knowledge_policy_revisions WHERE id = ?1 AND revision = ?2 AND policy IS NOT NULL
+               ))
+             RETURNING revision",
+            &[json!(id), json!(expected), json!(effective_at), json!(expires_at), json!(content),
+              json!(self.req.principal), json!(self.req.event_id), json!(self.req.now)],
+        )?;
+        if inserted.is_empty() {
+            return Err(Failure::new(
+                409,
+                "policy revision changed or is not revocable",
+            ));
+        }
+        Ok(
+            json!({"format":"policy-v1", "id":id, "revision":expected+1, "effective_at":effective_at,
+            "expires_at":expires_at, "authority":"signed-project", "actor":self.req.principal,
+            "event_id":self.req.event_id, "revoked":policy.is_none()}),
+        )
+    }
+
+    /// Resolve current signed policy for the effective assignment, without
+    /// creating or changing a lease. Claim adapters can use this in their own
+    /// transaction and must stop when the returned policy is not ready.
+    pub(super) fn resolve_task_policy(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let revision = self.effective_work_revision(id)?;
+        let task = match revision {
+            Some(revision) => self.work_revision_content(id, revision)?,
+            None => node.response()?,
+        };
+        let affected = Affected::from_ticket(&task)?;
+        let phases: Vec<_> = self.query(
+            "SELECT phase.id FROM workflow_phase_members member JOIN workflow_phases phase ON phase.id = member.phase_id
+             WHERE member.task_id = ?1 AND substr(?2,1,length(phase.path)) = phase.path",
+            &[json!(id), json!(node.path)],
+        )?.into_iter().map(|row| row["id"].clone()).collect();
+        let rows = self.query(
+            APPLICABLE_RULES,
+            &[
+                json!(self.req.now),
+                json!(id),
+                json!(json!(phases).to_string()),
+                json!(json!(affected.capabilities).to_string()),
+                json!(json!(affected.components).to_string()),
+                json!(json!(affected.files).to_string()),
+                json!(MAX_RULES + 1),
+            ],
+        )?;
+        if rows.len() > MAX_RULES {
+            return Err(policy_limit());
+        }
+        let grants = self.effective_grants()?;
+        let readable = self.read_branches()?;
+        let permitted = |path: &str, action| {
+            if action == READ {
+                return readable.iter().any(|branch| path.starts_with(branch));
+            }
+            grants
+                .iter()
+                .any(|grant| grant.actions & action == action && path.starts_with(&grant.branch))
+        };
+        let mut rules = Vec::new();
+        let mut effects = BTreeMap::<Obligation, BTreeMap<Effect, Vec<Value>>>::new();
+        let mut bytes = 0;
+        for row in rows {
+            let content = row["policy"].as_str().ok_or_else(Failure::internal)?;
+            let policy: Policy = serde_json::from_str(content).map_err(|_| Failure::internal())?;
+            if !policy.selector.matches_path_pattern(&affected.files) {
+                continue;
+            }
+            let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+            if !permitted(&format!("{RULES_PATH}{id}/"), READ) {
+                return Err(Failure::new(403, "applicable policy is not readable"));
+            }
+            let source = json!({"id":id,"revision":row["revision"]});
+            bytes += content.len();
+            if bytes > MAX_RESULT_BYTES {
+                return Err(policy_limit());
+            }
+            let mut distinct = BTreeSet::new();
+            for requirement in &policy.requirements {
+                if distinct.insert((&requirement.obligation, requirement.effect)) {
+                    effects
+                        .entry(requirement.obligation.clone())
+                        .or_default()
+                        .entry(requirement.effect)
+                        .or_default()
+                        .push(source.clone());
+                }
+            }
+            rules.push(
+                json!({"format":"policy-v1", "id":id, "revision":row["revision"],
+                "authority":"signed-project", "actor":row["actor"], "event_id":row["event_id"],
+                "effective_at":row["effective_at"], "expires_at":row["expires_at"],
+                "selector":policy.selector, "requirements":policy.requirements}),
+            );
+        }
+        let mut requirements = Vec::new();
+        let mut conflicts = Vec::new();
+        let mut missing_permissions = Vec::new();
+        for (obligation, sources) in effects {
+            let encoded = json!(obligation);
+            if let (Some(required), Some(forbidden)) =
+                (sources.get(&Effect::Require), sources.get(&Effect::Forbid))
+            {
+                let mut conflict = encoded.clone();
+                conflict["required_by"] = json!(required);
+                conflict["forbidden_by"] = json!(forbidden);
+                conflicts.push(conflict);
+            }
+            if let Obligation::Permission { action, path } = &obligation
+                && let Some(required) = sources.get(&Effect::Require)
+                && !permitted(path, permission_bit(action).ok_or_else(Failure::internal)?)
+            {
+                let mut missing = encoded.clone();
+                missing["sources"] = json!(required);
+                missing_permissions.push(missing);
+            }
+            for (effect, sources) in sources {
+                let mut requirement = encoded.clone();
+                requirement["effect"] = json!(effect);
+                requirement["sources"] = json!(sources);
+                requirements.push(requirement);
+            }
+        }
+        let result = json!({"format":"effective-policy-v1", "project":self.project, "ticket":id,
+            "revision":revision, "task_version":task["version"], "paths":affected.files, "rules":rules,
+            "ready":conflicts.is_empty() && missing_permissions.is_empty(),
+            "requirements":requirements, "conflicts":conflicts, "missing_permissions":missing_permissions});
+        if result.to_string().len() > MAX_RESULT_BYTES {
+            return Err(policy_limit());
+        }
+        Ok(result)
+    }
+}
+
+fn bad_policy(message: &str) -> Failure {
+    Failure::bad_request(message)
+}
+
+fn validate_rule_id(id: &str) -> Result<(), Failure> {
+    validate_id(id)?;
+    tixology::validate_path(&format!("{RULES_PATH}{id}/"))
+        .map_err(|_| bad_policy("policy ID must use a canonical rules path"))
+}
+
+fn invalid_affected() -> Failure {
+    Failure::new(409, "invalid ticket affected metadata")
+}
+
+fn policy_limit() -> Failure {
+    Failure::new(409, "policy resolution exceeds limits")
+}
+
+fn permission_bit(action: &str) -> Option<u8> {
+    ACTIONS
+        .iter()
+        .find_map(|(name, bit)| (*name == action).then_some(*bit))
+}
+
+fn valid_label(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_PATH_BYTES
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+}
+
+fn valid_capability(value: &str) -> bool {
+    value.len() <= MAX_PATH_BYTES && NamedNode::new(value).is_ok()
+}
+
+fn normalize_relative(path: &str) -> &str {
+    path.strip_prefix("./").unwrap_or(path)
+}
+
+fn valid_repo_path(path: &str, pattern: bool) -> bool {
+    valid_label(path)
+        && !path.contains(['\\', ':', '#', '%', '<', '>', '"', '|'])
+        && (pattern || !path.contains(['*', '?']))
+        && path.split('/').all(|segment| {
+            !matches!(segment, "" | "." | "..")
+                && (!pattern || segment == "**" || !segment.contains("**"))
+        })
+}
+
+fn insert_affected(values: &mut BTreeSet<String>, value: &str) -> Result<(), Failure> {
+    values.insert(value.to_owned());
+    if values.len() > MAX_AFFECTED_ITEMS {
+        return Err(policy_limit());
+    }
+    Ok(())
+}
+
+fn collect_affected(
+    list: Option<&Value>,
+    target: &mut BTreeSet<String>,
+    validated: impl Fn(&str) -> Option<&str>,
+) -> Result<(), Failure> {
+    if let Some(list) = list {
+        for value in list.as_array().ok_or_else(invalid_affected)? {
+            let value = value
+                .as_str()
+                .and_then(&validated)
+                .ok_or_else(invalid_affected)?;
+            insert_affected(target, value)?;
+        }
+    }
+    Ok(())
+}
+
+fn collect_named_paths(value: &Value, files: &mut BTreeSet<String>) -> Result<(), Failure> {
+    match value {
+        Value::Object(fields) => {
+            for value in fields.values() {
+                collect_named_paths(value, files)?;
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                collect_named_paths(value, files)?;
+            }
+        }
+        Value::String(text) => {
+            for (index, text) in text.split('`').enumerate() {
+                if let Some(path) = (index % 2 == 1).then(|| named_path(text)).flatten() {
+                    insert_affected(files, path)?;
+                    continue;
+                }
+                for word in
+                    text.split(|ch: char| ch.is_whitespace() || "\"'()[]{}<>,;".contains(ch))
+                {
+                    if let Some(path) = named_path(word) {
+                        insert_affected(files, path)?;
+                    }
+                }
+            }
+        }
+        _ => (),
+    }
+    Ok(())
+}
+
+fn named_path(word: &str) -> Option<&str> {
+    let word = word.trim_end_matches(['.', ':', '!', '?']);
+    let mut path = word;
+    if let Some((name, location)) = word.split_once(':')
+        && location
+            .split(':')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    {
+        path = name;
+    }
+    let path = normalize_relative(path);
+    let looks_like_path = path.contains(['/', '.'])
+        || matches!(
+            path,
+            "Makefile"
+                | "Dockerfile"
+                | "Containerfile"
+                | "README"
+                | "LICENSE"
+                | "NOTICE"
+                | "CHANGELOG"
+        );
+    (looks_like_path && valid_repo_path(path, false)).then_some(path)
+}
+
+fn path_matches(pattern: &[&str], path: &str) -> bool {
+    let mut reachable = vec![false; pattern.len() + 1];
+    reachable[0] = true;
+    for (index, segment) in pattern.iter().enumerate() {
+        if *segment == "**" {
+            reachable[index + 1] = reachable[index];
+        }
+    }
+    for part in path.split('/') {
+        let mut previous = reachable[0];
+        reachable[0] = false;
+        for (index, segment) in pattern.iter().enumerate() {
+            let next = if *segment == "**" {
+                reachable[index] || reachable[index + 1]
+            } else {
+                previous && segment_matches(segment, part)
+            };
+            previous = std::mem::replace(&mut reachable[index + 1], next);
+        }
+    }
+    reachable[pattern.len()]
+}
+
+fn segment_matches(pattern: &str, part: &str) -> bool {
+    if !pattern.contains(['*', '?']) {
+        return pattern == part;
+    }
+    let mut pattern = pattern.chars();
+    let mut part = part.chars();
+    let mut retry = None;
+    while let Some(actual) = part.clone().next() {
+        match pattern.next() {
+            Some('*') => retry = Some((pattern.clone(), part.clone())),
+            Some(expected) if expected == '?' || expected == actual => {
+                part.next();
+            }
+            _ => {
+                let Some((after_star, from)) = retry.as_mut() else {
+                    return false;
+                };
+                from.next();
+                pattern = after_star.clone();
+                part = from.clone();
+            }
+        }
+    }
+    pattern.all(|remaining| remaining == '*')
+}
