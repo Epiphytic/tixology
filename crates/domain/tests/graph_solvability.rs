@@ -113,7 +113,6 @@ fn exclusive_routes_are_unknown_and_cannot_hide_impossible_terminal_states() {
             rule("blocked", &["ambiguous", "cancelled:completed"]),
             opaque("blocked", &["cancelled:completed"]),
         ],
-        ..Graph::default()
     };
     assert_eq!(
         classify(&graph),
