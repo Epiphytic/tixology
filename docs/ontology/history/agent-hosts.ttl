@@ -824,3 +824,27 @@ tx:bindCommitNoticesToVerifiedLocalOrigins a tx:Decision ;
     tx:affects tx:localCommitNotifications ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/commit_origin.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_commit_notifications.py> .
+
+tx:history tx:includes tx:liveAgentMemoryDeliveryChange .
+
+tx:liveAgentMemoryDeliveryChange a tx:PullRequest ;
+    tx:number 445 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/445> ;
+    rdfs:label "feat(agent-turn): deliver relevant memories before file work" ;
+    tx:workItem "au-36" ;
+    tx:follows tx:authenticatedMemoryEligibilityChange, tx:localCommitNotificationsChange ;
+    rdfs:comment "Add bounded memory delivery to assigned agent hooks and recheck exact revisions before offering them. Update both graphs and record the merge of PR 444." ;
+    tx:affects tx:liveAgentMemoryDelivery, tx:agentNotificationDeliveryLedger, tx:hostTurnHooks, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Twenty-five memory and assignment tests, 13 ledger tests, eight commit tests and eight SQLite memory tests passed. On macOS five isolated runs of each ten-hook fixture using a fake CLI took median 2.52 seconds for Codex and 2.30 seconds for Claude Code, including installation and fixture setup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/445/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/live-memory-delivery.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_memory_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .
+
+tx:recheckMemoryRevisionBeforeHookOffer a tx:Decision ;
+    rdfs:label "Recheck the exact eligible memory revision after reading it" ;
+    rdfs:comment "Use signed eligibility metadata to select a candidate. Recheck the selected revision and current access after loading its body. Use the shared delivery receipt to deduplicate the offer across startup, live file events and resume." ;
+    tx:recordedIn tx:liveAgentMemoryDeliveryChange ;
+    tx:affects tx:liveAgentMemoryDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/memory_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_memory_delivery.py> .
