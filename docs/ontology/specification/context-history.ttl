@@ -330,9 +330,9 @@ tx:localAssertionPatches a tx:Capability ;
 
 tx:executionBriefBaseline a tx:Capability ;
     rdfs:label "Measure synthetic input for a proposed execution brief" ;
-    rdfs:comment "The baseline uses two synthetic assignments. It compares the supervised prompt and one local read with the inline snapshot and the proposed execution-brief-v1 payload with its digest. It checks for the next action, task description and file obligation in the text. The read count is an estimate from these checks.",
-        "The test checks the SHA-256 digest of each payload. It rejects a missing task, progress, rules, workflow or references field even after the digest is recalculated. The optional memory example stays outside both briefs.",
-        "The script counts visible input with o200k_base. It reports AGENTS.md separately. It rejects a brief that exceeds the supervised prompt and its read by more than 512 tokens. Live agent behavior and cost remain to be measured." ;
+    rdfs:comment "The baseline uses two synthetic assignments. It compares the supervised prompt and one local read with the inline snapshot and the proposed execution-brief-v1 payload with its digest. It checks for the next action, task description and all requirements from each rule in the text. The read count is an estimate from these checks.",
+        "The test checks the SHA-256 digest of each payload. It rejects a missing project, revision, task, progress, rules, workflow or references field even after the digest is recalculated. The optional memory example stays outside both briefs.",
+        "The script counts visible input with o200k_base. It reports AGENTS.md separately. The fixed supervised totals include one local read. They are 214 tokens for a fresh assignment and 442 for a handoff. The script rejects a brief that exceeds the applicable total by more than 512 tokens, even if the worker prompt grows. Live agent behavior and cost remain to be measured." ;
     tx:partOf tx:claimContext ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/brief_baseline.py>,
