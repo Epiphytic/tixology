@@ -1025,7 +1025,9 @@ tx:explainCurrentDispatchEvidence a tx:Decision ;
 tx:history tx:includes tx:graphSolvabilityBoundsQualificationChange .
 
 tx:graphSolvabilityBoundsQualificationChange a tx:PullRequest ;
-    tx:number 461 ; tx:state "open" ;
+    tx:number 461 ; tx:state "merged" ;
+    tx:mergeCommit commit:d182ca0e5d98198486a36ea633b77c829771802e ;
+    tx:mergedAt "2026-12-15T23:44:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/461> ;
     rdfs:label "fix(graph): exclude opaque witnesses and qualify solvability bounds" ;
     tx:workItem "au-16" ;
@@ -1075,7 +1077,9 @@ tx:saveScopedCompletionSuggestions a tx:Decision ;
 tx:history tx:includes tx:phaseStatusSnapshotChange .
 
 tx:phaseStatusSnapshotChange a tx:PullRequest ;
-    tx:number 460 ; tx:state "open" ;
+    tx:number 460 ; tx:state "merged" ;
+    tx:mergeCommit commit:a4cc7224c6c3bd27557e8f32ded15d824fac95a6 ;
+    tx:mergedAt "2026-12-15T23:37:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/460> ;
     rdfs:label "feat(phases): report verified productive capacity" ;
     tx:workItem "au-21" ;
@@ -1095,3 +1099,19 @@ tx:requireProductiveEvidenceForPhaseStatus a tx:Decision ;
     tx:affects tx:phaseStatusSnapshot ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_status.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/phase_status.py> .
+
+
+tx:history tx:includes tx:scopedAgentQueueGuidanceChange .
+
+tx:scopedAgentQueueGuidanceChange a tx:PullRequest ;
+    tx:number 464 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/464> ;
+    rdfs:label "docs(agents): default to unfinished work and explain scoped notifications" ;
+    tx:workItem "au-28" ;
+    tx:affects tx:scopedAgentQueueGuidance, tx:scopedKnowledgeGuidance, tx:graphSolvabilityReport, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Guide agents to select the narrow unfinished queue, completion audit or dependency read that answers the question. Document mandatory execution brief rules and optional assigned-session notification behavior. Record exact merges for PRs 455, 457, 460 and 461." ;
+    tx:verification "Three instruction and trace tests failed before the change and passed afterward. Signed SQLite and local workerd fixtures matched scope, state, pagination and dispatch outcomes. A proposed cycle returned exit 5 and left the graph unchanged. Six fresh Codex 0.177.4 gpt-6.2-sol trials produced the expected IDs and exactly one read each. Three used repository instructions and projected SQLite data. Three used skill instructions and projected workerd data. Each trial used a synthetic CLI in a read-only sandbox. Total usage ranged from 31202 to 31257 tokens and elapsed time ranged from 6798 to 14852 ms. The sample used one trial per case and measured instruction behavior without native skill discovery." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/464/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent-queue-guidance.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_queue_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_queue_guidance.py> .

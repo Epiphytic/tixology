@@ -320,7 +320,7 @@ tx:operationalTaskDeferral a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py> .
 
 tx:queue a tx:Capability ;
-    rdfs:seeAlso tx:operationalTaskDeferral, tx:dispatchEligibilityExplanation ;
+    rdfs:seeAlso tx:operationalTaskDeferral, tx:dispatchEligibilityExplanation, tx:scopedAgentQueueGuidance ;
     rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit or a conflicting scope. An eligible task farther down the queue can still receive a claim. Each ordinary scan examines up to 512 candidates across all priorities and granted path ranges. If another candidate needs examination, the request returns HTTP 413." ;
     rdfs:seeAlso tx:productivePhaseScaling ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule.rs> ;
@@ -671,3 +671,16 @@ tx:phaseStatusSnapshot a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/phase_status.py> .
+
+
+tx:scopedAgentQueueGuidance a tx:Capability ;
+    rdfs:label "Select the scoped unfinished-work read for routine queue questions" ;
+    rdfs:comment "For routine queue questions, use tix list --json and include blocked, deferred, claimed, held and review work. Use the named phase, branch or exact IDs when the request identifies a batch. Follow the cursor with the same filters when all pages are required. Report read limits. Reserve tix ready for dispatch and require explicit authorization before claiming. For a successful completion audit, use tix list --completed-only --json.",
+        "Start an exact dependency question with the scoped dependency command. Use the read-only graph check to preview a proposed change. Exit 5 means the preview contains an infeasible milestone. Recheck after an authorized repair and retain valid alternative routes. Forest export is for authorized audits that require evidence beyond scoped reads." ;
+    tx:partOf tx:queue ;
+    rdfs:seeAlso tx:queueRecoveryGuidance, tx:scopedGraphDependencies, tx:graphSolvabilityReport, tx:scopedAgentQueueGuidanceChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#choose-a-queue-read>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent-queue-guidance.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_queue_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_queue_guidance.py> .
