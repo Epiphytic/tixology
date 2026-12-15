@@ -6,7 +6,9 @@
 tx:history tx:includes tx:agentCliBaselineChange .
 
 tx:agentCliBaselineChange a tx:PullRequest ;
-    tx:number 419 ; tx:state "open" ;
+    tx:number 419 ; tx:state "merged" ;
+    tx:mergeCommit commit:763208158b9ab6275b9c58b2c61e1600d14dc31e ;
+    tx:mergedAt "2026-12-15T18:48:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/419> ;
     rdfs:label "test(cli): baseline fresh-agent task discovery and recovery" ;
     tx:workItem "au-01" ;
