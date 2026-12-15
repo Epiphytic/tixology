@@ -50,7 +50,10 @@ Retry a lost result with the identical input and key. If you omit the key,
 the service derives it from the capture input. The signed actor and key
 identify one durable result. A different input with the same key returns
 a conflict. A new key makes a separate request. Receipt readback checks
-current read authority.
+current read authority. The input includes the source ticket, claim and
+generation for a bound capture. After reassignment, reusing the key from
+the new binding returns HTTP 409. Check the original finding or proposal
+before starting a separate request.
 
 The JSON response uses `version: 1`. Its `mode` is `create` or `suggest`.
 A committed suggestion supplies `proposal_id`. The `id` field is always
