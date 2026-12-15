@@ -24,6 +24,7 @@ use crate::{
 
 mod binding;
 mod plugin;
+pub(super) mod preflight;
 
 const TOTAL: Duration = Duration::from_secs(4);
 const PROBE: Duration = Duration::from_millis(600);

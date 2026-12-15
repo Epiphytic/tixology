@@ -3,6 +3,7 @@ mod action_commands;
 mod activity_watch_files;
 mod agent;
 mod auth;
+mod bounded_process;
 mod claim_commands;
 mod dashboard;
 mod doctor;
@@ -306,6 +307,8 @@ enum MirrorCommand {
 enum Command {
     /// Diagnose CLI, plugin, signing session, and service compatibility
     Doctor(doctor::OptionsDoctor),
+    /// Check the current role, revision and local readiness without taking work
+    Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
     Add(agent::add::CaptureArgs),
     /// Record or reopen a ticket resolution
@@ -1013,6 +1016,7 @@ impl Command {
             )
             | Self::Dashboard(_)
             | Self::Doctor(_)
+            | Self::Preflight(_)
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
             | Self::Codex { .. }
@@ -1678,6 +1682,9 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Preflight(args) = &options.command {
+        return doctor::preflight::run(args, &options);
+    }
     if let Command::Doctor(args) = &options.command {
         return doctor::run(args, &options);
     }

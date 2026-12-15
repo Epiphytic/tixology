@@ -1,3 +1,4 @@
+pub mod role_preflight;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

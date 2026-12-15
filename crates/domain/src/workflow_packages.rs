@@ -261,7 +261,6 @@ impl Operation<'_> {
         self.workflow_readback(id, true)
     }
 
-    #[cfg(feature = "workflow-role-preview")]
     pub(super) fn read_workflow_assignment(&self, id: &str) -> Result<Value, Failure> {
         self.workflow_readback(id, false)
     }

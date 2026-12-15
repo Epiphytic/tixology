@@ -60,6 +60,9 @@ mod ticket_duplicates;
 pub mod ticket_fields;
 mod ticket_list;
 pub use secrets::{SecretBinding, SecretTransport};
+mod role_preflight;
+#[cfg(test)]
+mod role_preflight_tests;
 #[cfg(test)]
 mod task_deferral_tests;
 mod task_deferrals;
@@ -1052,6 +1055,15 @@ fn dispatch_route(
                 | "recovery-approval" | "checkpoint",
             ],
         ) if req.route == path => false,
+        ("GET", ["tasks", id, "preflight"]) => {
+            let query = req.route.split_once('?').map_or("", |(_, query)| query);
+            return operation
+                .read_role_preflight(id, query)
+                .map(|report| Reply {
+                    status: 200,
+                    body: json!(report),
+                });
+        }
         ("GET", ["tasks", id, "deferral"]) if req.route == path => {
             return operation
                 .read_task_deferral(id)
