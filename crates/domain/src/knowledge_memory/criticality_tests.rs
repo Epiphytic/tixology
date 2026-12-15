@@ -88,7 +88,7 @@ fn publication_and_new_boundary_are_independent_of_meaningful_edits() {
 #[test]
 fn schema_117_memory_backfills_existing_publication_without_attributing_a_session() {
     let db = Sqlite(Connection::open_in_memory().unwrap());
-    let (upgrade, previous) = MIGRATIONS.split_last().unwrap();
+    let (previous, upgrades) = MIGRATIONS.split_at(117);
     for migration in previous {
         db.0.execute_batch(migration).unwrap();
     }
@@ -102,7 +102,9 @@ fn schema_117_memory_backfills_existing_publication_without_attributing_a_sessio
                 'published','reviewer','review-event',120);",
     )
     .unwrap();
-    db.0.execute_batch(upgrade).unwrap();
+    for migration in upgrades {
+        db.0.execute_batch(migration).unwrap();
+    }
     let read = memory_request(&db, 130, "GET", "/memory/legacy", Value::Null);
     assert_eq!(read["body"], "stored");
     assert_eq!(read["criticality"], "medium");
