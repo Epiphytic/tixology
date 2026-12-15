@@ -1115,7 +1115,9 @@ tx:separateRequiredBriefFromOptionalKnowledge a tx:Decision ;
 tx:history tx:includes tx:taskProgressHandoffsChange .
 
 tx:taskProgressHandoffsChange a tx:PullRequest ;
-    tx:number 394 ; tx:state "open" ;
+    tx:number 394 ; tx:state "merged" ;
+    tx:mergeCommit commit:b40937589606c3d4b60ff31708d7f49cabe074ca ;
+    tx:mergedAt "2026-12-15T08:17:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/394> ;
     rdfs:label "feat(tasks): persist recoverable role handoffs and checkpoints (AK02)" ;
     tx:workItem "import-b12b189971e834484ade50e2eaaa8baf000b59e85ffc43d5e21153c0ba555047" ;
@@ -1138,3 +1140,29 @@ tx:commitProgressWithRoleTransition a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/0183154e9b146267b26c291335613a86529412e8/crates/domain/src/task_handoffs.rs>,
         <https://github.com/Epiphytic/tixology/blob/0183154e9b146267b26c291335613a86529412e8/crates/domain/src/task_detached_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/0183154e9b146267b26c291335613a86529412e8/qa/agent_knowledge_handoff.py> .
+
+tx:history tx:includes tx:effectiveTicketPolicyChange .
+
+tx:effectiveTicketPolicyChange a tx:PullRequest ;
+    tx:number 393 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/393> ;
+    rdfs:label "feat(domain): resolve signed policy for ticket planning (AK04)" ;
+    tx:workItem "import-ab39d6850b98273b19bf08aacf0596f80c3ee74c87a64091ce8015c66ff4bef7" ;
+    tx:follows tx:executionBriefBaselineChange ;
+    rdfs:comment "Add schema 108 and signed operations to promote, revoke and resolve ticket rules. Keep claim integration for AK05. Update both graphs and record the merge of PR 394." ;
+    tx:affects tx:effectiveTicketPolicy, tx:context, tx:migrations, tx:repositoryOntologies ;
+    tx:verification "Ten knowledge_policy authority tests passed. Run python3 -B qa/knowledge_policy_upgrade.py native PATH with a schema 107 binary or use workerd with its previous configuration. At 1, 32 and 256 matches the signed reads took 89.94, 80.87 and 100.13 ms on native SQLite and 10.23, 9.64 and 13.43 ms on local workerd. Each read combined one obligation and retained every source. Both hosts rejected 257 matches and returned 256 after restart and revocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/393/files>, commit:a9576ec6e8a235ada6db741a5a133ecdb8550816,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py> .
+
+tx:requireExplicitPolicyPromotion a tx:Decision ;
+    rdfs:label "Require explicit promotion to make an obligation mandatory" ;
+    rdfs:comment "A ticket can name a file and select a signed rule. Ticket text, comments and memories cannot create rules. Stop planning when the resolver fails or reports a conflict or missing permission." ;
+    tx:follows tx:separateRequiredBriefFromOptionalKnowledge ;
+    tx:recordedIn tx:effectiveTicketPolicyChange ;
+    tx:affects tx:effectiveTicketPolicy, tx:context ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a9576ec6e8a235ada6db741a5a133ecdb8550816/docs/agent-policy.md>,
+        <https://github.com/Epiphytic/tixology/blob/a9576ec6e8a235ada6db741a5a133ecdb8550816/crates/domain/src/knowledge_policy.rs> .

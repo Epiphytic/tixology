@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Version 108 adds immutable rule revisions with the actor, event ID, effective time and optional expiry. A revocation adds a revision without a policy." ;
+    rdfs:seeAlso tx:effectiveTicketPolicy ;
     rdfs:comment "Version 107 adds task_progress_handoffs. Each task has a sequence of progress reports. A generation and operation ID identify at most one report for that task. The upgrade preserves earlier detached review receipts." ;
     rdfs:comment "Version 104 stores the immutable project registry origin, publisher designations by grant and kind, committed manifests and withdrawal receipts. Triggers prevent replacement, update and deletion of origins, manifests and withdrawals." ;
     rdfs:comment "Version 105 stores directional mirror rules and immutable bundles with their original origin, first accepted route and receipt. Triggers prevent update, replacement and deletion of mirrored bundles." ;
@@ -106,7 +108,8 @@ tx:migrations a tx:Capability ;
         tx:workflowStagedWorkingRolesPreview,
         tx:workflowTerminalCloseoutPreview ;
     rdfs:comment "Schema 103 adds root budgets, lease reservations, usage settlements, findings, Stop evidence, stalls and retention records. The working lease view counts a stall as retirement. Existing claims receive no automatic budget." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0107_task_handoffs.sql>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0107_task_handoffs.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0105_manifest_registry_mirror.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0104_manifest_registry.sql>,
@@ -179,7 +182,8 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/migrations/provisional/rdf_mirror_retry_fixture.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:runtime ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py>,
