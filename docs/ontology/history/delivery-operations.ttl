@@ -36,9 +36,9 @@ tx:scopedRolePreflightChange a tx:PullRequest ;
     rdfs:label "feat(workflow): preflight scoped roles without taking work" ;
     tx:workItem "au-11" ;
     tx:follows tx:cliCompatibilityDoctorChange ;
-    rdfs:comment "Add signed and local role preflight with versioned checks and corrective actions. Update both graphs and record the merge of PR 448." ;
+    rdfs:comment "Add signed and local role preflight with versioned checks and corrective actions. Update both graphs and record the merge of PR 449." ;
     tx:affects tx:scopedRolePreflight, tx:cliCompatibilityDoctor, tx:workflowScopedRoleStandby, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Signed SQLite and local workerd passed all five roles, exact gate and principal checks, dirty, offline and timeout checks, and handoff reconciliation. Durable state stayed unchanged. Missing provider evidence returned unavailable. Across 16 ordinary and five scoped reads, medians were 28.32 and 39.44 ms on SQLite and 8.68 and 15.07 ms on workerd." ;
+    tx:verification "Signed SQLite and local workerd passed all five roles, exact gate and principal checks, dirty, offline and timeout checks, and handoff reconciliation. Durable state stayed unchanged. Missing provider evidence returned unavailable. Across 16 ordinary and five scoped reads, medians were 28.32 and 39.44 ms on SQLite and 8.68 and 15.07 ms on workerd. Local smoke and repository ontology checks passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/450/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-cli-contract.md#role-preflight>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/role_preflight.py> .
