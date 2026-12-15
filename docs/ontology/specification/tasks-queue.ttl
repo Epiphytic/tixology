@@ -246,8 +246,9 @@ tx:proposeAcceptedPhaseGates a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
 
 tx:queue a tx:Capability ;
-    rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit or a conflicting scope. An eligible task farther down the queue can still receive a claim." ;
+    rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit or a conflicting scope. An eligible task farther down the queue can still receive a claim. Each ordinary scan examines up to 512 candidates across all priorities and granted path ranges. If another candidate needs examination, the request returns HTTP 413." ;
     rdfs:seeAlso tx:productivePhaseScaling ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs> ;
     rdfs:label "Ordered ready queue and atomic claims" ;
     rdfs:comment "A direct dependency on a preview.9 tix is satisfied after its terminal closeout produces ordinary completion. A tix with that dependency can enter the ready queue if it meets the other eligibility rules.",
@@ -421,7 +422,7 @@ tx:workflowRootBudget a tx:Capability ;
 tx:productivePhaseScaling a tx:Capability ;
     rdfs:label "Adjust phase build capacity from observed progress" ;
     tx:partOf tx:boundedPhaseScheduling ;
-    rdfs:comment "A project administrator inspects scaling on the signed preview schedule and posts observations to /phases/PHASE/schedule/scaling. A decision records its inputs, active and productive counts, limit, proposed tasks, reason, rolling metrics and next check. The administrator can set the observation window, evidence lifetime and worker budget. Zero budget pauses new builds.",
+    rdfs:comment "A project administrator inspects scaling on the signed preview schedule and posts observations to /phases/PHASE/schedule/scaling. A decision records its settings, evidence interval, active task IDs and start times, ready IDs, active and productive counts, limit, proposed tasks, reason, rolling metrics and next check. The decision retains at most 4096 observations from the current interval. The phase ledger preserves the original evidence timestamps. The administrator can set the observation window, evidence lifetime and worker budget. Zero budget pauses new builds.",
         "Each task's scaling_scope identifies files, named regions, interfaces and intended changes. Disjoint regions can share a file. A whole-file claim conflicts with any region of that file. Shared interfaces or changes conflict across files. A missing or invalid scope runs alone. Ranked suggestions confer no lease.",
         "Fresh file changes, test results, advancing logs or resolved findings count as progress. Replayed evidence keeps its original timestamp. Closeout receipts supply accepted outcomes. A productive window can add one slot when independent demand exceeds available slots. Repeated weak windows or interference attributed to overlapping assignments reduce admissions and leave active claims to drain. An empty queue reports zero and can restart on new work." ;
     rdfs:seeAlso tx:workflowScopedRoleStandby, tx:queue, tx:migrations, tx:productivePhaseScalingChange,
@@ -432,7 +433,8 @@ tx:productivePhaseScaling a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/preview.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0113_workflow_schedule_scaling.sql> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/scaling.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/adaptive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/scaling.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_productive_standby.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,

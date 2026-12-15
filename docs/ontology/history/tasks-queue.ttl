@@ -583,14 +583,14 @@ tx:productivePhaseScalingChange a tx:PullRequest ;
     rdfs:label "feat(workflow): scale phase builders from evidence of productive work" ;
     tx:workItem "workflow-productive-scaling" ;
     tx:follows tx:boundedPhaseSchedulingChange, tx:workflowScopedRoleStandbyChange ;
-    rdfs:comment "Add durable scaling observations, administrator decisions and live build admission checks. Have the agent-turn 0.26.0 supervisor reassess demand and progress while workers run. Update the ordinary ready scan, schema rewind, dispatch profiler, workflow inventory and both graphs. Record the merge of PR 414." ;
+    rdfs:comment "Add durable scaling observations, compact decision records and live build admission checks. Have the agent-turn 0.26.0 supervisor reassess demand and progress while workers run. Bound ordinary queue eligibility checks across priorities and path ranges. Update the schema rewind, dispatch profiler, workflow inventory and both graphs. Record the merge of PR 414." ;
     tx:affects tx:productivePhaseScaling, tx:boundedPhaseScheduling, tx:queue, tx:migrations,
         tx:workflowScopedRoleStandby, tx:workflowProcedureInventory, tx:repositoryOntologies ;
-    tx:verification "The controlled-clock comparison ran 30 tasks against five files. Adaptive and fixed five-slot runs both took 27 simulated seconds. The adaptive run had zero conflict pairs and the fixed run had ten. Fixed one-slot and two-slot runs took 90 and 48 seconds. The signed scaling fixture passed on native SQLite in 15.88 seconds and local workerd in 9.33 seconds, including contention, expiry and restart with the original evidence timestamp." ;
+    tx:verification "The controlled-clock comparison ran 30 tasks against five files. Adaptive and fixed five-slot runs both took 27 simulated seconds. The adaptive run had zero conflict pairs and the fixed run had ten. Fixed one-slot and two-slot runs took 90 and 48 seconds. At 19d338d7 the standby monitor exercised a workspace change against signed native SQLite and local workerd hosts in 16.74 and 9.33 seconds respectively. The fixture compared admission metrics and checked contention, expiry and restart with the original evidence timestamp." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/415/files>,
-        commit:c0906b3e4a1ef4cc2d785abda818d132ab089112,
-        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/docs/workflow/phase-schedule.md>,
-        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/qa/workflow_scaling.py> .
+        commit:19d338d76d6a3d90a4a3835a12fe1c48ecf4104b,
+        <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/docs/workflow/phase-schedule.md>,
+        <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/qa/workflow_scaling.py> .
 
 tx:scaleFromProductiveWork a tx:Decision ;
     rdfs:label "Use measured progress to set the next build allowance" ;
@@ -598,6 +598,6 @@ tx:scaleFromProductiveWork a tx:Decision ;
     tx:recordedIn tx:productivePhaseScalingChange ;
     tx:affects tx:productivePhaseScaling, tx:boundedPhaseScheduling, tx:workflowScopedRoleStandby ;
     rdfs:seeAlso tx:reserveEveryEnclosingPhaseSlot ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/crates/domain/src/workflow_schedule/scaling.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/crates/domain/src/workflow_schedule/adaptive.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c0906b3e4a1ef4cc2d785abda818d132ab089112/integrations/agent-turn/scripts/role_standby.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/crates/domain/src/workflow_schedule/scaling.rs>,
+        <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/crates/domain/src/workflow_schedule/adaptive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/19d338d76d6a3d90a4a3835a12fe1c48ecf4104b/integrations/agent-turn/scripts/role_standby.py> .
