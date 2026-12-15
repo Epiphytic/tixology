@@ -1,3 +1,4 @@
+mod duplicates;
 mod learning;
 mod render;
 
@@ -12,6 +13,7 @@ use crate::{
     retry::HttpFailure, unknown_outcome, validate_id,
 };
 
+pub(crate) use duplicates::Duplicates;
 pub(crate) use learning::Learn;
 type Output<T> = std::result::Result<T, CliError>;
 

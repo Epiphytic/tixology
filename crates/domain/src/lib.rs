@@ -56,6 +56,7 @@ mod task_handoffs;
 mod task_progress;
 mod task_resolution;
 mod task_revisions;
+mod ticket_duplicates;
 pub mod ticket_fields;
 mod ticket_list;
 pub use secrets::{SecretBinding, SecretTransport};
@@ -270,6 +271,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0116_task_resolutions.sql"),
     include_str!("../../../migrations/0117_dashboard_invitations.sql"),
     include_str!("../../../migrations/0118_knowledge_memory_criticality.sql"),
+    include_str!("../../../migrations/0119_ticket_duplicate_signals.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1142,6 +1144,11 @@ fn dispatch_route(
         ("POST", ["workflow", "stale"]) if req.route == path => {
             return operation
                 .read_stale_work()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", "duplicates"]) if req.route == path => {
+            return operation
+                .duplicate_tickets()
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["tasks", "list"]) if req.route == path => {
