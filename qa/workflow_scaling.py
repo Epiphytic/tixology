@@ -1,0 +1,141 @@
+"""Verify signed scaling admission and evidence on disposable local hosts.
+
+Build both hosts with workflow-role-preview and the phased coordinator qualification
+environment used by qa/run.py --suggestion-pool-parity.
+"""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from time import monotonic, sleep
+from unittest.mock import patch
+
+from rdf_revision_index import latest_schema_version
+from run import native, worker
+from signing import build_signer
+from workflow_lifecycle_first_event import request
+from workflow_phased_coordinator import claim_request, enroll
+from workflow_rework_profile import signed
+from workflow_schedule import BRANCH, PHASES, RELEASE, policy, seed
+from workflow_staged_integration import check_schema
+
+SCALING = RELEASE + "/scaling"
+DECISION_KEYS = {"active", "productive", "limit", "admit", "reason", "next"}
+
+
+def decision(send, body=None):
+    result = (
+        send("GET", RELEASE).get("scaling")
+        if body is None
+        else send("POST", SCALING, body)
+    )
+    assert isinstance(result, dict) and DECISION_KEYS <= result.keys(), ("missing scaling decision", result)
+    return result
+
+
+def scoped_enrollment(send, name, file):
+    phase = f"phase-{name}"
+    branch = BRANCH + phase + "/"
+    send("POST", PHASES, {"id": phase, "path": branch}, status=201)
+    send("POST", PHASES + f"/{phase}/accept", {"tasks": []})
+    return enroll(send, name, branch, document={
+        "scaling_scope": {"files": [file], "regions": [], "interfaces": [], "changes": []},
+    })
+
+
+def exercise(host, options, state, signer):
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        seed(send)
+        policy(send, parallelism=3, build=3)
+        primary = scoped_enrollment(send, "primary", "src/common.rs")
+        conflict = scoped_enrollment(send, "conflict", "src/common.rs")
+        left = scoped_enrollment(send, "left", "src/independent.rs")
+        right = scoped_enrollment(send, "right", "src/independent.rs")
+        primary_route, primary_body = claim_request(primary)
+        conflict_route, conflict_body = claim_request(conflict)
+
+        assert decision(send)["limit"] == 1
+        send("POST", SCALING, {}, actor=3, status=403)
+        baseline = decision(send, {"window": 1, "ttl": 2, "budget": 2})
+        assert baseline["active"] == baseline["productive"] == 0, baseline
+        assert baseline["limit"] == 1 and baseline["admit"] == ["primary"], baseline
+        window_open = monotonic() + 1.05
+
+        receipt = send("POST", primary_route, primary_body, actor=3, raw=True)
+        stale_claim = {**conflict_body, "expected_revision": conflict_body["expected_revision"] + 1}
+        send("POST", conflict_route, stale_claim, actor=3, status=409)
+        send("POST", conflict_route, conflict_body, actor=3, status=409)
+        assert send("POST", primary_route, primary_body, actor=3, raw=True) == receipt
+
+        observation = {"id": "primary", "kind": "test", "digest": "a" * 64}
+        send("POST", SCALING, {"events": [{**observation, "digest": "bad-digest"}]}, status=400)
+        send("POST", SCALING, {"events": [{**observation, "kind": "accepted"}]}, status=400)
+        sleep(max(0, window_open - monotonic()))
+        expanded = decision(send, {"events": [observation]})
+        assert expanded["active"] == expanded["productive"] == 1, expanded
+        assert expanded["limit"] == 2 and len(expanded["admit"]) == 1, expanded
+        assert expanded["admit"][0] in {"left", "right"}, expanded
+        send("POST", conflict_route, conflict_body, actor=3, status=409)
+
+        barrier = Barrier(2)
+
+        def claim_contender(context):
+            route, body = claim_request(context)
+            barrier.wait(timeout=5)
+            return signed(origin, signer, "POST", route, body, actor=3, expect=(200, 409))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            contenders = list(pool.map(claim_contender, (left, right)))
+        assert sum("error" not in result for result in contenders) == 1, contenders
+        assert send("GET", RELEASE)["occupancy"]["build"] == 2
+        expiry_deadline = monotonic() + 6
+        observed = decision(send)
+        while observed["productive"] > 0 and monotonic() < expiry_deadline:
+            sleep(0.05)
+            observed = decision(send)
+        assert observed["active"] == 2 and observed["productive"] == 0, observed
+
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        assert send("POST", primary_route, primary_body, actor=3, raw=True) == receipt
+        persisted = decision(send)
+        assert persisted["active"] == 2 and persisted["productive"] == 0, persisted
+        replayed = decision(send, {"events": [observation]})
+        assert replayed["productive"] == 0 and replayed["admit"] == [], replayed
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-bin", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--signer", type=Path)
+    args = parser.parse_args()
+    hosts = []
+    if args.native_bin:
+        hosts.append((native, {"executable": args.native_bin.resolve(strict=True)}))
+    if args.worker_config:
+        hosts.append((worker, {"config": args.worker_config.resolve(strict=True)}))
+    if not hosts:
+        parser.error("select at least one host with --native-bin or --worker-config")
+    signer = args.signer or build_signer()
+    with TemporaryDirectory(prefix="phase-scaling-") as directory:
+        root = Path(directory)
+        with patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": directory, "XDG_STATE_HOME": directory,
+            "CLOUDFLARE_CF_FETCH_ENABLED": "false", "CLOUDFLARE_DEV_REGISTRY_PATH": str(root / "registry"),
+        }):
+            for host, options in hosts:
+                started = monotonic()
+                state = root / host.__name__
+                exercise(host, options, state, signer)
+                check_schema(state, latest_schema_version())
+                print(f"{host.__name__}: signed scaling scenario passed in {monotonic() - started:.2f}s",
+                      flush=True)
+
+
+if __name__ == "__main__":
+    main()
