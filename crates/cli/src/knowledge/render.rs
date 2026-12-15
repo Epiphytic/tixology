@@ -65,6 +65,7 @@ impl Display {
         let rows = result[field]
             .as_array()
             .ok_or_else(|| failure("invalid knowledge query response"))?;
+        let incomplete = result["complete"] == false;
         if result["resolution"] == "ambiguous" {
             writeln!(out, "More than one readable symbol matched. Add --file with the symbol's repository path.").map_err(failure)?;
             for row in result["candidates"].as_array().into_iter().flatten() {
@@ -72,17 +73,22 @@ impl Display {
                 details(&mut out, "Files", &row["files"]).map_err(failure)?;
             }
         } else if rows.is_empty() {
-            writeln!(out, "No readable results matched.").map_err(failure)?;
+            if incomplete {
+                writeln!(out, "No results matched in the records searched.").map_err(failure)?;
+            } else {
+                writeln!(out, "No readable results matched.").map_err(failure)?;
+            }
         }
         for row in rows {
             self.row(&mut out, row).map_err(failure)?;
         }
-        if result["complete"] == false {
-            writeln!(
-                out,
+        if incomplete {
+            let notice = if result["incomplete_reason"] == "source_limit" {
+                "RDF graph coverage is incomplete because the readable sources exceed the source limit."
+            } else {
                 "Some readable graph sources have pending or unavailable indexes."
-            )
-            .map_err(failure)?;
+            };
+            writeln!(out, "{notice}").map_err(failure)?;
         }
         if result["truncated"] == true {
             writeln!(

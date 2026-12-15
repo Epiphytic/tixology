@@ -147,6 +147,8 @@ impl View {
 pub(crate) struct PreviousWork {
     pub(crate) resolution: Resolution,
     pub(crate) complete: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) incomplete_reason: Option<&'static str>,
     pub(crate) truncated: bool,
     pub(crate) items: Vec<WorkItem>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -541,6 +543,7 @@ impl Operation<'_> {
             return Ok(PreviousWork {
                 resolution: Resolution::NotFound,
                 complete: true,
+                incomplete_reason: None,
                 truncated: false,
                 items,
                 candidates: vec![],
@@ -587,6 +590,7 @@ impl Operation<'_> {
                 return Ok(PreviousWork {
                     resolution: Resolution::Ambiguous,
                     complete: graph.complete,
+                    incomplete_reason: graph.incomplete_reason,
                     truncated: false,
                     items: vec![],
                     candidates,
@@ -603,6 +607,7 @@ impl Operation<'_> {
                 return Ok(PreviousWork {
                     resolution: Resolution::NotFound,
                     complete: graph.complete,
+                    incomplete_reason: graph.incomplete_reason,
                     truncated: false,
                     items: vec![],
                     candidates: vec![],
@@ -630,6 +635,7 @@ impl Operation<'_> {
         Ok(PreviousWork {
             resolution,
             complete: graph.complete,
+            incomplete_reason: graph.incomplete_reason,
             truncated,
             items,
             candidates: vec![],

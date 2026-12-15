@@ -1,10 +1,13 @@
 """Verify signed previous-work retrieval on SQLite and local workerd."""
 
 import argparse
+import json
+import os
 from pathlib import Path
 from statistics import median
+import subprocess
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import perf_counter, sleep, time
 
 from run import ROOT, native, suite_worker
 from signing import OPERATOR, build_signer
@@ -226,12 +229,115 @@ def exercise(origin, signer, profile):
                   f"requests={profile} median_ms={median(samples):.2f} max_ms={max(samples):.2f}")
 
 
+def source_overflow(origin, signer, profile, cli, state):
+    project = "ak16-source-overflow"
+    selector = {"kind": "file", "value": FILE}
+
+    def call(method, route, body=None, *, actor=1, expect=200):
+        return signed(origin, signer, method, f"/projects/{project}{route}", body,
+                      actor=actor, expect=expect)
+
+    def find(subject=selector, *, actor=2, depth=0):
+        return call("POST", "/search", {"mode": "previous_work", "selector": subject,
+                                        "depth": depth}, actor=actor)
+
+    def grant(id, tree, branch):
+        call("POST", "/grants", {"id": id, "parent_id": f"root-{tree}", "branch": branch,
+                                 "recipient": BUILDER, "actions": ["read"]}, expect=201)
+
+    def publish(source, destination, content):
+        call("POST", "/imports", {"destination": destination, "source": source,
+                                 "format": "turtle", "content": PREFIXES + content})
+
+    def record(id, tickets, **options):
+        return call("POST", f"/memory/{id}", {"body": f"Output observation {id}.",
+                    "confidence": "observation", "scope": {"files": [FILE], "tickets": tickets},
+                    **options}, expect=201)
+
+    def ids(result):
+        return {item["id"] for item in result["items"]}
+
+    call("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    for id in ("public", "private"):
+        call("POST", "/nodes", {"id": id, "path": f"/task/{id}/", "title": id}, expect=201)
+    grant("public-task", "task", "/task/public/")
+    grant("public-spec", "spec", "/spec/public/")
+    grant("overflow-spec", "spec", "/spec/overflow/")
+    record("direct", ["public"])
+    record("restricted", ["public", "private"])
+    renderer = "urn:tixology:repo:renderer"
+    publish("implementation", "/spec/public/", f'tx:renderer a tx:Capability ; tx:file "{FILE}" .')
+
+    filler = "tx:unrelated a tx:Capability ."
+    for index in range(255):
+        publish(f"filler-{index:03}", "/spec/overflow/", filler)
+    at_limit = find()
+    assert at_limit["complete"] and ids(at_limit) == {"direct", renderer}, at_limit
+    publish("filler-255", "/spec/overflow/", filler)
+
+    partial = find()
+    assert partial["complete"] is False and partial["incomplete_reason"] == "source_limit", partial
+    assert partial["resolution"] == "matched" and not partial["truncated"], partial
+    assert ids(partial) == {"direct"} and partial["items"][0]["distance"] == 0, partial
+    assert find(depth=4) == partial
+    ticket = find({"kind": "ticket", "value": "public"})
+    assert ticket["complete"] is False and "public" in ids(ticket), ticket
+    ungranted = find(actor=3)
+    assert ungranted["complete"] and not ids(ungranted), ungranted
+
+    unrelated = {"kind": "capability", "value": "urn:tixology:repo:unrelated"}
+    empty = find(unrelated)
+    assert empty["complete"] is False and empty["incomplete_reason"] == "source_limit", empty
+    assert empty["resolution"] == "not_found" and not ids(empty), empty
+    raw = call("POST", "/imports/rdf-neighborhood", {
+        "root": renderer, "predicates": [], "direction": "outgoing", "depth": 0, "page_size": 1,
+    }, actor=2, expect=429)
+    assert raw["error"] == "RDF neighborhood source limit reached", raw
+
+    expires = record("expires", ["public"], lifetime={"kind": "ttl", "seconds": 3})
+    assert ids(find()) == {"direct", "expires"}
+    sleep(max(0, expires["expires_at"] - time()))
+    assert find() == partial
+
+    if cli is not None:
+        state.mkdir()
+        env = dict(PATH=os.environ["PATH"], HOME=str(state), XDG_CONFIG_HOME=str(state / "config"),
+                   XDG_STATE_HOME=str(state / "state"), TIXOLOGY_ORIGIN=origin,
+                   TIXOLOGY_PROJECT=project, TIXOLOGY_SECRET_KEY=f"{2:064x}")
+
+        def invoke(*args):
+            return subprocess.run([cli, "knowledge", *args, "--depth", "0"], cwd=state,
+                                  env=env, check=True, capture_output=True, text=True, timeout=15).stdout
+
+        for args, result in ((("--file", FILE), partial), (("--capability", unrelated["value"]), empty)):
+            assert json.loads(invoke(*args, "--json")) == result
+            plain = invoke(*args)
+            assert "RDF graph coverage is incomplete" in plain and "source limit" in plain, plain
+            expected = "Output observation direct." if ids(result) else "No results matched in the records searched."
+            assert expected in plain, plain
+
+    if profile:
+        samples = []
+        for _ in range(profile):
+            before = perf_counter()
+            assert find() == partial
+            samples.append((perf_counter() - before) * 1000)
+        print(f"previous_work sources=257 depth=0 direct_records=1 requests={profile} "
+              f"median_ms={median(samples):.2f} max_ms={max(samples):.2f}")
+
+    call("POST", "/grants/overflow-spec/revoke")
+    assert find() == at_limit
+    call("POST", "/grants/public-task/revoke")
+    assert ids(find()) == {renderer}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", choices=("native", "workerd"), required=True)
     parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--signer", type=Path)
+    parser.add_argument("--cli", type=Path, help="also check signed CLI output with this executable")
     parser.add_argument("--profile", type=int, default=0)
     args = parser.parse_args()
     open_worker = suite_worker()
@@ -239,8 +345,11 @@ def main():
         lambda state: open_worker(state, config=args.worker_config)
     )
     with TemporaryDirectory(prefix="ak11-state-", dir=ROOT) as directory:
-        with host(Path(directory)) as origin:
-            exercise(origin, args.signer or build_signer(), args.profile)
+        state = Path(directory)
+        signer = args.signer or build_signer()
+        with host(state) as origin:
+            exercise(origin, signer, args.profile)
+            source_overflow(origin, signer, args.profile, args.cli and args.cli.resolve(), state / "cli")
 
 
 if __name__ == "__main__":

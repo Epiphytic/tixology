@@ -196,6 +196,15 @@ const PARTITION_PAGE: usize = 32;
 const MAX_ENTITY_PARTITIONS: usize = 256;
 const STATEMENT_BATCH: usize = 24;
 
+enum SourceSelection {
+    Indexed {
+        revisions: Vec<String>,
+        complete: bool,
+    },
+    IndexUnavailable,
+    SourceLimit,
+}
+
 #[derive(Deserialize)]
 struct SourceRevision {
     id: Option<String>,
@@ -648,6 +657,23 @@ impl Operation<'_> {
         current: &ReadRanges,
         intake: bool,
     ) -> Result<(Vec<String>, bool), Failure> {
+        match self.select_neighborhood_sources(current, intake)? {
+            SourceSelection::Indexed {
+                revisions,
+                complete,
+            } => Ok((revisions, complete)),
+            SourceSelection::IndexUnavailable => Err(unavailable_index()),
+            SourceSelection::SourceLimit => {
+                Err(Failure::new(429, "RDF neighborhood source limit reached"))
+            }
+        }
+    }
+
+    fn select_neighborhood_sources(
+        &self,
+        current: &ReadRanges,
+        intake: bool,
+    ) -> Result<SourceSelection, Failure> {
         let binding_limit = if intake { 16 } else { MAX_SOURCE_BINDINGS };
         let rows = self.query(
             "SELECT revision.id,revision.ready,revision.adjacency_ready
@@ -669,7 +695,7 @@ impl Operation<'_> {
             ],
         )?;
         if rows.len() > binding_limit {
-            return Err(Failure::new(429, "RDF neighborhood source limit reached"));
+            return Ok(SourceSelection::SourceLimit);
         }
         let mut sources = Vec::new();
         let mut complete = true;
@@ -683,9 +709,12 @@ impl Operation<'_> {
             }
         }
         if sources.is_empty() && !complete {
-            return Err(unavailable_index());
+            return Ok(SourceSelection::IndexUnavailable);
         }
-        Ok((sources, complete))
+        Ok(SourceSelection::Indexed {
+            revisions: sources,
+            complete,
+        })
     }
 
     fn retained_neighborhood_sources(

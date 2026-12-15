@@ -1404,3 +1404,26 @@ tx:verifyLearningOutcomeBeforeRetry a tx:Decision ;
     tx:affects tx:knowledgeCli, tx:agentMemoryLifecycle ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/f3a47cee3247ed383c7697ec8c78aade643df5b7/crates/cli/src/knowledge/learning.rs>,
         <https://github.com/Epiphytic/tixology/blob/f3a47cee3247ed383c7697ec8c78aade643df5b7/qa/agent_knowledge_cli.py> .
+
+tx:history tx:includes tx:previousWorkSourceLimitChange .
+
+tx:previousWorkSourceLimitChange a tx:PullRequest ;
+    tx:number 408 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/408> ;
+    rdfs:label "fix(knowledge): retain direct matches when the graph source limit is reached (AK16)" ;
+    tx:workItem "ak16-source-overflow" ;
+    tx:follows tx:assignmentUpgradeQualificationChange, tx:previousWorkSearchChange ;
+    rdfs:comment "Distinguish source overflow from unavailable indexes in previous work searches. Retain authorized direct matches and explain incomplete results in CLI text and JSON. Preserve raw neighborhood limits. Document the behavior, update both graphs and record the merge of PR 407." ;
+    tx:affects tx:previousWorkSearch, tx:search, tx:knowledgeCli, tx:rdfNeighborhood, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The 257th readable source initially caused HTTP 429. Signed qa/agent_knowledge_previous_work.py checks passed on SQLite and local workerd at 256 and 257 sources. They covered file memory visibility, expiry, grant revocation, CLI JSON and text including empty results, and the raw RDF limit. Domain and CLI strict Clippy passed.",
+        "At 257 sources and depth zero with one direct match, eight SQLite reads took a median 29.93 ms and maximum 34.10 ms. Twelve local workerd reads took a median 6.39 ms and maximum 8.47 ms. Dev qualification remains pending." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/408/files>, commit:8d88127420a87b4601f575da5cfc4f175f86cb09 .
+
+tx:reportIncompletePreviousWork a tx:Decision ;
+    rdfs:label "Keep authorized direct matches when RDF traversal exceeds the source limit" ;
+    rdfs:comment "Skip graph traversal to avoid selecting an arbitrary subset of sources. Mark coverage incomplete so callers can distinguish an empty partial search from an exhaustive result." ;
+    tx:follows tx:traverseReadableWorkLinks ;
+    tx:recordedIn tx:previousWorkSourceLimitChange ;
+    tx:affects tx:previousWorkSearch, tx:knowledgeCli ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8d88127420a87b4601f575da5cfc4f175f86cb09/crates/domain/src/imports/rdf_neighborhood/knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8d88127420a87b4601f575da5cfc4f175f86cb09/qa/agent_knowledge_previous_work.py> .

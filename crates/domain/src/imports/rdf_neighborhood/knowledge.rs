@@ -9,8 +9,9 @@ pub(crate) fn work_limit() -> Failure {
 
 pub(crate) struct KnowledgeGraph<'a, 'db> {
     operation: &'a Operation<'db>,
-    bindings: [Value; 2],
+    bindings: Option<[Value; 2]>,
     pub(crate) complete: bool,
+    pub(crate) incomplete_reason: Option<&'static str>,
 }
 
 #[derive(Deserialize)]
@@ -29,18 +30,25 @@ impl Operation<'_> {
         branches: Vec<String>,
     ) -> Result<KnowledgeGraph<'_, '_>, Failure> {
         let ranges = read_ranges(branches)?;
-        let (sources, complete) = match self.active_neighborhood_sources(&ranges, false) {
-            Ok(selection) => selection,
-            Err(error) if error.status == 503 => (vec![], false),
-            Err(error) => return Err(error),
-        };
+        let (sources, complete, incomplete_reason) =
+            match self.select_neighborhood_sources(&ranges, false)? {
+                SourceSelection::Indexed {
+                    revisions,
+                    complete,
+                } => (revisions, complete, None),
+                SourceSelection::IndexUnavailable => (vec![], false, None),
+                SourceSelection::SourceLimit => (vec![], false, Some("source_limit")),
+            };
         Ok(KnowledgeGraph {
             operation: self,
-            bindings: [
-                json!(json!(sources).to_string()),
-                json!(json!(ranges).to_string()),
-            ],
+            bindings: (!sources.is_empty()).then(|| {
+                [
+                    json!(json!(sources).to_string()),
+                    json!(json!(ranges).to_string()),
+                ]
+            }),
             complete,
+            incomplete_reason,
         })
     }
 }
@@ -113,6 +121,9 @@ impl KnowledgeGraph<'_, '_> {
         select: &str,
         arguments: [Value; 3],
     ) -> Result<Vec<KnowledgeAssertion>, Failure> {
+        let Some([sources, ranges]) = &self.bindings else {
+            return Ok(vec![]);
+        };
         let sql = format!(
             "WITH matches AS (
                  SELECT r.destination,r.source,r.version,a.subject,a.predicate,a.object
@@ -140,7 +151,6 @@ impl KnowledgeGraph<'_, '_> {
                  CASE WHEN bytes<=?7 THEN predicate END AS predicate,
                  CASE WHEN bytes<=?7 THEN object END AS object FROM sized"
         );
-        let [sources, ranges] = &self.bindings;
         let [a, b, c] = arguments;
         let rows = self.operation.query(
             &sql,
