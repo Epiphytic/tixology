@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS task_completion_suggestions;
+
 DROP TABLE IF EXISTS phase_plan_receipts;
 
 -- Remove operational deferral state and restore the previous watch projection.

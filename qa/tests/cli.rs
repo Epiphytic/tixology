@@ -149,6 +149,24 @@ fn cli_can_claim_renew_and_finish_a_task() {
         )["title"],
         "Draft the release"
     );
+    run(
+        &["request", "POST", "/nodes", "--json", "-"],
+        Some(json!({"id":"suggestion","path":"/task/suggestion/","title":"Suggested work"})),
+        None,
+    );
+    run(
+        &["request", "POST", "/edges", "--json", "-"],
+        Some(json!({"from_id":"suggestion","to_id":planned,"kind":"depends_on"})),
+        None,
+    );
+    let lease = run(&["claim", planned, "--lease-seconds", "30"], None, None);
+    let next = run(
+        &["complete", planned, "--suggest-next"],
+        None,
+        lease["token"].as_str(),
+    );
+    assert_eq!(next["id"], planned);
+    assert_eq!(next["suggestions"][0]["id"], "suggestion");
 }
 
 fn rdf_cli(project: &str, args: &[&str], input: &[u8], exit: i32) -> Output {

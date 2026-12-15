@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS task_completion_suggestions;
+
 DROP TABLE IF EXISTS phase_plan_receipts;
 
 DROP TABLE IF EXISTS task_lifecycle_review_evidence;

@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS task_completion_suggestions;
+
 DROP TABLE IF EXISTS phase_plan_receipts;
 
 -- Rewind a disposable schema 118 fixture before the signed upgrade test.
