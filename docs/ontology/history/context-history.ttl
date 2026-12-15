@@ -62,9 +62,9 @@ tx:memoryCriticalityAndSessionOriginChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/441> ;
     rdfs:label "feat(memory): track criticality and verified session origin" ;
     tx:workItem "au-32" ;
-    rdfs:comment "Add memory criticality, bounded new status and authenticated logical session attribution with schema 118. Update both graphs and record the merge of PR 438." ;
+    rdfs:comment "Add memory criticality, bounded new status and authenticated logical session attribution with schema 118. Verify replacement inheritance, proof bounds and Linux key namespace isolation. Update both graphs and record the merge of PR 440." ;
     tx:affects tx:memoryCriticalityAndSessionOrigin, tx:agentMemoryLifecycle, tx:migrations, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Signed SQLite and local workerd passed deterministic expiry, same-account session separation, authenticated origin, demotion, upgrade and legacy checks. Tests used synthetic keys and made no actual Keychain writes. Twelve typical inputs averaged 26.99 ms per write and 56.45 ms per read on native. Twelve maximum inputs averaged 29.40 ms per write and 55.94 ms per read." ;
+    tx:verification "Signed SQLite and local workerd passed deterministic expiry, same-account session separation, authenticated origin, demotion, upgrade and legacy checks. Signed lifecycle and schema rewind checks passed on both hosts. Domain, CLI, isolated Linux namespace and smoke checks passed. Tests used synthetic keys and made no actual Keychain writes. Twelve typical inputs averaged 26.99 ms per write and 56.45 ms per read on native. Twelve maximum inputs averaged 29.40 ms per write and 55.94 ms per read." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/441/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/memory-criticality.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,

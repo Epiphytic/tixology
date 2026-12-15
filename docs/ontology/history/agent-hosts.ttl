@@ -779,7 +779,9 @@ tx:lookUpKnowledgeForOpenQuestions a tx:Decision ;
 tx:history tx:includes tx:agentNotificationDeliveryLedgerChange .
 
 tx:agentNotificationDeliveryLedgerChange a tx:PullRequest ;
-    tx:number 440 ; tx:state "open" ;
+    tx:number 440 ; tx:state "merged" ;
+    tx:mergeCommit commit:f3b2996db0d734858212daf6e0a1257eb6001aba ;
+    tx:mergedAt "2026-12-15T20:55:35Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/440> ;
     rdfs:label "feat(agent-turn): deduplicate scoped updates and suppress session echoes" ;
     tx:workItem "au-34" ;
