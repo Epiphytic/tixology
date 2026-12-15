@@ -434,7 +434,9 @@ tx:keepDashboardBrowserKeyAtStableOrigin a tx:Decision ;
 tx:history tx:includes tx:dashboardReaderInvitationsChange .
 
 tx:dashboardReaderInvitationsChange a tx:PullRequest ;
-    tx:number 437 ; tx:state "open" ;
+    tx:number 437 ; tx:state "merged" ;
+    tx:mergeCommit commit:066c94d58d347756f58b3441aa1a5d756361fce0 ;
+    tx:mergedAt "2026-12-15T20:37:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/437> ;
     rdfs:label "feat(dashboard): pair browser readers with scoped invitations" ;
     tx:workItem "dash-web-04" ;
@@ -454,3 +456,27 @@ tx:approveOnlyExactPairedBrowserKey a tx:Decision ;
     tx:affects tx:dashboardReaderInvitations ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_invitations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md> .
+
+tx:history tx:includes tx:portableDashboardBrowserClientChange .
+
+tx:portableDashboardBrowserClientChange a tx:PullRequest ;
+    tx:number 438 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/438> ;
+    rdfs:label "feat(dashboard): share Rust browser signing and deferred graph navigation" ;
+    tx:workItem "dash-web-02" ;
+    tx:follows tx:dashboardBrowserAccessProofChange ;
+    rdfs:comment "Replace the JavaScript signing proof with the shared Rust client and defer the graph projection module. Update both graphs and record the merge of PR 437." ;
+    tx:affects tx:portableDashboardBrowserClient, tx:dashboardBrowserAccessProof, tx:localAgentActivityDashboard, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Native and Wasm vectors matched. Ten projection tests passed. Five visits passed in each of desktop Chrome and Firefox. Brotli startup measured 6153 bytes of JavaScript and 43083 bytes of Wasm. Deferred graph measured 2018 bytes of JavaScript and 21888 bytes of Wasm. Same-origin task reads took 41 and 43 ms in Chrome and 52 and 48 ms in Firefox." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/438/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+
+tx:deferBrowserGraphProjection a tx:Decision ;
+    rdfs:label "Load shared graph projection only when requested" ;
+    rdfs:comment "Use shared Rust request construction and signing in the browser worker. Keep graph projection in a deferred module and apply it to a bounded authorized page." ;
+    tx:recordedIn tx:portableDashboardBrowserClientChange ;
+    tx:affects tx:portableDashboardBrowserClient ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/navigation.rs> .

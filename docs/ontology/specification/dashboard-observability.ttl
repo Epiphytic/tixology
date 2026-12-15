@@ -143,7 +143,24 @@ tx:dashboardReaderInvitations a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_invitations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invitation_hosts.py> .
 
+tx:portableDashboardBrowserClient a tx:Capability ;
+    rdfs:label "Share dashboard request signing and graph navigation across Rust targets" ;
+    rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation pair and receipt operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.",
+        "The deferred graph module uses shared Rust projection on an already authorized page. It loads on demand and checks the pinned root, duplicate identities and size limits of 64 KiB, 100 visible nodes and 200 visible edges. The browser qualification uses synthetic native task and list reads and a supplied graph page." ;
+    tx:partOf tx:dashboardBrowserAccessProof ;
+    rdfs:seeAlso tx:portableDashboardBrowserClientChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/navigation.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/browser_client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/tests/navigation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+
 tx:dashboardBrowserAccessProof a tx:Capability ;
+    rdfs:seeAlso tx:portableDashboardBrowserClient ;
     rdfs:label "Qualify browser signing in a disposable dashboard proof" ;
     rdfs:comment "The design uses one stable HTTPS browser origin per deployment. The disposable browser fixture persists a key at one origin across different launcher ports and verifies isolation at a different origin or in a fresh profile. The native Rust verifier checks signed GET and POST requests under scoped grants, rejects modified requests, and enforces revocation.",
         "The proof requires macOS with desktop Chrome and Firefox in /Applications and uses the Chrome mock Keychain. Both browsers passed on one Mac. Safari, mobile browsers, deployed workerd and production HTTPS await qualification." ;
