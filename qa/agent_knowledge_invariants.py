@@ -187,6 +187,37 @@ def retention_cases(call, state, rows):
     assert call("POST", route, MEMORY, expect=404) == missing
 
 
+def ranking_case(call, rows):
+    now, generation, offset, size, count, expected, *candidates = rows["ranking"]["filter-before-count-and-page"]
+    query = {"mode": "unified", "query": "rankfixture", "offset": int(offset), "limit": int(size)}
+    # Translate the abstract ordering to FTS fields. Hidden and expired matches
+    # rank first on body + ID. Visible matches use body and ID, then ID alone.
+    call("POST", "/nodes", {"id": "rank", "title": "Public", "path": "/task/model/rank/"}, expect=201)
+    call("POST", "/nodes", {"id": "hidden", "title": "Private", "path": "/task/private/"}, expect=201)
+    claim = call("POST", "/tasks/rank/claim", REQUEST, actor=2)
+    boundary = int(time()) + 3
+    for candidate in candidates:
+        identifier, score, name = candidate.split(":")
+        grant, record, active, observed, expiry, *_ = rows["memory"][name]
+        scope = {"tickets": ["rank" if grant == "1" else "hidden"]}
+        body = "rankfixture" if int(score) >= 20 else "Current report"
+        draft = MEMORY | {"scope": scope, "body": body}
+        if record != "-":
+            assert record == active == generation
+            draft["lifetime"] = {"kind": "session", "ticket": "rank", "generation": claim["generation"]}
+        elif expiry != "-":
+            # The visible record must not expire while the two signed reads run.
+            draft["lifetime"] = {"kind": "absolute", "expires_at": boundary + 30 * (int(expiry) - int(observed))}
+        call("POST", f"/memory/rankfixture-{identifier}", draft, actor=2 if record != "-" else 1, expect=201)
+    sleep(max(0, boundary - time()))
+    page = call("POST", "/search", query, actor=2)
+    assert page["total"] == int(count), page
+    assert int(now) == int(rows["memory"]["exact-expiry"][3])
+    full = call("POST", "/search", query | {"offset": 0, "limit": 10}, actor=2)
+    assert [hit["id"] for hit in full["hits"]] == ["rankfixture-3", "rankfixture-4"], full
+    assert [hit["id"] for hit in page["hits"]] == [f"rankfixture-{expected}"], page
+
+
 def exercise(origin, state, signer):
     def call(method, route, *args, **kwargs):
         return signed(origin, signer, method, PROJECT + route, *args, **kwargs)
@@ -197,7 +228,10 @@ def exercise(origin, state, signer):
     call("POST", "/grants", {"id": "fixture-builder", "parent_id": "root-task", "recipient": BUILDER,
                              "branch": "/task/model/", "actions": ["read", "claim", "write"]}, expect=201)
     session_cases(call, rows)
-    brief_cases(call, rows)
+    ranking_case(call, rows)
+    brief_cases(call, rows)  # Revokes the only builder grant.
+    revoked = call("POST", "/search", {"mode": "unified", "query": "rankfixture"}, actor=2)
+    assert revoked == {"hits": [], "total": 0, "next_offset": None}, revoked
     policy_cases(call, rows)
     retention_cases(call, state, rows)
     print(json.dumps({"signed_invariant_fixture_seconds": round(monotonic() - started, 3)}))

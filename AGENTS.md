@@ -155,6 +155,24 @@ Use test-driven development. Run each new behavior test and observe the expected
 
 Use agy with Neon as the preferred reviewer for the plan and each implementation phase. Claude Code with Opus is also sufficient. Use one reviewer in auto mode with access to run tests. Record the reviewer, model, revision, and findings. Verify findings against the implementation, apply relevant fixes, and rerun the affected checks before continuing. Push validated work and open a pull request promptly. Apply the merge authorization in the branch finishing preference above.
 
+## Start from an execution brief
+
+Use the current signed brief for the assignment, status and applicable rules.
+Check the effective revision and the required policy first.
+Use the supplied next action when it agrees with those checks and the available evidence.
+A new lease can change the generation without changing the assigned revision.
+Use the previous worker's report as evidence for that revision.
+A generation change alone requires no reconciliation.
+Keep a pending revision, a conflicting handoff or an uncertain receipt separate from confirmed progress.
+Resolve the specific uncertainty before you change a file.
+Preserve unrelated edits.
+
+Use the task and the source first.
+Skip optional lookups when they give enough information for the next action.
+Use one narrow Tix query if missing project knowledge blocks a decision.
+Stop when the evidence answers the question.
+Read the assignment again only when it is missing, incomplete or out of date.
+
 ## Give each workflow agent its next Tix commands
 
 At startup and after each handoff, tell each agent its role, its current assignment or queue, and how to find the next information it needs. Put these instructions in the first input the agent receives. Use commands that the installed CLI supports and the signed role can run. Fill in known tix and proposal IDs. Explain what to look for in the result and how to continue when a page or queue is empty.

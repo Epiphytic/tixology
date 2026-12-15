@@ -652,3 +652,78 @@ python3 -B qa/agent_knowledge_guidance.py --host native
 python3 -B qa/agent_knowledge_guidance.py --host workerd
 python3 -B qa/plugin_discovery.py
 ```
+
+## Check fresh builders and retrieval cost (AK15)
+
+Run the offline checks first. These commands use synthetic data.
+
+```sh
+python3 -B qa/test_agent_knowledge_trials.py
+PYTHONPATH=crates/native/scripts python3 -B qa/test_agent_knowledge_path_hook.py
+TIX_WORKFLOW_LEAN=/path/to/lean cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --test agent_knowledge
+export PYTHONPATH=crates/native/scripts
+for host in native workerd; do
+    for check in invariants brief path_policy managed_brief; do
+        python3 -B "qa/agent_knowledge_${check}.py" --host "$host"
+    done
+    python3 -B qa/agent_knowledge_search.py --host "$host" --profile 500
+done
+```
+
+Use Lean 4.36.0. Compare the normalized brief digests from both hosts.
+Check the ranking vector in `qa/fixtures/agent-knowledge-invariants.tsv`.
+The test maps the score order to matches in the memory body and ID.
+It excludes the unreadable and expired records before it counts the hits.
+The second hit must be the current session record.
+Revoke the grant. The same search must return zero hits.
+
+### Run the optional model trials
+
+This command uses the signed-in Codex account and consumes model tokens.
+Run it once for each qualification. Keep the summary and each trial result.
+Investigate a failure before you run a new qualification.
+
+```sh
+python3 -B qa/agent_knowledge_trials.py --run
+```
+
+Each process gets a temporary workspace, a synthetic `AGENTS.md` and an execution brief.
+The local `./tix` fixture supplies the project evidence.
+The builder can read the fixture and propose a change.
+An offline check reviews the proposed action and replacement text.
+The trial does not apply the change or send a handoff to dev.
+The crash cases use separate processes and a simulated receipt.
+Use the signed host checks for actual claim, policy and permission behavior.
+
+### Interpret the December 15 qualification
+
+The [trial results](agent-knowledge-trials.json) include unsuccessful samples.
+Each row records one fresh Codex 0.177.1 session with gpt-6.2-sol.
+The runner used two concurrent processes at most and a 75-second limit per case.
+The crash pair ran in sequence. The runner did not set a sampling seed or temperature.
+The baseline and skill variants received the same task and files.
+The skill variant also had the shipped skill with local executable names.
+A skill installation does not establish that the agent read it.
+
+| Revision | Scope | Accepted cases | Accepted edits | Tool calls | Excess knowledge calls | Total ms | Tokens per accepted edit |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 7f68e132 | First full run | 4/14 | 0 | 63 | 7 | 576826 | undefined |
+| cf162767 | Shared startup guidance and action descriptions | 8/14 | 3 | 13 | 1 | 410031 | 152886 |
+| 7485e790 | Four handoffs and both comparison pairs | 6/8 | 3 | 14 | 2 | 259837 | 126706 |
+| 630c1df9 | Discretionary pair with fixture help | 2/2 | 2 | 6 | 0 | 63657 | 67817 |
+
+Sum input and output tokens across all attempts in each row.
+Divide by the number of accepted proposed edits. Round to the nearest token.
+Input includes cached tokens. Output includes reported reasoning tokens.
+Elapsed time is the sum of process durations.
+The provider gave no billing rate. Supply all three price arguments to calculate a USD estimate.
+The first interrupted pilot had a tool environment error. See AK15 for the pilot observations.
+
+All ten workflow cases passed across the second run and the targeted handoff checks.
+In the third run, both routine variants made zero knowledge calls.
+Both discretionary variants found the answer but also tried an unsupported command.
+The fixture now lists its exact supported syntax in local help.
+In the final pair, each variant made one knowledge query.
+Neither process explicitly read the skill file in that pair.
+These single samples cannot establish a cost advantage for the skill.
+The runs used different revisions and scopes. No single full run passed every case.

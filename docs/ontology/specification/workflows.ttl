@@ -319,6 +319,10 @@ tx:composableWorkflowTrial a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
 
 tx:agentWorkflows a tx:Capability ;
+    rdfs:seeAlso tx:agentKnowledgeTrials ;
+    rdfs:comment "Start from the signed brief, check the effective revision and rules and verify reported progress. A new lease generation alone leaves evidence for the same revision usable. Resolve pending revisions, conflicting handoffs and uncertain receipts before editing. Preserve unrelated changes. Reread the assignment only if missing, incomplete or stale." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#start-from-an-execution-brief> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_trials.py> ;
     rdfs:seeAlso tx:scopedKnowledgeGuidance ;
     rdfs:comment "Workers use tix-knowledge on demand for unresolved questions and record reusable facts with an explicit scope, supporting evidence and a finite lifetime." ;
     rdfs:label "Predetermined assignments and dynamic worker pools" ;

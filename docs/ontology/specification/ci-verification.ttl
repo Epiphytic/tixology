@@ -345,6 +345,9 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:agentKnowledgeTrials ;
+    rdfs:comment "The unit target runs deterministic checks of synthetic builder trials. Live model calls require explicit opt-in." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_trials.py> ;
     rdfs:seeAlso tx:scopedKnowledgeGuidance ;
     rdfs:comment "Both host suites extract and execute the shell examples from the tix-knowledge skill. Discovery installs the plugin into an isolated Codex home, checks the enabled skills in a fresh process and exercises unmanaged hook commands." ;
     rdfs:seeAlso tx:knowledgeCli ;
@@ -553,7 +556,7 @@ tx:agentKnowledgeInvariants a tx:Capability ;
     rdfs:comment "workflow-lean verify-agent-knowledge --lean ABSOLUTE_LEAN compiles the model, proofs and one theorem per fixture row with the pinned toolchain. It checks the axiom reports against the allowlist, runs leanchecker --fresh on AgentKnowledgeCases and rejects a changed toolchain identity.",
         "The model assumes resolved host facts and atomic operations. Only exact acknowledgment promotes a pending revision. Resume checks authority, generation, pinned revision, digest and an unexpired lease. Conflicts stop action and required actions precede suggestions.",
         "In the model, automatic delivery requires an authorized, mandatory, unseen session, policy ID and revision combination. An authorized explicit reread can repeat delivery. Reset clears only the selected session. Search filters hidden records before ranking, counting and paging. Reads never renew memory. Collection after the grace period clears body and scope while preserving evidence, audit and ID reservation.",
-        "Signed SQLite and local workerd requests check acknowledgment, revocation, takeover, policy conflict, optional memory exclusion and the exact lease and memory deadlines. Storage checks cover retention during grace and collection with preserved evidence and reserved IDs. These fixtures leave repeated delivery, reset and ranked page comparisons to separate harness tests." ;
+        "Signed SQLite and local workerd requests check acknowledgment, revocation, takeover, policy conflict, optional memory exclusion and the exact lease and memory deadlines. Storage checks cover retention during grace and collection with preserved evidence and reserved IDs. The shared ranking case checks the two visible hits and the second page after excluding hidden and expired records. Revoking the grant leaves zero hits and no next offset. Separate hook fixtures check repeated delivery and reset." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/AgentKnowledge.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/agent_knowledge_cases.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>,
@@ -564,3 +567,17 @@ tx:agentKnowledgeInvariants a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-knowledge-invariants.tsv>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_invariants.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
+tx:agentKnowledgeTrials a tx:Capability ;
+    rdfs:label "Evaluate fresh builder decisions and optional knowledge lookups" ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:agentKnowledgeInvariants, tx:executionBriefBaseline, tx:scopedKnowledgeGuidance, tx:agentWorkflows ;
+    rdfs:comment "The optional --run command starts a fresh read-only Codex process and temporary workspace per synthetic assignment, with a timeout of at most 75 seconds. Ten workflow cases include handoffs, revisions, protected paths and simulated crash recovery. Paired routine and discretionary cases share the same prompt and files except for local skill availability.",
+        "The offline checker evaluates the first task action, proposed replacements, policy order, observed evidence and tool use. It rejects assignment rereads, excess knowledge queries, repeated failed work, failed or unsupported tools and optional notifications. Proposals remain unapplied and the crash receipt is simulated.",
+        "Report accepted cases and proposed edits separately. Retain unsuccessful attempts when totaling elapsed time and token usage. USD estimates require complete usage and three explicit rates for uncached input, cached input and output." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_trials.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#start-from-an-execution-brief>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_trials.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge-trials.json> .

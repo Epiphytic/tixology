@@ -861,3 +861,31 @@ tx:shareKnowledgeInvariantVectors a tx:Decision ;
     tx:affects tx:agentKnowledgeInvariants, tx:verification ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/5d1b384a3b6ba5be5394a0e9d5e1ce194a4ebe05/docs/agent-knowledge.md#verify-agent-knowledge-invariants-ak14>,
         <https://github.com/Epiphytic/tixology/blob/5d1b384a3b6ba5be5394a0e9d5e1ce194a4ebe05/qa/agent_knowledge_invariants.py> .
+
+tx:history tx:includes tx:agentKnowledgeTrialsChange .
+
+tx:agentKnowledgeTrialsChange a tx:PullRequest ;
+    tx:number 406 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/406> ;
+    rdfs:label "test(agents): qualify fresh builders and measure knowledge lookup costs (AK15)" ;
+    tx:workItem "import-687b978066c1c1c4f04c3ecad957bc30af6e5e2677ba6c2b4b3b2e05d0ea0718" ;
+    tx:follows tx:scopedKnowledgeGuidanceChange, tx:agentKnowledgeInvariantsChange ;
+    rdfs:comment "Add offline checks and optional Sol trials. Clarify startup and handoff guidance, list supported fixture commands and publish successful and unsuccessful samples. Exercise the shared ranking vector and grant revocation on both hosts. Update both graphs and record the merge of PR 405." ;
+    tx:affects tx:agentKnowledgeTrials, tx:agentKnowledgeInvariants, tx:executionBriefBaseline, tx:agentWorkflows, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Passed 17 deterministic trial tests, seven split QA tests, 15 path hook tests and Lean 4.36.0 replay. Signed invariant runs including ranking and revocation took 17.135 seconds on SQLite and 15.021 seconds on local workerd. Both passed managed briefs, normalized 128602-byte brief parity and 256 paths. At 1000 search hits and limit 100, five reads averaged 66.93 and 51.43 ms respectively.",
+        "For Codex 0.177.1 with gpt-6.2-sol, the offline checker accepted 4 of 14 and 8 of 14 cases in full runs, then 6 of 8 and 2 of 2 in targeted runs on later revisions. Accepted proposed edits numbered 0, 3, 3 and 2. Tokens per accepted edit were undefined, 152886, 126706 and 67817 respectively. No prices were supplied.",
+        "All ten workflow cases passed across runs. No full run passed every case. Both final variants made one knowledge query and neither explicitly read the skill. Different scopes, revisions and single samples cannot establish a skill cost advantage." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/406/files>,
+        commit:ee628d34cb56dab58c912eb3a1f538451dc1a5a8, commit:7f68e132e23d4aed4def6465175acb738ed3222d,
+        commit:cf162767c04e8ac17e0e419894934c5d8706a22b, commit:7485e7903ae64290d70902d9d45c38566b5aa24c,
+        commit:630c1df9168487beae4d38f25ef0d0348edda558, commit:c2c4481cebf3fa909fbdac0f3ef91f47f183f5a4,
+        <https://github.com/Epiphytic/tixology/blob/c2c4481cebf3fa909fbdac0f3ef91f47f183f5a4/docs/agent-knowledge-trials.json> .
+
+tx:measureOptionalLookupSeparately a tx:Decision ;
+    rdfs:label "Separate synthetic builder trials from signed host checks" ;
+    rdfs:comment "Use identical assignment inputs to compare optional lookup behavior. Count only observed evidence and reviewed proposals. Check production authority, leases and ranking separately through signed host tests." ;
+    tx:follows tx:lookUpKnowledgeForOpenQuestions, tx:shareKnowledgeInvariantVectors ;
+    tx:recordedIn tx:agentKnowledgeTrialsChange ;
+    tx:affects tx:agentKnowledgeTrials, tx:agentKnowledgeInvariants ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c2c4481cebf3fa909fbdac0f3ef91f47f183f5a4/docs/agent-knowledge.md#check-fresh-builders-and-retrieval-cost-ak15>,
+        <https://github.com/Epiphytic/tixology/blob/c2c4481cebf3fa909fbdac0f3ef91f47f183f5a4/qa/test_agent_knowledge_trials.py> .
