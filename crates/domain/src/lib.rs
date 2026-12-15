@@ -555,6 +555,31 @@ fn dispatch_with_context(
                 .read_memory_suggestion(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["memory", id, "receipt", sequence]) if req.route == path => {
+            return operation
+                .read_memory_change(id, sequence)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["memory-versions", track]) if req.route == path => {
+            return operation
+                .read_memory_version(track)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["phases", id]) if req.route == path => {
+            return operation
+                .read_workflow_phase(id)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["memory-permissions"]) if req.route == path => {
+            return operation
+                .memory_permissions()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["knowledge", "current"]) if req.route == path => {
+            return operation
+                .read_current_work()
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["history", "query"]) => {
             return operation
                 .query_history()

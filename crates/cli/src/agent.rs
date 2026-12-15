@@ -1016,7 +1016,7 @@ fn claim_decoder(brief: bool) -> fn(&[u8]) -> serde_json::Result<Value> {
     }
 }
 
-fn validate_execution_binding(
+pub(super) fn validate_execution_binding(
     binding: &Value,
     origin: &str,
     project: &str,

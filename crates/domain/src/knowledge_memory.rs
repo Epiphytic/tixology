@@ -301,6 +301,26 @@ impl MemoryRow {
 }
 
 impl Operation<'_> {
+    pub(super) fn memory_permissions(&self) -> Result<Value, Failure> {
+        let mut scope: MemoryScope = self.parse()?;
+        scope.bind(self.project)?;
+        let paths = self
+            .readable_memory_paths(&scope)?
+            .ok_or_else(memory_not_found)?;
+        let administrator = match self.require_project_administrator() {
+            Ok(()) => true,
+            Err(error) if error.status == 403 => false,
+            Err(error) => return Err(error),
+        };
+        Ok(json!({
+            "read": true,
+            "write": self.has_memory_action(&paths, WRITE)?,
+            "suggest": self.has_memory_action(&paths, SUGGEST)?,
+            "approve": self.has_memory_action(&paths, APPROVE)?,
+            "administrator": administrator,
+        }))
+    }
+
     pub(super) fn store_memory(&self, id: &str, suggestion: bool) -> Result<Value, Failure> {
         validate_id(id)?;
         if !credential_free(id) {

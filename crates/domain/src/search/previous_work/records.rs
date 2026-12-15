@@ -197,6 +197,7 @@ impl Operation<'_> {
         selector: &Selector,
         branches: &[String],
         depth: u8,
+        view: View,
         scope: &mut RecordScope,
         items: &mut Vec<WorkItem>,
     ) -> Result<bool, Failure> {
@@ -252,6 +253,9 @@ impl Operation<'_> {
                 _ => return Err(Failure::internal()),
             };
             items.push(native_item(&history, category, distance)?);
+        }
+        if matches!(view, View::Decisions) {
+            return Ok(true);
         }
         for turn in check_size(self.query(RELATED_COMMENTS, args)?)? {
             let ticket = field(&turn, "task_id")?;

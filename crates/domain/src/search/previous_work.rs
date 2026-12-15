@@ -121,6 +121,28 @@ pub(crate) enum Resolution {
     Ambiguous,
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum View {
+    #[default]
+    All,
+    History,
+    Decisions,
+}
+
+impl View {
+    fn includes(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::History => matches!(
+                kind,
+                "decision" | "attempt" | "fix" | "change" | "pull_request" | "comment"
+            ),
+            Self::Decisions => kind == "decision",
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct PreviousWork {
     pub(crate) resolution: Resolution,
@@ -496,11 +518,12 @@ fn walk(
 }
 
 impl Operation<'_> {
-    pub(crate) fn previous_work(
+    pub(super) fn previous_work(
         &self,
         selector: Selector,
         depth: Option<u8>,
         limit: u16,
+        view: View,
     ) -> Result<PreviousWork, Failure> {
         selector.validate()?;
         super::validate_limit(limit)?;
@@ -514,7 +537,7 @@ impl Operation<'_> {
         let branches = self.read_branches()?;
         let mut scope = RecordScope::new(&selector);
         let mut items = Vec::new();
-        if !self.previous_work_anchor(&selector, &branches, depth, &mut scope, &mut items)? {
+        if !self.previous_work_anchor(&selector, &branches, depth, view, &mut scope, &mut items)? {
             return Ok(PreviousWork {
                 resolution: Resolution::NotFound,
                 complete: true,
@@ -588,10 +611,13 @@ impl Operation<'_> {
         }
 
         items.extend(walk(&graph, roots, depth, &mut budget, &mut scope)?);
-        self.previous_work_memories(&selector, &branches, &scope, &mut items)?;
+        if matches!(view, View::All) {
+            self.previous_work_memories(&selector, &branches, &scope, &mut items)?;
+        }
         if items.len() > MAX_ENTITIES {
             return Err(work_limit());
         }
+        items.retain(|item| view.includes(item.kind));
         items
             .sort_unstable_by(|a, b| (a.distance, a.kind, &a.id).cmp(&(b.distance, b.kind, &b.id)));
         let truncated = items.len() > usize::from(limit);

@@ -1,0 +1,297 @@
+"""Verify the signed knowledge CLI on SQLite and local workerd."""
+
+import argparse
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import perf_counter
+from urllib.parse import urlsplit
+
+from run import ROOT, native, suite_worker
+
+
+PROJECT = "ak12-cli"
+FILE = "src/output.rs"
+REVISION = "a" * 40
+BODY = "Quartz output appeared after cache recovery."
+EVIDENCE = "test:fixture-output"
+SYMBOL = "render"
+DECISION = "urn:tixology:repo:output-decision"
+
+
+@contextmanager
+def relay():
+    class Forward(BaseHTTPRequestHandler):
+        def forward(self):
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            upstream = urlsplit(self.server.upstream)
+            with closing(HTTPConnection(upstream.hostname, upstream.port, timeout=15)) as client:
+                client.request(self.command, self.path, body, dict(self.headers))
+                reply = client.getresponse()
+                payload = reply.read()
+            key = (self.command, self.path)
+            self.server.routes.append((key, reply.status))
+            self.send_response(reply.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            if key in self.server.drop:
+                self.server.drop.remove(key)
+                return
+            self.wfile.write(payload)
+
+        do_GET = do_POST = forward
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Forward) as server:
+        server.routes = []
+        server.drop = set()
+        thread = Thread(target=server.serve_forever, args=(0.05,))
+        thread.start()
+        try:
+            yield server, f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def exercise(cli, origin, state, profile, proxy):
+    env = dict(PATH=os.environ["PATH"], HOME=str(state), XDG_CONFIG_HOME=str(state / "config"),
+               XDG_STATE_HOME=str(state / "state"), TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=PROJECT)
+
+    def invoke(*args, actor=1, data=None, extra_env=None, code=0):
+        result = subprocess.run([cli, *args], cwd=state, capture_output=True, text=True,
+                                env={**env, "TIXOLOGY_SECRET_KEY": f"{actor:064x}", **(extra_env or {})},
+                                input=json.dumps(data) if data is not None else None, timeout=60)
+        assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
+        if code:
+            assert not result.stdout, result
+            return result.stderr
+        return result.stdout
+
+    def read(*args, **options):
+        return json.loads(invoke(*args, "--json", **options))
+
+    def send(method, route, data=None, **kw):
+        args = ("--json", "-") if data is not None else ()
+        return json.loads(invoke("request", method, route, *args, data=data, **kw))
+
+    invoke("bootstrap")
+    for id, path in (("ticket", "/task/public/ticket/"), ("other", "/task/private/other/")):
+        send("POST", "/nodes", {"id": id, "path": path, "title": "Quartz work"})
+    send("POST", "/phases", {"id": "delivery", "path": "/task/public/"})
+    send("POST", "/phases/delivery/accept", {"tasks": ["ticket"]})
+    send("POST", "/history", {"id": "adr", "path": "/history/public/adr/", "title": "Quartz decision",
+                               "kind": "adr", "commit": REVISION, "affected": ["ticket"]})
+    send("POST", "/tasks/ticket/comment", {"comment": "Quartz attempt had a cold cache."})
+    send("POST", "/imports", {"destination": "/spec/public/", "source": "implementation", "format": "turtle",
+                               "content": f'''
+@prefix tx: <urn:tixology:repo:> .
+@prefix code: <https://tixology.dev/ontology/code/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+tx:file code:physicalPath "{FILE}" .
+tx:other-file code:physicalPath "src/other.rs" .
+tx:symbol a code:Symbol ; code:label "{SYMBOL}" ; code:physicalMemberOf tx:file .
+tx:other-symbol a code:Symbol ; code:label "{SYMBOL}" ; code:physicalMemberOf tx:other-file .
+tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:symbol ; tx:file "{FILE}" .
+<{DECISION}> a tx:Decision ; tx:affects tx:output ; rdfs:label "Use the cache result" ;
+    tx:evidence <https://github.com/example/project/blob/{REVISION}/{FILE}#L2-L4> .
+'''})
+    for name, actor, branch, actions in (
+        ("worker", 2, "/task/public/", ["read", "suggest", "claim"]),
+        ("reviewer", 3, "/task/public/", ["read", "approve"]),
+        ("reader", 4, "/task/public/ticket/", ["read"]),
+    ):
+        send("POST", "/grants", {"id": name, "parent_id": "root-task", "branch": branch,
+                                 "recipient": invoke("pubkey", actor=actor).strip(), "actions": actions})
+
+    direct = ("learn", "record", "output", BODY, "--ticket", "ticket", "--file", FILE,
+              "--component", "output", "--confidence", "verification", "--evidence", EVIDENCE)
+    receipt = read(*direct)
+    assert receipt["disposition"] == "published" and receipt["body"] == BODY
+    assert read("learn", "read", "output") == receipt
+    assert read("knowledge", "read", "output") == receipt
+    assert read(*direct) == receipt
+    different = (*direct[:3], "Different evidence.", *direct[4:])
+    assert "409" in invoke(*different, code=1)
+    assert "409" in invoke(*direct, actor=2, code=1)
+
+    for flag, value in (("--ticket", "ticket"), ("--phase", "delivery"), ("--file", FILE), ("--component", "output")):
+        assert "output" in {item["id"] for item in read("knowledge", flag, value)["items"]}
+    assert read("knowledge", "--symbol", SYMBOL)["resolution"] == "ambiguous"
+    assert "--file" in invoke("knowledge", "--symbol", SYMBOL)
+    assert DECISION in {item["id"] for item in read("knowledge", "--symbol", SYMBOL, "--file", FILE)["items"]}
+    assert read("decisions", "--file", FILE, "--limit", "1")["items"][0]["id"] == DECISION
+    assert read("decisions", "--ticket", "ticket", "--limit", "1")["items"][0]["id"] == "adr"
+    assert read("knowledge", "read", "adr", "--kind", "history")["commit"] == REVISION
+    assert read("knowledge", "read", "delivery", "--kind", "phase")["id"] == "delivery"
+    assert read("knowledge", "read", DECISION, "--kind", "rdf")
+    history = read("history", "--ticket", "ticket")
+    comment, = [item for item in history["items"] if item["kind"] == "comment"]
+    assert read("knowledge", "read", comment["id"])["comment"] == "Quartz attempt had a cold cache."
+    assert BODY in invoke("knowledge", "--file", FILE)
+    assert EVIDENCE in invoke("knowledge", "--file", FILE)
+    assert EVIDENCE not in invoke("knowledge", "--file", FILE, "--brief")
+    assert BODY not in invoke("knowledge", "--file", FILE, "--evidence")
+    assert "applicability" in invoke("knowledge", "--file", FILE, "--full")
+    assert "More readable results matched" in invoke("knowledge", "--file", FILE, "--limit", "1")
+    assert "Quartz attempt" in invoke("knowledge", "quartz")
+    page = read("search", "quartz", "--path", "/task/public/", "--limit", "1")
+    assert page["next_offset"] == 1 and page["hits"][0] not in read("search", "quartz", "--path", "/task/public/", "--offset", "1")["hits"]
+    assert "No readable results matched" in invoke("search", "inapplicableword")
+
+    rights = read("learn", "help", "--ticket", "ticket", actor=2)
+    assert rights["permissions"] == {"read": True, "write": False, "approve": False,
+                                     "suggest": True, "administrator": False}
+    assert "tix learn record ID TEXT --suggest --ticket ticket" in rights["commands"]
+    assert all("--publish" not in command and "activate-version" not in command for command in rights["commands"])
+    denied = invoke("learn", "help", "--ticket", "other", actor=2, code=1)
+    missing = invoke("learn", "help", "--ticket", "missing", actor=2, code=1)
+    assert denied == missing and "404" in denied
+    denied = invoke("learn", "help", "--ticket", "ticket", "--phase", "delivery", actor=4, code=1)
+    assert denied == missing
+    suggestion = ("learn", "record", "idea", "Quartz needs a warm cache.", "--ticket", "ticket")
+    suggested = read(*suggestion, actor=2)
+    assert suggested["disposition"] == "suggested" and suggested == read(*suggestion, actor=2)
+    assert "idea" not in {item["id"] for item in read("search", "quartz", actor=2)["hits"]}
+    assert read("learn", "read", "idea", "--suggestion", actor=2) == suggested
+    assert "403" in invoke("learn", "record", "no-write", "Invalid publication.", "--ticket", "ticket", "--publish", actor=2, code=1)
+    approved = read("learn", "approve", "idea", actor=3)
+    assert approved["disposition"] == "published" and approved == read("learn", "approve", "idea", actor=3)
+    assert read("learn", "read", "idea", actor=2) == approved
+
+    # Use a signed lease for the CLI's read-only selector without native credential storage.
+    claim = send("POST", "/tasks/ticket/claim", {"lease_seconds": 300}, actor=2)
+    bound = {"ticket": "ticket", "claim": claim["claim_id"], "generation": claim["generation"],
+             "signer": invoke("pubkey", actor=2).strip(), "origin": origin, "project": PROJECT}
+    path = state / "binding.json"
+    path.touch(mode=0o600)
+    path.write_text(json.dumps(bound))
+    bound_env = {"TIXOLOGY_TURN_BINDING": str(path)}
+    for flags, anchor in (((), "ticket"), (("--current-ticket",), "ticket"), (("--current-phase",), "delivery")):
+        proxy.routes.clear()
+        assert anchor in {item["id"] for item in read("knowledge", *flags, actor=2, extra_env=bound_env)["items"]}
+        assert proxy.routes == [(('POST', f"/projects/{PROJECT}/search"), 200)]
+    record = read("learn", "record", "bound", "Current ticket observation.", actor=2, extra_env=bound_env)
+    assert record["scope"]["tickets"] == ["ticket"] and record["disposition"] == "suggested"
+    assert read("learn", "help", "--current-phase", actor=2, extra_env=bound_env)["scope"]["phases"] == ["delivery"]
+    path.write_text(json.dumps(bound | {"generation": "f" * 64}))
+    assert "409" in invoke("knowledge", "--current-phase", actor=2, extra_env=bound_env, code=1)
+    for flags in ((), ("--current-ticket",), ("--current-phase",)):
+        error = invoke("knowledge", *flags, code=2)
+        assert "no current turn binding" in error and "--project-wide" not in error
+    for label, value, detail in (("empty", "", "empty value"), ("stdin", "-", "'-'")):
+        invalid_env = {"TIXOLOGY_TURN_BINDING": value}
+        record_id = f"invalid-binding-{label}"
+        for flags in ((), ("--current-ticket",), ("--current-phase",)):
+            proxy.routes.clear()
+            for args, project_wide in (
+                (("learn", "help"), True), (("knowledge",), False),
+                (("learn", "record", record_id, "A binding is required.", "--publish"), True),
+            ):
+                error = invoke(*args, *flags, extra_env=invalid_env, code=2)
+                assert "invalid TIXOLOGY_TURN_BINDING" in error and detail in error, error
+                assert ("--project-wide" in error) == project_wide
+            assert not proxy.routes, proxy.routes
+        assert "404" in invoke("learn", "read", record_id, code=1)
+        ticket = read("learn", "record", record_id, "Ticket evidence.", "--ticket", "ticket", extra_env=invalid_env)
+        assert ticket["scope"]["tickets"] == ["ticket"]
+        phase = read("learn", "help", "--phase", "delivery", extra_env=invalid_env)
+        assert phase["scope"]["phases"] == ["delivery"]
+        project = read("learn", "record", f"project-{label}", "Project evidence.", "--project-wide", extra_env=invalid_env)
+        assert project["scope"] == {"project": PROJECT}
+        assert read("learn", "help", "--project-wide", extra_env=invalid_env)["scope"] == {"project": PROJECT}
+    for flag in ("--current-ticket", "--current-phase"):
+        proxy.routes.clear()
+        error = invoke("learn", "help", flag, code=2)
+        assert "no current turn binding" in error and "--project-wide" in error
+        error = invoke("learn", "record", "missing-current", "A binding is required.", flag, code=2)
+        assert "no current turn binding" in error and "--project-wide" in error
+        assert not proxy.routes, proxy.routes
+    assert read("learn", "help")["scope"] == {"project": PROJECT}
+    assert read("learn", "record", "unbound", "Project evidence.")["scope"] == {"project": PROJECT}
+
+    assert read("learn", "activate-version", "cli", "v1")["version"] == "v1"
+    assert "409" in invoke("learn", "activate-version", "cli", "v2", "--expected-version", "v0", code=1)
+    assert read("learn", "version", "cli")["version"] == "v1"
+    proxy.drop.add(("POST", f"/projects/{PROJECT}/memory-versions/cli"))
+    assert "tix learn version cli" in invoke("learn", "activate-version", "cli", "v2", "--expected-version", "v1", code=3)
+    assert read("learn", "version", "cli")["version"] == "v2"
+
+    lost_route = f"/projects/{PROJECT}/memory/lost"
+    proxy.drop.add(("POST", lost_route))
+    proxy.routes.clear()
+    lost = read("learn", "record", "lost", "Quartz committed before the response was lost.", "--ticket", "ticket", "--publish")
+    assert lost["id"] == "lost" and proxy.routes == [(('POST', lost_route), 201), (('GET', lost_route), 200)]
+    lost_change = f"/projects/{PROJECT}/memory/output/challenge"
+    proxy.drop.add(("POST", lost_change))
+    proxy.routes.clear()
+    challenge = ("learn", "challenge", "output", "--expected-sequence", "0", "--evidence", EVIDENCE)
+    recovered = read(*challenge)
+    assert proxy.routes == [(('POST', lost_change), 200), (('GET', f"/projects/{PROJECT}/memory/output/receipt/1"), 200)]
+    assert read("learn", "receipt", "output", "1") == recovered and recovered["evidence"] == [EVIDENCE]
+    assert read("learn", "read", "output")["lifecycle"] == {"sequence": 1, "challenged": True}
+    assert "409" in invoke(*challenge, code=1)
+    proxy.drop.add(("POST", f"/projects/{PROJECT}/memory/output/confirm"))
+    assert "tix learn receipt output 2" in invoke("learn", "confirm", "output", "--expected-sequence", "1", "--ttl", "120", code=3)
+    assert read("learn", "receipt", "output", "2")["lifetime"]["seconds"] == 120
+    proxy.drop.add(("POST", f"/projects/{PROJECT}/memory/output/replace"))
+    replaced = read("learn", "replace", "output", "successor", "Replacement result.", "--expected-sequence", "2", "--until-ticket", "ticket")
+    assert replaced["sequence"] == 3 and replaced["replacement_id"] == "successor"
+    assert "404" in invoke("learn", "read", "output", code=1)
+    assert read("learn", "receipt", "output", "3")["replacement_id"] == "successor"
+    assert "404" in invoke("learn", "receipt", "output", "3", actor=2, code=1)
+    assert read("learn", "read", "successor")["scope"] == receipt["scope"]
+    proxy.drop.add(("POST", f"/projects/{PROJECT}/memory/successor/retire"))
+    assert read("learn", "retire", "successor", "--expected-sequence", "0")["sequence"] == 1
+
+    with closing(socket.socket()) as offline:
+        offline.bind(("127.0.0.1", 0))
+        options = {"TIXOLOGY_ORIGIN": f"http://127.0.0.1:{offline.getsockname()[1]}", "TIXOLOGY_RECOVERY_BUDGET_MS": "0"}
+        assert "knowledge read unavailable" in invoke("search", "quartz", extra_env=options, code=1)
+        assert "request outcome unknown" in invoke("learn", "record", "offline", "Pending result.", "--ticket", "ticket", "--publish", extra_env=options, code=3)
+
+    if profile:
+        for i in range(profile):
+            read("learn", "record", f"work-{i}", f"Quartz evidence {i}.", "--ticket", "ticket", "--file", FILE)
+        started = perf_counter()
+        for _ in range(5):
+            results = read("knowledge", "--file", FILE, "--limit", "100")
+            assert len(results["items"]) == min(100, profile + 2), results
+        print(f"memory_records={profile} results={len(results['items'])} reads=5 mean_ms={(perf_counter() - started) * 200:.2f}")
+    print("Signed knowledge query and lifecycle checks passed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", choices=("native", "workerd"), required=True)
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--profile", type=int, default=0)
+    args = parser.parse_args()
+    cli = args.cli
+    if cli is None:
+        build = subprocess.run(["cargo", "build", "--locked", "--manifest-path", ROOT / "crates/cli/Cargo.toml",
+                                "--bin", "tixology", "--message-format=json"], check=True, stdout=subprocess.PIPE)
+        [cli] = [Path(item["executable"]) for item in map(json.loads, build.stdout.splitlines())
+                 if item.get("executable") and item["target"]["name"] == "tixology"]
+    with TemporaryDirectory(prefix="ak12-cli-") as directory, relay() as (proxy, origin):
+        root = Path(directory)
+        host = (native(root / "server", executable=args.native, advertised_origin=origin) if args.host == "native"
+                else suite_worker()(root / "server", config=args.worker_config, advertised_origin=origin))
+        with host as proxy.upstream:
+            exercise(cli.resolve(), origin, root, args.profile, proxy)
+
+
+if __name__ == "__main__":
+    main()

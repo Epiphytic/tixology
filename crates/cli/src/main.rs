@@ -9,6 +9,7 @@ mod execution_trace;
 mod federation;
 mod init;
 mod keystore;
+mod knowledge;
 mod lifecycle;
 mod oidc;
 mod rdf_import;
@@ -322,6 +323,21 @@ enum Command {
     /// Inspect the local source code ontology
     #[command(subcommand)]
     Code(tixology_cli::code_graph::CodeCommand),
+    /// Find applicable project knowledge or reread a source by ID
+    #[command(
+        subcommand_precedence_over_arg = true,
+        args_conflicts_with_subcommands = true
+    )]
+    Knowledge(knowledge::Knowledge),
+    /// Search readable project records by text
+    Search(knowledge::Search),
+    /// Find the history of a ticket, phase, file, component, or symbol
+    History(knowledge::PreviousWork),
+    /// Find decisions for a ticket, phase, file, component, or symbol
+    Decisions(knowledge::PreviousWork),
+    /// Record, read, and maintain scoped memory
+    #[command(subcommand, disable_help_subcommand = true)]
+    Learn(Box<knowledge::Learn>),
     /// Inspect workflows and review artifacts
     #[command(subcommand)]
     Workflow(WorkflowCommand),
@@ -813,6 +829,13 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
+            Self::Knowledge(_)
+            | Self::Search(_)
+            | Self::History(_)
+            | Self::Decisions(_)
+            | Self::Learn(_) => {
+                unreachable!("knowledge commands have a signed dispatcher")
+            }
             Self::Actions(command) => command.request()?,
             Self::Approve { id } | Self::Reject { id } => {
                 unreachable!("review command {id} handled separately")
@@ -2150,6 +2173,26 @@ fn run(
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {
         return Ok(());
+    };
+    let command = match command {
+        Command::Knowledge(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials).knowledge(args);
+        }
+        Command::Search(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials).search(args);
+        }
+        Command::History(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials)
+                .previous(args, "history");
+        }
+        Command::Decisions(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials)
+                .previous(args, "decisions");
+        }
+        Command::Learn(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials).learn(*args);
+        }
+        other => other,
     };
     let is_watch = matches!(command, Command::Watch { .. });
     let workflow_status_task = match &command {

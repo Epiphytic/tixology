@@ -817,6 +817,8 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:knowledgeCli ;
+    rdfs:comment "The knowledge, search, history, decisions and learn commands use the selected project and signing identity. Knowledge reads report unavailable results separately from writes with unknown outcomes." ;
     rdfs:comment "The registry sync command reads one pinned publication into a private cache without updating the workflow catalog." ;
     rdfs:comment "The workflow preview CLI dispatches registry rehearsal offline. Only the separate sync command reads registry content from the server." ;
     rdfs:label "Agent CLI and transport behavior" ;
@@ -834,7 +836,8 @@ tx:cli a tx:Capability ;
         tx:profileRoadmapExecution,
         tx:proposeWorkflowPackageConsent,
         tx:rdfMirrorOperations ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/registry.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/registry_sync.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
@@ -849,7 +852,8 @@ tx:cli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/tix.rs>,
         <https://github.com/Epiphytic/tixology/blob/d5b8169ee96d1ef0aca73913dab9eafd1f799b2a/src/lib.rs#L129> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/registry_sync.py>,
         <https://github.com/Epiphytic/tixology/blob/8570be75672e686ca5ccd60a111c30c210bdcc9b/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
@@ -895,3 +899,22 @@ tx:cliRegistryRehearsal a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/resolution.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/registry_rehearsal.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:knowledgeCli a tx:Capability ;
+    rdfs:label "Query project knowledge and record scoped learning from the CLI" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:previousWorkSearch, tx:unifiedKnowledgeSearch, tx:scopedAgentMemory, tx:agentMemoryLifecycle ;
+    rdfs:comment "The knowledge, history and decisions commands default to the bound ticket. Current selectors validate origin, project and signer locally and check claim generation on the server. A current ticket or phase query uses one signed search request. POST /knowledge/current resolves the same selectors for learning. GET /phases/{id} returns readable phase details.",
+        "The default display includes available text, source IDs, verification and evidence. Select brief, full, evidence or JSON output. The CLI reports ambiguity, truncation, incomplete indexes and the next text search offset. Use knowledge read with an optional kind to reread a memory, suggestion, node, history entry, comment, phase or RDF resource.",
+        "Learn help lists operations allowed across the selected scope. Learn help and record default to the current ticket in a bound turn and to project-wide task grants when TIXOLOGY_TURN_BINDING is unset. An empty value or a single dash rejects implicit scope selection before a request. Explicit ticket, phase and project-wide scopes remain available.",
+        "Learn record redacts credentials in text and evidence, defaults to a 30-day lifetime and selects publication or suggestion according to grants. Explicit flags can require either route. A different authorized signer can approve or reject a suggestion. Confirm, challenge, replace and retire require the expected sequence.",
+        "After a duplicate or interrupted record request, accept an exact matching record from the same author. Recover an interrupted challenge, retirement or replacement only from a matching next receipt and, for replacement, a matching successor. An uncertain confirmation or version activation returns exit 3 with a command to inspect the receipt or active version." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/learning.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/render.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .

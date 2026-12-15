@@ -1349,7 +1349,9 @@ tx:traverseReadableWorkLinks a tx:Decision ;
 tx:history tx:includes tx:signedPathPolicyChange .
 
 tx:signedPathPolicyChange a tx:PullRequest ;
-    tx:number 403 ; tx:state "open" ;
+    tx:number 403 ; tx:state "merged" ;
+    tx:mergeCommit commit:c5f418fa868b4f01da1d2e477749b2df3284a180 ;
+    tx:mergedAt "2026-12-15T10:43:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/403> ;
     rdfs:label "feat(agent-turn): enforce signed policy before path operations (AK07)" ;
     tx:workItem "import-48edb74ead10cf5d73554fbfa947313b5d9517fcf99012ff26c8893f6437817a" ;
@@ -1374,3 +1376,29 @@ tx:separatePolicyReceiptFromPermission a tx:Decision ;
     tx:affects tx:signedPathPolicy, tx:effectiveTicketPolicy ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c1767d854c1f316e0b8e0a70e908676e2dbf444e/docs/agent-knowledge.md#check-new-paths-during-work-ak07>,
         <https://github.com/Epiphytic/tixology/blob/c1767d854c1f316e0b8e0a70e908676e2dbf444e/integrations/agent-turn/scripts/path_policy.py> .
+
+tx:history tx:includes tx:knowledgeCliChange .
+
+tx:knowledgeCliChange a tx:PullRequest ;
+    tx:number 404 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/404> ;
+    rdfs:label "feat(cli): query project knowledge and record scoped learning (AK12)" ;
+    tx:workItem "import-69a389a53a0eaaa315e55ebcfd17682de85e60447f9edcb8178e5070c1935c87" ;
+    tx:follows tx:previousWorkSearchChange, tx:agentMemoryLifecycleChange ;
+    rdfs:comment "Add signed CLI queries, source reads, permission-aware learning and recovery guidance. Resolve bound selectors and filter history and decision views on the server. Add phase, scope, version and receipt reads. Document binding errors and explicit scopes. Guard the mutable graph limit and join adjacent workflow package comments per subject so the specification fits one upload. Add both host checks, update both graphs and record the merge of PR 403." ;
+    tx:affects tx:knowledgeCli, tx:cli, tx:previousWorkSearch, tx:unifiedKnowledgeSearch, tx:scopedAgentMemory, tx:agentMemoryLifecycle, tx:verification, tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies ;
+    tx:verification "Signed qa/agent_knowledge_cli.py --profile 120 passed on SQLite and local workerd, including stale claim rejection, scope checks, suggestion review and lost response recovery. With 120 memory records and a 100-result limit, five file queries averaged 44.41 ms on SQLite and 28.90 ms on workerd.",
+        "Native all-target Clippy with default features, CLI Clippy with all features, signed SQLite previous work checks and seven split QA tests passed. Final signed CLI checks on both hosts passed with the invalid binding cases.",
+        "After PR 403, dev published history and vocabulary but rejected the 8211-statement specification. The new limit test failed at 8254 statements. Grouping comments removed 318 statements while retaining all paragraphs per subject and all other triples. All 26 publisher tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/404/files>,
+        commit:f3a47cee3247ed383c7697ec8c78aade643df5b7, commit:6275e9c9000a35286508e9bea2bd944dc334850f,
+        commit:d5ff453d3d3f235888bf061cb8394f6a9e570206, commit:7f72e9913d0d4f1f2c12e6ee7db4a684690fdffa .
+
+tx:verifyLearningOutcomeBeforeRetry a tx:Decision ;
+    rdfs:label "Recover an interrupted learning request from matching signed evidence" ;
+    rdfs:comment "A stable ID identifies a record for comparison. An actor-specific receipt identifies the next lifecycle change. A confirmation receipt cannot distinguish keeping a lifetime from renewing it under the same policy, so leave that outcome open for inspection." ;
+    tx:follows tx:separateEvidenceScopeFromRetention ;
+    tx:recordedIn tx:knowledgeCliChange ;
+    tx:affects tx:knowledgeCli, tx:agentMemoryLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f3a47cee3247ed383c7697ec8c78aade643df5b7/crates/cli/src/knowledge/learning.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f3a47cee3247ed383c7697ec8c78aade643df5b7/qa/agent_knowledge_cli.py> .

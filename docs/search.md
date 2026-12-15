@@ -73,3 +73,20 @@ its recorded commit when available. A tix gives `status` as `active` or
 
 Migration 112 adds the unified search index and indexes existing records.
 The project operator can regenerate both indexes with the rebuild route.
+
+Use `tix search QUERY` to get unified results. Use `--path` for a branch
+and `--offset` for the next page. Use `--json` for the same fields as the
+signed route.
+
+## Search by a previous-work selector
+
+Set `mode` to `previous_work` to find applicable work by ticket, phase,
+file, component, capability, symbol, or error signature. See
+[Find previous work](agent-knowledge.md#find-previous-work-ak11) for the
+request and evidence fields. Use `tix knowledge`, `tix history`, or
+`tix decisions` to get these results from the CLI.
+
+Set `view` to `history` to include decisions, attempts, fixes, changes, pull
+requests, and comments. Set `view` to `decisions` for decisions only. Both
+views filter results before the result limit. Omit `view` for all result
+kinds.

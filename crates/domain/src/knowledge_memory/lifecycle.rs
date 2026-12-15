@@ -160,6 +160,60 @@ struct Retention {
 }
 
 impl Operation<'_> {
+    pub(crate) fn read_memory_change(&self, id: &str, sequence: &str) -> Result<Value, Failure> {
+        validate_id(id)?;
+        let sequence = sequence
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (1..=MAX_SAFE_INTEGER).contains(n))
+            .ok_or_else(|| Failure::bad_request("invalid memory lifecycle sequence"))?;
+        let row = self
+            .query(
+                "SELECT m.scope, e.sequence, e.action, e.actor, e.recorded_at, e.evidence,
+                    e.next_lifetime, e.replacement_id
+             FROM knowledge_memory m JOIN knowledge_memory_lifecycle e ON e.id=m.id
+             WHERE m.id=?1 AND e.sequence=?2 AND e.actor=?3",
+                &[json!(id), json!(sequence), json!(self.req.principal)],
+            )?
+            .pop()
+            .ok_or_else(memory_not_found)?;
+        let scope: MemoryScope = row["scope"]
+            .as_str()
+            .and_then(|scope| serde_json::from_str(scope).ok())
+            .ok_or_else(Failure::internal)?;
+        let paths = self
+            .readable_memory_paths(&scope)?
+            .ok_or_else(memory_not_found)?;
+        if !self.has_memory_action(&paths, WRITE)? {
+            return Err(memory_not_found());
+        }
+        let decode = |field: &str| {
+            row[field]
+                .as_str()
+                .map(serde_json::from_str::<Value>)
+                .transpose()
+                .map_err(|_| Failure::internal())
+        };
+        let mut receipt = json!({"id":id,"sequence":sequence,"action":row["action"],
+            "actor":row["actor"],"recorded_at":row["recorded_at"],"evidence":decode("evidence")?});
+        if let Some(lifetime) = decode("next_lifetime")? {
+            receipt["lifetime"] = lifetime;
+        }
+        if !row["replacement_id"].is_null() {
+            receipt["replacement_id"] = row["replacement_id"].clone();
+        }
+        Ok(receipt)
+    }
+
+    pub(crate) fn read_memory_version(&self, track: &str) -> Result<Value, Failure> {
+        self.require_project_administrator()?;
+        validate_id(track)?;
+        self.query(
+            "SELECT track, version, activated_at FROM knowledge_memory_versions WHERE track=?1 AND retired_at IS NULL",
+            &[json!(track)],
+        )?.pop().ok_or_else(memory_not_found)
+    }
+
     pub(crate) fn change_memory(&self, id: &str, action: &str) -> Result<Value, Failure> {
         validate_id(id)?;
         let row = self

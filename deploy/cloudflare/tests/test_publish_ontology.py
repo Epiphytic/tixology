@@ -31,6 +31,14 @@ OTHER = b"<urn:s> <urn:p> 22 ."
 
 
 class Publication(unittest.TestCase):
+    def test_mutable_repository_graphs_fit_single_stage_statement_limit(self):
+        # History can use shards. Each mutable source must fit one rdf-stage-v1 upload.
+        root = SCRIPT.parents[2]
+        for family in ("specification", "vocabulary"):
+            with self.subTest(family=family):
+                graph = publication.read_ontology(lambda path: (root / path).read_bytes(), family).graph
+                self.assertLessEqual(len(graph), 8192)
+
     def test_mutable_drift_pins_write_and_requires_matching_readback(self):
         destination = "/spec/repository/"
         revision = "a" * 40
