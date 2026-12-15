@@ -217,7 +217,9 @@ tx:shareTemplateAndLintFieldRules a tx:Decision ;
 tx:history tx:includes tx:stalePhaseAssignmentsChange .
 
 tx:stalePhaseAssignmentsChange a tx:PullRequest ;
-    tx:number 432 ; tx:state "open" ;
+    tx:number 432 ; tx:state "merged" ;
+    tx:mergeCommit commit:657379a7d386030e19b910f2e9a0b86f96ee733b ;
+    tx:mergedAt "2026-12-15T20:14:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/432> ;
     rdfs:label "feat(cli): diagnose stale phase assignments" ;
     tx:workItem "au-20" ;

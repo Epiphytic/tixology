@@ -205,6 +205,15 @@ async function checkDashboardFixture({ call, click, commands, evaluate, fixture,
         () => call("Page.navigate", { url: launch }),
         'document.querySelector(".stats dd")?.textContent === "52"',
     );
+    const startup = await evaluate(`[
+        ...performance.getEntriesByType("navigation"),
+        ...performance.getEntriesByType("resource"),
+    ].map(entry => ({
+        resource: new URL(entry.name).pathname.split("/").at(-1) || "document",
+        encoded_bytes: entry.encodedBodySize,
+        transfer_bytes: entry.transferSize,
+    }))`);
+    console.log(JSON.stringify({ first_useful_phase_ms: msPhase, startup }));
     assert.equal(await evaluate('location.search === "" && document.cookie === ""'), true, "Launch query or cookie is visible.");
     assert.equal(await evaluate('document.querySelectorAll(".task-row").length'),52);
     assert.equal(await evaluate('document.body.innerText.includes("hidden")'),false);
