@@ -1935,7 +1935,9 @@ tx:rdfPublicationE2Change a tx:PullRequest ;
 tx:history tx:includes tx:rdfStagingQuotaDiagnosticsChange .
 
 tx:rdfStagingQuotaDiagnosticsChange a tx:PullRequest ;
-    tx:number 452 ; tx:state "open" ;
+    tx:number 452 ; tx:state "merged" ;
+    tx:mergeCommit commit:9e9d2b549fcb1216b2b12bacf0e91949edcb1195 ;
+    tx:mergedAt "2026-12-15T22:12:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/452> ;
     rdfs:label "fix(rdf): distinguish staging limits and report retained receipt usage" ;
     rdfs:comment "Add signed administrator quota totals and bounded CLI failure categories based on existing staging admission limits. Update both graphs and record the merge of PR 448." ;
