@@ -778,7 +778,22 @@ tx:cliCurrentAssignment a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/current.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/execution_brief.rs> .
 
+tx:cliCompatibilityDoctor a tx:Capability ;
+    rdfs:label "Diagnose CLI, host, signing and service compatibility" ;
+    rdfs:comment "The doctor command checks the CLI version and launcher, host executables, the selected agent-turn package, declared hook files and source inventory where available. Native hook enablement and trust remain unverified. An explicit package selection can inspect a retained installed version.",
+        "Doctor uses the inherited broker to check public identity, scope and any turn binding. Optional read probes check the selected service. Without a verified signer, the probe can observe reachability and an authentication challenge. Offline mode omits HTTP. Each broker message has a 500 ms limit, each probe has a 600 ms limit and the report has a four-second diagnostic deadline.",
+        "Version 1 JSON reports stable check codes, severity and fixed messages. The report omits credential, signer, project, tix and local path details. Exit 0 indicates a report was produced." ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:cliCompatibilityDoctorChange, tx:signingSession,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/cli-doctor.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor/plugin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor/binding.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/doctor.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/doctor.rs> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:cliCompatibilityDoctor ;
     rdfs:seeAlso tx:cliCurrentAssignment ;
     rdfs:seeAlso tx:cliRoleHelp ;
     rdfs:comment "Tix selectors precede the codex subcommand. It forwards the remaining arguments to Codex, including flags shared with Tix, and returns the host exit status." ;

@@ -6,7 +6,9 @@
 tx:history tx:includes tx:assignmentRequirementIndexChange .
 
 tx:assignmentRequirementIndexChange a tx:PullRequest ;
-    tx:number 426 ; tx:state "open" ;
+    tx:number 426 ; tx:state "merged" ;
+    tx:mergeCommit commit:c3fc9621e932e0f5a0cb6bba7b1844f4e96779b1 ;
+    tx:mergedAt "2026-12-15T19:50:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/426> ;
     rdfs:label "feat(tasks): deliver structured requirements in verified briefs" ;
     tx:workItem "au-06" ;
@@ -15,6 +17,7 @@ tx:assignmentRequirementIndexChange a tx:PullRequest ;
     tx:affects tx:assignmentRequirementIndex, tx:claimExecutionBrief, tx:verification, tx:repositoryOntologies ;
     tx:verification "Signed ordinary and exact claims and staged build, review and integration passed on SQLite and local workerd. Semantic parity SHA-256 was 8e74d29eb9455b0803c897a5557af7d32da2d34833d87a202abb07af5158a502. The 129983-byte brief took 68.41 ms on native SQLite and 13.25 ms on local workerd. The domain suite passed 59 tests with two ignored. Five Python brief tests passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/426/files>,
+        commit:c3fc9621e932e0f5a0cb6bba7b1844f4e96779b1,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#structured-requirements-in-the-execution-brief>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py> .
