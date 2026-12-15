@@ -383,6 +383,15 @@ class ReleaseWorkflows(unittest.TestCase):
                 self.assertEqual(args[:3], ["--kill-after=5s", "15m", "apt-get"])
                 self.assertIn("--download-only", args)
 
+    def test_mutable_graph_capacity_runs_before_merge(self):
+        self.assertTrue(triggers_pr("docs/ontology/specification/tasks-queue.ttl"))
+        self.assertTrue(triggers_pr("docs/ontology/vocabulary.ttl"))
+        smoke = workflow("phase-checks.yml")["jobs"]["smoke"]
+        self.assertTrue(any(
+            "test_mutable_repository_graphs_fit_single_stage_statement_limit" in step.get("run", "")
+            and "if" not in step for step in smoke["steps"]
+        ))
+
     def test_compiled_inputs_trigger_pr_smoke(self):
         for source in RELEASE_INPUTS:
             if source.startswith(":(exclude)"):
