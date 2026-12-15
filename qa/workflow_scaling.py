@@ -6,14 +6,16 @@ environment used by qa/run.py --suggestion-pool-parity.
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from time import monotonic, sleep
 from unittest.mock import patch
 
-from rdf_revision_index import latest_schema_version
+from rdf_revision_index import latest_schema_version, project_db
 from run import native, worker
 from signing import build_signer
 from workflow_lifecycle_first_event import request
@@ -46,6 +48,19 @@ def scoped_enrollment(send, name, file):
     })
 
 
+def ledger(state):
+    with closing(sqlite3.connect(project_db(state))) as db:
+        events = db.execute(
+            """SELECT task_id, kind, digest, recorded_at
+                 FROM workflow_schedule_scaling_events WHERE phase_id = 'release'"""
+        ).fetchall()
+        limits = db.execute(
+            """SELECT build_limit FROM workflow_schedule_scaling_decisions
+                 WHERE phase_id = 'release' ORDER BY sequence"""
+        ).fetchall()
+    return events, [limit for (limit,) in limits]
+
+
 def exercise(host, options, state, signer):
     with host(state, **options) as origin:
         send = request(origin, signer)
@@ -63,9 +78,9 @@ def exercise(host, options, state, signer):
         baseline = decision(send, {"window": 1, "ttl": 2, "budget": 2})
         assert baseline["active"] == baseline["productive"] == 0, baseline
         assert baseline["limit"] == 1 and baseline["admit"] == ["primary"], baseline
-        window_open = monotonic() + 1.05
 
         receipt = send("POST", primary_route, primary_body, actor=3, raw=True)
+        window_open = monotonic() + 1.05
         stale_claim = {**conflict_body, "expected_revision": conflict_body["expected_revision"] + 1}
         send("POST", conflict_route, stale_claim, actor=3, status=409)
         send("POST", conflict_route, conflict_body, actor=3, status=409)
@@ -99,6 +114,9 @@ def exercise(host, options, state, signer):
             observed = decision(send)
         assert observed["active"] == 2 and observed["productive"] == 0, observed
 
+    events, limits = ledger(state)
+    assert len(events) == 1 and events[0][:3] == ("primary", "test", observation["digest"]), events
+    assert limits == [1, 2], limits
     with host(state, **options) as origin:
         send = request(origin, signer)
         assert send("POST", primary_route, primary_body, actor=3, raw=True) == receipt
@@ -106,6 +124,11 @@ def exercise(host, options, state, signer):
         assert persisted["active"] == 2 and persisted["productive"] == 0, persisted
         replayed = decision(send, {"events": [observation]})
         assert replayed["productive"] == 0 and replayed["admit"] == [], replayed
+    replayed_events, replayed_limits = ledger(state)
+    assert replayed_events == events, replayed_events
+    assert len(replayed_limits) == 3 and replayed_limits[:2] == limits, replayed_limits
+    return tuple(tuple(result[key] for key in ("active", "productive", "limit"))
+                 for result in (baseline, expanded, replayed))
 
 
 def main():
@@ -122,6 +145,7 @@ def main():
     if not hosts:
         parser.error("select at least one host with --native-bin or --worker-config")
     signer = args.signer or build_signer()
+    results = []
     with TemporaryDirectory(prefix="phase-scaling-") as directory:
         root = Path(directory)
         with patch.dict(os.environ, {
@@ -131,10 +155,11 @@ def main():
             for host, options in hosts:
                 started = monotonic()
                 state = root / host.__name__
-                exercise(host, options, state, signer)
+                results.append(exercise(host, options, state, signer))
                 check_schema(state, latest_schema_version())
                 print(f"{host.__name__}: signed scaling scenario passed in {monotonic() - started:.2f}s",
                       flush=True)
+    assert all(result == results[0] for result in results), results
 
 
 if __name__ == "__main__":
