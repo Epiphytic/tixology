@@ -58,6 +58,46 @@ Credentials in the environment take precedence over the saved profile. If you us
 
 Deployment uses the checkout's build and infrastructure files. It follows the same procedure as `tixology setup dev`.
 
+## Read the effective context and assignment
+
+Use the selected CLI identity for these read-only commands.
+
+```sh
+tix context
+tix current
+tix current demo-17 --full
+tix context demo-17 --brief
+```
+
+`tix context` prints JSON with the effective origin, project and public
+signing principal. Its `assignment` field is null when the session has
+no turn binding and you supply no ID. `tix current` prints the assignment
+itself. Select the assignment with a turn binding or an explicit tix ID.
+
+When a turn binding is present, use the bound ID or omit the ID. The CLI
+matches the binding to the selected signing scope. It checks the
+execution brief digest, the claim fingerprint and revision in the intake,
+and the active claim generation in server status. An unreadable,
+malformed or stale binding stops the read, including when you supplied an
+explicit ID.
+
+In an unbound session, supply an ID to read that tix. An active ordinary
+or managed lease can supply a verified execution brief to its holder.
+When the brief is unavailable to the identity, an explicit-ID read can
+show the record and status if the identity can read them. In this view,
+the role and progress fields are null. The record version describes the
+node and the revision describes the effective workflow revision when
+the server supplies one.
+
+The default brief view includes the assignment ID, title, state,
+revision, pending revision, assigned role, and progress from available
+evidence. Phase uses the owning phase in the signed workflow read.
+An unavailable phase appears as null. Unknown work appears as null,
+while an empty work list means the evidence contains no entries.
+Use `--full` for the selected description, criteria and first action.
+Output excludes lease tokens, session capabilities, binding paths and
+raw server documents.
+
 ## Git worktrees
 
 Configure the project from the primary Git checkout in an operator-controlled

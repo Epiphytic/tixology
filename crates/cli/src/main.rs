@@ -331,6 +331,10 @@ enum Command {
     /// Inspect the local source code ontology
     #[command(subcommand)]
     Code(tixology_cli::code_graph::CodeCommand),
+    /// Show effective signing scope and a verified assignment when available
+    Context(agent::AssignmentArgs),
+    /// Read the bound assignment or a tix selected by explicit ID
+    Current(agent::AssignmentArgs),
     /// Find applicable project knowledge or reread a source by ID
     #[command(
         subcommand_precedence_over_arg = true,
@@ -842,12 +846,14 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Knowledge(_)
+            Self::Context(_)
+            | Self::Current(_)
+            | Self::Knowledge(_)
             | Self::Search(_)
             | Self::History(_)
             | Self::Decisions(_)
             | Self::Learn(_) => {
-                unreachable!("knowledge commands have a signed dispatcher")
+                unreachable!("command has a signed dispatcher")
             }
             Self::Actions(command) => command.request()?,
             Self::Approve { id } | Self::Reject { id } => {
@@ -1822,6 +1828,13 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if matches!(&options.command, Command::Current(args) if args.id.is_none())
+        && env::var_os("TIXOLOGY_TURN_BINDING").is_none()
+    {
+        return Err(input_error(
+            "current requires a turn binding or an explicit tix ID",
+        ));
+    }
     if let Command::Workflow(WorkflowCommand::Catalog(command)) = &options.command {
         return workflow_catalog::run(command, &options);
     }

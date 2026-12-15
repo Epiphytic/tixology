@@ -1,4 +1,5 @@
 use super::*;
+use crate::workflow_review::lower_hex;
 use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 use sha2::{Digest, Sha256};
 use std::{fmt, result::Result};
@@ -20,18 +21,49 @@ pub(super) fn check(
     generation: &Value,
     revision: &Value,
 ) -> Output<()> {
+    if generation
+        .as_str()
+        .is_none_or(|value| !lower_hex(value, 64))
+    {
+        return Err(failure("invalid execution brief claim generation"));
+    }
+    check_envelope(envelope, project, ticket, generation, revision)
+}
+
+pub(super) fn check_managed(envelope: &Value, project: &str, ticket: &str) -> Output<()> {
+    let payload = &envelope["payload"];
+    let generation = &payload["generation"];
+    let workflow = &payload["workflow"];
+    if generation.as_u64().is_none_or(|value| value == 0)
+        || workflow["authority"] != "managed-workflow"
+        || workflow["lease_generation"] != *generation
+        || workflow["lease_event_id"]
+            .as_str()
+            .is_none_or(|value| !lower_hex(value, 64))
+        || workflow["workflow_digest"]
+            .as_str()
+            .is_none_or(|value| !lower_hex(value, 64))
+        || workflow["state"].as_str().is_none_or(str::is_empty)
+        || workflow["role"].as_str().is_none_or(str::is_empty)
+    {
+        return Err(failure("invalid managed execution brief lease"));
+    }
+    check_envelope(envelope, project, ticket, generation, &payload["revision"])
+}
+
+fn check_envelope(
+    envelope: &Value,
+    project: &str,
+    ticket: &str,
+    generation: &Value,
+    revision: &Value,
+) -> Output<()> {
     let payload = &envelope["payload"];
     if envelope.as_object().is_none_or(|row| row.len() != 2)
         || payload["format"] != FORMAT
         || payload["project"] != project
         || payload["task"]["id"] != ticket
         || payload["generation"] != *generation
-        || generation.as_str().is_none_or(|value| {
-            value.len() != 64
-                || !value
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        })
         || payload["revision"] != *revision
         || revision.as_u64().is_none_or(|value| value == 0)
         || payload["input_revisions"]["pinned"] != *revision
@@ -65,25 +97,35 @@ pub(super) fn check(
 }
 
 pub(super) fn decode(bytes: &[u8]) -> serde_json::Result<Value> {
-    serde_json::from_slice::<Strict>(bytes).map(|result| result.0)
+    serde_json::from_slice::<Strict<true>>(bytes).map(|result| result.0)
+}
+
+pub(super) fn decode_record(bytes: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_slice::<Strict<false>>(bytes).map(|result| result.0)
 }
 
 // Check the signed transport before a JSON map can discard duplicate keys.
-struct Strict(Value);
+struct Strict<const BRIEF: bool>(Value);
 
-impl<'de> Deserialize<'de> for Strict {
+impl<'de, const BRIEF: bool> Deserialize<'de> for Strict<BRIEF> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_any(StrictVisitor).map(Self)
+        deserializer
+            .deserialize_any(StrictVisitor::<BRIEF>)
+            .map(Self)
     }
 }
 
-struct StrictVisitor;
+struct StrictVisitor<const BRIEF: bool>;
 
-impl<'de> Visitor<'de> for StrictVisitor {
+impl<'de, const BRIEF: bool> Visitor<'de> for StrictVisitor<BRIEF> {
     type Value = Value;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("JSON with unique keys and safe integers")
+        if BRIEF {
+            formatter.write_str("JSON with unique keys and safe integers")
+        } else {
+            formatter.write_str("JSON with unique keys")
+        }
     }
 
     fn visit_unit<E: serde::de::Error>(self) -> Result<Value, E> {
@@ -99,19 +141,31 @@ impl<'de> Visitor<'de> for StrictVisitor {
     }
 
     fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Value, E> {
-        if !(-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&v) {
+        if BRIEF && !(-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&v) {
             return Err(E::custom("unsafe execution brief JSON number"));
         }
         Ok(json!(v))
     }
 
     fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Value, E> {
-        self.visit_i64(i64::try_from(v).map_err(E::custom)?)
+        if BRIEF {
+            self.visit_i64(i64::try_from(v).map_err(E::custom)?)
+        } else {
+            Ok(json!(v))
+        }
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Value, E> {
+        if BRIEF {
+            Err(E::custom("execution brief requires integer JSON numbers"))
+        } else {
+            Ok(json!(v))
+        }
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Value, A::Error> {
         let mut values = Vec::new();
-        while let Some(Strict(value)) = sequence.next_element()? {
+        while let Some(Strict(value)) = sequence.next_element::<Strict<BRIEF>>()? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -119,7 +173,7 @@ impl<'de> Visitor<'de> for StrictVisitor {
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
         let mut fields = serde_json::Map::new();
-        while let Some((key, Strict(value))) = map.next_entry()? {
+        while let Some((key, Strict(value))) = map.next_entry::<String, Strict<BRIEF>>()? {
             if fields.insert(key, value).is_some() {
                 return Err(A::Error::custom("duplicate execution brief JSON key"));
             }
