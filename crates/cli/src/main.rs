@@ -352,6 +352,8 @@ enum Command {
     Search(knowledge::Search),
     /// List readable tickets with filters
     List(knowledge::List),
+    /// Find ranked duplicate ticket candidates
+    Duplicates(knowledge::Duplicates),
     /// Check readable tickets against issue type rules
     Lint(ticket_lint::Lint),
     /// Print a draft document for an issue type
@@ -847,6 +849,7 @@ impl Command {
             | Self::Knowledge(_)
             | Self::Search(_)
             | Self::List(_)
+            | Self::Duplicates(_)
             | Self::Lint(_)
             | Self::Template(_)
             | Self::History(_)
@@ -2284,6 +2287,9 @@ fn run(
         }
         Command::List(args) => {
             return knowledge::Connection::new(&origin, &project, &credentials).list(args);
+        }
+        Command::Duplicates(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials).duplicates(args);
         }
         Command::Lint(args) => {
             let connection = knowledge::Connection::new(&origin, &project, &credentials);

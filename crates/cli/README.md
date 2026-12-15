@@ -69,6 +69,9 @@ List returns tix in path order. Use `--cursor` with the returned
 returns `next_offset` for use with `--offset`. Each page uses the
 current project records and read grants.
 
+Use `tix duplicates TICKET` to find related candidates before recording
+a duplicate or supersession. See [duplicate ticket candidates](../../docs/workflow/ticket-duplicates.md).
+
 ## Diagnose compatibility
 
 Run `tix doctor` to check the running CLI, selected agent-turn version,

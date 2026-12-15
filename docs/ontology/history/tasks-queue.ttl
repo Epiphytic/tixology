@@ -290,6 +290,30 @@ tx:retainVerifiedProgressForOverLimitGraphRepair a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/guard.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/graph_guard_legacy_limits.py> .
 
+tx:history tx:includes tx:ticketDuplicateCandidatesChange .
+
+tx:ticketDuplicateCandidatesChange a tx:PullRequest ;
+    tx:number 442 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/442> ;
+    rdfs:label "feat(tasks): rank readable duplicate ticket candidates" ;
+    tx:workItem "au-23" ;
+    tx:follows tx:taskResolutionHistoryChange ;
+    rdfs:comment "Add ranked duplicate discovery for existing and proposed tix and schema 119 signal projection. Update both graphs and record the merge of PR 441." ;
+    tx:affects tx:ticketDuplicateCandidates, tx:tasks, tx:cli, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The initial signed request returned HTTP 404. Ranking, visibility, CLI, projection backfill and schema 117 replay passed after implementation on SQLite and local workerd. The schema 25 catalog initially failed. After the rewind fix, 25 Python checks and signed stop, rewind and restart on both hosts preserved the duplicate match. With 1571 readable tix and 70 exact matches, ten signed runs gave median and maximum times of 32.285 and 62.763 ms on SQLite and 12.443 and 13.598 ms on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/442/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/ticket-duplicates.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/ticket_duplicates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
+
+tx:scoreOnlyVisibleDuplicateReasons a tx:Decision ;
+    rdfs:label "Score duplicate candidates from readable matching reasons" ;
+    rdfs:comment "Apply current access before scoring and keep fixed weights for each reason. Return the reason and shared count so a reader can inspect a match without receiving hidden source data. Use the signed resolution command to record an operational decision." ;
+    tx:recordedIn tx:ticketDuplicateCandidatesChange ;
+    tx:affects tx:ticketDuplicateCandidates ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_duplicates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/ticket_duplicates.rs> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;

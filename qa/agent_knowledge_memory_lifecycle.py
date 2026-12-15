@@ -112,7 +112,8 @@ def rewind_criticality(host, state, signer):
         seeded = call("POST", "/memory/legacy", DRAFT | {"lifetime": {"kind": "permanent"}}, expect=201)
     database = project_db(state)
     with closing(sqlite3.connect(database)) as db, db:
-        assert schema_version(db) == 118
+        assert schema_version(db) == latest_schema_version()
+        db.executescript((ROOT / "qa/fixtures/restore_ticket_duplicate_schema_118.sql").read_text())
         db.executescript((ROOT / "qa/fixtures/restore_knowledge_memory_schema_117.sql").read_text())
         if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tixology_schema'").fetchone():
             db.execute("UPDATE tixology_schema SET version=117")
@@ -127,7 +128,7 @@ def rewind_criticality(host, state, signer):
         assert upgraded["origin_session"] is None and upgraded["expires_at"] is None
         assert not upgraded["new"]
     with closing(sqlite3.connect(database)) as db:
-        assert schema_version(db) == 118
+        assert schema_version(db) == latest_schema_version()
 
 
 def exercise(host, state, signer, predecessor):

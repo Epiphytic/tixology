@@ -136,7 +136,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                 || route == "/imports/validate"
                 || matches!(route, "/graph/check" | "/graph/dependencies")
                 || route == "/tasks/add/preview"
-                || route == "/tasks/list"
+                || matches!(route, "/tasks/list" | "/tasks/duplicates")
                 || route == "/workflow/stale"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
