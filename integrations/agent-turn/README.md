@@ -10,6 +10,10 @@ Check existing work and pending proposals before you propose new work.
 A turn update does not create a follow-up tix.
 Verify the saved record and include its ID and state in the handoff.
 
+Use [`agent-turn:tix-knowledge`](skills/tix-knowledge/SKILL.md) when an open question needs project history or reusable evidence.
+Choose one narrow query and stop when its evidence answers the question.
+Use the same skill to record a scoped fact with a finite lifetime.
+
 The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
 ## Phased build pool
