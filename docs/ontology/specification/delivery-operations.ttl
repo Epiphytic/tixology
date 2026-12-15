@@ -826,7 +826,20 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
+tx:cliRoleHelp a tx:Capability ;
+    rdfs:label "Find CLI commands by role" ;
+    rdfs:comment "Root help lists five entry points. The exact help TOPIC form for agent, coordinator, reviewer, knowledge or recovery prints a plain-text guide with command examples. Both tix and tixology support these guides offline without a signer. Standard command help and argument errors use the CLI parser.",
+        "The ready help explains that the queue includes eligible unfinished tix. A stage queue also limits results to the selected phase and role. A blocker, hold or active claim can exclude unfinished work." ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:queue, tx:agentCliBaseline, tx:cliRoleHelpChange,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#find-commands-by-role> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/role_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help.rs> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:cliRoleHelp ;
     rdfs:comment "Tix selectors precede the codex subcommand. It forwards the remaining arguments to Codex, including flags shared with Tix, and returns the host exit status." ;
     rdfs:seeAlso tx:signingSession ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#unattended-nostr-signing-sessions> ;
