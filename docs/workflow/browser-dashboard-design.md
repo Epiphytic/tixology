@@ -210,7 +210,8 @@ authorization and returns only record IDs, paths and titles within scope,
 plus whether additional rows exist. Both routes require a fresh event and
 consume it. The viewer checks authorization again before first render,
 rechecks while visible, and clears the view on sign-out, page hiding, failed
-renewal or deadline. There is no protected preload or persistent result
+renewal or deadline. Automatic reopening waits for a visible, activated
+page, including on restoration from the back-forward cache. There is no protected preload or persistent result
 cache. The viewer fetches no activity or ontology data for this list.
 
 Return through `/dashboard/` on the same origin and profile while the grant
@@ -241,14 +242,15 @@ Here `assets` is the output directory passed to the asset builder, `native`
 is the built `tixology-native` binary, and `signer` is the built
 `tixology-sign` binary. The fixture exercises the generic shell, wrong origin
 and project, expired and consumed links, key replacement after preview,
-explicit pairing, restart, logout, in-flight revocation, recovery and grant
-expiry. The Rust `dashboard_web_access` HTTP test checks server disclosures,
-scope, signature binding and replay independently of the browser.
+explicit pairing, restart, initial background visibility and prerendering,
+background history restoration, logout, in-flight revocation, recovery and
+grant expiry. The Rust `dashboard_web_access` HTTP test checks server
+disclosures, scope syntax, route binding and replay independently of the browser.
 
-In a Chrome 159 loopback run with three task records, the 12 scenarios passed
-on each host. Pairing and returning visits took 726 ms and 468 ms on SQLite,
-and 712 ms and 365 ms on workerd. These single samples include browser launch
-and fixture control. The public shell was 4,902 Brotli bytes. Authorized startup
+In a Chrome 159 loopback run with three task records, all 14 scenarios passed
+on each host. Pairing and returning visits took 771 ms and 558 ms on SQLite,
+and 516 ms and 313 ms on workerd. These single samples include browser launch
+and fixture control. The public shell was 4,970 Brotli bytes. Authorized startup
 added 6,693 bytes of JavaScript and 45,284 bytes of Wasm.
 
 ## Startup budgets

@@ -101,6 +101,30 @@ try {
         case "return":
             await until(visible);
             break;
+        case "hidden-return":
+        case "prerender-return": {
+            await until(() => !find("open").hidden || visible());
+            await new Promise(resolve => setTimeout(resolve,500));
+            check(!sawProtected && !visible(), "background page displayed protected data");
+            await control("browser-idle", 0);
+            fixtureVisibility.hidden = false;
+            fixtureVisibility.prerendering = false;
+            document.dispatchEvent(new Event(scenario === "prerender-return" ? "prerenderingchange" : "visibilitychange"));
+            await until(visible);
+
+            if (scenario === "hidden-return") {
+                window.dispatchEvent(new PageTransitionEvent("pagehide", {persisted:true}));
+                fixtureVisibility.hidden = true;
+                window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}));
+                await new Promise(resolve => setTimeout(resolve,500));
+                check(!visible(), "background history restoration displayed protected data");
+                await control("browser-idle", 3);
+                fixtureVisibility.hidden = false;
+                document.dispatchEvent(new Event("visibilitychange"));
+                await until(visible);
+            }
+            break;
+        }
         case "logout":
             await until(visible);
             find("logout").click();

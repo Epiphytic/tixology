@@ -137,6 +137,7 @@ function arm(deadline) {
 }
 
 function openDashboard(target) {
+    if (document.hidden || document.prerendering || controls.some(control => control.disabled)) return;
     return execute(async current => {
         status.textContent = "Checking dashboard access.";
         const result = await session.openTarget(target);
@@ -218,13 +219,21 @@ byId("remove").addEventListener("click", () => {
     }, "Browser identity could not be removed. Revoke the old grant with the issuer.");
 });
 
+function resumeDashboard() {
+    if (storedTarget?.auto && view.hidden && pairing.hidden && !invitation) {
+        openDashboard(storedTarget.target);
+    }
+}
+
 addEventListener("pagehide", () => clear("Dashboard view cleared."));
 addEventListener("pageshow", event => {
-    if (event.persisted && storedTarget?.auto && remembered()) openDashboard(remembered());
+    if (event.persisted) resumeDashboard();
 });
 document.addEventListener("visibilitychange", () => {
     if (document.hidden) clear("Dashboard view cleared.");
+    else resumeDashboard();
 });
+document.addEventListener("prerenderingchange", resumeDashboard);
 
 if (hasQuery) {
     clear("Use an invitation link with the pairing information in its fragment.");
@@ -237,11 +246,10 @@ if (hasQuery) {
         clear("This invitation link does not match this dashboard.");
     }
 } else {
-    const current = revision;
     selection().then(value => {
-        if (current !== revision || !validTarget(value?.target) || typeof value.auto !== "boolean") return;
+        if (storedTarget !== undefined || !validTarget(value?.target) || typeof value.auto !== "boolean") return;
         storedTarget = value;
-        open.hidden = false;
-        if (value.auto) openDashboard(value.target);
+        if (pairing.hidden) open.hidden = false;
+        resumeDashboard();
     }).catch(() => {});
 }

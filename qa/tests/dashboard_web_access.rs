@@ -68,6 +68,10 @@ fn preview_discloses_only_proven_pairing_metadata_and_access_is_live() {
         let denied = read(&p, 2, operation, scope, 403);
         assert!(!denied.to_string().contains("protected"));
     }
+    for operation in ["access", "read"] {
+        let malformed = read(&p, 2, operation, "/task/selected", 400);
+        assert!(!malformed.to_string().contains("protected"));
+    }
     let preview = invite(&p, 2, "preview", pair.clone(), 200);
     assert_eq!(preview["scope"], scope);
     assert_eq!(preview["browser_key"], pubkey(2));

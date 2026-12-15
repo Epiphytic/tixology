@@ -76,9 +76,19 @@ def gateway(assets, signer):
                                f'data-case="{self.server.scenario}">'
                                '<script type="module" src="/_qualification.mjs"></script>')
                     page = page.replace(b"</head>", fixture.encode() + b"</head>")
+                    if self.server.scenario in ("hidden-return", "prerender-return"):
+                        page = page.replace(b"<title>", b'<script src="/_qualification-visibility.js"></script><title>')
                 return self.respond(200, page, "text/html")
             if self.path == "/_qualification.mjs":
                 return self.respond(200, (HERE/"access-browser.mjs").read_bytes(), "text/javascript")
+            if self.path == "/_qualification-visibility.js":
+                initial = json.dumps({"hidden": self.server.scenario == "hidden-return",
+                                      "prerendering": self.server.scenario == "prerender-return"}).encode()
+                return self.respond(200, b"globalThis.fixtureVisibility = " + initial + b""";
+                    for (const key of ["hidden", "prerendering"]) {
+                        Object.defineProperty(document, key, {get: () => fixtureVisibility[key]});
+                    }
+                """, "text/javascript")
             name = self.path.removeprefix("/dashboard/")
             if self.path.startswith("/dashboard/") and name in media:
                 self.server.loaded.append(name)
@@ -103,6 +113,10 @@ def gateway(assets, signer):
             event = json.loads(payload)
             if event["action"] == "result":
                 results.put(event["result"])
+            elif event["action"] == "browser-idle":
+                expected = event["result"]
+                if len(self.server.calls) != expected or (expected == 0 and "auth_bg.wasm" in self.server.loaded):
+                    return self.respond(409)
             elif event["action"] == "approve":
                 self.server.grant = admin("POST", PROJECT, "/dashboard/invitations/approve", {
                     "invitation_id":self.server.paired["invitation_id"],
@@ -242,6 +256,8 @@ def exercise(host, state, assets, signer):
             visit(fixture,state/"guest","consumed-link",start)
             return_ms = visit(fixture,state/"reader","return")
             assert server.access_key == original
+            visit(fixture,state/"reader","hidden-return")
+            visit(fixture,state/"reader","prerender-return")
             visit(fixture,state/"reader","logout")
             visit(fixture,state/"reader","inflight")
             assert server.revoked_during_read
@@ -249,7 +265,7 @@ def exercise(host, state, assets, signer):
             visit(fixture,state/"reader","recover",issue())
             assert server.approved_key != original
             visit(fixture,state/"expiring","expiry",issue(8))
-    print(f"browser scenarios=12 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
+    print(f"browser scenarios=14 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
 
 
 def main():
