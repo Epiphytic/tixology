@@ -392,6 +392,7 @@ tx:taskProgressHandoffs a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
 tx:effectiveTicketPolicy a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> ;
     rdfs:seeAlso tx:signedPathPolicy ;
     rdfs:comment "Signed POST /tasks/{id}/policy/check resolves current obligations for paths observed during an active assignment. The caller can include paths from the effective revision." ;
     rdfs:label "Resolve signed rules for an effective ticket revision" ;

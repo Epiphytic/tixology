@@ -1408,7 +1408,9 @@ tx:verifyLearningOutcomeBeforeRetry a tx:Decision ;
 tx:history tx:includes tx:previousWorkSourceLimitChange .
 
 tx:previousWorkSourceLimitChange a tx:PullRequest ;
-    tx:number 408 ; tx:state "open" ;
+    tx:number 408 ; tx:state "merged" ;
+    tx:mergeCommit commit:038e43b815d4099c348076acd42917541a53f8e8 ;
+    tx:mergedAt "2026-12-15T12:09:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/408> ;
     rdfs:label "fix(knowledge): retain direct matches when the graph source limit is reached (AK16)" ;
     tx:workItem "ak16-source-overflow" ;
@@ -1416,7 +1418,7 @@ tx:previousWorkSourceLimitChange a tx:PullRequest ;
     rdfs:comment "Distinguish source overflow from unavailable indexes in previous work searches. Retain authorized direct matches and explain incomplete results in CLI text and JSON. Preserve raw neighborhood limits. Document the behavior, update both graphs and record the merge of PR 407." ;
     tx:affects tx:previousWorkSearch, tx:search, tx:knowledgeCli, tx:rdfNeighborhood, tx:verification, tx:repositoryOntologies ;
     tx:verification "The 257th readable source initially caused HTTP 429. Signed qa/agent_knowledge_previous_work.py checks passed on SQLite and local workerd at 256 and 257 sources. They covered file memory visibility, expiry, grant revocation, CLI JSON and text including empty results, and the raw RDF limit. Domain and CLI strict Clippy passed.",
-        "At 257 sources and depth zero with one direct match, eight SQLite reads took a median 29.93 ms and maximum 34.10 ms. Twelve local workerd reads took a median 6.39 ms and maximum 8.47 ms. Dev qualification remains pending." ;
+        "At 257 sources and depth zero with one direct match, eight SQLite reads took a median 29.93 ms and maximum 34.10 ms. Twelve local workerd reads took a median 6.39 ms and maximum 8.47 ms. The dev retry was pending at merge. See PR 409 for the canary result." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/408/files>, commit:8d88127420a87b4601f575da5cfc4f175f86cb09 .
 
 tx:reportIncompletePreviousWork a tx:Decision ;
@@ -1427,3 +1429,20 @@ tx:reportIncompletePreviousWork a tx:Decision ;
     tx:affects tx:previousWorkSearch, tx:knowledgeCli ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8d88127420a87b4601f575da5cfc4f175f86cb09/crates/domain/src/imports/rdf_neighborhood/knowledge.rs>,
         <https://github.com/Epiphytic/tixology/blob/8d88127420a87b4601f575da5cfc4f175f86cb09/qa/agent_knowledge_previous_work.py> .
+
+tx:history tx:includes tx:authorityFixtureBooleanBindingChange .
+
+tx:authorityFixtureBooleanBindingChange a tx:PullRequest ;
+    tx:number 409 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/409> ;
+    rdfs:label "test(domain): bind booleans in the authority fixture (AK16)" ;
+    tx:workItem "ak16-domain-release" ;
+    tx:follows tx:signedPathPolicyChange, tx:previousWorkSourceLimitChange ;
+    rdfs:seeAlso tx:reportIncompletePreviousWork ;
+    rdfs:comment "Bind boolean SQL arguments as integers in the domain authority test fixture. Production policy behavior is unchanged. Update both graphs, record the merge of PR 408 and document the dev retry." ;
+    tx:affects tx:verification, tx:effectiveTicketPolicy, tx:repositoryOntologies ;
+    tx:verification "All ten knowledge_policy authority tests failed on the PR 407 merge because the SQLite fixture rejected false. All ten passed in 20.05 seconds after the fix. Domain Clippy passed for all targets with warnings denied.",
+        "On dev at 038e43b8 the same scoped worker retrieved authorized file memory in JSON and text with incomplete graph coverage due to source_limit. Reads preserved the expiry timestamp. Two seconds after expiry the query returned no matches and GET returned HTTP 404. Signed canary ak16-dev-26f3cf98 completed with comment 2862." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/409/files>, commit:4feec422f8eeb6af95724cdfed3b33a1f3a0b0d6,
+        commit:038e43b815d4099c348076acd42917541a53f8e8,
+        <https://github.com/Epiphytic/tixology/blob/4feec422f8eeb6af95724cdfed3b33a1f3a0b0d6/crates/domain/tests/authority/knowledge_policy.rs> .

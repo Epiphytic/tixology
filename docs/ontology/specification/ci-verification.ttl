@@ -345,6 +345,9 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "The domain authority fixture binds JSON false and true as SQLite integers zero and one when exercising policy queries." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs> ;
     rdfs:seeAlso tx:assignmentUpgradeQualification ;
     rdfs:comment "Optional upgrade checks exercise native Codex plugin selection and signed CLI rollback on an existing claim." ;
     rdfs:seeAlso tx:agentKnowledgeTrials ;
