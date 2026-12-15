@@ -220,7 +220,7 @@ tx:localCommitNotifications a tx:Capability ;
 tx:liveNotificationHostQualification a tx:Capability ;
     rdfs:label "Qualify installed notification hooks in isolated agent hosts" ;
     rdfs:comment "Use installed Codex CLI and Claude Code with isolated homes, disposable linked worktrees, a loopback model provider and a fixture CLI. Claim-seeded memory can reach the first model request. Optional memory published after launch can reach the continuation after a file tool has executed. Mandatory signed path policy applies before tool execution.",
-        "The fixture returns critical and fresh creator and meaningful editor candidates to the installed hooks and checks suppression before any body read. It also covers peer and commit notices, resume, repeated reads, unrelated paths, project boundaries and rollback of file bytes and modes. Signed SQLite and local workerd qualification runs separately." ;
+        "The fixture returns critical and fresh creator and meaningful editor candidates to the installed hooks and checks suppression before any body read. It also covers peer and commit notices, strict resume through a file result, repeated reads, unrelated paths and project boundaries. The rollback fixture starts each host in the same disposable home before upgrade, after upgrade and after rollback. It checks effective eligibility calls and body reads, plus restoration of plugin file bytes and modes. Signed SQLite and local workerd qualification runs separately." ;
     tx:partOf tx:liveAgentMemoryDelivery ;
     rdfs:seeAlso tx:localCommitNotifications, tx:liveNotificationHostQualificationChange,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live-notification-qualification.md> ;
