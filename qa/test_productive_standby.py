@@ -10,6 +10,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent
 import role_standby as standby
 
 
+class OperatorSession(unittest.TestCase):
+    def test_linux_has_no_macos_only_prompt_flag(self):
+        with patch.object(standby.sys, "platform", "linux"), patch.dict(standby.os.environ, {}, clear=True), \
+                patch.object(standby.sys.stdin, "isatty", return_value=False), patch.object(standby.os, "execvp") as launch:
+            standby.operator_session(False)
+            self.assertEqual(launch.call_args.args[1][:4], ["tix", "session", "run", "--"])
+
+
 class Scaling(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

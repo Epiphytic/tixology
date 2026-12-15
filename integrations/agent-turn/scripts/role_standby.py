@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shutil
 import signal
 import stat
 import subprocess
@@ -604,11 +605,27 @@ def watch_session(command):
                 pass
 
 
+def operator_session(reentered):
+    """Keep the scaling operator's signer alive for the supervisor lifetime."""
+    names = ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_SESSION_INVENTORY")
+    if reentered or any(name in os.environ for name in names):
+        if not all(os.environ.get(name) for name in names):
+            raise ValueError("incomplete operator signing session")
+        subprocess.run(["tix", "session", "check"], check=True, timeout=10,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        return
+    command = ["tix", "session", "run"]
+    if sys.platform == "darwin" and not sys.stdin.isatty():
+        command.append("--no-prompt")
+    os.execvp("tix", [*command, "--", sys.executable, str(SCRIPT), "--operator-session", *sys.argv[1:]])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--recover-only", action="store_true")
+    parser.add_argument("--operator-session", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--role-index", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     path = args.plan.resolve()
@@ -620,7 +637,20 @@ def main():
         with (path.parent / (entry["signer"] + ".lock")).open("a") as slot:
             fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return run_role(plan, entry, args)
+    scaling = not args.recover_only and sum(r["stage"] == "build" for r in plan["roles"]) > 1
+    if scaling:
+        operator_session(args.operator_session)
     env = {key: os.environ[key] for key in ("PATH", "HOME", "LANG", "USER", "TMPDIR") if key in os.environ}
+    # The operator broker prepends its private directory to PATH. Keep
+    # the resolved CLI executable, never the operator's socket directory.
+    tix = "tix"
+    if socket := os.environ.get("TIXOLOGY_SESSION_SOCKET"):
+        directory = Path(socket).parent
+        if directory.is_absolute():
+            paths = env["PATH"].split(os.pathsep)
+            if str(directory) in paths:
+                tix = str(Path(shutil.which("tix") or "tix").resolve(strict=True))
+                env["PATH"] = os.pathsep.join(p for p in paths if p != str(directory))
     for missing in sorted(STAGES - {entry["stage"] for entry in plan["roles"]}):
         emit(missing, "listener_missing")
     processes = {}
@@ -634,7 +664,8 @@ def main():
     def launch(index):
         started[index] = time.monotonic()
         entry = plan["roles"][index]
-        command = ["tix", "session", "run", "--no-prompt", "--", sys.executable,
+        prompt = ["--no-prompt"] if sys.platform == "darwin" else []
+        command = [tix, "session", "run", *prompt, "--", sys.executable,
                    str(SCRIPT), str(path), "--role-index", str(index)]
         if args.once:
             command.append("--once")
@@ -651,7 +682,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
             monitor = None
-            if not args.recover_only and sum(r["stage"] == "build" for r in plan["roles"]) > 1:
+            if scaling:
                 monitor = ScalingMonitor(plan, path.parent)
                 monitor.tick(time.monotonic())
                 while monitor.failures:

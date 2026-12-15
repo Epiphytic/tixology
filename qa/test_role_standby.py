@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 import os
+import pty
 from pathlib import Path
 import subprocess
 import signal
@@ -114,31 +115,116 @@ Path('done').write_text(sys.argv[-1])
         path.write_text('#!' + sys.executable + '\n' + body)
         path.chmod(0o700)
 
-    def invoke(self, *flags):
+    def invoke(self, *flags, stdin=subprocess.DEVNULL, **extra):
         self.plan.write_text(json.dumps(self.config))
         return subprocess.run(
             [sys.executable, SCRIPT, self.plan, '--once', *flags],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=15, stdin=stdin,
             env=dict(PATH=str(self.root)+':'+os.environ['PATH'], HOME=str(self.root),
-                     TIXOLOGY_PROFILE='operator', TIXOLOGY_LEASE_TOKEN='not-for-workers'),
+                     TIXOLOGY_PROFILE='operator', TIXOLOGY_LEASE_TOKEN='not-for-workers', **extra),
         )
 
-    def test_multiple_builders_wait_for_signed_scaling_before_dispatch(self):
+    def multi_builder(self):
         second = self.root / "second" / "build"
         second.mkdir(parents=True)
         self.roles.append(dict(stage="build", workspace=str(second), signer=f"{5:064x}"))
         self.executable(self.tix, """
-import os, sys
+import json, os, sys
 from pathlib import Path
-if sys.argv[1:3] == ['session', 'run']:
-    Path("launched").touch()
+args = sys.argv[1:]
+root = Path(os.environ['HOME'])
+if not os.getenv('TIXOLOGY_PROFILE'):
+    assert not any(name.startswith('TIXOLOGY_SESSION_') for name in os.environ)
+    assert str(root / 'operator-bin') not in os.environ['PATH'].split(os.pathsep)
+    assert 'TIXOLOGY_LEASE_TOKEN' not in os.environ
+    prompt = ['--no-prompt'] if sys.platform == 'darwin' else []
+    assert args[:args.index('--')] == ['session', 'run', *prompt]
+    Path('launched').touch()
     sys.exit(0)
-assert os.getenv("TIXOLOGY_PROFILE") == "operator"
-sys.exit(1)
+with (root / 'operator').open('a') as stream:
+    print(json.dumps(args[:3]), file=stream)
+if args[:2] == ['session', 'run']:
+    if sys.stdin.isatty() or sys.platform != 'darwin':
+        assert args[2] == '--'
+    else:
+        assert args[2:4] == ['--no-prompt', '--']
+    assert not os.getenv('TIXOLOGY_SESSION_SOCKET')
+    if (root / 'deny').exists():
+        sys.exit(1)
+    for name in ('SOCKET', 'CAPABILITY', 'INVENTORY'):
+        os.environ['TIXOLOGY_SESSION_' + name] = 'fixture'
+    bindir = root / 'operator-bin'
+    bindir.mkdir(exist_ok=True)
+    (bindir / 'tix').symlink_to(root / 'tix')
+    os.environ['TIXOLOGY_SESSION_SOCKET'] = str(bindir / 'sock')
+    os.environ['PATH'] = str(bindir) + os.pathsep + os.environ['PATH']
+    os.execv(sys.executable, [sys.executable, *args[args.index('--')+2:]])
+if args == ['session','check']:
+    sys.exit(0 if os.getenv('TIXOLOGY_SESSION_SOCKET') in ('fixture', str(root/'operator-bin/sock')) else 1)
+assert os.getenv('TIXOLOGY_SESSION_SOCKET') in ('fixture', str(root/'operator-bin/sock'))
+if (root / 'fail').exists():
+    sys.exit(1)
+if args == ['request','GET','/phases/sprint/schedule']:
+    print(json.dumps(dict(scaling=dict(active_scopes=[]))))
+else:
+    assert args[:3] == ['request','POST','/phases/sprint/schedule/scaling']
+    print(json.dumps(dict(at=1, next=2, limit=1, active=0, productive=0, reason='hold')))
 """)
+
+    def test_multiple_builders_wait_for_signed_scaling_before_dispatch(self):
+        self.multi_builder()
+        (self.root/'fail').touch()
         result = self.invoke()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("scaling_unavailable", result.stdout)
+        self.assertFalse(any((Path(role["workspace"]) / "launched").exists() for role in self.roles))
+
+    def test_multi_builder_preflights_once_and_isolates_role_signers(self):
+        self.multi_builder()
+        for inherited in (False, True):
+            with self.subTest(inherited=inherited):
+                session = {"TIXOLOGY_SESSION_" + name: "fixture"
+                           for name in ("SOCKET", "CAPABILITY", "INVENTORY")} if inherited else {}
+                result = self.invoke(**session)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                log = self.root / 'operator'
+                calls = [json.loads(line) for line in log.read_text().splitlines()]
+                flag = "--no-prompt" if sys.platform == "darwin" else "--"
+                self.assertEqual(calls, ([] if inherited else [["session", "run", flag]]) +
+                                 [["session", "check"], ["request", "GET", "/phases/sprint/schedule"],
+                                  ["request", "POST", "/phases/sprint/schedule/scaling"]])
+                log.unlink()
+                for role in self.roles:
+                    (Path(role["workspace"]) / "launched").unlink()
+
+    def test_attended_operator_can_approve_once_in_a_terminal(self):
+        self.multi_builder()
+        master, slave = pty.openpty()
+        try:
+            result = self.invoke(stdin=slave)
+        finally:
+            os.close(slave)
+            os.close(master)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = (self.root / 'operator').read_text().splitlines()
+        self.assertEqual(json.loads(calls[0]), ["session", "run", "--"])
+        for role in self.roles:
+            self.assertTrue((Path(role["workspace"]) / "launched").exists())
+
+    def test_incomplete_or_expired_session_never_falls_back(self):
+        self.multi_builder()
+        for session in (dict(TIXOLOGY_SESSION_INVENTORY="orphan"),
+                        dict(TIXOLOGY_SESSION_SOCKET="expired", TIXOLOGY_SESSION_CAPABILITY="fixture",
+                             TIXOLOGY_SESSION_INVENTORY="fixture")):
+            result = self.invoke(**session)
+            self.assertNotEqual(result.returncode, 0)
+            log = self.root / 'operator'
+            if log.exists():
+                self.assertNotIn('"run"', log.read_text())
+                self.assertNotIn('"request"', log.read_text())
+                log.unlink()
+        (self.root / "deny").touch()
+        self.assertNotEqual(self.invoke().returncode, 0)
         self.assertFalse(any((Path(role["workspace"]) / "launched").exists() for role in self.roles))
 
     def test_roles_start_separately_and_never_reclaim_finished_work(self):
