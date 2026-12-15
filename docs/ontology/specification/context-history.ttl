@@ -89,15 +89,19 @@ tx:historyEntries a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:search a tx:Capability ;
+    rdfs:seeAlso tx:previousWorkSearch ;
+    rdfs:comment "Select previous_work mode to follow repository links and find records by exact subject. Default and unified searches still require a text query." ;
     rdfs:comment "Select unified mode to search project records together. POST /search/rebuild regenerates both indexes." ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
-    rdfs:label "Grant-filtered FTS5 search" ;
+    rdfs:label "Search readable project records and repository links" ;
     rdfs:comment "In default mode, POST /search matches titles, document summaries and string aliases with case- and accent-insensitive literal prefix terms. Every term must match. Queries accept at most 512 bytes and require a letter or digit. The readable spec index is searched by default and include_history adds readable history, including superseded entries. This mode excludes tix. Authorization precedes scoring and limiting. Title matches score 4, summary matches 2 and aliases 1, with canonical path breaking ties. Results carry ID, path, tree, title, version and score. The limit defaults to 20 and accepts 1 to 100. Writes update the index in their transaction and POST /search/rebuild lets the operator rebuild it." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/unified.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/previous_work.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/unified.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0004_search.sql> ;
     tx:partOf tx:memory ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs> .
 
@@ -501,3 +505,18 @@ tx:unifiedKnowledgeSearch a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/search.md#search-across-project-records>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#search-across-project-records-ak10> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py> .
+
+tx:previousWorkSearch a tx:Capability ;
+    rdfs:label "Find authorized previous work by repository subject" ;
+    tx:partOf tx:search ;
+    rdfs:seeAlso tx:rdfNeighborhood, tx:scopedAgentMemory, tx:unifiedKnowledgeSearch ;
+    rdfs:comment "Signed POST /projects/{project}/search with mode previous_work requires one exact selector for a repository file, component, capability IRI, ticket, phase, error signature or symbol. A symbol can specify a file. Multiple readable symbol matches return ambiguous with file and IRI candidates and no items.",
+        "Check native ticket and phase access before gathering members, linked history and reported comments. Walk permitted RDF relationships in both directions across active sources, including file renames. Check source and local endpoint access before charging traversal work. Include live published memories only after checking their scope and current authority.",
+        "Depth ranges from zero to four and defaults to four. Return up to 100 items, by default 20, sorted by distance, kind and ID. Items give applicability and evidence. RDF results identify source versions. GitHub line citations require a 40- or 64-digit hexadecimal commit ID. Comments can identify stale reports and memories include confidence and challenge status.",
+        "The response distinguishes truncation by result limit from incomplete RDF indexing. Exceeding a work limit returns HTTP 429. The graph walk permits 256 entities, 1024 assertion visits and 256 KiB of assertion data." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/previous_work.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/previous_work/records.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_neighborhood/knowledge.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
