@@ -90,11 +90,14 @@ Run the upgrade and rollback fixture. It verifies zero, four, and zero memory
 hook registrations across the three installs in a single disposable home.
 Codex verifies the installed files and executable bits against each archive.
 Claude uses its local plugin directory. No persisted host trust changes are
-necessary.
+necessary. Both hosts also ran the older archive with a mid-session memory
+publication. Each host completed the file read with zero eligibility calls
+and zero memory receipts.
 
 ```sh
 PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --upgrade-from 2eb30b9e
 PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --upgrade-from 2eb30b9e
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --revision 2eb30b9e --prior-plugin
 ```
 
 Run the signed service fixture with `qa/memory_eligibility.py`. Supply the
