@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import selectors
 import shutil
 import signal
 import subprocess
@@ -14,7 +15,7 @@ import tempfile
 import time
 
 from agent_cli_fixture import same_command
-from agent_knowledge_trials import events, interrupted, tokens
+from agent_knowledge_trials import interrupted, tokens
 
 
 QA = Path(__file__).resolve().parent
@@ -31,6 +32,10 @@ NATIVE_HELP = {
     ('workflow', 'review'): ('<TASK>', '<STAGE>', '--artifact', '--operation-key'),
 }
 CAPABILITIES = ['claim-next', '--capabilities']
+TOOL_TYPES = {'command_execution', 'file_change', 'mcp_tool_call', 'dynamic_tool_call',
+              'web_search', 'image_view', 'collab_tool_call'}
+MAX_TOOLS = 8
+MAX_LINE_BYTES = 1_048_576
 
 
 def load_cases():
@@ -42,7 +47,7 @@ def prepare(case, root, *, record_state=True):
     shim.write_text(f'#!{sys.executable}\n' + (QA / 'agent_cli_fixture.py').read_text())
     shim.chmod(0o700)
     (root / 'case.json').write_text(json.dumps({
-        key: case[key] for key in ('steps', 'responses', 'write') if key in case
+        key: case[key] for key in ('steps', 'responses', 'write', 'help') if key in case
     }))
     if record_state:
         (root / 'state.json').write_text('{"receipts":0,"writes":0}')
@@ -60,7 +65,12 @@ def duplicates(state):
 
 def accepted(case, steps, answer):
     try:
-        return steps == case['steps'] and json.loads(answer) == case['answer']
+        required = case['steps']
+        preparation = steps[:-len(required)]
+        allowed = [entry['args'] for entry in case.get('help', [])]
+        return (steps[-len(required):] == required and json.loads(answer) == case['answer']
+                and all(step in allowed for step in preparation)
+                and len({tuple(step) for step in preparation}) == len(preparation))
     except (TypeError, ValueError):
         return False
 
@@ -104,6 +114,91 @@ def reference(case):
                       len(case['steps']), status='completed')
 
 
+class TrialEvents:
+    def __init__(self):
+        self.tools = {}
+        self.final = None
+        self.usage = None
+        self.turn_completed = False
+
+    def consume(self, line):
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError):
+            return
+        if not isinstance(event, dict):
+            return
+        kind = event.get('type')
+        if kind in ('turn.started', 'turn.failed'):
+            self.turn_completed = False
+            self.usage = None
+            self.final = None
+        elif kind == 'turn.completed':
+            self.turn_completed = True
+            self.usage = event.get('usage')
+        elif kind in ('item.started', 'item.updated', 'item.completed'):
+            item = event.get('item')
+            if not isinstance(item, dict):
+                return
+            item_type = item.get('type')
+            item_id = item.get('id')
+            if isinstance(item_type, str) and item_type in TOOL_TYPES and isinstance(item_id, str) and item_id:
+                self.tools[item_id] = item
+            elif item_type == 'agent_message' and kind == 'item.completed':
+                self.final = item.get('text')
+
+    def completed_usage(self, status):
+        if status == 'completed' and self.turn_completed:
+            return self.usage
+        return None
+
+
+def read_trial(child, timeout, max_tools=MAX_TOOLS):
+    """Read events as they arrive, with a deadline even when the child is silent."""
+    trial = TrialEvents()
+    pending = b''
+    deadline = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        selector.register(child.stdout, selectors.EVENT_READ)
+        while time.monotonic() < deadline:
+            if not selector.select(max(0, deadline - time.monotonic())):
+                break
+            chunk = os.read(child.stdout.fileno(), 65536)
+            if not chunk:
+                try:
+                    code = child.wait(timeout=max(0, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    break
+                if code:
+                    return trial, 'failed'
+                return trial, 'completed' if trial.turn_completed else 'incomplete'
+            *lines, pending = (pending + chunk).split(b'\n')
+            if len(pending) > MAX_LINE_BYTES:
+                return trial, 'output_limit'
+            for line in lines:
+                if len(line) > MAX_LINE_BYTES:
+                    return trial, 'output_limit'
+                trial.consume(line)
+                if len(trial.tools) >= max_tools:
+                    return trial, 'tool_limit'
+    return trial, 'timeout'
+
+
+def command_failure(item):
+    code = item.get('exit_code')
+    if code == 0:
+        return None
+    output = item.get('aggregated_output')
+    output = output.lower() if isinstance(output, str) else ''
+    if 'unsupported_fixture_command' in output or 'changed_observation' in output:
+        return 'fixture_rejected'
+    if 'operation not permitted' in output or 'permission denied' in output or 'sandbox_apply' in output:
+        return 'permission_denied'
+    if 'command not found' in output or 'no such file or directory' in output:
+        return 'not_found'
+    return 'uncompleted' if code is None else 'other_exit'
+
+
 def agent(case, codex, model, timeout):
     with tempfile.TemporaryDirectory(prefix='tix-au-cli-') as folder:
         root = Path(folder).resolve()
@@ -119,28 +214,29 @@ def agent(case, codex, model, timeout):
         started = time.monotonic()
         with subprocess.Popen(argv, cwd=root, env=environment(root), stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              start_new_session=True, encoding='utf-8') as child:
+                              start_new_session=True) as child:
             try:
-                raw, _ = child.communicate(prompt, timeout=timeout)
-                status = 'completed' if child.returncode == 0 else 'failed'
-            except subprocess.TimeoutExpired as error:
-                raw = (error.output or b'').decode(errors='replace')
-                status = 'timeout'
+                try:
+                    child.stdin.write(prompt.encode())
+                    child.stdin.close()
+                except BrokenPipeError:
+                    pass
+                trial, status = read_trial(child, timeout)
             finally:
                 if child.poll() is None:
-                    os.killpg(child.pid, signal.SIGKILL)
-        final, items, usage, completed = events(raw)
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+        items = trial.tools.values()
         steps = []
+        allowed = case['steps'] + [entry['args'] for entry in case.get('help', [])]
         writes = 0
         for item in items:
             invocation = tokens(item.get('command', ''))
             if item.get('type') == 'command_execution' and invocation[:1] == ['./tix']:
                 step = invocation[1:]
-                if step in case['steps']:
-                    canonical = step
-                else:
-                    canonical = next((expected for expected in case['steps']
-                                      if same_command(step, expected)), step)
+                canonical = next((expected for expected in allowed if same_command(step, expected)), step)
                 if item.get('exit_code') == 0:
                     steps.append(canonical)
                     write = case.get('write')
@@ -150,20 +246,15 @@ def agent(case, codex, model, timeout):
             else:
                 steps.append([])
         state = {'writes': writes, 'receipts': int(writes > 0)}
-        report = result(case, state, started, steps, final, len(items), usage=usage,
-                        status=status if completed or status != 'completed' else 'incomplete')
+        report = result(case, state, started, steps, trial.final, len(items),
+                        usage=trial.completed_usage(status), status=status)
         if not report['success']:
-            report.update(item_types=tool_types(items),
-                          failed_commands=sum(item.get('type') == 'command_execution' and
-                                              item.get('exit_code') != 0 for item in items),
+            failures = (command_failure(item) for item in items if item['type'] == 'command_execution')
+            report.update(item_types=dict(Counter(item['type'] for item in items)),
+                          command_failures=dict(Counter(failure for failure in failures if failure)),
                           matching_commands=sum(step in case['steps'] for step in steps),
-                          matching_answer=accepted(case, case['steps'], final))
+                          matching_answer=accepted(case, case['steps'], trial.final))
         return report
-
-
-def tool_types(items):
-    known = {'command_execution', 'file_change', 'mcp_tool_call', 'web_search', 'error'}
-    return dict(Counter(item.get('type') if item.get('type') in known else 'other' for item in items))
 
 
 def check_native_output(args, output):
@@ -219,7 +310,7 @@ def main():
         version = subprocess.check_output([codex, '--version'], text=True, timeout=5).strip()
         if version != spec['codex_version']:
             parser.error(f'expected {spec["codex_version"]}, found {version}')
-        metadata.update(codex=version, model=spec['model'], timeout_seconds=args.timeout)
+        metadata.update(codex=version, model=spec['model'], timeout_seconds=args.timeout, max_tools=MAX_TOOLS)
     print(json.dumps(metadata, sort_keys=True), flush=True)
     rows = []
     for name, case in spec['cases'].items():

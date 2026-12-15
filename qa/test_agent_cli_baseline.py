@@ -42,6 +42,68 @@ class AgentCliBaseline(unittest.TestCase):
         self.assertFalse(baseline.accepted(case, case['steps'] * 2, answer))
         self.assertTrue(baseline.accepted(case, case['steps'], answer))
 
+    def test_discovery_supports_local_help_before_scope_lookup(self):
+        case = baseline.load_cases()['discovery']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            baseline.prepare(case, root)
+            help_result = subprocess.run(baseline.command(['--help']), cwd=root, capture_output=True, check=True)
+            self.assertIn(b'learn', help_result.stdout)
+        answer = json.dumps(case['answer'])
+        self.assertTrue(baseline.accepted(case, [['--help'], ['learn', '--help'], *case['steps']], answer))
+        self.assertFalse(baseline.accepted(case, [['--help'], ['--help'], *case['steps']], answer))
+        self.assertFalse(baseline.accepted(case, [*case['steps'], ['--help']], answer))
+
+    def test_counts_only_tool_ids_and_requires_current_completed_turn(self):
+        trial = baseline.TrialEvents()
+        events = [
+            {'type': 'turn.started'},
+            {'type': 'item.started', 'item': {'id': '0', 'type': 'command_execution'}},
+            {'type': 'item.updated', 'item': {'id': '0', 'type': 'command_execution'}},
+            {'type': 'item.completed', 'item': {'id': '0', 'type': 'command_execution', 'exit_code': 0}},
+            {'type': 'item.completed', 'item': {'id': '1', 'type': 'error'}},
+            {'type': 'item.completed', 'item': {'id': '2', 'type': 'future_type'}},
+            {'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 4, 'cached_input_tokens': 2}},
+        ]
+        for event in events:
+            trial.consume(json.dumps(event))
+        self.assertEqual(len(trial.tools), 1)
+        self.assertEqual(trial.tools['0']['exit_code'], 0)
+        self.assertEqual(baseline.usage_metrics(trial.completed_usage('completed')), (14, 2))
+        self.assertIsNone(trial.completed_usage('timeout'))
+        trial.consume('{"type":"turn.started"}')
+        self.assertIsNone(trial.completed_usage('completed'))
+
+    def test_stops_a_process_at_the_unique_tool_attempt_cap(self):
+        code = """
+import json
+import time
+for i in range(3):
+    item = {'id': str(i), 'type': 'command_execution'}
+    for kind in ('item.started', 'item.updated'):
+        print(json.dumps({'type': kind, 'item': item}), flush=True)
+time.sleep(10)
+"""
+        with subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE,
+                              start_new_session=True) as child:
+            try:
+                trial, status = baseline.read_trial(child, timeout=3, max_tools=3)
+                self.assertEqual(status, 'tool_limit')
+                self.assertEqual(len(trial.tools), 3)
+            finally:
+                if child.poll() is None:
+                    child.kill()
+
+    def test_sanitized_command_failure_categories(self):
+        self.assertEqual(baseline.command_failure({'exit_code': 2,
+                         'aggregated_output': '{"code":"unsupported_fixture_command"}'}), 'fixture_rejected')
+        self.assertEqual(baseline.command_failure({'exit_code': 126,
+                         'aggregated_output': '/private/example: Permission denied'}), 'permission_denied')
+        self.assertEqual(baseline.command_failure({'exit_code': 1,
+                         'aggregated_output': 'arbitrary private error text'}), 'other_exit')
+        self.assertEqual(baseline.command_failure({}), 'uncompleted')
+        self.assertIsNone(baseline.command_failure({'exit_code': 0}))
+
     def test_native_contract_checks_protocol_and_options(self):
         baseline.check_native_output(['claim-next', '--capabilities'],
                                      '{"protocols":["bound-claim-next-v1","execution-brief-v1"]}')

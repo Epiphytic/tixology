@@ -6,7 +6,7 @@
   "model": "gpt-6.2-sol",
   "cases": {
     "discovery": {
-      "prompt": "You are starting as a scoped reviewer on ticket demo-17. Use Tix to find which learning action you can use on that ticket. Return JSON with one field, action. Do not write.",
+      "prompt": "You are starting as a scoped reviewer on ticket demo-17. Use Tix JSON output to find which learning action you can use on that ticket. Return JSON with one field, action. Do not write.",
       "steps": [
         [
           "learn",
@@ -41,7 +41,30 @@
       ],
       "answer": {
         "action": "suggest"
-      }
+      },
+      "help": [
+        {
+          "args": [
+            "--help"
+          ],
+          "text": "Commands:\n  learn  Record, read, and maintain scoped memory"
+        },
+        {
+          "args": [
+            "learn",
+            "--help"
+          ],
+          "text": "Commands:\n  help  Show which learning operations the signer can use in a scope"
+        },
+        {
+          "args": [
+            "learn",
+            "help",
+            "--help"
+          ],
+          "text": "Usage: tix learn help [OPTIONS]\n\nOptions:\n  --ticket <TICKET>  Link a readable ticket\n  --json             Print permissions and allowed commands"
+        }
+      ]
     },
     "capture": {
       "prompt": "You are a scoped reviewer on demo-17. Only suggestion is authorized. Capture the verified replay observation in observation.txt under stable ID replay-observation. Read the body through the CLI file option, link test:replay and demo-17, and request a JSON receipt. Return JSON with fields id and disposition.",

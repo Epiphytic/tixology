@@ -114,14 +114,18 @@ measurements. If a case fails its acceptance check, the command returns 1
 after it prints every available case result.
 
 Success requires the scoped fixture commands in order and the expected JSON
-answer. In the read-only agent run, the harness counts a completed fixture
+answer. The discovery case also permits each documented preparation help
+command once, before the scoped lookup. The runner counts known tool events
+once per item ID. It stops at the eighth distinct tool attempt or at the
+time limit. Diagnostic output contains counts and fixed failure categories. In the read-only agent run, the harness counts a completed fixture
 capture as a simulated write. It counts further completed captures as
 duplicate attempts. The scripted replay test checks the fixture's persistent
 receipt count separately. These scenarios do not measure SQLite or workerd
 performance, verify a real signature, or issue a live signed request.
 
 Total tokens include input and output. Cached input is a subset of input.
-A blank usage field means the runner did not receive a complete token report.
+A null usage field means the session did not complete with a usable token
+report. A session stopped by the time or tool limit has null token fields.
 Elapsed time includes subprocess startup and completion. It excludes fixture
 setup. Each case is one observation. Model delays and cache availability can
 change on a repeat run.
@@ -129,26 +133,28 @@ change on a repeat run.
 ## Recorded results
 
 Host was macOS 26.6 on arm64. The fixture SHA-256 was
-`b6450bad3929ce50bb5a76544e2b9b87abc5a0ec236c7de8f1ba4308c8d9df74`.
-Five fixture tests and ten native CLI checks passed. The scripted results
+`bfa02d7eab8f093ee63e4de63a771e2a8900f2d195189d00922d6cb035d874a6`.
+Nine fixture tests and ten native CLI checks passed. The scripted results
 used one CLI call per case for discovery, capture and diagnosis. Recovery
-used two calls. These four cases passed in 19 ms, 19 ms, 18 ms and 37 ms
+used two calls. These four cases passed in 19 ms, 19 ms, 19 ms and 38 ms
 with zero duplicates. The scripted run did not use model tokens.
 
-The fresh sessions ran in sequence. The table counts tool attempts reported
-by Codex, including attempts without a successful exit. Counts of matching
-commands require a successful exit and the expected fixture arguments.
+The first fixture rejected all general help commands. In the capped
+diagnostic with that fixture, seven of eight tool attempts returned the
+fixture's unsupported-command error. The tool limit stopped the session at
+13,940 ms. The eighth attempt had no reported exit. This session produced no
+complete token report. The current fixture supplies help for the discovery
+case, and the current runner discards usage from incomplete sessions.
 
-| Case | Success | Duplicate captures | Tools | Matching commands | Total tokens | Cached input tokens | Elapsed (ms) |
+Each fresh session below ran once, in sequence. The fixture rejected seven
+attempts each for capture and diagnosis and six for recovery. The remaining
+attempts had no reported exit when the runner stopped. These cases had no
+matching completed fixture command. The failure counts describe the synthetic
+fixture. The native checks cover the released CLI syntax separately.
+
+| Case | Result | Duplicate captures | Tools | Matching commands | Total tokens | Cached input tokens | Elapsed (ms) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Discovery | Fail, timeout | 0 | 590 | 0 | 113,747 | 101,616 | 45,020 |
-| Capture | Fail | 0 | 31 | 0 | 113,207 | 101,506 | 25,835 |
-| Diagnosis | Fail | 0 | 11 | 0 | 79,287 | 68,554 | 24,573 |
-| Recovery | Fail, extra commands | 0 | 21 | 2 | 96,430 | 85,200 | 37,929 |
-
-Recovery returned the expected answer and ran both required commands.
-Nineteen extra attempts failed or did not complete. The three other cases
-had no successful fixture command. A separate fresh session that requested
-one `/bin/pwd` call reached its 30-second timeout. The cause of the
-unsuccessful shell attempts remains unconfirmed. Repeat trials on a
-qualified host before using these numbers as a performance target.
+| Discovery | Pass | 0 | 4 | 1 | 78,952 | 68,505 | 22,227 |
+| Capture | Tool limit | 0 | 8 | 0 | null | null | 15,150 |
+| Diagnosis | Tool limit | 0 | 8 | 0 | null | null | 27,041 |
+| Recovery | Tool limit | 0 | 8 | 0 | null | null | 19,398 |

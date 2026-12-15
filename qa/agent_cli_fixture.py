@@ -10,10 +10,14 @@ FLAG_VALUES = {'--ticket', '--body-file', '--confidence', '--evidence', '--run-i
 
 def normalized(words):
     """Allow options to precede or follow positionals in these narrow fixtures."""
+    aliases = {('help',): ['--help'], ('help', 'learn'): ['learn', '--help']}
+    words = aliases.get(tuple(words), words)
     positionals = []
     options = {}
     args = iter(words)
     for word in args:
+        if word == '-h':
+            word = '--help'
         if not word.startswith('--'):
             positionals.append(word)
             continue
@@ -37,6 +41,10 @@ def same_command(actual, expected):
 def main():
     root = Path(__file__).resolve().parent
     case = json.loads((root / 'case.json').read_text())
+    for help_entry in case.get('help', []):
+        if same_command(sys.argv[1:], help_entry['args']):
+            print(help_entry['text'])
+            return 0
     try:
         index = next(i for i, step in enumerate(case['steps']) if same_command(sys.argv[1:], step))
     except StopIteration:
