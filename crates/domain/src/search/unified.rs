@@ -34,7 +34,21 @@ WITH ranked AS MATERIALIZED (
     WHERE knowledge_search_fts MATCH ?1
       AND CASE ?5
           WHEN 'completed' THEN d.kind = 'ticket' AND n.task_open = 0
-          WHEN 'unfinished' THEN d.kind <> 'ticket' OR n.task_open = 1
+          WHEN 'unfinished' THEN CASE d.kind
+              WHEN 'ticket' THEN n.task_open = 1
+              WHEN 'comment' THEN n.task_open = 1
+              WHEN 'history' THEN NOT EXISTS (
+                  SELECT count(*)
+                  FROM edges e JOIN nodes affected ON affected.id = e.to_id
+                  WHERE e.from_id = d.id AND e.kind = 'records'
+                    AND EXISTS (
+                        SELECT 1 FROM json_each(?6) readable
+                        WHERE substr(affected.path, 1, length(readable.value)) = readable.value
+                    )
+                  HAVING min(substr(affected.path, 1, 6) = '/task/' AND affected.task_open = 0)
+              )
+              ELSE TRUE
+          END
           ELSE TRUE
       END
       AND CASE d.kind
@@ -233,6 +247,9 @@ impl Operation<'_> {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        if matches!(completion, Completion::Completed) {
+            paths.retain(|path| path.starts_with("/task/"));
+        }
         let mut visible_memories = Vec::new();
         let content = format!("{{title body aliases}} : ({terms})");
         if !matches!(completion, Completion::Completed)
@@ -283,6 +300,7 @@ impl Operation<'_> {
                 json!(limit),
                 json!(offset),
                 json!(completion),
+                json!(json!(branches).to_string()),
             ],
         )?;
         let total = rows

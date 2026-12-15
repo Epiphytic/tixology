@@ -34,7 +34,7 @@ enum Status {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Review {
+enum ReviewState {
     None,
     AwaitingReview,
     Reviewing,
@@ -54,7 +54,7 @@ struct Filters {
     file: Option<String>,
     discovery: Option<String>,
     blocker: Option<String>,
-    review: Option<Review>,
+    review: Option<ReviewState>,
     older_than_seconds: Option<u32>,
     newer_than_seconds: Option<u32>,
     text: Option<String>,
@@ -135,13 +135,12 @@ impl Operation<'_> {
                 .join(" OR ");
             format!("{{title body aliases}} : ({terms}) AND scope : ({scope})")
         });
-        let completion = filters.completion.unwrap_or_else(|| {
-            if matches!(filters.status, Some(Status::Completed)) {
-                Completion::Completed
-            } else {
-                Completion::Unfinished
-            }
-        });
+        let default_completion = if matches!(filters.status, Some(Status::Completed)) {
+            Completion::Completed
+        } else {
+            Completion::Unfinished
+        };
+        let completion = filters.completion.unwrap_or(default_completion);
         filters.completion = Some(completion);
         let filters_json = json!(filters).to_string();
         let cursor_binding = json!([

@@ -30,13 +30,21 @@ an empty body or `{}`. A successful rebuild returns `{"rebuilt":true}`.
 
 ## Search across project records
 
-Set `mode` to `unified` to include specifications, history, active and
-completed tix, substantive comments, and live, published memory. Unified
-search uses the same query rules and limit as the default search.
+Set `mode` to `unified` to include specifications, history, tix,
+substantive comments, and live, published memory. Unified search uses the
+same query rules and limit as the default search.
 
 ```json
 {"mode":"unified","query":"cache recovery","limit":20,"offset":0}
 ```
+
+The default `completion` value is `unfinished`. It selects unfinished
+tix and their comments. It also omits history when all its readable
+affected records are completed tix. History with no readable affected
+records remains subject to its own read grants.
+
+Set `completion` to `all` to include completed tix and their records.
+Set `completion` to `completed` to search only completed tix.
 
 Unified search matches node titles, IDs, aliases, and text in `summary`,
 `description`, and `body`. It also matches comment text and memory IDs and
@@ -54,7 +62,7 @@ value. A missing or empty array puts no restriction on that field. See the
 [memory scope fields](agent-knowledge.md#save-and-read-memory-ak08).
 
 The result contains `hits`, `total`, and `next_offset`. The service checks
-access, scope, and memory lifetime before it scores or counts hits. A hit
+access, branch scope, completion, and memory lifetime before it scores or counts hits. A hit
 scores 4 for its title, 2 for its body, and 1 for its aliases and ID. The
 service adds these values when multiple fields match. It sorts equal
 scores by path, kind, and source ID. A memory has no path. Set `offset`
@@ -75,8 +83,9 @@ Migration 112 adds the unified search index and indexes existing records.
 The project operator can regenerate both indexes with the rebuild route.
 
 Use `tix search QUERY` to get unified results. Use `--path` for a branch
-and `--offset` for the next page. Use `--json` for the same fields as the
-signed route.
+and `--offset` for the next page. Use `--include-completed` to include
+completed tix and their records. Use `--completed-only` to search only
+completed tix. Use `--json` for the same fields as the signed route.
 
 ## Search by a previous-work selector
 

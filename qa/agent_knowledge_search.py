@@ -44,7 +44,11 @@ def run(host, state, signer, predecessor, profile):
         node("active", "/task/public/active/", f"{TERM} active work")
         node("complete", "/task/public/complete/", "Completed work", {"description": f"{TERM} work done"})
         lease = call("POST", "/tasks/complete/claim", {"lease_seconds": 120})
+        call("POST", "/tasks/complete/comment", {"comment": "Closedfixture completed comment"})
         call("POST", "/tasks/complete/complete", {"token": lease["token"]})
+        call("POST", "/history", {"id": "closed-decision", "path": "/history/public/closed/",
+                                 "title": "Closedfixture completed history", "kind": "adr",
+                                 "commit": "b" * 40, "affected": ["complete"]}, expect=201)
         node("hidden", "/task/private/hidden/", f"{TERM} hidden tix")
         call("POST", "/history", {"id": "decision", "path": "/history/public/", "title": f"{TERM} decision",
                                   "kind": "adr", "commit": "a" * 40, "affected": ["active"]}, expect=201)
@@ -88,6 +92,11 @@ def run(host, state, signer, predecessor, profile):
         complete, = search(completion="completed")["hits"]
         assert complete["id"] == "complete" and complete["status"] == "completed"
         assert search(completion="all")["total"] == 6
+        assert search(query="closedfixture")["total"] == 0
+        completed_evidence = search(query="closedfixture", completion="all", limit=1)
+        assert completed_evidence["total"] == 2 and completed_evidence["next_offset"] == 1
+        assert completed_evidence["hits"][0]["id"] == "closed-decision"
+        assert search(query="closedfixture", completion="all", offset=1)["hits"][0]["ticket_id"] == "complete"
         assert by_kind["comment"][0]["ticket_id"] == "active"
         assert by_kind["comment"][0]["recorded_at"] > 0
         assert by_kind["comment"][0]["verification"] == "reported"

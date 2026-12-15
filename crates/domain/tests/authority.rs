@@ -3231,3 +3231,123 @@ fn unfinished_list_skips_completed_and_inaccessible_path_ranges() {
     assert_eq!(before.0, after.0);
     assert!(after.1 <= before.1 + 32);
 }
+
+#[test]
+fn unified_search_omits_completed_ticket_comments_and_exclusive_history() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        ("closed", "/task/public/closed/"),
+        ("working", "/task/public/working/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":"Daylight fixture"}),
+            201,
+        );
+        host.invoke(
+            ROOT,
+            "POST",
+            &format!("/tasks/{id}/comment"),
+            json!({"comment":"Daylight comment"}),
+            200,
+        );
+    }
+    for (id, affected) in [
+        ("closed-history", vec!["closed"]),
+        ("joint-history", vec!["closed", "working"]),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/history",
+            json!({
+                "id":id, "path":format!("/history/public/{id}/"), "title":"Daylight history",
+                "kind":"adr","commit":"a".repeat(40),"affected":affected,
+            }),
+            201,
+        );
+    }
+    let lease = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/closed/claim",
+        json!({"lease_seconds":120}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/closed/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let route = "/search";
+    let query = json!({"mode":"unified","query":"daylight","limit":2});
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "history-reader",
+            "root-history",
+            CHILD,
+            "/history/public/",
+            &["read"],
+        ),
+        201,
+    );
+    let independent_history = host.invoke(CHILD, "POST", route, query.clone(), 200);
+    assert_eq!(independent_history["total"], 2);
+    assert_eq!(independent_history["hits"][0]["id"], "closed-history");
+    let first = host.invoke(ROOT, "POST", route, query.clone(), 200);
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["next_offset"], 2);
+    assert_eq!(first["hits"][0]["id"], "joint-history");
+    assert_eq!(first["hits"][1]["id"], "working");
+    let last = host.invoke(
+        ROOT,
+        "POST",
+        route,
+        json!({"offset":2, "limit":2,
+        "mode":"unified","query":"daylight"}),
+        200,
+    );
+    assert_eq!(last["total"], 3);
+    assert_eq!(last["next_offset"], Value::Null);
+    assert_eq!(last["hits"][0]["ticket_id"], "working");
+
+    let audit = host.invoke(
+        ROOT,
+        "POST",
+        route,
+        json!({"mode":"unified","query":"daylight","completion":"all"}),
+        200,
+    );
+    assert_eq!(audit["total"], 6);
+    assert!(
+        audit["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["id"] == "closed-history")
+    );
+    assert!(
+        audit["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["ticket_id"] == "closed")
+    );
+    let completed = host.invoke(
+        ROOT,
+        "POST",
+        route,
+        json!({"mode":"unified","query":"daylight","completion":"completed"}),
+        200,
+    );
+    assert_eq!(completed["total"], 1);
+    assert_eq!(completed["hits"][0]["id"], "closed");
+}
