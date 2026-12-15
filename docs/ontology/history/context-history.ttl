@@ -1234,7 +1234,9 @@ tx:separateEvidenceScopeFromRetention a tx:Decision ;
 tx:history tx:includes tx:claimExecutionBriefChange .
 
 tx:claimExecutionBriefChange a tx:PullRequest ;
-    tx:number 397 ; tx:state "open" ;
+    tx:number 397 ; tx:state "merged" ;
+    tx:mergeCommit commit:958ed37d3ce067a279b1dc5859de56b9672f5e13 ;
+    tx:mergedAt "2026-12-15T09:17:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/397> ;
     rdfs:label "feat(domain): assemble signed execution briefs for task claims (AK05)" ;
     tx:workItem "import-162ac0d39e09e6a395dd14cbce1baddcba8eaf35156be158b58546dd777488ea" ;
@@ -1256,3 +1258,31 @@ tx:bindBriefToCurrentClaim a tx:Decision ;
     tx:affects tx:claimExecutionBrief, tx:claimResume ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/f48a131b06d4d9855e1652978fa1215320dddbba/crates/domain/src/execution_brief.rs>,
         <https://github.com/Epiphytic/tixology/blob/f48a131b06d4d9855e1652978fa1215320dddbba/qa/agent_knowledge_brief.py> .
+
+tx:history tx:includes tx:agentMemoryLifecycleChange .
+
+tx:agentMemoryLifecycleChange a tx:PullRequest ;
+    tx:number 398 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/398> ;
+    rdfs:label "feat(memory): enforce scoped retention and automatic pruning (AK09)" ;
+    tx:workItem "import-769524beb5d4c1d569a5442021a99c733e9a3f69dce8970805f3eb70d6ffc89c" ;
+    tx:follows tx:scopedAgentMemoryChange ;
+    rdfs:comment "Add memory lifetimes, signed lifecycle changes and bounded collection on both hosts. Use migration 0111 for AK09 and reserve 0112 for AK10 search. Add both host checks to conformance, update both graphs and record the merge of PR 397." ;
+    tx:affects tx:scopedAgentMemory, tx:agentMemoryLifecycle, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Run PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_memory_lifecycle.py --host native --previous-native PATH or use --host workerd --previous-worker-config PATH. At b29304fd the upgrade from schema 110 to 111 preserved permanent evidence. Each host cleared 130 expired records with 8192-byte bodies in batches of 64, 64 and 2. The measured run took 1.53 seconds on SQLite and 3.5 seconds on local workerd. Concurrent confirmations produced one winner in 146.13 ms and 22.51 ms respectively. Both hosts passed the fixed-clock expiry checks.",
+        "At cac16bbc the native fixed-clock test accepted an absolute expiry exactly 365 days after creation and renewal. Both operations returned HTTP 400 for an expiry one second past the limit. The rejected renewal left the record unchanged." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/398/files>, commit:c89270feaaa930533c1a9632222f4d6bc52f6cc5, commit:cac16bbc012cf669744863ee6cc25bfe22e72cfa,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs> .
+
+tx:separateMemoryExpiryFromCollection a tx:Decision ;
+    rdfs:label "End visibility independently of project maintenance" ;
+    rdfs:comment "Check the lifetime before returning memory. A late timer must not extend access. Use bounded maintenance to remove the body and scope after the grace period. Keep the ID reserved and retain evidence of lifecycle changes." ;
+    tx:follows tx:separateEvidenceScopeFromRetention ;
+    tx:recordedIn tx:agentMemoryLifecycleChange ;
+    tx:affects tx:scopedAgentMemory, tx:agentMemoryLifecycle ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c89270feaaa930533c1a9632222f4d6bc52f6cc5/crates/domain/src/knowledge_memory/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c89270feaaa930533c1a9632222f4d6bc52f6cc5/migrations/0111_knowledge_memory_lifecycle.sql> .
