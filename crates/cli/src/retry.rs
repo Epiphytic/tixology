@@ -36,6 +36,8 @@ impl Replay {
         match fields.split('/').collect::<Vec<_>>().as_slice() {
             ["exports", "jsonld" | "yaml" | "turtle"]
             | ["history", "query"]
+            | ["knowledge", "current"]
+            | ["memory-permissions"]
             | ["search"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
             ["imports", "rdf-stage", "version" | "read"]
@@ -273,6 +275,20 @@ impl std::fmt::Display for SchemaRecheck {
 
 impl std::error::Error for SchemaRecheck {}
 
+#[derive(Debug)]
+pub(super) struct HttpFailure {
+    pub(super) status: StatusCode,
+    diagnostic: String,
+}
+
+impl std::fmt::Display for HttpFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.diagnostic)
+    }
+}
+
+impl std::error::Error for HttpFailure {}
+
 fn upload_recheck(body: &Value) -> Option<&str> {
     let [item] = body["conflicts"].as_array()?.as_slice() else {
         return None;
@@ -348,7 +364,7 @@ fn http_result(
             ),
         })
     } else {
-        failure(diagnostic)
+        failure(HttpFailure { status, diagnostic })
     };
     Err(AttemptFailure::Terminal {
         error,

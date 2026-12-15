@@ -32,6 +32,8 @@ LIMIT ?2";
 struct Search {
     query: Option<String>,
     selector: Option<previous_work::Selector>,
+    current: Option<CurrentWork>,
+    view: Option<previous_work::View>,
     depth: Option<u8>,
     limit: Option<u16>,
     #[serde(default)]
@@ -48,6 +50,15 @@ enum SearchMode {
     PreviousWork,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CurrentWork {
+    ticket: String,
+    generation: String,
+    #[serde(default)]
+    phase: bool,
+}
+
 impl Operation<'_> {
     pub(super) fn search(&self) -> Result<Value, Failure> {
         let input: Search = self.parse()?;
@@ -60,14 +71,20 @@ impl Operation<'_> {
             {
                 return Err(Failure::bad_request("invalid previous work query fields"));
             }
-            let selector = input
-                .selector
-                .ok_or_else(|| Failure::bad_request("previous work requires a selector"))?;
+            let selector = match (input.selector, input.current) {
+                (Some(selector), None) => selector,
+                (None, Some(binding)) => self.current_work(binding)?,
+                _ => return Err(Failure::bad_request("previous work requires one selector")),
+            };
             return self
-                .previous_work(selector, input.depth, limit)
+                .previous_work(selector, input.depth, limit, input.view.unwrap_or_default())
                 .map(|result| json!(result));
         }
-        if input.selector.is_some() || input.depth.is_some() {
+        if input.selector.is_some()
+            || input.depth.is_some()
+            || input.current.is_some()
+            || input.view.is_some()
+        {
             return Err(Failure::bad_request(
                 "selector and depth require previous work search",
             ));
@@ -116,6 +133,45 @@ impl Operation<'_> {
         let query = format!("{{title summary aliases}} : ({terms}) AND scope : ({scope_terms})");
         self.query(SEARCH, &[json!(query), json!(limit)])
             .map(Value::Array)
+    }
+
+    pub(super) fn read_current_work(&self) -> Result<Value, Failure> {
+        let selector = self.current_work(self.parse()?)?;
+        Ok(json!({"kind":selector.kind, "id":selector.value}))
+    }
+
+    fn current_work(&self, binding: CurrentWork) -> Result<previous_work::Selector, Failure> {
+        use previous_work::{Selector, SelectorKind};
+
+        let status = self.get_task_status(&binding.ticket, false)?;
+        if status["claimant"] != self.req.principal || status["generation"] != binding.generation {
+            return Err(Failure::new(
+                409,
+                "turn binding does not identify the current claim",
+            ));
+        }
+        let (kind, value) = if binding.phase {
+            let phase = self.query(
+                "SELECT phase_id, phase_path FROM workflow_nearest_task_phase WHERE task_id = ?1",
+                &[json!(&binding.ticket)],
+            )?;
+            let [phase] = phase.as_slice() else {
+                return Err(Failure::new(404, "current phase unavailable"));
+            };
+            let path = phase["phase_path"].as_str().ok_or_else(Failure::internal)?;
+            if !self.permitted("task", path, crate::authority::READ)? {
+                return Err(Failure::new(404, "current phase unavailable"));
+            }
+            let id = phase["phase_id"].as_str().ok_or_else(Failure::internal)?;
+            (SelectorKind::Phase, id.to_owned())
+        } else {
+            (SelectorKind::Ticket, binding.ticket)
+        };
+        Ok(Selector {
+            kind,
+            value,
+            file: None,
+        })
     }
 
     pub(super) fn rebuild_search(&self) -> Result<Value, Failure> {

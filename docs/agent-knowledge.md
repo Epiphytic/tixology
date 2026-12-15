@@ -492,11 +492,14 @@ entities to connect old paths to new paths. For components and errors,
 publish `tx:component` and `tx:errorSignature` literals. For tickets and
 phases, publish `tx:workItem` and `tx:phase` literals. Use the canonical
 local node IRI for a Tix endpoint that requires its own read grant. Use
-`code:label` or `code:qualifiedName` on a `code:Symbol` with a
-`code:physicalMemberOf` edge to a file entity. If more than one readable
+`code:label` on a `code:Symbol` with a `code:physicalMemberOf` edge to a
+file entity. A source can also supply `code:qualifiedName`. The service
+matches the qualified name only when the source supplies it. The generated
+code graph supplies labels. Use the file to distinguish equal labels.
+If more than one readable
 symbol matches, the response gives `resolution: "ambiguous"` and a list of
 candidates. Each candidate gives one `iri` and its readable `files`.
-Use the exact file and qualified name to refine the request.
+Use the exact file and symbol label to refine the request.
 
 Each item gives its kind, distance, applicability and evidence. RDF
 items give the readable source bindings and versions. A code citation can
@@ -520,3 +523,97 @@ Run `python3 -B qa/agent_knowledge_previous_work.py --host native` for
 SQLite. Use `--host workerd` for local workerd. Set `PYTHONPATH` to
 `crates/native/scripts`. Use `--profile 8` to compare eight signed reads
 at depths one and four for a capability with 120 related decisions.
+
+## Find knowledge and record evidence (AK12)
+
+Use each command with the selected project and signing identity.
+
+| Command | Result |
+| --- | --- |
+| `tix knowledge` | Applicable work for the ticket in the current turn binding |
+| `tix knowledge --current-phase` | Applicable work for the nearest phase of the bound ticket, when the signer can read that phase |
+| `tix knowledge --ticket ID` or `--phase ID` | Applicable work for the named ticket or phase |
+| `tix knowledge --file PATH`, `--component LABEL`, `--capability IRI`, or `--error-signature TEXT` | Applicable work for the named subject |
+| `tix knowledge --symbol NAME --file PATH` | Applicable work for the symbol in that repository-relative file |
+| `tix search QUERY` or `tix knowledge QUERY` | Text matches across readable project records |
+| `tix history --file PATH` or `tix decisions --file PATH` | History or decisions for a previous-work selector |
+| `tix knowledge read ID` | Read a memory, node, comment, or RDF resource by its result ID |
+
+Use `--current-ticket` to select the bound ticket explicitly. Current
+selectors check that the signer still holds the binding's claim generation.
+If the bound ticket has no readable phase, use `--ticket ID` to read the
+ticket's work. Use `--phase ID` when you know a different readable phase.
+
+The default text result gives the available answer text, source ID,
+verification state, and evidence. Use `--brief` for the source and first
+line. Use `--full` for applicability and other source details. Use
+`--evidence` for source IDs and evidence links. Use `--json` for the
+complete response fields. Use `--limit` to increase the result limit.
+If a result shows a pending or unavailable graph index, the result can be
+incomplete. Use a narrower selector if the graph work limit is reached.
+For text search, use `tix search QUERY --offset N` for the next page.
+
+Use `tix knowledge read ID --kind TYPE` if different source types have the
+same ID. The kinds are `memory`, `suggestion`, `node`, `history`, `comment`,
+`phase`, and `rdf`. Use `ticket:sequence` for a comment. Use an IRI for an
+RDF resource. Use `--full` or `--json` to read the available source record.
+
+### Learn in a scope
+
+Run `tix learn help --ticket ID` or `tix learn help --phase ID` to get
+commands for the signed permissions in that scope. Add `--json` to get
+the permissions and command list. You can repeat `--ticket` and `--phase`.
+All linked paths must allow the operation. In a bound turn, `tix learn help`
+uses the current ticket. Use `--project-wide` to use project-wide task grants.
+
+```sh
+tix learn record display-check 'The repaired display passed its test.' \
+  --ticket display --file src/output.rs --component output \
+  --confidence verification --evidence test:display-check --ttl 86400
+tix learn read display-check --full
+```
+
+Give each record a stable ID. With write permission, `tix learn record`
+publishes memory. With suggest permission only, it saves a suggestion.
+Use `--publish` to require publication. Use `--suggest` to request review.
+Use `tix learn read ID --suggestion` to read a suggestion. Suggestion approval
+or rejection requires a different signer with approval permission.
+Use `tix learn approve ID` or `tix learn reject ID` for that decision.
+
+Use one lifetime flag. Use `--ttl SECONDS`, `--expires-at UNIX_SECONDS`,
+`--until-ticket ID`, `--until-phase ID`, `--until-session TICKET:GENERATION`,
+`--until-run TICKET:ENROLLMENT`, `--until-version TRACK:VERSION`,
+`--until-revision TICKET:REVISION`, or `--permanent`. Use the lifetime scope
+rules in [AK09](#set-memory-lifetime-ak09). A project administrator can
+run `tix learn activate-version TRACK VERSION --expected-version CURRENT`.
+For the first version on a track, omit `--expected-version`.
+
+Use `tix learn confirm ID --expected-sequence N` to confirm a record or
+change its lifetime. Supply a lifetime flag to renew it. Use `tix learn
+challenge ID --expected-sequence N` to dispute a record. Use `tix learn
+replace ID SUCCESSOR TEXT --expected-sequence N` to save a successor with
+the same scope. Use `tix learn retire ID --expected-sequence N` to end a
+record. Use zero before the first lifecycle change. Read the current record
+before you resolve a sequence conflict.
+
+For a duplicate ID or an interrupted record request, the CLI reads the
+record with the same signer. It checks the author, scope, body, confidence,
+evidence, and lifetime. An exact match gives the stored result. A different
+record gives a conflict. If the write outcome is still unknown, read the
+record before you retry. Keep the same ID, scope, and content for that retry.
+
+After a lost response to a challenge, replacement, or retirement, the CLI
+reads the receipt for the next sequence. It checks the signer, action, and
+evidence. For a replacement, it also checks the successor. If the outcome
+is still unknown, run `tix learn receipt ID N` with the next sequence and
+the original signer. Compare the receipt with the requested change. A
+receipt requires current read and write permission and the retained scope.
+Before retrying a version activation, use `tix learn version TRACK` to
+check the active version.
+
+Run the signed CLI check against SQLite or local workerd.
+
+```sh
+python3 -B qa/agent_knowledge_cli.py --host native --profile 120
+python3 -B qa/agent_knowledge_cli.py --host workerd
+```

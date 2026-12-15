@@ -217,6 +217,14 @@ fn validate_evidence(value: &str) -> Result<(), Failure> {
 }
 
 impl Operation<'_> {
+    pub(super) fn read_workflow_phase(&self, id: &str) -> Result<Value, Failure> {
+        let phase = self.require_readable_phase(id)?;
+        Ok(
+            json!({"id":id,"kind":"phase","path":phase.path,"revision":phase.revision,
+            "commit":phase.merge_commit,"status":phase.stage.map(Stage::name)}),
+        )
+    }
+
     fn workflow_phase(&self, id: &str) -> Result<Phase, Failure> {
         validate_id(id)?;
         let row = self
