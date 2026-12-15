@@ -10,6 +10,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import sqlite3
+import sys
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from time import monotonic, sleep
@@ -20,9 +21,12 @@ from run import native, worker
 from signing import build_signer
 from workflow_lifecycle_first_event import request
 from workflow_phased_coordinator import claim_request, enroll
-from workflow_rework_profile import signed
+from workflow_rework_profile import BUILDER, signed
 from workflow_schedule import BRANCH, PHASES, RELEASE, policy, seed
 from workflow_staged_integration import check_schema
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
+import role_standby as standby
 
 SCALING = RELEASE + "/scaling"
 DECISION_KEYS = {"active", "productive", "limit", "admit", "reason", "next"}
@@ -61,6 +65,52 @@ def ledger(state):
     return events, [limit for (limit,) in limits]
 
 
+def observe_workspace(send, workspace, window_open):
+    workspace.mkdir()
+    file = workspace / "src/common.rs"
+    file.parent.mkdir()
+    file.write_text("preexisting\n")
+    plan = {
+        "phase": "release",
+        "roles": [{"stage": "build", "signer": BUILDER, "workspace": str(workspace)}],
+    }
+    monitor = standby.ScalingMonitor(plan, workspace)
+    posts = []
+
+    def transport(command, method, route, *args, body=None, timeout):
+        assert command == "request" and timeout == 10
+        assert route == "/phases/release/schedule" + ("/scaling" if method == "POST" else ""), route
+        result = send(method, RELEASE + ("/scaling" if method == "POST" else ""), body)
+        if method == "POST":
+            assert args == ("--json", "-")
+            posts.append((body, result))
+        else:
+            assert method == "GET" and not args and body is None
+        return result
+
+    with patch.object(standby, "read", side_effect=transport):
+        monitor.tick(0)
+        assert len(posts) == 1 and posts[0][0] == {"events": []}, posts
+        assert posts[0][1]["active"] == 1 and posts[0][1]["productive"] == 0, posts
+        assert posts[0][1]["active_scopes"][0]["id"] == "primary", posts
+        (workspace / "unrelated.txt").write_text("out of scope\n")
+        monitor.tick(60)
+        assert len(posts) == 2 and posts[1][0] == {"events": []}, posts
+        file.write_text("in scope change\n")
+        sleep(max(0, window_open - monotonic()))
+        monitor.tick(120)
+
+    assert len(posts) == 3, posts
+    body, expanded = posts[-1]
+    (observation,) = body["events"]
+    assert observation == {
+        "id": "primary", "kind": "diff",
+        "digest": standby.scoped_digest(workspace, {"files": ["src/common.rs"]}),
+    }, observation
+    assert len(observation["digest"]) == 64, observation
+    return observation, expanded
+
+
 def exercise(host, options, state, signer):
     with host(state, **options) as origin:
         send = request(origin, signer)
@@ -93,8 +143,7 @@ def exercise(host, options, state, signer):
         ]}, status=400)
         assert decision(send)["productive"] == 0
         send("POST", SCALING, {"events": [{**observation, "kind": "accepted"}]}, status=400)
-        sleep(max(0, window_open - monotonic()))
-        expanded = decision(send, {"events": [observation]})
+        observation, expanded = observe_workspace(send, state.with_name(f"{state.name}-workspace"), window_open)
         assert expanded["active"] == expanded["productive"] == 1, expanded
         assert expanded["limit"] == 2 and len(expanded["admit"]) == 1, expanded
         assert expanded["admit"][0] in {"left", "right"}, expanded
@@ -119,8 +168,8 @@ def exercise(host, options, state, signer):
         assert observed["active"] == 2 and observed["productive"] == 0, observed
 
     events, limits = ledger(state)
-    assert len(events) == 1 and events[0][:3] == ("primary", "test", observation["digest"]), events
-    assert limits == [1, 2], limits
+    assert len(events) == 1 and events[0][:3] == ("primary", "diff", observation["digest"]), events
+    assert limits == [1, 1, 1, 2], limits
     with host(state, **options) as origin:
         send = request(origin, signer)
         assert send("POST", primary_route, primary_body, actor=3, raw=True) == receipt
@@ -130,7 +179,7 @@ def exercise(host, options, state, signer):
         assert replayed["productive"] == 0 and replayed["admit"] == [], replayed
     replayed_events, replayed_limits = ledger(state)
     assert replayed_events == events, replayed_events
-    assert len(replayed_limits) == 3 and replayed_limits[:2] == limits, replayed_limits
+    assert len(replayed_limits) == len(limits) + 1 and replayed_limits[:-1] == limits, replayed_limits
     return tuple(tuple(result[key] for key in ("active", "productive", "limit"))
                  for result in (baseline, expanded, replayed))
 
