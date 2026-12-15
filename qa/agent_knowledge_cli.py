@@ -38,6 +38,8 @@ def relay():
                 payload = reply.read()
             key = (self.command, self.path)
             self.server.routes.append((key, reply.status))
+            if self.server.observe:
+                self.server.responses.append(json.loads(payload))
             self.send_response(reply.status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -54,6 +56,8 @@ def relay():
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Forward) as server:
         server.routes = []
+        server.observe = False
+        server.responses = []
         server.drop = set()
         thread = Thread(target=server.serve_forever, args=(0.05,))
         thread.start()
@@ -288,7 +292,102 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
             results = read("knowledge", "--file", FILE, "--limit", "100")
             assert len(results["items"]) == min(100, profile + 2), results
         print(f"memory_records={profile} results={len(results['items'])} reads=5 mean_ms={(perf_counter() - started) * 200:.2f}")
+    ticket_listing(invoke, read, send, proxy, profile)
     print("Signed knowledge query and lifecycle checks passed")
+
+
+def ticket_listing(invoke, read, send, proxy, profile):
+    branch = "/task/listing/"
+    statuses = {
+        "a-completed": "completed", "b-open": "open", "c-leased": "claimed",
+        "d-blocked": "blocked", "e-held": "held", "f-review": "awaiting_review",
+    }
+    document = {"ticket_schema_version": 1, "issue_type": "bug",
+                "files": [FILE], "discovery": ["fixture source"]}
+    worker = invoke("pubkey", actor=2).strip()
+    send("POST", "/grants", {"id": "listing-worker", "parent_id": "root-task", "branch": branch,
+                             "recipient": worker, "actions": ["read", "claim", "write"]})
+    for ticket in statuses:
+        send("POST", "/nodes", {"id": ticket, "path": branch + ticket + "/",
+                                "title": "Listfixture " + ticket, "document": document})
+    send("POST", "/nodes", {"id": "hidden-listing", "path": "/task/listing-other/hidden/",
+                            "title": "Listfixture hidden", "document": document})
+    send("POST", "/phases", {"id": "listing", "path": branch})
+    send("POST", "/phases/listing/accept", {"tasks": list(statuses)})
+    send("POST", "/edges", {"from_id": "d-blocked", "to_id": "b-open", "kind": "depends_on"})
+
+    def claim(ticket):
+        return send("POST", f"/tasks/{ticket}/claim", {"lease_seconds": 120}, actor=2)
+
+    lease = claim("a-completed")
+    send("POST", "/tasks/a-completed/complete", {"token": lease["token"]}, actor=2)
+    claim("c-leased")
+    for ticket, action, fields in (
+        ("e-held", "hold", {"next_owner": worker}),
+        ("f-review", "submit", {"artifact_head": REVISION}),
+    ):
+        lease = claim(ticket)
+        send("POST", f"/tasks/{ticket}/detached-review/{action}", {
+            **{key: lease[key] for key in ("revision", "token", "claim_id", "generation")},
+            "operation_id": f"listing-{action}", "evidence": EVIDENCE, **fields,
+        }, actor=2)
+
+    def ids(page, key="items"):
+        return [item["id"] for item in page[key]]
+
+    expected = list(statuses)[1:]
+    for command, field, endpoint in (
+        (("list", "--text", "Listfixture"), "items", "tasks/list"),
+        (("search", "Listfixture"), "hits", "search"),
+    ):
+        proxy.routes.clear()
+        proxy.responses.clear()
+        proxy.observe = True
+        try:
+            response = read(*command, actor=2)
+        finally:
+            proxy.observe = False
+        assert proxy.routes == [(("POST", f"/projects/{PROJECT}/{endpoint}"), 200)]
+        assert proxy.responses == [response]
+        assert response["total"] == len(expected) and ids(response, field) == expected, response
+        assert ids(read(*command, "--completed-only", actor=2), field) == ["a-completed"]
+        assert ids(read(*command, "--include-completed", actor=2), field) == list(statuses)
+
+    assert {row["id"]: row["status"] for row in
+            read("list", "--phase", "listing", actor=2)["items"]} == {
+                ticket: statuses[ticket] for ticket in expected
+            }
+    assert ids(read("list", "--phase", "listing", "--owner", "me", "--status", "claimed",
+                    "--type", "bug", "--file", FILE, "--discovery", "fixture source",
+                    "--newer-than-seconds", "300", "--text", "Listfixture", actor=2)) == ["c-leased"]
+    assert ids(read("list", "--blocker", "b-open", "--status", "blocked", actor=2)) == ["d-blocked"]
+    assert ids(read("list", "--review", "held", actor=2)) == ["e-held"]
+    assert ids(read("list", "--review", "awaiting-review", actor=2)) == ["f-review"]
+    assert ids(read("list", "--status", "completed", actor=2)) == ["a-completed"]
+    assert read("list", "--path", "/task/public/", actor=2)["total"] == 1
+    filters = ("list", "--text", "Listfixture", "--limit", "2")
+    first = read(*filters, actor=2)
+    assert first["total"] == 5 and ids(first) == expected[:2]
+    second = read(*filters, "--cursor", first["next_cursor"], actor=2)
+    assert second["total"] == 5 and ids(second) == expected[2:4]
+    last = read(*filters, "--cursor", second["next_cursor"], actor=2)
+    assert last["total"] == 5 and ids(last) == expected[4:] and last["next_cursor"] is None
+    assert "400" in invoke(*filters, "--cursor", first["next_cursor"], "--status", "claimed",
+                           actor=2, code=1)
+
+    if profile:
+        for i in range(profile):
+            ticket = f"profile-list-{i:04}"
+            send("POST", "/nodes", {"id": ticket, "path": branch + ticket + "/",
+                                    "title": "Listfixture profile", "document": document})
+        for limit in (20, 100):
+            start = perf_counter()
+            for _ in range(5):
+                page = read("list", "--file", FILE, "--text", "Listfixture",
+                            "--limit", str(limit), actor=2)
+                assert page["total"] == profile + 5
+                assert len(page["items"]) == min(limit, profile + 5)
+            print(f"list rows={profile + 5} limit={limit} reads=5 mean_ms={(perf_counter() - start) * 200:.2f}")
 
 
 def main():

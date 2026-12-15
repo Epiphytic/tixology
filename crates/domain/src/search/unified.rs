@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value, json};
 
-use crate::{Failure, Operation, knowledge_memory::MemoryScope};
+use crate::{Failure, Operation, knowledge_memory::MemoryScope, ticket_list::Completion};
 
 use super::{hex_path, prefix_terms, validate_limit};
 
@@ -32,6 +32,11 @@ WITH ranked AS MATERIALIZED (
         AND t.claim_id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[2]' END
         AND t.turn_id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[3]' END
     WHERE knowledge_search_fts MATCH ?1
+      AND CASE ?5
+          WHEN 'completed' THEN d.kind = 'ticket' AND n.task_open = 0
+          WHEN 'unfinished' THEN d.kind <> 'ticket' OR n.task_open = 1
+          ELSE TRUE
+      END
       AND CASE d.kind
           WHEN 'memory' THEN d.key IN (SELECT value FROM json_each(?2))
           WHEN 'comment' THEN t.rowid IS NOT NULL
@@ -208,6 +213,7 @@ impl Operation<'_> {
         limit: u16,
         offset: u32,
         mut scope: UnifiedScope,
+        completion: Completion,
     ) -> Result<UnifiedSearchPage, Failure> {
         validate_limit(limit)?;
         let terms = prefix_terms(query)?;
@@ -229,7 +235,9 @@ impl Operation<'_> {
             .collect::<Vec<_>>();
         let mut visible_memories = Vec::new();
         let content = format!("{{title body aliases}} : ({terms})");
-        if paths.iter().any(|path| path.starts_with("/task/")) {
+        if !matches!(completion, Completion::Completed)
+            && paths.iter().any(|path| path.starts_with("/task/"))
+        {
             let candidates = self.query(
                 MEMORY_CANDIDATES,
                 &[
@@ -274,6 +282,7 @@ impl Operation<'_> {
                 json!(json!(visible_memories).to_string()),
                 json!(limit),
                 json!(offset),
+                json!(completion),
             ],
         )?;
         let total = rows

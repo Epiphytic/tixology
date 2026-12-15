@@ -77,15 +77,17 @@ def run(host, state, signer, predecessor, profile):
 
         result = search()
         hits = result["hits"]
-        assert result["total"] == len(hits) == 6 and result["next_offset"] is None, result
+        assert result["total"] == len(hits) == 5 and result["next_offset"] is None, result
         by_kind = {kind: [hit for hit in hits if hit["kind"] == kind]
                    for kind in ("spec", "history", "ticket", "comment", "memory")}
         assert by_kind["spec"][0]["id"] == "spec"
         assert by_kind["history"][0]["id"] == "decision"
         assert by_kind["history"][0]["recorded_at"] > 0
         assert by_kind["history"][0]["evidence"] == ["a" * 40]
-        assert [hit["id"] for hit in by_kind["ticket"]] == ["active", "complete"]
-        assert by_kind["ticket"][1]["status"] == "completed"
+        assert [hit["id"] for hit in by_kind["ticket"]] == ["active"]
+        complete, = search(completion="completed")["hits"]
+        assert complete["id"] == "complete" and complete["status"] == "completed"
+        assert search(completion="all")["total"] == 6
         assert by_kind["comment"][0]["ticket_id"] == "active"
         assert by_kind["comment"][0]["recorded_at"] > 0
         assert by_kind["comment"][0]["verification"] == "reported"
@@ -106,7 +108,7 @@ def run(host, state, signer, predecessor, profile):
         memory("another-restricted", tickets=["hidden"])
         assert search() == result
         pages = [search(limit=2, offset=offset) for offset in range(0, 8, 2)]
-        assert [page["total"] for page in pages] == [6, 6, 6, 6]
+        assert [page["total"] for page in pages] == [5, 5, 5, 5]
         assert [page["next_offset"] for page in pages] == [2, 4, None, None]
         assert [hit for page in pages for hit in page["hits"]] == hits
         assert search(limit=0, expect=400)
