@@ -700,15 +700,17 @@ tx:verifiedBriefDeliveryChange a tx:PullRequest ;
     rdfs:label "feat(agent-turn): deliver verified execution briefs before planning (AK06)" ;
     tx:workItem "import-7f70c92d9283b2a2fa295131e9f100563384906af8f400699bf25b358e78b567" ;
     tx:follows tx:claimExecutionBriefChange ;
-    rdfs:comment "Add CLI brief negotiation and managed role reads. Deliver the verified assignment through agent-turn 0.23.0. Document startup and recovery, exercise both hosts and supply legacy protocol responses in the idle cancellation and stale generation fixtures. Supply a legacy snapshot in the OpenCode fixture so the test reaches the stale assignment check. Update both graphs and record the merge of PR 399." ;
+    rdfs:comment "Add CLI brief negotiation and managed role reads. Deliver the verified assignment through agent-turn 0.23.0. Signed title-only claims exposed an incorrect object requirement. The CLI and host now accept any canonical document value and reject a missing field. Document startup and recovery, exercise both hosts and supply legacy protocol responses in the idle cancellation and stale generation fixtures. Supply a legacy snapshot in the OpenCode fixture so the test reaches the stale assignment check. Update both graphs and record the merge of PR 399." ;
     tx:affects tx:verifiedBriefDelivery, tx:boundHostIntake, tx:claimExecutionBrief, tx:claimResume, tx:workflowRoleStartupIntake, tx:workflowScopedRoleStandby, tx:supervisedWorkerLoop, tx:verification, tx:repositoryOntologies ;
     tx:verification "CLI tests passed 207 with 20 fixture tests ignored. Passed 124 agent-turn, 28 standby, seven telemetry and 14 stop supervisor tests. All 14 tests in qa/test_other_host_lifecycle.py passed. Native Codex startup delivered a 511 KiB Unicode brief once and blocked an altered snapshot.",
         "Signed SQLite and local workerd checks passed for bound reads and exact claim replay. Each refusal (409 and 413) used one POST and left the ticket open. Both hosts delivered 252000 bytes of reference content.",
+        "Four focused Rust tests and five Python tests passed. Signed CLI claims on SQLite and local workerd preserved null documents for title-only tasks. On both hosts role_standby.managed_brief included each signed builder, reviewer and integrator payload once and refused an expiring lease.",
         "Signed managed builder, two review and integration reads returned 3120, 3392, 3933 and 2890 bytes. In that order SQLite took 87.68, 42.82, 46.99 and 65.08 ms and local workerd took 26.53, 15.19, 15.12 and 18.45 ms." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/400/files>,
         commit:85f2df2456fbd07f4854481f2af838e6783d94bd, commit:6e94ea614eeff30b662ab296e7780347c5753844,
         commit:0bb7d354e9dc9ae0a9a1b78812ffb10316c3e34a, commit:eb4f430652ffa916b25048dd56f831ad8c8e8259,
-        commit:7638d6f67bef8883cd19bff764a35d923d4fd9e8, <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
+        commit:7a18a740dbc9c110b67f6a281a81a421c1d7f4d8, commit:7638d6f67bef8883cd19bff764a35d923d4fd9e8,
+        commit:883a7835c8470025f431b67edfa33f63e34b8733, commit:6bc0a3633aebd5dcfc3022b63639c5c707c6d25c .
 
 tx:verifyBriefBeforeFirstInput a tx:Decision ;
     rdfs:label "Verify the current assignment before exposing its brief to a worker" ;
