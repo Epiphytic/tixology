@@ -204,7 +204,21 @@ tx:boundHostActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
 
+tx:localCommitNotifications a tx:Capability ;
+    rdfs:label "Offer relevant commits to other assigned local sessions" ;
+    rdfs:comment "The assigned Git shim records successful commit, merge and rebase objects with an action marker. The logical session signs the exact commit and repository scope. The receiving hook verifies that proof and checks current signed path read access. The shared ledger suppresses session echoes across resume and deduplicates offers. An equivalent rebased patch with the same author and subject produces no second record.",
+        "The hook checks recent file access and edit paths after tools and user prompts. Match rename paths on either side and deletion paths from the commit diff against the first parent. A late overlapping path can make a retained commit relevant. The local feed retains up to 1024 records for 24 hours within 8 MiB. Each hook gives up to four notices with up to 12 paths each." ;
+    tx:partOf tx:agentNotificationDeliveryLedger ;
+    rdfs:seeAlso tx:boundGitActivity, tx:localCommitNotificationsChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/notification-delivery.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/commit_notifications.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/commit-notification-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/commit_origin.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_commit_notifications.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/commit_origin.rs> .
+
 tx:agentNotificationDeliveryLedger a tx:Capability ;
+    rdfs:seeAlso tx:localCommitNotifications ;
     rdfs:label "Deduplicate verified notification offers by session" ;
     rdfs:comment "A shared local ledger takes authenticated attribution from adapters. Screen commit origins and meaningful memory creator and editor sessions before ranking or rendering. Suppress missing or conflicting attribution and changes originating from the destination session. Use a stable session handle across claimed work and reconnects.",
         "Allow an offer only after an exact current access check. Reserve checks for five seconds and allow at most three attempts for each change and session. Record each offer durably before returning its receipt. Confirmation is idempotent. An uncertain adapter handoff remains suppressed. Feeds advance their own bounded cursors by compare-and-set. The shared SQLite ledger has a 16 MiB limit and reserves four retirement pages. Retirement of a permanently ended verified audience releases receipts, cursors and unconflicted attribution with no active references. It leaves an exact fence for that audience and retains every poisoned origin fence. Active audience suppression stays in force. Irreducible fences at capacity raise LedgerCapacityError and pause delivery." ;
