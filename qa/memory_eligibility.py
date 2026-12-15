@@ -61,6 +61,15 @@ def exercise(host, directory, signer):
         create("visible-memory", visible)
         create("hidden-memory", hidden)
         create("wrong-file", {"tickets": ["visible"], "files": ["src/unrelated.rs"]})
+        timing_scope = {"tickets": ["visible"], "files": ["src/timing.rs"]}
+        create("decay", timing_scope, criticality="high")
+        create("explicit", timing_scope, criticality="low", new_for=600)
+        create("override", timing_scope)
+        def timing():
+            return {row["id"]: row["reason"] for row in eligible({
+                "scope": timing_scope, "policy": {"threshold": 80, "brand_new_seconds": 0},
+            }, actor=2)["candidates"]}
+        assert timing() == {"decay": "score_threshold", "explicit": "explicit_new", "override": "critical"}
         create("self", visible, origin_session=21, new_for=3600)
         create("self-editor", visible, new_for=3600)
         path = "/memory/self-editor/confirm"
@@ -99,6 +108,20 @@ def exercise(host, directory, signer):
             samples.append((perf_counter() - start) * 1000)
         print(json.dumps({"workload": "representative", "requests": len(samples),
                           "median_signed_ms": round(statistics.median(samples), 2)}))
+
+    with closing(sqlite3.connect(project_db(directory))) as db, db:
+        db.execute("UPDATE knowledge_memory SET published_at = ?, meaningful_at = ? "
+                   "WHERE id IN ('decay', 'explicit', 'override')", (int(time()) - 86400,) * 2)
+        db.execute("UPDATE knowledge_memory SET new_until = ? WHERE id = 'explicit'", (int(time()),))
+    with host(directory) as origin:
+        assert timing() == {"override": "critical"}
+        selected = call("GET", "/memory/override", actor=2)
+        assert selected["body"] == SECRET
+        call("POST", "/grants/visible-reader/revoke")
+        call("GET", "/memory/override", actor=2, expect=404)
+        eligible({"scope": timing_scope, "ids": [selected["id"]]}, actor=2, outcome=404)
+        print(json.dumps({"workload": "lifecycle", "decay": True, "new_expiry": True,
+                          "critical_override": True, "revocation": True}))
 
     public = subprocess.check_output(
         [signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": f"{22:064x}"}, text=True,

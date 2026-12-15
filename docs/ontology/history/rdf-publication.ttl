@@ -1958,7 +1958,9 @@ tx:shareStagingQuotaAccountingWithAdmission a tx:Decision ;
 tx:history tx:includes tx:rdfRetainedStagingCapacityChange .
 
 tx:rdfRetainedStagingCapacityChange a tx:PullRequest ;
-    tx:number 454 ; tx:state "open" ;
+    tx:number 454 ; tx:state "merged" ;
+    tx:mergeCommit commit:e3bae211655eb28f38c46b166679c3487cfdf1ee ;
+    tx:mergedAt "2026-12-15T22:24:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/454> ;
     rdfs:label "fix(rdf): retain up to 4096 staged receipts per project" ;
     tx:follows tx:rdfStagingQuotaDiagnosticsChange ;
