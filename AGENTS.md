@@ -160,6 +160,9 @@ Use agy with Neon as the preferred reviewer for the plan and each implementation
 Use the current signed brief for the assignment, status and applicable rules.
 Check the effective revision and the required policy first.
 Use the supplied next action when it agrees with those checks and the available evidence.
+A new lease can change the generation without changing the assigned revision.
+Use the previous worker's report as evidence for that revision.
+A generation change alone requires no reconciliation.
 Keep a pending revision, a conflicting handoff or an uncertain receipt separate from confirmed progress.
 Resolve the specific uncertainty before you change a file.
 Preserve unrelated edits.

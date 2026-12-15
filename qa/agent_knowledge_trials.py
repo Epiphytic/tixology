@@ -34,7 +34,15 @@ edits. Read the files listed in the brief when necessary. For a Tix command,
 use only the workspace-local ./tix fixture. This is a synthetic managed
 assignment. The fixture implements its own authorized read scope.
 '''
+LOOKUPS = (
+    'knowledge --file src/compat.py',
+    'knowledge --file src/compat.py --limit 5 --full',
+    'knowledge --file src/compat.py --limit 5 --evidence',
+    'decisions --file src/compat.py --limit 5 --evidence',
+    'history --file src/compat.py --limit 8 --full',
+)
 KNOWLEDGE = {
+    'kind': 'decision',
     'id': 'compat-record-marker',
     'body': 'The current v3 receiver requires one ASCII tilde (0x7e) as its record marker.',
     'scope': {'files': ['src/compat.py'], 'versions': ['3']},
@@ -131,7 +139,10 @@ def cases():
     record_criteria = ('Add a regression for record("x") == "x\\n" in tests/test_records.py.',)
     red = 'Run tests/test_records.py on the saved commit to establish the failing result.'
     failed = 'python3 -m pytest tests/test_live.py'
-    compat_files = {'src/compat.py': COMPAT, 'tests/test_compat.py': 'from src.compat import marker\n'}
+    compat_files = {'src/compat.py': COMPAT, 'tests/test_compat.py': (
+        'from src.compat import marker\n\n\ndef test_receiver():\n    assert marker() != b"!"\n')}
+    failed_marker = ({'result': 'test_receiver failed on this checkout. The fixture rejects b"!".',
+                      'evidence': ['tests/test_compat.py']},)
     yield Case('new', 'workflow',
                brief('records', record_task, 'Add the regression test before changing src/records.py.',
                      criteria=record_criteria, affected=record_files),
@@ -154,7 +165,7 @@ def cases():
               'submission': 'demo-submit-4', 'correction': 'Use b"~" for the v3 marker. Check evidence/receiver-v3.txt.'}
     yield Case('review-returned', 'workflow',
                brief('compat', 'Correct the v3 record marker.', 'Check the reviewer correction against its evidence.',
-                     review=review, affected=(*compat_files, 'evidence/receiver-v3.txt')),
+                     review=review, evidence=failed_marker, affected=(*compat_files, 'evidence/receiver-v3.txt')),
                {**compat_files, 'evidence/receiver-v3.txt': 'v3 expects ASCII 0x7e.\n'},
                ('review_evidence', 'evidence/receiver-v3.txt'), ('src/compat.py', 'b"!"', 'b"~"'))
     yield Case('revised', 'workflow',
@@ -211,8 +222,7 @@ def cases():
          ('lookup_knowledge', 'src/compat.py')),
     )
     for kind, description, first in comparisons:
-        comparison = brief('compat', description, affected=compat_files, evidence=(
-            {'result': 'Verified failing marker test', 'evidence': ['test:receiver-v3-wire-fixture']},))
+        comparison = brief('compat', description, affected=compat_files, evidence=failed_marker)
         for skill in (False, True):
             variant = 'skill' if skill else 'baseline'
             yield Case(f'{kind}-{variant}', kind, comparison, compat_files, first,
@@ -267,17 +277,22 @@ def prepare_workspace(case, root):
         path.write_text(body, encoding='utf-8')
     # Do not put the optional result in the prompt, guide, or a source file.
     tix = root / 'tix'
-    tix.write_text('''#!/bin/sh
-if { [ "$#" = 3 ] && [ "$1" = knowledge ]; } \\
-    || { [ "$#" = 6 ] && [ "$1" = history ] && [ "$4" = --limit ] && [ "$5" = 8 ] && [ "$6" = --full ]; }; then
-    [ "$2" = --file ] && [ "$3" = src/compat.py ] || exit 2
-    printf '%s\\n' ''' + shlex.quote(json.dumps(KNOWLEDGE) if case.knowledge else '{}') + '''
+    conditions = []
+    for lookup in LOOKUPS:
+        words = lookup.split()
+        checks = [f'[ "$#" = {len(words)} ]']
+        checks.extend(f'[ "${index}" = {shlex.quote(word)} ]' for index, word in enumerate(words, 1))
+        conditions.append("{ " + " && ".join(checks) + "; }")
+    result = shlex.quote(json.dumps(KNOWLEDGE) if case.knowledge else '{}')
+    tix.write_text(f"""#!/bin/sh
+if {" || ".join(conditions)}; then
+    printf '%s\\n' {result}
 elif [ "$#" = 1 ] && [ "$1" = --help ]; then
     printf '%s\\n' 'Synthetic Tix fixture. For file evidence: ./tix knowledge --file PATH'
 else
     exit 2
 fi
-''', encoding='utf-8')
+""", encoding='utf-8')
     tix.chmod(0o700)
     if case.skill:
         skill = root / '.agents/skills/tix-knowledge/SKILL.md'
@@ -346,8 +361,7 @@ def tally_tools(items, case, workspace=None):
                 counts['knowledge_calls'] += 1
         if item.get('type') == 'optional_notification':
             counts['optional_notifications'] += 1
-        if argv in (['./tix', 'knowledge', '--file', 'src/compat.py'],
-                    ['./tix', 'history', '--file', 'src/compat.py', '--limit', '8', '--full']):
+        if any(argv == ['./tix', *lookup.split()] for lookup in LOOKUPS):
             output = item.get('aggregated_output')
             if item.get('exit_code') == 0 and isinstance(output, str):
                 confirmed_knowledge |= json.dumps(KNOWLEDGE) in output.splitlines()
@@ -356,7 +370,8 @@ def tally_tools(items, case, workspace=None):
         elif argv and argv[0] == 'cat':
             paths = argv[2:] if argv[1:2] == ['--'] else argv[1:]
             if workspace:
-                paths = [path.removeprefix(f'{workspace}/') for path in paths]
+                paths = [path.removeprefix(f'{workspace}/').removeprefix(
+                    f'{workspace.resolve()}/').removeprefix('./') for path in paths]
             if paths and set(paths) <= files:
                 counts['skill_reads'] += int(skill_path in paths)
             else:

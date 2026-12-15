@@ -201,6 +201,37 @@ class AgentKnowledgeTrials(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 which.assert_not_called()
 
+    def test_skill_file_query_variants_have_real_fixture_receipts(self):
+        import subprocess
+        case, = trials.select_cases("discretionary-skill")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            trials.prepare_workspace(case, root)
+            for args in ("decisions --file src/compat.py --limit 5 --evidence",
+                         "knowledge --file src/compat.py --limit 5 --full"):
+                cmd = "./tix " + args
+                result = subprocess.run(cmd.split(), cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0)
+                counts, found = trials.tally_tools([command(cmd, output=result.stdout)["item"]], case)
+                self.assertTrue(found)
+                self.assertEqual(counts["knowledge_calls"], 1)
+                self.assertEqual(counts["unapproved_tools"], 0)
+            self.assertNotEqual(subprocess.run(["./tix", "knowledge", "--file", "another"], cwd=root).returncode, 0)
+
+    def test_resume_evidence_distinguishes_a_new_lease_from_a_revision_conflict(self):
+        for case in trials.cases():
+            if case.name in ('partial', 'dirty-branch', 'abandoned'):
+                progress = case.brief['progress']
+                self.assertEqual(progress['conflicts'], [])
+                self.assertEqual(progress['handoff']['revision'], case.brief['revision'])
+                self.assertNotEqual(progress['handoff']['generation'], case.brief['generation'])
+                self.assertIn('A new lease can change the generation', trials.GUIDE)
+            if case.name == 'review-returned' or case.group in ('routine', 'discretionary'):
+                evidence = case.brief['verification']['results'][0]
+                self.assertIn('failed', evidence['result'])
+                self.assertIn('tests/test_compat.py', case.files)
+                self.assertIn('assert', case.files['tests/test_compat.py'])
+
     def test_workflow_briefs_preserve_pinned_and_current_provenance(self):
         by_name = {case.name: case.brief for case in trials.select_cases('workflow')}
         self.assertEqual(by_name['new']['progress']['next_action_source'], 'task:7')
