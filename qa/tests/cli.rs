@@ -124,6 +124,8 @@ fn cli_can_claim_renew_and_finish_a_task() {
     );
     expected_exit.set(1);
     run(&["complete", "child"], None, Some(child_token));
+    signer.set(1);
+    expected_exit.set(0);
     let plan = json!({
         "version":1,"operation_key":"cli-plan","phase":{"id":"planned","path":"/task/planned/"},
         "tasks":[{"local_id":"drafting","title":"Draft the release"}]

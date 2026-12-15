@@ -54,14 +54,30 @@ fn late_graph_rejection_rolls_back_all_plan_writes() {
         Some(json!({"id":"withdrawn","path":"/task/withdrawn/","title":"Withdrawn"})),
         201,
     );
-    p.check(1, "POST", "/tasks/withdrawn/resolve", Some(json!({
-        "expected_version":1,"outcome":"obsolete","reason":"Withdrawn","evidence":["urn:fixture:withdrawn"]
-    })), 200);
     let mut body = plan("new");
     body["relationships"] = json!([
         {"from":"one","kind":"references","to":{"local":"two"}},
         {"from":"two","kind":"depends_on","to":{"ticket":"withdrawn","expected_version":1}}
     ]);
+    let preview = p.check(1, "POST", "/phases/plan/preview", Some(body.clone()), 200);
+    body["expected_digest"] = preview["digest"].clone();
+    p.check(1, "POST", "/tasks/withdrawn/resolve", Some(json!({
+        "expected_version":1,"outcome":"obsolete","reason":"Withdrawn","evidence":["urn:fixture:withdrawn"]
+    })), 200);
+    let bytes = serde_json::to_vec(&body).unwrap();
+    let auth = p.signed(1, "POST", "/phases/plan", &bytes);
+    let rejected = p.send("POST", "/phases/plan", &bytes, Some(&auth));
+    assert_eq!(rejected.0, 409, "{rejected:?}");
+    assert!(
+        rejected
+            .1
+            .contains("cannot establish graph solvability for this change")
+    );
+    assert_eq!(
+        p.send("POST", "/phases/plan", &bytes, Some(&auth)),
+        rejected
+    );
+    body.as_object_mut().unwrap().remove("expected_digest");
     let error = p.check(1, "POST", "/phases/plan/preview", Some(body.clone()), 409);
     assert_eq!(
         error["error"],

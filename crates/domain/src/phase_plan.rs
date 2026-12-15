@@ -56,11 +56,6 @@ struct Task {
     priority: Option<u8>,
     workflow_digest: Option<String>,
     enrollment_issuer: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "crate::workflow_integration_target::deserialize_target"
-    )]
-    integration_target: Option<crate::workflow_integration_target::IntegrationTarget>,
 }
 
 fn default_document() -> Value {
@@ -493,16 +488,14 @@ impl Operation<'_> {
         }
         let mut admissions = BTreeMap::new();
         for task in &plan.tasks {
-            let integration_target = task.integration_target.clone();
-            let owning_phase_id = integration_target.as_ref().map(|_| plan.phase.id.clone());
             let accepted = self.accept_workflow_task_with(
                 &nodes[&task.local_id].id,
                 AcceptTask {
                     expected_policy: None,
                     workflow_digest: task.workflow_digest.clone(),
                     enrollment_issuer: task.enrollment_issuer.clone(),
-                    integration_target,
-                    owning_phase_id,
+                    integration_target: None,
+                    owning_phase_id: None,
                 },
                 false,
             )?;

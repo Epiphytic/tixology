@@ -54,11 +54,11 @@ ordinary phase prerequisite. The new phase's work is gated on that producer's
 verified integration. Use the producer's current revision or `null` for an
 unstarted producer. The milestone's local ID appears in the result.
 
-Each task can specify `priority`, `workflow_digest`, `enrollment_issuer`,
-and `integration_target`. Workflow pins follow the normal package validation,
-qualification, and host requirements. For integration workflow packages, the
-plan provides the owning phase. A missing document defaults to an ordinary
-task. The server applies the built-in version 1 issue-type lint rules and
+Each task can specify `priority`, `workflow_digest`, and
+`enrollment_issuer`. Workflow pins follow the normal package validation,
+qualification, and host requirements. Packages that require a frozen
+integration target have separate acceptance prerequisites and are outside
+version 1 plans. A missing document defaults to an ordinary task. The server applies the built-in version 1 issue-type lint rules and
 requires a non-draft document. The `tix lint --rules` file is a client-side
 override. Signed project admission policy applies to every planned task
 against the final graph and workflow pins. Lint failures return field-level
