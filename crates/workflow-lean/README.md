@@ -182,3 +182,15 @@ The Lean model accepts resolved gate and comparison facts. The Rust tests cover
 the evidence pins, gate selection, reviewer identity, fallback sources, and
 decision digest. The proof does not establish that an external provider or
 reviewer supplied correct evidence.
+
+## Graph safety
+
+Run the finite-rule proof and shared graph vectors with the pinned compiler.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml -- \
+  verify-graph-safety --lean /absolute/path/to/bin/lean
+```
+
+See the [graph safety qualification](../../docs/workflow/graph-solvability.md#graph-safety-qualification)
+for the proof scope, Rust oracle checks, and host fixtures.

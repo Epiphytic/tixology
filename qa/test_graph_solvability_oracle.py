@@ -1,6 +1,7 @@
 """Exhaustive and focused cases for the offline solvability contract."""
 
 from itertools import permutations, product
+from pathlib import Path
 import unittest
 
 from graph_solvability_oracle import Action, Outcome, classify, task_dependency_actions
@@ -11,6 +12,34 @@ def action(fact, *requires):
 
 
 class GraphSolvabilityTests(unittest.TestCase):
+    def test_opaque_path_cannot_establish_an_external_wait(self):
+        hidden = Action("close", frozenset({"external"}), opaque=True)
+        self.assertEqual(classify(["close"], [hidden], external={"external"}),
+                         {"close": Outcome.UNKNOWN})
+        self.assertEqual(classify(["close"], [hidden]), {"close": Outcome.INFEASIBLE})
+
+    def test_shared_lean_vectors(self):
+        def facts(field):
+            return frozenset() if field == "-" else frozenset(field.split(","))
+
+        checked = 0
+        fixture = Path(__file__).parent / "fixtures/graph-safety.tsv"
+        for line_number, row in enumerate(fixture.read_text().splitlines(), 1):
+            if not row or row.startswith("#"):
+                continue
+            goal, initial, external, unknown, rules, expected = row.split("\t")
+            actions = []
+            if rules != "-":
+                for rule in rules.split(";"):
+                    fact, requires = rule.split(":")
+                    actions.append(Action(fact.removeprefix("!"), facts(requires), fact.startswith("!")))
+            actual = classify(
+                [goal], actions, initial=facts(initial), external=facts(external), unknown=facts(unknown),
+            )
+            self.assertEqual(actual[goal], Outcome(expected), f"vector line {line_number}")
+            checked += 1
+        self.assertGreater(checked, 0)
+
     def test_runnable_island_with_a_mixed_deadlock(self):
         actions = (
             action("island:complete"),

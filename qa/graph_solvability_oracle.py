@@ -15,10 +15,12 @@ class Outcome(Enum):
 class Action:
     fact: str
     requires: frozenset[str]
+    opaque: bool = False
 
 
-def reachable_facts(actions, assumptions):
+def reachable_facts(actions, assumptions, *, allow_opaque=False):
     """Enumerate states by trying every enabled action from every reached state."""
+    actions = tuple(action for action in actions if allow_opaque or not action.opaque)
     pending = [assumptions]
     visited = {assumptions}
     facts = set(assumptions)
@@ -48,7 +50,7 @@ def classify(goals, actions, *, initial=(), external=(), unknown=()):
     )
     results = dict.fromkeys(goals, Outcome.INFEASIBLE)
     for assumptions, outcome in scenarios:
-        facts = reachable_facts(actions, assumptions)
+        facts = reachable_facts(actions, assumptions, allow_opaque=outcome is Outcome.UNKNOWN)
         for goal, current in results.items():
             if current is Outcome.INFEASIBLE and goal in facts:
                 results[goal] = outcome

@@ -128,6 +128,16 @@ fn exclusive_routes_are_unknown_and_cannot_hide_impossible_terminal_states() {
     );
 }
 
+fn oracle_digest(name: &str) -> &'static str {
+    include_str!("../../../qa/fixtures/graph-oracle-digests.tsv")
+        .lines()
+        .find_map(|row| {
+            let (key, digest) = row.split_once('\t')?;
+            (key == name).then_some(digest)
+        })
+        .expect("checked-in oracle digest")
+}
+
 fn subset(facts: &[&str], mask: usize) -> Vec<String> {
     facts
         .iter()
@@ -203,7 +213,7 @@ fn directed_dependency_graphs_match_the_independent_oracle() {
     }
     assert_eq!(
         format!("{:x}", digest.finalize()),
-        "6d174595d0a73a8a17bcf06030f82c63258e53d5f3289283f9aee2591dd048e6",
+        oracle_digest("dependencies"),
     );
 }
 
@@ -245,6 +255,149 @@ fn alternative_rules_match_the_independent_oracle() {
     }
     assert_eq!(
         format!("{:x}", digest.finalize()),
-        "71562af662cb1f3a861ede1a77553df655f13e61acc56f4e04516f72e7bfea71",
+        oracle_digest("alternatives"),
+    );
+}
+
+#[test]
+fn shared_lean_vectors_match_the_production_solver() {
+    fn parse_facts(field: &str) -> Vec<String> {
+        match field {
+            "-" => Vec::new(),
+            _ => field.split(',').map(str::to_owned).collect(),
+        }
+    }
+
+    let mut checked = 0;
+    for (index, line) in include_str!("../../../qa/fixtures/graph-safety.tsv")
+        .lines()
+        .enumerate()
+    {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let columns = line.split('\t').collect::<Vec<_>>();
+        let [goal, initial, external, unknown, rules, expected] = columns.as_slice() else {
+            panic!("invalid vector at line {}", index + 1);
+        };
+        let graph = Graph {
+            goals: facts(&[goal]),
+            initial: parse_facts(initial),
+            external: parse_facts(external),
+            unknown: parse_facts(unknown),
+            rules: if *rules == "-" {
+                Vec::new()
+            } else {
+                rules
+                    .split(';')
+                    .map(|row| {
+                        let (produces, requires) = row.split_once(':').expect("valid shared rule");
+                        let opaque = produces.starts_with('!');
+                        Rule {
+                            produces: produces.strip_prefix('!').unwrap_or(produces).to_owned(),
+                            requires: parse_facts(requires),
+                            opaque,
+                        }
+                    })
+                    .collect()
+            },
+        };
+        let want = match *expected {
+            "feasible" => Feasible,
+            "conditional" => Conditional,
+            "unknown" => Unknown,
+            "infeasible" => Infeasible,
+            _ => panic!("invalid outcome at line {}", index + 1),
+        };
+        assert_eq!(
+            classify(&graph)[*goal],
+            want,
+            "vector at line {}",
+            index + 1
+        );
+        checked += 1;
+    }
+    assert!(checked > 0);
+}
+
+// This generator matches qa/graph_solvability_oracle_digest.py. The Python
+// oracle enumerates reachable states independently of Rust's agenda.
+struct Stream(u32);
+
+impl Stream {
+    fn draw(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0 as usize % bound
+    }
+
+    fn shuffle<T>(&mut self, values: &mut [T]) {
+        for index in (1..values.len()).rev() {
+            values.swap(index, self.draw(index + 1));
+        }
+    }
+}
+
+#[test]
+fn random_graphs_match_an_independent_opaque_route_oracle() {
+    use sha2::{Digest, Sha256};
+
+    let names = ["a", "b", "c", "d", "e", "f"];
+    let mut generator = Stream(0x6d2b79f5);
+    let mut permutations = Stream(0x175acb23);
+    let mut result = Sha256::new();
+    for case in 0..512 {
+        let initial = subset(&names, generator.draw(1 << names.len()));
+        let external = subset(&names, generator.draw(1 << names.len()));
+        let unknown = subset(&names, generator.draw(1 << names.len()));
+        let rules = (0..generator.draw(19))
+            .map(|_| {
+                let produces = names[generator.draw(names.len())].to_owned();
+                let opaque = generator.draw(4) == 0;
+                let requires = (0..generator.draw(6))
+                    .map(|_| names[generator.draw(names.len())].to_owned())
+                    .collect();
+                Rule {
+                    produces,
+                    opaque,
+                    requires,
+                }
+            })
+            .collect();
+        let mut graph = Graph {
+            goals: facts(&names),
+            initial,
+            external,
+            unknown,
+            rules,
+        };
+        let outcomes: Vec<_> = classify(&graph).into_values().collect();
+        for outcome in &outcomes {
+            result.update([match outcome {
+                Feasible => 0,
+                Conditional => 1,
+                Unknown => 2,
+                Infeasible => 3,
+            }]);
+        }
+        for shuffle in 0..100 {
+            permutations.shuffle(&mut graph.goals);
+            permutations.shuffle(&mut graph.initial);
+            permutations.shuffle(&mut graph.external);
+            permutations.shuffle(&mut graph.unknown);
+            permutations.shuffle(&mut graph.rules);
+            for rule in &mut graph.rules {
+                permutations.shuffle(&mut rule.requires);
+            }
+            assert!(
+                classify(&graph).into_values().eq(outcomes.iter().copied()),
+                "case {case}, shuffle {shuffle}"
+            );
+        }
+    }
+    assert_eq!(
+        format!("{:x}", result.finalize()),
+        oracle_digest("randomized")
     );
 }

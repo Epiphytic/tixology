@@ -7,6 +7,8 @@ check: unit runtime
 unit: unit-tests lint
 
 unit-tests:
+	python3 -B -m unittest discover -s qa -p test_graph_solvability_oracle.py
+	python3 -B qa/graph_solvability_oracle_digest.py --check
 	python3 -B qa/test_execution_brief.py
 	python3 -B qa/test_agent_knowledge_trials.py
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_agent_knowledge_path_hook.py

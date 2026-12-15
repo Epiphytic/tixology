@@ -1022,6 +1022,30 @@ tx:explainCurrentDispatchEvidence a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs> .
 
 
+tx:history tx:includes tx:graphSolvabilityBoundsQualificationChange .
+
+tx:graphSolvabilityBoundsQualificationChange a tx:PullRequest ;
+    tx:number 461 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/461> ;
+    rdfs:label "fix(graph): exclude opaque witnesses and qualify solvability bounds" ;
+    tx:workItem "au-16" ;
+    tx:follows tx:graphSolvabilityOracleChange, tx:graphSolvabilityFixedPointChange, tx:graphSolvabilityReportChange ;
+    rdfs:comment "Keep opaque alternatives out of feasible and conditional witnesses. Add a finite-rule Lean proof and replay shared vectors and independent outcome digests. Update both graphs and confirm the merges of PR 458 and PR 459." ;
+    tx:affects tx:graphSolvabilityModelQualification, tx:graphSolvabilityReport, tx:graphSolvabilitySolver, tx:graphSolvabilityOracle, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The first vector failed against the stub. Lean v4.36.0 then checked theorem dependencies, replayed the proof object and passed all 17 shared vectors and both verifier CLI tests. Seven Rust solver tests, five diagnostic tests, nine Python tests, digest verification and targeted Clippy passed. Parity covered 32768 directed cases, 4096 alternative-rule cases and 512 mixed seeded graphs with 100 shuffles each. Diagnostic tests repeated 100 rule and prerequisite shuffles. The ignored profile records median and maximum over eleven runs each for a 4096-task chain and a 4096-task graph with 32768 relationships. Median projection and classification times were 15.159 ms and 31.581 ms respectively. Signed SQLite and workerd tests covered cycle rejection and same-key correction, expiry without a graph rewrite, competing edits, phase rollback, resolution chains and recovery from 4099 open tasks with 513 verified phases." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/461/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/graph_safety.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md#graph-safety-qualification> .
+
+tx:qualifySupportedGraphWitnesses a tx:Decision ;
+    rdfs:label "Use supported alternatives in feasible and conditional witnesses" ;
+    rdfs:comment "Use only known routes to justify feasible and conditional outcomes. A witness can include waits from several supported alternatives. Opaque routes can still affect upper-bound reachability and unknown results. Check finite-rule claims in Lean and qualify host projection and authority through signed fixtures." ;
+    tx:recordedIn tx:graphSolvabilityBoundsQualificationChange ;
+    tx:affects tx:graphSolvabilityReport, tx:graphSolvabilityModelQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/diagnosis.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/GraphSafety.lean> .
+
 tx:history tx:includes tx:completionSuggestionsChange .
 
 tx:completionSuggestionsChange a tx:PullRequest ;

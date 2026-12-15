@@ -1,0 +1,18 @@
+# goal initial external unknown rules outcome (tab separated; - empty; ! opaque)
+a	-	-	-	a:-	feasible
+a	-	-	-	a:a	infeasible
+a	-	-	-	a:b;b:a	infeasible
+a	-	-	-	a:b;b:a;b:-	feasible
+a	-	b	-	a:b;b:a	conditional
+a	-	-	b	a:b;b:a	unknown
+a	-	-	-	a:b;!b:-	unknown
+a	-	-	-	!a:b;b:a	infeasible
+a	x	y	z	a:b,c;b:x;c:y	conditional
+a	x	y	z	a:b,c;b:x;c:y,z	unknown
+a	x	y	z	a:b,c;b:x;c:y,z;a:x	feasible
+a	x	y	z	a:b,c;b:x;c:y,z;a:y	conditional
+a	a	a	a	!a:-	feasible
+a	-	-	-	-	infeasible
+a	x	-	-	a:x,x	feasible
+a	x	-	-	a:b;b:c;c:d;d:x	feasible
+a	-	b	-	!a:b	unknown

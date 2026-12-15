@@ -76,7 +76,7 @@ groups are not a native `depends_on` edge type.
 | Phase create and task insert | [Phase creation](../../crates/domain/src/phase_acceptance.rs) registers existing tasks in the new phase and guards frozen targets. The [task insert trigger](../../migrations/0014_phase_acceptance.sql) registers new tasks in all existing enclosing phases. This applies to native creation, proposal follow-up and Beads import. Registration does not run the mixed reachability query. [Staged phase coverage tests](../../qa/workflow_staged_phase_coverage.py) cover frozen ownership when a nested phase is added. |
 | Beads batch | The [importer](../../crates/domain/src/imports/beads.rs) writes the proposed edge changes before checking the resulting task graph. The import checks reachability through direct dependencies and checks affected leased or completed tasks when blockers or completion change. The [import tests](../../qa/tests/imports.rs) include rejection of a direct cycle and readiness after removal. The importer's reachability query does not traverse phase gates. The coverage edge trigger still applies. |
 | Coverage decision and new dependencies | The [task coverage triggers](../../migrations/0043_workflow_task_coverage.sql) check coverage and direct dependency reachability. The [staged extension](../../migrations/0090_workflow_staged_task_coverage.sql) checks eligibility and acceptance of the exact task and revision. These SQL triggers do not use the inherited phase reachability query. The [domain preview](../../crates/domain/src/task_coverage_preview.rs) calls the mixed reachability guard before it accepts coverage. [Staged coverage QA](../../qa/workflow_staged_covered_by.py) exercises exact closeout and reopen. |
-| Approval override, progress, and completion | [Phase progress](../../crates/domain/src/phase_acceptance.rs) checks stage and revision. Its [release view](../../migrations/0014_phase_acceptance.sql) accepts verified integration or the matching edge override. [Phase acceptance tests](../../qa/tests/phase_acceptance.rs) cover release, wakeup and stale approval. [Task completion](../../crates/domain/src/tasks.rs) changes the ordinary dependency fact. Workflow-specific closeout and source import can also change that fact. These status changes do not run a project-wide solvability check. |
+| Approval override, progress, and completion | [Phase progress](../../crates/domain/src/phase_acceptance.rs) checks stage and revision. Its [release view](../../migrations/0014_phase_acceptance.sql) accepts verified integration or the matching edge override. [Phase acceptance tests](../../qa/tests/phase_acceptance.rs) cover release, wakeup and stale approval. [Task completion](../../crates/domain/src/tasks.rs) changes the ordinary dependency fact. Workflow-specific closeout and source import can also change that fact. The transactional graph guard checks the resulting projection for verified completion and other registered graph-affecting routes. |
 
 The current reachability guard tests stored relationships. It can visit a
 satisfied gate, a covered item, or a nested phase during its structural
@@ -102,6 +102,56 @@ all 256 sets of action alternatives over two tasks, with 16 assignments of
 external and unknown facts per set. Other tests check a runnable island beside a mixed
 deadlock, conjunctive prerequisites, an alternative that escapes a cycle,
 a legitimate wait, an unresolved gate and exclusion of soft links.
+
+## Graph safety qualification
+
+Use the pinned Lean toolchain to check the supported finite-rule model.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml -- \
+  verify-graph-safety --lean /absolute/path/to/bin/lean
+cargo test --locked --manifest-path crates/domain/Cargo.toml --test graph_solvability
+python3 -B qa/graph_solvability_oracle_digest.py --check
+```
+
+The Lean proof checks that a reported feasible or conditional fact follows
+from the stated assumptions with known rules. It proves that a fixed upper
+bound excludes a missing fact even if opaque routes can apply. When that
+upper bound cannot be certified as fixed, the model gives an unknown result.
+The verifier checks the theorem dependencies and replays the proof object
+with the pinned kernel checker. Lean then replays the
+[shared graph vectors](../../qa/fixtures/graph-safety.tsv). The Rust solver
+and the Python oracle check the same vectors.
+
+The Python oracle enumerates reachable states. It independently generates
+the expected outcome digests for 32,768 directed graphs with assumption
+assignments, 4,096 alternative-rule cases, and 512 graphs with seeded random
+rules. Rust checks those digests and shuffles each random graph 100 times.
+The diagnostic suite also shuffles rules and prerequisites and compares the
+complete explanation. Only supported routes contribute to a feasible or
+conditional witness. A witness can show waits from more than one supported
+alternative.
+
+Signed SQLite and local workerd fixtures exercise the transaction guard,
+including competing graph edits, rollback, repair of over-limit legacy data,
+resolution chains, and valid phase alternatives. One shared vector maps to
+a two-task cycle in a phase plan. Preview and apply reject it, and the
+corrected plan can use the same operation key. Another shared vector maps
+to a plan with a completed input and a timed deferral. Its goal changes
+from conditional to feasible at expiry. The test checks that the
+relationships and stored node stay unchanged. The native plan format
+provides conjunctive dependencies. The shared opaque and alternative rules
+remain part of the normalized model tests. The host fixtures also check
+projection, authority, and transaction isolation.
+
+Run the ignored profile to measure projection and classification for a
+4,096-task chain and a 4,096-task graph with 32,768 relationships. The fixture
+reports the median and maximum of eleven runs for each shape.
+
+```sh
+cargo test --locked --manifest-path crates/domain/Cargo.toml --lib \
+  profile_graph_safety_write_limits -- --ignored --nocapture
+```
 
 ## Domain solver
 
