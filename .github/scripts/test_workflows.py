@@ -386,6 +386,7 @@ class ReleaseWorkflows(unittest.TestCase):
     def test_mutable_graph_capacity_runs_before_merge(self):
         self.assertTrue(triggers_pr("docs/ontology/specification/tasks-queue.ttl"))
         self.assertTrue(triggers_pr("docs/ontology/vocabulary.ttl"))
+        self.assertTrue(triggers_pr("deploy/cloudflare/repository_ontology_transport.py"))
         smoke = workflow("phase-checks.yml")["jobs"]["smoke"]
         self.assertTrue(any(
             "test_mutable_repository_graphs_fit_single_stage_statement_limit" in step.get("run", "")

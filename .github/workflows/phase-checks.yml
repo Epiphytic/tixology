@@ -9,6 +9,7 @@ on:
       - 'docs/ontology/**/*.ttl'
       - 'deploy/cloudflare/tests/test_publish_ontology.py'
       - 'deploy/cloudflare/publish_ontology.py'
+      - 'deploy/cloudflare/repository_ontology_transport.py'
       - '.cargo/**'
       - 'rust-toolchain*'
       - 'Makefile'
