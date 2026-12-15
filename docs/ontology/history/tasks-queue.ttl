@@ -14,7 +14,7 @@ tx:graphSolvabilityOracleChange a tx:PullRequest ;
     tx:affects tx:graphSolvabilityOracle, tx:phaseAcceptanceGates, tx:verification, tx:repositoryOntologies ;
     tx:verification "Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_graph_solvability_oracle.py. Six tests passed, including 32768 three-task cases and 4096 cases with alternative actions." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/418/files>,
-        commit:b2e4886f7fa470f3e60831bb6004b43103099e71,
+        commit:c4a9c16595a5ddd070b0815450ffda15fe2fc782,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/graph_solvability_oracle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
