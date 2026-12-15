@@ -43,27 +43,19 @@ WHERE EXISTS (
 ORDER BY t.task_id,t.rowid LIMIT ?3";
 
 const MEMORY_CANDIDATES: &str = "
-WITH matches AS (
-SELECT m.id, (
-    SELECT min(distance) FROM (
-        SELECT q.value AS distance
-        FROM json_each(m.scope,'$.files') s JOIN json_each(?4,'$.files') q ON s.value=q.key
-        UNION ALL
-        SELECT q.value FROM json_each(m.scope,'$.components') s JOIN json_each(?4,'$.components') q ON s.value=q.key
-        UNION ALL
-        SELECT q.value FROM json_each(m.scope,'$.capabilities') s JOIN json_each(?4,'$.capabilities') q ON s.value=q.key
-        UNION ALL
-        SELECT q.value FROM json_each(m.scope,'$.tickets') s JOIN json_each(?4,'$.tickets') q ON s.value=q.key
-        UNION ALL
-        SELECT q.value FROM json_each(m.scope,'$.phases') s JOIN json_each(?4,'$.phases') q ON s.value=q.key
-        UNION ALL
-        SELECT q.value FROM json_each(m.scope,'$.symbols') s JOIN json_each(?4,'$.symbol_files') q
-            ON s.value ->> '$.file'=q.key WHERE s.value ->> '$.name'=?5
-    )
-) AS distance
+SELECT m.id
 FROM knowledge_memory m
 WHERE m.disposition='published' AND m.ended_at IS NULL AND (m.expires_at IS NULL OR m.expires_at>?1)
   AND m.scope ->> '$.project'=?2
+  AND (
+      EXISTS (SELECT 1 FROM json_each(m.scope,'$.files') s JOIN json_each(?4,'$.files') q ON s.value=q.key)
+      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.components') s JOIN json_each(?4,'$.components') q ON s.value=q.key)
+      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.capabilities') s JOIN json_each(?4,'$.capabilities') q ON s.value=q.key)
+      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.tickets') s JOIN json_each(?4,'$.tickets') q ON s.value=q.key)
+      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.phases') s JOIN json_each(?4,'$.phases') q ON s.value=q.key)
+      OR EXISTS (SELECT 1 FROM json_each(m.scope,'$.symbols') s JOIN json_each(?4,'$.symbol_files') q
+                 ON s.value ->> '$.file'=q.key WHERE s.value ->> '$.name'=?5)
+  )
   AND (coalesce(json_array_length(m.scope,'$.tickets'),0)+coalesce(json_array_length(m.scope,'$.phases'),0)>0
        OR EXISTS (SELECT 1 FROM json_each(?3) b WHERE b.value='/task/'))
   AND NOT EXISTS (
@@ -76,8 +68,7 @@ WHERE m.disposition='published' AND m.ended_at IS NULL AND (m.expires_at IS NULL
       LEFT JOIN workflow_phases p ON p.id=phase.value
       WHERE NOT EXISTS (SELECT 1 FROM json_each(?3) b WHERE substr(p.path,1,length(b.value))=b.value)
   )
-)
-SELECT id,distance FROM matches WHERE distance IS NOT NULL ORDER BY id LIMIT ?6";
+ORDER BY m.id LIMIT ?6";
 
 #[derive(Default, Serialize)]
 pub(super) struct RecordScope {
@@ -125,6 +116,30 @@ impl RecordScope {
         {
             self.capabilities.entry(iri.to_owned()).or_insert(distance);
         }
+    }
+
+    fn memory_distance(&self, scope: &Value, symbol: Option<&str>) -> Option<u8> {
+        let fields = [
+            ("files", &self.files),
+            ("components", &self.components),
+            ("capabilities", &self.capabilities),
+            ("tickets", &self.tickets),
+            ("phases", &self.phases),
+        ];
+        let direct = fields.into_iter().flat_map(|(field, distances)| {
+            scope[field]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| distances.get(value.as_str()?))
+        });
+        let symbols = scope["symbols"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| symbol.is_some_and(|name| entry["name"] == name))
+            .filter_map(|entry| self.symbol_files.get(entry["file"].as_str()?));
+        direct.chain(symbols).copied().min()
     }
 }
 
@@ -267,12 +282,13 @@ impl Operation<'_> {
         if !branches.iter().any(|branch| branch.starts_with("/task/")) {
             return Ok(());
         }
+        let symbol = (selector.kind == SelectorKind::Symbol).then_some(selector.value.as_str());
         let args = &[
             json!(self.req.now),
             json!(self.project),
             json!(json!(branches).to_string()),
             json!(json!(scope).to_string()),
-            json!((selector.kind == SelectorKind::Symbol).then_some(&selector.value)),
+            json!(symbol),
             json!(MAX_ENTITIES + 1),
         ];
         let candidates = check_size(self.query(MEMORY_CANDIDATES, args)?)?;
@@ -293,9 +309,8 @@ impl Operation<'_> {
             items.push(WorkItem {
                 id,
                 kind: "memory",
-                distance: candidate["distance"]
-                    .as_u64()
-                    .and_then(|value| u8::try_from(value).ok())
+                distance: scope
+                    .memory_distance(&memory["scope"], symbol)
                     .ok_or_else(Failure::internal)?,
                 title: None,
                 summary: memory["body"].as_str().map(bounded_text),
