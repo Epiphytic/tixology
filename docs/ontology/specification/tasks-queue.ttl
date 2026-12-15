@@ -88,6 +88,8 @@ tx:boundClaimEnrollmentProof a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs> .
 
 tx:claimResume a tx:Capability ;
+    rdfs:seeAlso tx:assignmentUpgradeQualification ;
+    rdfs:comment "A signed compatibility fixture reads one binding across a CLI upgrade and rollback and checks that the claim, generation and binding bytes stay unchanged." ;
     rdfs:comment "The CLI accepts --execution-brief for claim, claim-next and claim-exact. Exact replay retains the negotiated format. With an inherited binding, claim-next --execution-brief verifies the project, origin and signer and reads the current brief without acquiring work or returning a lease token." ;
     rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:seeAlso tx:claimExecutionBrief ;
@@ -105,7 +107,8 @@ tx:claimResume a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
     tx:partOf tx:queue ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/tests/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py>,

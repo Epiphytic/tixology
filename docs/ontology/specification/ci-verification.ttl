@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:assignmentUpgradeQualification ;
+    rdfs:comment "Optional upgrade checks exercise native Codex plugin selection and signed CLI rollback on an existing claim." ;
     rdfs:seeAlso tx:agentKnowledgeTrials ;
     rdfs:comment "The unit target runs deterministic checks of synthetic builder trials. Live model calls require explicit opt-in." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_trials.py> ;
@@ -432,7 +434,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_guidance.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_path_policy.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
@@ -581,3 +584,15 @@ tx:agentKnowledgeTrials a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_trials.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge-trials.json> .
+
+tx:assignmentUpgradeQualification a tx:Capability ;
+    rdfs:label "Verify assigned plugin upgrades and CLI rollback" ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:workflowHandoffsConcurrency, tx:nativePoolPhasedPluginCutover, tx:claimResume, tx:verifiedBriefDelivery ;
+    rdfs:comment "With TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1, a clean installation from HEAD must match the plugin files and show the expected hook source, identity and trust transition. Separate loopback trials start with agent-turn 0.16.0 and 0.24.0. Stage the candidate while the old host runs, activate after it exits, run the alias and restore the original. Each turn must produce one accepted update. Preserve the prior plugin, configuration and fixture enrollment without creating auth.json.",
+        "With --previous-cli, compare a released bound-claim client that predates execution briefs with the candidate and then the same released client. Each of the three binding reads must reach the signed host at least once, use only GET and omit the lease token. Check legacy context, the candidate brief revision, stable claim identity and unchanged binding bytes. Verify the published memory remains readable." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> .

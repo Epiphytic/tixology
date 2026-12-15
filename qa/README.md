@@ -577,11 +577,30 @@ broker and preserves the same enrollment, worktree, signing configuration
 and handoff operation during a rollback. It tests deferral while the
 submission is awaiting its exact receipt.
 
-Set `TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1` for the native Codex fixture. It
-uses one disposable home and a loopback provider. It holds a verified A2
-host turn while adding a reviewed candidate alias, runs the candidate and
-the restored original selection in that same home, and retires the
-disposable alias after the dependent processes have exited.
+Set `TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1` for native Codex tests.
+Use a full checkout that includes the A2 revision and `c5f418fa` (0.24.0).
+The tests use disposable homes and a loopback provider.
+Check a clean install from HEAD. Verify the installed bytes and hook selection.
+Stage the candidate during a live turn on each older version.
+Wait for the original host to exit before activation.
+Run the candidate and restore the previous selection.
+Verify each handoff receipt and the original enrollment before cleanup.
+
+To test the previous CLI, select a verified binary that supports
+`bound-claim-next-v1` and predates `execution-brief-v1`.
+The upgrade check uses a signed fixture with a temporary binding.
+
+```sh
+for host in native workerd; do
+    PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_cli.py --host "$host" --previous-cli "$PREVIOUS_CLI"
+done
+```
+
+The old CLI reads the claim. The candidate reads the execution brief.
+The old CLI reads the same claim again.
+Each read must preserve the claim ID, generation and binding bytes.
+The published memory must remain readable.
+The comparison uses only GET requests during the three binding reads.
 
 Run `python3 qa/phased_worker_upgrade.py` in a full-history checkout with Codex installed to exercise a native 0.13.6 upgrade and reinstall. Two fixture workers retain distinct enrollment data. The installed launcher accepts each original signer and refuses a swapped signer before launch.
 

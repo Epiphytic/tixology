@@ -865,7 +865,9 @@ tx:shareKnowledgeInvariantVectors a tx:Decision ;
 tx:history tx:includes tx:agentKnowledgeTrialsChange .
 
 tx:agentKnowledgeTrialsChange a tx:PullRequest ;
-    tx:number 406 ; tx:state "open" ;
+    tx:number 406 ; tx:state "merged" ;
+    tx:mergeCommit commit:26f3cf98272af390f232cd19bc81254440ba95c5 ;
+    tx:mergedAt "2026-12-15T11:39:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/406> ;
     rdfs:label "test(agents): qualify fresh builders and measure knowledge lookup costs (AK15)" ;
     tx:workItem "import-687b978066c1c1c4f04c3ecad957bc30af6e5e2677ba6c2b4b3b2e05d0ea0718" ;
@@ -889,3 +891,19 @@ tx:measureOptionalLookupSeparately a tx:Decision ;
     tx:affects tx:agentKnowledgeTrials, tx:agentKnowledgeInvariants ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c2c4481cebf3fa909fbdac0f3ef91f47f183f5a4/docs/agent-knowledge.md#check-fresh-builders-and-retrieval-cost-ak15>,
         <https://github.com/Epiphytic/tixology/blob/c2c4481cebf3fa909fbdac0f3ef91f47f183f5a4/qa/test_agent_knowledge_trials.py> .
+
+tx:history tx:includes tx:assignmentUpgradeQualificationChange .
+
+tx:assignmentUpgradeQualificationChange a tx:PullRequest ;
+    tx:number 407 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/407> ;
+    rdfs:label "test(agents): qualify live plugin upgrades and CLI rollback (AK16)" ;
+    tx:workItem "import-011591484a54ed8291e854ee6a0d3c9ca19a54adca43dfe9b0de74bcb642d1ae" ;
+    tx:follows tx:agentKnowledgeTrialsChange ;
+    rdfs:comment "Extend the optional native assignment suite to install the actual checkout and run both historical and recent upgrade paths. Compare released and candidate CLI reads against one signed claim. Require a new relay observation for each invocation so an empty request log cannot pass the GET-only check. Document the fixtures, update both graphs and record the merge of PR 406. This change affects verification only." ;
+    tx:affects tx:assignmentUpgradeQualification, tx:verification, tx:nativePoolPhasedPluginCutover, tx:claimResume, tx:repositoryOntologies ;
+    tx:verification "Nine assignment tests with native Codex enabled passed in 64.961 seconds, including clean installation and rollback from the candidate to each predecessor. The signed CLI 1.37.0, candidate and 1.37.0 sequence passed on SQLite and local workerd.",
+        "Dev rollout of base 26f3cf98 preceded this PR. Canary ak16-dev-26f3cf98 received policy and handoff data and expired memory became invisible. Seventeen offline checks passed. Dev qualification remains incomplete because a file lookup returned HTTP 429 with at least 256 readable sources. Track that failure in ak16-source-overflow." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/407/files>,
+        commit:186707d561ee99ec3ddd3fab262d0bb0b6126ff9, commit:23c4570448075f3202e6d03d069c055d03f978e8,
+        commit:ca9be4f75571cdd4caed825b3eb7307b2709276e, commit:26f3cf98272af390f232cd19bc81254440ba95c5 .

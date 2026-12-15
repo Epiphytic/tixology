@@ -276,11 +276,54 @@ print(json.dumps(receipt))
 @unittest.skipUnless(os.environ.get("TIX_QA_NATIVE_ASSIGNMENT_UPGRADE") == "1",
                      "set TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1 for disposable native Codex")
 class NativeAssignmentUpgrade(unittest.TestCase):
-    def test_live_a2_turn_spans_native_stage_then_new_alias_and_original_run(self):
+    @staticmethod
+    def new_fixture(directory):
         from codex_hook_upgrade import Fixture
+
+        fixture = Fixture(Path(directory))
+        (fixture.home / "config.toml").write_text(
+            'cli_auth_credentials_store = "file"\ncheck_for_update_on_startup = false\n'
+            '\n[analytics]\nenabled = false\n'
+        )
+        return fixture
+
+    def assert_native_hooks(self, codex, home, manifest, plugin_id, count, *, flags=(), status="trusted"):
+        hooks = operator.hook_listing(codex, home, flags)
+        self.assertEqual(len(hooks), count)
+        self.assertEqual({hook["pluginId"] for hook in hooks}, {plugin_id})
+        self.assertEqual({Path(hook["sourcePath"]).resolve() for hook in hooks}, {manifest})
+        self.assertTrue(all(hook["enabled"] and hook["trustStatus"] == status for hook in hooks))
+
+    def test_clean_current_native_install(self):
+        from codex_hook_upgrade import native_host, require_turn
+        from codex_startup_receipt import trust_fixture_hooks
+
+        codex = shutil.which("codex")
+        self.assertIsNotNone(codex, "install Codex to qualify the native lane")
+        with tempfile.TemporaryDirectory(prefix="tix-clean-assignment-install-") as temporary:
+            fixture = self.new_fixture(temporary)
+            manifest = fixture.install("HEAD")
+            fixture.command(["diff", "-qr", "-x", "__pycache__", PLUGIN, manifest.parent.parent])
+            groups = json.loads(manifest.read_text())["hooks"]
+            count = sum(len(group["hooks"]) for event in groups.values() for group in event)
+            self.assert_native_hooks(codex, fixture.home, manifest, "agent-turn@tixology", count, status="untrusted")
+            trust_fixture_hooks(codex, fixture.workspace, fixture.env, fixture.home / "config.toml")
+            self.assert_native_hooks(codex, fixture.home, manifest, "agent-turn@tixology", count)
+            with native_host(fixture) as turn:
+                require_turn(turn(), manifest)
+            self.assertFalse((fixture.home / "auth.json").exists())
+
+    def test_live_a2_turn_spans_native_stage_then_new_alias_and_original_run(self):
+        self.exercise_native_assignment_upgrade("10247beeb266fd92b7ea3f2f0149a25bda3bb1f3", "0.16.0", 6)
+
+    def test_native_assignment_upgrade_from_0_24_and_rollback(self):
+        self.exercise_native_assignment_upgrade("c5f418fa868b4f01da1d2e477749b2df3284a180", "0.24.0", 8)
+
+    def exercise_native_assignment_upgrade(self, previous_revision, previous_version, previous_count):
         from codex_startup_receipt import (PROMPT, TASK, assigned_host, fake_turn_service,
                                            fixture_provider, run_assigned_host, trust_fixture_hooks)
         from intake import CONTEXT, launch_environment, require_startup, save_payload
+        from plugin_cutover import hook_config, resolve_cutover
 
         codex = shutil.which("codex")
         self.assertIsNotNone(codex, "install Codex to qualify the native lane")
@@ -292,25 +335,38 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                 raise TimeoutError("fixture did not release the held A2 model turn")
 
         with tempfile.TemporaryDirectory(prefix="tix-live-assignment-upgrade-") as temporary:
-            root = Path(temporary).resolve()
-            fixture = Fixture(root)
-            previous = fixture.install("10247beeb266fd92b7ea3f2f0149a25bda3bb1f3")
+            fixture = self.new_fixture(temporary)
+            root = fixture.root
+            previous = fixture.install(previous_revision)
+            self.assertEqual(previous.parent.parent.name, previous_version)
             before = fixture.inventory(previous.parent.parent)
+            revision = fixture.command(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.strip()
+            next_version = json.loads((PLUGIN / "plugin.json").read_text())["version"]
+            self.assertNotEqual(next_version, previous_version)
+            self.assertEqual(fixture.command(["git", "-C", ROOT, "diff", "HEAD", "--", PLUGIN]).stdout, "")
             pool = root / "pool"
             slot = pool / "slot-4"
             slot.mkdir(parents=True, mode=0o700)
-            candidate_checkout = root / "reviewed"
-            candidate_plugin = candidate_checkout / "integrations/agent-turn"
-            shutil.copytree(PLUGIN, candidate_plugin, ignore=shutil.ignore_patterns("__pycache__"))
-            for name in ("plugin.json", ".claude-plugin/plugin.json"):
-                manifest = candidate_plugin / name
-                manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "version": "0.16.1"}))
-            fixture.command(["git", "-C", candidate_checkout, "init", "-q"])
-            fixture.command(["git", "-C", candidate_checkout, "add", "integrations"])
-            fixture.command(["git", "-C", candidate_checkout, "-c", "user.name=Fixture",
-                             "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false",
-                             "commit", "-qm", "Reviewed synthetic candidate"])
-            revision = fixture.command(["git", "-C", candidate_checkout, "rev-parse", "HEAD"]).stdout.strip()
+            (slot / "work").mkdir()
+            owner = "b" * 64
+            receipt = slot / "provision.json"
+            receipt.write_text(json.dumps({
+                "identity": {"public_key": owner}, "operation": "fixture-enrollment",
+                "result": {"grants": [{"recipient": owner}]},
+            }))
+            receipt.chmod(0o600)
+            trust_file = root / "reviewed-hooks.json"
+            guardian = Mock()
+            guardian.builder_numbers.return_value = [4]
+            guardian.selected.return_value = {"public_key": owner}
+            guardian.signed_command.return_value = owner
+            runtime = Mock()
+            runtime.original_runtime.return_value = (fixture.home, None, None)
+
+            def cutover_command(*arguments):
+                with (patch.object(operator, "load_operator", return_value=(guardian, runtime)),
+                      patch.object(sys, "argv", [str(SOURCE), str(pool), *arguments])):
+                    operator.main()
 
             def worker(name, extra=()):
                 state = root / name
@@ -318,7 +374,7 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                 binding = state / "binding.json"
                 binding.write_text(json.dumps({
                     "project": "fixture", "ticket": "worker", "claim": "c" * 64, "generation": "a" * 64,
-                    "signer": "b" * 64, "origin": "https://fixture.invalid",
+                    "signer": owner, "origin": "https://fixture.invalid",
                 }))
                 binding.chmod(0o600)
                 context = state / "context.json"
@@ -343,6 +399,13 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                     self.assertEqual(outbox.execute("SELECT delivery FROM updates").fetchall(), [("accepted",)])
                     self.assertEqual(outbox.execute("SELECT count(*) FROM update_authority").fetchone(), (1,))
 
+            def run_worker(*arguments):
+                try:
+                    run_assigned_host(*arguments)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                    stdout, stderr = error.stdout or b"", error.stderr or b""
+                    self.fail(f"{error}\n{stdout.decode(errors='replace')[-4000:]}\n{stderr.decode(errors='replace')[-4000:]}")
+
             with fixture_provider(at_provider) as server:
                 config = fixture.home / "config.toml"
                 with config.open("a") as stream:
@@ -350,24 +413,30 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                                  f'base_url="http://127.0.0.1:{server.server_port}/v1"\n'
                                  'wire_api="responses"\nrequest_max_retries=0\nstream_max_retries=0\n')
                 trust_fixture_hooks(codex, fixture.workspace, fixture.env, config)
+                self.assert_native_hooks(codex, fixture.home, previous, "agent-turn@tixology", previous_count)
                 auth = fixture.home / "auth.json"
-                state_before = (config.read_bytes(), auth.read_bytes() if auth.exists() else None)
+                self.assertFalse(auth.exists())
+                state_before = (config.read_bytes(), receipt.read_bytes())
                 first, first_env, first_binding, first_db = worker("original")
                 with assigned_host(first, fixture.workspace, first_env, first_binding) as live:
                     try:
-                        deadline = time.monotonic() + 10
+                        deadline = time.monotonic() + 30
                         while not entered.wait(.05) and live.poll() is None and time.monotonic() < deadline:
                             pass
-                        if live.poll() is not None:
-                            stdout, stderr = live.communicate()
-                            self.fail(f"A2 host exited before loopback: {stderr} {stdout}")
-                        self.assertTrue(entered.is_set(), "the A2 assigned host did not reach loopback")
+                        if not entered.is_set():
+                            if live.poll() is None:
+                                live.kill()
+                            stdout, stderr = live.communicate(timeout=5)
+                            self.fail(f"The assigned host did not reach loopback: {stderr} {stdout}")
                         require_startup(first_env)
                         self.assertIsNone(live.poll())
-                        with patch.object(operator, "REPO", candidate_checkout):
-                            trust = operator.inspect_hooks(revision, codex)
-                            version, files = operator.stage_release(slot, fixture.home, revision, trust)
+                        trust = operator.inspect_hooks(revision, codex)
+                        trust_file.write_text(json.dumps(trust))
+                        version, files = operator.stage_release(slot, fixture.home, revision, trust)
+                        self.assertEqual(version, next_version)
                         self.assertIsNone(live.poll())
+                        self.assertIsNone(operator.selection(slot))
+                        guardian.signed_command.assert_not_called()
                         self.assertEqual(fixture.inventory(previous.parent.parent), before)
                         name = operator.alias(revision)
                         staged, link, installed = operator.release_paths(slot, fixture.home, revision, version)
@@ -379,28 +448,27 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                     self.assertEqual(live.returncode, 0, stderr + stdout)
                 accepted_once(previous.parent.parent, first_env, first_binding, first_db)
 
-                overrides = [
-                    "plugins.agent-turn@tixology.enabled=false",
-                    f"plugins.agent-turn@{name}.enabled=true",
-                    f"marketplaces.{name}.source={json.dumps(str(staged))}",
-                    f'marketplaces.{name}.source_type="local"',
-                    operator.trusted_hooks(trust, name),
-                ]
-                flags = [field for override in overrides for field in ("-c", override)]
-                hooks = operator.hook_listing(codex, fixture.home, flags)
-                self.assertEqual({hook["pluginId"] for hook in hooks}, {f"agent-turn@{name}"})
-                self.assertEqual({Path(hook["sourcePath"]).resolve() for hook in hooks},
-                                 {installed / "hooks/hooks.json"})
-                self.assertTrue(all(hook["trustStatus"] == "trusted" for hook in hooks))
+                cutover_command("activate", "4", revision, receipt.name, str(trust_file))
+                self.assertEqual(operator.selection(slot)["owner"], owner)
+                self.assertEqual(resolve_cutover(slot, fixture.home), (fixture.home, installed, True))
+                flags = [field for override in hook_config(slot) for field in ("-c", override)]
+                self.assert_native_hooks(codex, fixture.home, installed / "hooks/hooks.json",
+                                         f"agent-turn@{name}", len(trust), flags=flags)
                 current, current_env, current_binding, current_db = worker("candidate", flags)
-                run_assigned_host(current, fixture.workspace, current_env, current_binding)
+                run_worker(current, fixture.workspace, current_env, current_binding)
                 require_startup(current_env)
                 accepted_once(installed, current_env, current_binding, current_db)
+                cutover_command("restore", "4")
+                self.assertIsNone(resolve_cutover(slot, fixture.home))
+                self.assertEqual(hook_config(slot), [])
+                self.assert_native_hooks(codex, fixture.home, previous, "agent-turn@tixology", previous_count)
                 restored, restored_env, restored_binding, restored_db = worker("restored")
-                run_assigned_host(restored, fixture.workspace, restored_env, restored_binding)
+                run_worker(restored, fixture.workspace, restored_env, restored_binding)
                 require_startup(restored_env)
                 accepted_once(previous.parent.parent, restored_env, restored_binding, restored_db)
-                self.assertEqual(state_before, (config.read_bytes(), auth.read_bytes() if auth.exists() else None))
+                self.assertEqual(state_before, (config.read_bytes(), receipt.read_bytes()))
+                self.assertFalse(auth.exists())
+                self.assertEqual(guardian.signed_command.call_count, 2)
                 self.assertEqual(fixture.inventory(previous.parent.parent), before)
                 self.assertEqual(server.observations, [(True, 1)] * 3)
                 # Every fixture host and receipt retry has exited. Retire only
