@@ -13,7 +13,7 @@ tx:cliCompatibilityDoctorChange a tx:PullRequest ;
     tx:follows tx:cliCurrentAssignmentChange ;
     rdfs:comment "Add read-only local and optional service compatibility checks with bounded execution and a redacted report. Update both graphs and record the merge of PR 426." ;
     tx:affects tx:cliCompatibilityDoctor, tx:cli, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Five doctor tests, three role-help tests and two session tests passed. Native hook trust remains unverified." ;
+    tx:verification "The explicit-version precedence regression failed before the fix and passed after it. Six doctor tests, three role-help tests and two session tests passed. Native hook trust remains unverified." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/429/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/cli-doctor.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/doctor.rs> .

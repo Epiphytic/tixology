@@ -780,7 +780,7 @@ tx:cliCurrentAssignment a tx:Capability ;
 
 tx:cliCompatibilityDoctor a tx:Capability ;
     rdfs:label "Diagnose CLI, host, signing and service compatibility" ;
-    rdfs:comment "The doctor command checks the CLI version and launcher, host executables, the selected agent-turn package, declared hook files and source inventory where available. Native hook enablement and trust remain unverified. An explicit package selection can inspect a retained installed version.",
+    rdfs:comment "The doctor command checks the CLI version and launcher, host executables, the selected agent-turn package, declared hook files and source inventory where available. Native hook enablement and trust remain unverified. An explicit directory has priority over an explicit version. Either selection takes priority over the inherited Claude package directory. A retained version can be inspected in place. Automatic cache selection examines up to 32 entries and requires an explicit selection for larger caches or multiple installed versions.",
         "Doctor uses the inherited broker to check public identity, scope and any turn binding. Optional read probes check the selected service. Without a verified signer, the probe can observe reachability and an authentication challenge. Offline mode omits HTTP. Each broker message has a 500 ms limit, each probe has a 600 ms limit and the report has a four-second diagnostic deadline.",
         "Version 1 JSON reports stable check codes, severity and fixed messages. The report omits credential, signer, project, tix and local path details. Exit 0 indicates a report was produced." ;
     tx:partOf tx:cli ;
