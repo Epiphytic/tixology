@@ -21,10 +21,10 @@ Record a review decision
     --operation-key demo-17-technical-1 --findings checks-passed --repo .
 
   The event and artifact IDs above are examples. Use the artifact digest
-  and ontology approval from the actual review. The technical decision
-  requires the ontology approval event. The repository defaults to the
-  current directory. The command verifies the local Git evidence and
-  returns a JSON response for the signed transition. If the artifact
+  from the actual review. When the pinned workflow calls for technical
+  review, give its ontology approval event with --ontology-event. The
+  repository defaults to the current directory. The command verifies the
+  local Git evidence and returns a JSON response for the signed transition. If the artifact
   changed, read the current pin and review the new artifact. For the same
   decision after a lost reply, preserve the operation key and input.
 

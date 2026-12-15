@@ -44,12 +44,14 @@ fn role_help_is_available_offline() {
 
 #[test]
 fn root_help_groups_entry_points_by_purpose() {
-    let output = help(env!("CARGO_BIN_EXE_tix"), &["--help"]);
-    assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("Start by purpose"));
-    for (topic, _) in TOPICS {
-        assert!(text.contains(&format!("tix help {topic}")), "{topic}");
+    for command in ["help", "--help"] {
+        let output = help(env!("CARGO_BIN_EXE_tix"), &[command]);
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("Start by purpose"));
+        for (topic, _) in TOPICS {
+            assert!(text.contains(&format!("tix help {topic}")), "{topic}");
+        }
     }
 }
 
@@ -75,7 +77,11 @@ fn standard_help_and_errors_keep_their_cli_behavior() {
     assert!(text.contains("eligible unfinished"));
     assert!(text.contains("narrower than all unfinished"));
     assert!(!text.contains("--all"));
-    for args in [&["help", "unknown-topic"][..], &["help", "agent", "extra"]] {
+    for args in [
+        &["help", "unknown-topic"][..],
+        &["help", "agent", "extra"],
+        &["--project", "demo", "help", "agent"],
+    ] {
         let output = help(binary, args);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());

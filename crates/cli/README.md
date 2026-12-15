@@ -4,8 +4,9 @@ Use the command-line interface (CLI) to claim a tix and read the project informa
 
 ## Find commands by role
 
-Use `tix --help` for command groups. Role help is available offline and
-requires no signer.
+Use `tix help` or `tix --help` for command groups. For a role page, run
+`tix help ROLE` with only the role name after `help`. Omit global flags
+such as `--project`. Role help is available offline and requires no signer.
 
 | Purpose | Command |
 | --- | --- |
