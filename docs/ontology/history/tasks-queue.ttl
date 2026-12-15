@@ -116,9 +116,9 @@ tx:unfinishedTicketDiscoveryChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/427> ;
     rdfs:label "feat(cli): list and search unfinished tickets by default" ;
     tx:workItem "au-22" ;
-    rdfs:comment "Add scoped list and explicit completion selections for list and unified search. Use a partial path index for unfinished listing. Update both graphs and record the merge of PR 425." ;
+    rdfs:comment "Add scoped list and explicit completion selections for list and unified search. Use a partial path index for unfinished listing. Remove the index during the schema rewind fixture. Update both graphs and record the merge of PR 428." ;
     tx:affects tx:scopedTicketList, tx:tasks, tx:unifiedKnowledgeSearch, tx:cli, tx:migrations, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Signed SQLite and local workerd fixtures used one request per command. Over five requests per page size, 133 list matches at limits 20 and 100 averaged 35.69 and 35.31 ms on SQLite and 19.76 and 22.25 ms on workerd. With 256 search matches, the same limits averaged 39.42 and 36.01 ms on SQLite and 17.90 and 22.38 ms on workerd. The default SQLite list rose from 827 to 828 VM steps after adding 2048 completed and 2048 hidden rows." ;
+    tx:verification "Signed SQLite and local workerd fixtures used one request per command. Over five requests per page size, 133 list matches at limits 20 and 100 averaged 35.69 and 35.31 ms on SQLite and 19.76 and 22.25 ms on workerd. With 256 search matches, the same limits averaged 39.42 and 36.01 ms on SQLite and 17.90 and 22.38 ms on workerd. The default SQLite list rose from 827 to 828 VM steps after adding 2048 completed and 2048 hidden rows. The schema rewind initially failed because the index remained. After the fixture removed the index, all 14 migration tests passed, including rollback to schema 25 and forward replay through schema 114." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/427/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/search.md#search-across-project-records>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,

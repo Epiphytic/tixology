@@ -6,7 +6,9 @@
 tx:history tx:includes tx:mutableOntologyStatementCapacityChange .
 
 tx:mutableOntologyStatementCapacityChange a tx:PullRequest ;
-    tx:number 428 ; tx:state "open" ;
+    tx:number 428 ; tx:state "merged" ;
+    tx:mergeCommit commit:337fe4aec5242e03680bd5038c48b2652a05d48b ;
+    tx:mergedAt "2026-12-15T19:39:59Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/428> ;
     rdfs:label "fix(ontology): restore specification publication and guard the upload limit" ;
     tx:workItem "ontology-spec-capacity" ;
