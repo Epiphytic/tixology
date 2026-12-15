@@ -63,6 +63,7 @@ use tixology::{
     rdf::{packing::PackError, raw_sha256},
     validate_id, validate_path,
 };
+use tixology_identity::client::is_loopback;
 use tixology_identity::jwt_principal;
 use tungstenite::{Message, stream::MaybeTlsStream};
 use ureq::{
@@ -93,17 +94,6 @@ fn failure(error: impl Into<Box<dyn Error>>) -> CliError {
 
 fn unknown_outcome(error: impl std::fmt::Display) -> CliError {
     (3, format!("request outcome unknown: {error}").into())
-}
-
-fn is_loopback(url: &Url) -> bool {
-    match url.host() {
-        Some(Host::Domain(host)) => matches!(host, "localhost" | "localhost."),
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip
-            .to_ipv4_mapped()
-            .map_or_else(|| ip.is_loopback(), |ip| ip.is_loopback()),
-        None => false,
-    }
 }
 
 fn check_principal(key: &str) -> Result<()> {
@@ -711,17 +701,7 @@ enum AuthorityCommand {
 }
 
 fn canonical_origin(origin: &str) -> Result<(&str, Url)> {
-    let origin = origin.strip_suffix('/').unwrap_or(origin);
-    let parsed = Url::parse(origin).map_err(|_| "expected an HTTP(S) origin")?;
-    if !matches!(parsed.scheme(), "http" | "https")
-        || parsed.origin().ascii_serialization() != origin
-    {
-        return Err("expected a canonical HTTP(S) origin with no credentials or path".into());
-    }
-    if parsed.scheme() == "http" && !is_loopback(&parsed) {
-        return Err("HTTPS is required for non-loopback origins".into());
-    }
-    Ok((origin, parsed))
+    tixology_identity::client::canonical_origin(origin).map_err(Into::into)
 }
 
 fn nostr_public_key(key: &str) -> Result<()> {
@@ -852,17 +832,7 @@ impl Request {
     }
 
     fn url(&self, origin: &str, project: &str) -> Result<Url> {
-        validate_id(project)?;
-        let (origin, _) = canonical_origin(origin)?;
-        if !self.route.starts_with('/') || self.route.starts_with("//") {
-            return Err("expected a project-relative route beginning with /".into());
-        }
-        let requested = format!("{origin}/projects/{project}{}", self.route);
-        let url = Url::parse(&requested).map_err(|_| "invalid project route")?;
-        if url.fragment().is_some() || url.as_str() != requested {
-            return Err("route contains a fragment or requires URL normalization".into());
-        }
-        Ok(url)
+        tixology_identity::client::project_url(origin, project, &self.route).map_err(Into::into)
     }
 }
 

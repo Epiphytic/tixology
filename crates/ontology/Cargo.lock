@@ -327,6 +327,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "tixology-ontology"
 version = "0.1.0"
 dependencies = [
@@ -335,6 +342,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml_ng",
+ "tixology",
 ]
 
 [[package]]

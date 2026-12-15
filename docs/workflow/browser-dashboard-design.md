@@ -185,27 +185,12 @@ The measurements and browser results below come from one Mac. The proof
 requires macOS with Google Chrome and Firefox installed in `/Applications`.
 It uses Chrome’s mock Keychain option and disposable profiles for both browsers.
 
-The proof in `qa/dashboard-web` uses Node 22 to install two pinned, integrity-
-checked packages, then runs only disposable synthetic project and browser
-fixtures. It uses the actual Rust native verifier and grant checks. The fixture
-is a feasibility test of Web Crypto, browser storage and the signing format.
-It is not an invitation server. It does not test Safari, mobile browsers,
-production HTTPS, or a deployed Worker. Chrome and Firefox desktop are the
-initial qualified engines for the proof. Safari and mobile browser support
-require separate isolated browser tests before a support commitment.
-
-```sh
-cargo build --locked --manifest-path crates/native/Cargo.toml --bin tixology-native
-cargo build --locked --manifest-path crates/identity/Cargo.toml --bin tixology-sign
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cp qa/dashboard-web/package*.json "$work/"
-(cd "$work" && npm ci --ignore-scripts --no-audit --no-fund)
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa:crates/native/scripts \
-  python3 qa/dashboard-web/qualify.py --engine chrome --engine firefox \
-  --dependencies "$work/node_modules" --native crates/native/target/debug/tixology-native \
-  --signer crates/identity/target/debug/tixology-sign
-```
+The original proof established that desktop Chrome and Firefox can persist
+a nonexportable wrapping key and sign requests that the Rust verifier accepts.
+The [portable Rust client](browser-dashboard-client.md) replaced the original
+JavaScript signing proof. Its qualification runs the same disposable projects
+and browser profiles. Safari, mobile browsers, production HTTPS and deployed
+Worker hosting remain to be qualified.
 
 For the loopback baseline, set `TIXOLOGY_DASHBOARD_FIXTURE_NATIVE` to the
 absolute native binary path and run:

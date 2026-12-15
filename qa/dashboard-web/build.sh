@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+manifest="$root/crates/dashboard-web/Cargo.toml"
+out=$(cd "$1" && pwd)
+target=${CARGO_TARGET_DIR:-"$root/crates/dashboard-web/target"}
+if [[ $target != /* ]]; then target="$PWD/$target"; fi
+export CARGO_TARGET_DIR="$target"
+
+build() {
+    local feature=$1 name=$2
+    cargo build --locked --manifest-path "$manifest" --release --target wasm32-unknown-unknown --features "$feature"
+    "${WASM_BINDGEN:-wasm-bindgen}" --target web --no-typescript --out-dir "$out" --out-name "$name" \
+        "$target/wasm32-unknown-unknown/release/tixology_dashboard_web.wasm"
+    wasm-opt -Oz --all-features "$out/${name}_bg.wasm" -o "$out/${name}_bg.opt.wasm"
+    mv "$out/${name}_bg.opt.wasm" "$out/${name}_bg.wasm"
+}
+
+build auth auth
+build graph graph
+cp "$root/crates/dashboard-web/browser/client-worker.mjs" "$out/client-worker.mjs"
+if [[ ${TIX_DASHBOARD_SYNTHETIC_VECTOR:-0} == 1 ]]; then
+    build fixture fixture
+fi
+
+# Count compressed code by startup stage. The fixture shim is not shipped.
+compressed() { brotli -q 11 -c "$1" | wc -c | tr -d " "; }
+worker=$(compressed "$out/client-worker.mjs")
+auth_js=$(compressed "$out/auth.js")
+auth_wasm=$(compressed "$out/auth_bg.wasm")
+graph_js=$(compressed "$out/graph.js")
+graph_wasm=$(compressed "$out/graph_bg.wasm")
+printf 'Brotli bytes: worker=%s auth-js=%s auth-wasm=%s graph-js=%s graph-wasm=%s\n' \
+    "$worker" "$auth_js" "$auth_wasm" "$graph_js" "$graph_wasm"
+test "$((worker + auth_js))" -le "$((75 * 1024))"
+test "$auth_wasm" -le "$((50 * 1024))"

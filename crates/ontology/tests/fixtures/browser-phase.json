@@ -1,0 +1,5 @@
+{"@graph":[
+  {"@id":"urn:example:task","urn:tixology:vocab:id":["task"],"urn:tixology:vocab:path":["/task/phase/one/"],"urn:tixology:vocab:title":["Synthetic task"],"urn:tixology:vocab:tree":["task"]},
+  {"@id":"urn:example:hidden","urn:tixology:vocab:id":["hidden"],"urn:tixology:vocab:path":["/task/sibling/"],"urn:tixology:vocab:title":["Hidden synthetic task"],"urn:tixology:vocab:tree":["task"]},
+  {"@id":"urn:example:phase","urn:tixology:vocab:id":[{"@value":"phase"}],"urn:tixology:vocab:path":["/task/phase/"],"urn:tixology:vocab:title":["Synthetic phase"],"urn:tixology:vocab:tree":["task"],"urn:tixology:relation:depends_on":[{"@id":"urn:example:task"},{"@id":"urn:example:hidden"}]}
+]}
