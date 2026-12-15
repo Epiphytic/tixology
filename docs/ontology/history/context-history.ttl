@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:assignmentRequirementIndexChange .
+
+tx:assignmentRequirementIndexChange a tx:PullRequest ;
+    tx:number 426 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/426> ;
+    rdfs:label "feat(tasks): deliver structured requirements in verified briefs" ;
+    tx:workItem "au-06" ;
+    tx:follows tx:typedTicketFieldsChange ;
+    rdfs:comment "Index structured work requirements and signed policy references in verified ordinary, exact and managed execution briefs. Update both graphs and record the merge of PR 425." ;
+    tx:affects tx:assignmentRequirementIndex, tx:claimExecutionBrief, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed ordinary and exact claims and staged build, review and integration passed on SQLite and local workerd. Semantic parity SHA-256 was 8e74d29eb9455b0803c897a5557af7d32da2d34833d87a202abb07af5158a502. The 129983-byte brief took 68.41 ms on native SQLite and 13.25 ms on local workerd. The domain suite passed 59 tests with two ignored. Five Python brief tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/426/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#structured-requirements-in-the-execution-brief>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py> .
+
+tx:indexVerifiedRequirementsInPlace a tx:Decision ;
+    rdfs:label "Use pointers into the verified brief payload" ;
+    rdfs:comment "Index values at their current locations in the effective revision. Reuse authorized reference records and signed file policy. Keep the first occurrence of repeated criteria, skills, files and external references." ;
+    tx:recordedIn tx:assignmentRequirementIndexChange ;
+    tx:affects tx:assignmentRequirementIndex ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#structured-requirements-in-the-execution-brief>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief/requirements.rs> .
+
 tx:agentTurnUpdates a tx:Decision ;
     rdfs:label "Propose one authenticated turn update for agent integrations" ;
     rdfs:comment "Bind updates to the originating claim, deduplicate turn delivery, retry pending updates on transient failures, and require explicit state transitions. Suggest a project display name from the hostname and directory and persist the selection." ;

@@ -413,7 +413,21 @@ tx:scopedAgentMemory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> .
 
+tx:assignmentRequirementIndex a tx:Capability ;
+    rdfs:label "Locate structured assignment requirements in a verified brief" ;
+    rdfs:comment "Ordinary and exact claims that select execution-brief-v1 and authorized managed role reads receive payload.requirements for the effective revision. A pending revision stays in pending_changes until acknowledgement.",
+        "The assignment-requirements-v1 index points to verified values through JSON pointers relative to payload. It includes applicable typed fields, criteria, distinct skills, file paths recognized by signed policy, authorized references and available rule sources. Criteria and external references can use legacy fallbacks. Unsupported or non-object documents supply only authorized reference and file-policy pointers. An unavailable required reference stops the brief. The existing signed path check applies to file access." ;
+    tx:partOf tx:claimExecutionBrief ;
+    rdfs:seeAlso tx:typedTicketFields, tx:signedPathPolicy, tx:assignmentRequirementIndexChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#structured-requirements-in-the-execution-brief> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief/requirements.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py> .
+
 tx:claimExecutionBrief a tx:Capability ;
+    rdfs:seeAlso tx:assignmentRequirementIndex ;
     rdfs:seeAlso tx:signedPathPolicy ;
     rdfs:comment "The policy.path_check value path-policy-v1 advertises runtime path checks for ordinary and managed assignments." ;
     rdfs:comment "On qualified workflow preview hosts, a signed brief read without an ordinary claim requires a unique live managed role lease matching the current grant, workflow pin, state and effective revision. It returns steps for that role and available artifact routing, digest and metadata. Receipts stay outside the brief." ;
