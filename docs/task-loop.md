@@ -93,7 +93,7 @@ tix undefer csv --reason "The test data is available"
 ```
 
 Supply an RFC 3339 timestamp with seconds and an explicit UTC offset. The
-server uses its clock and restores claim eligibility at that second.
+server uses its clock and removes the deferral at that second.
 Dependencies, phase prerequisites, assignment, priority and permissions
 still apply. A task with a live lease cannot be deferred. An active
 deferral blocks direct claims, forced claims and managed dispatch.

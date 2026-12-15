@@ -20,9 +20,10 @@ def exercise(host, signer, cli):
 
         def cli_call(*arguments):
             with TemporaryDirectory(dir=state) as identity:
-                env = {**os.environ, "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_PROJECT": PROJECT.split("/")[-1],
-                       "TIXOLOGY_SECRET_KEY": f"{1:064x}", "HOME": identity,
-                       "XDG_CONFIG_HOME": identity, "XDG_STATE_HOME": identity}
+                env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
+                env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=PROJECT.split("/")[-1],
+                           TIXOLOGY_SECRET_KEY=f"{1:064x}", HOME=identity,
+                           XDG_CONFIG_HOME=identity, XDG_STATE_HOME=identity)
                 reply = subprocess.check_output([cli, *arguments], cwd=identity, env=env, text=True, timeout=15)
                 return json.loads(reply)
 
