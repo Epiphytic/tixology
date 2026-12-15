@@ -19,7 +19,8 @@ A commit candidate needs an origin bound by the authenticated commit
 producer to its exact object ID. Commit author, Git email, ref position
 and signing principal alone cannot establish session origin. Relays carry
 the original attribution with the original event identity. They must
-preserve or verify the binding when translating the record. A memory
+reverify that immutable binding independently of any previously cached
+ledger evidence when translating or replaying the record. A memory
 candidate uses the authorized record's `origin_session`,
 `meaningful_revision` and `revision_session`. Metadata-only changes must retain
 the meaningful revision and its editor for notification purposes.
@@ -75,10 +76,26 @@ State contains hashed identity keys, bounded cursors, retry timestamps and
 opaque receipts. It contains no prompts, transcripts, file names, memory
 payloads or session secrets.
 
-SQLite limits the ledger to 16 MiB. Terminal receipts remain for the life
-of the ledger so old feeds cannot make a delivered change eligible again.
-A full or unavailable ledger suppresses delivery by failing the operation.
-Do not discard state to continue with the same session identity.
+SQLite limits the ledger to 16 MiB and reserves four pages for retirement
+transactions. Active audiences keep their receipts without a time limit,
+so reconnects cannot make old changes eligible. Capacity exhaustion raises
+`LedgerCapacityError`. Surface that state in the adapter and pause delivery.
+
+Call `retire(audience)` only when that verified destination has permanently
+ended. Retirement is scoped to its project and session, releases its
+receipts and cursors, and leaves an exact fence against reopening the same
+audience. It also releases unconflicted attribution that no active audience
+references. All recorded conflicts remain fenced. An active audience's
+unconfirmed offers and duplicate protection survive retirement of other
+audiences. Reused pages make room for delivery without resetting the
+ledger. When the retained fences alone reach capacity, keep the ledger and
+surface the paused state. Never clear the database while using its old
+session identities.
+
+The default state directory also works for non-Git workspaces and inside a
+home directory that happens to have a dotfiles repository. Keep state
+outside Git metadata and ordinary worktrees. When using the home directory
+itself as the worktree, choose an external `XDG_STATE_HOME`.
 
 After refreshing and byte-checking an isolated plugin installation with
 the repository's plugin test instructions, run the synthetic suite.

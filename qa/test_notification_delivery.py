@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(os.environ["TIX_NOTIFICATION_TEST_PLUGIN"]) / "scripts"))
 
-from notification_delivery import Audience, Change, DeliveryLedger
+from notification_delivery import Audience, Change, DeliveryLedger, LedgerCapacityError
 
 
 A = "a" * 64
@@ -177,13 +177,77 @@ os._exit(0)
         receipt = self.ledger.offer(AUDIENCE, commit(B), lambda *_: True)
         self.assertTrue(self.ledger.confirm(AUDIENCE, receipt))
         with patch("notification_delivery.MAX_BYTES", 48 * 1024):
-            with self.assertRaises(sqlite3.OperationalError) as error:
+            with self.assertRaises(LedgerCapacityError):
                 for sequence in range(1, 1024):
                     self.ledger.offer(AUDIENCE, commit(B, f"{sequence:040x}"), lambda *_: True)
-            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_FULL)
             self.assertLessEqual(self.ledger.path.stat().st_size, 48 * 1024)
             self.assertEqual(self.open().status(AUDIENCE, receipt), "delivered")
             self.assertIsNone(self.open().offer(AUDIENCE, commit(B), self.unexpected_access))
+            self.assertTrue(self.open().retire(AUDIENCE))
+            self.assertTrue(self.open().is_retired(AUDIENCE))
+            fresh = Audience(SCOPE, C)
+            self.assertIsNotNone(self.open().offer(fresh, commit(B), lambda *_: True))
+            self.assertIsNone(self.open().offer(AUDIENCE, commit(B), self.unexpected_access))
+
+    def test_retirement_reclaims_state_and_fences_old_audiences(self):
+        retired = AUDIENCE
+        event = commit(B)
+        receipt = self.ledger.offer(retired, event, lambda *_: True)
+        self.assertTrue(self.ledger.confirm(retired, receipt))
+        self.assertTrue(self.ledger.checkpoint(retired, "feed", 0, 20))
+        poison = commit(B, "f" * 40)
+        self.assertTrue(self.ledger.screen(retired, poison))
+        self.assertFalse(self.ledger.screen(PEER, commit(C, poison.subject)))
+        self.assertTrue(self.ledger.screen(OTHER, poison))
+        self.assertTrue(self.ledger.retire(retired))
+        self.now += 31 * 86400
+        reopened = self.open()
+        self.assertIsNone(reopened.status(retired, receipt))
+        self.assertFalse(reopened.confirm(retired, receipt))
+        self.assertFalse(reopened.checkpoint(retired, "feed", 0, 50))
+        self.assertFalse(reopened.screen(retired, event))
+        self.assertIsNone(reopened.offer(retired, event, self.unexpected_access))
+        self.assertIsNone(reopened.offer(PEER, poison, self.unexpected_access))
+        self.assertIsNotNone(reopened.offer(OTHER, poison, lambda *_: True))
+        self.assertIsNotNone(reopened.offer(Audience(SCOPE, C), event, lambda *_: True))
+
+    def test_retirement_cancels_in_flight_offer_and_preserves_active_evidence(self):
+        event = commit(B)
+        self.assertTrue(self.ledger.screen(AUDIENCE, event))
+
+        def authorize(*_):
+            self.assertTrue(self.open().retire(PEER))
+            return True
+
+        third = Audience(SCOPE, C)
+        other = commit(C, "1" * 40)
+        self.assertIsNone(self.ledger.offer(PEER, other, authorize))
+        self.assertFalse(self.open().checkpoint(PEER, "feed", 0, 1))
+        # A has already seen the original attribution. Retiring B did not
+        # remove it, and a conflicting relay still quarantines that change.
+        self.assertFalse(self.open().screen(third, commit(C, event.subject)))
+        self.assertIsNone(self.open().offer(AUDIENCE, event, self.unexpected_access))
+
+    def test_workspaces_outside_git_and_in_home_dotfile_repo(self):
+        home = self.directory.parent / "home"
+        home.mkdir()
+        workspace = home / "plain"
+        workspace.mkdir()
+        state = self.directory.parent / "external-state"
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(state), "HOME": str(home)}):
+            self.assertEqual(DeliveryLedger.for_workspace(workspace).path.parent.parent.parent, state.resolve())
+            subprocess.run(["git", "init", "-q", str(home)], check=True, timeout=5)
+            with patch.dict(os.environ, {"XDG_STATE_HOME": str(home / ".local/state")}):
+                ledger = DeliveryLedger.for_workspace(workspace)
+                self.assertTrue(ledger.path.is_relative_to((home / ".local/state").resolve()))
+                repo = home / "repo"
+                subprocess.run(["git", "init", "-q", str(repo)], check=True, timeout=5)
+                with self.assertRaises(ValueError):
+                    DeliveryLedger(repo / "state", workspace=repo)
+                with self.assertRaises(ValueError):
+                    DeliveryLedger(home / ".git" / "state", workspace=workspace)
+                with self.assertRaises(ValueError):
+                    DeliveryLedger.for_workspace(home)
 
     def test_state_cannot_live_in_checkout(self):
         with self.assertRaises(ValueError):

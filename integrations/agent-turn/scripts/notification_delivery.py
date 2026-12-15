@@ -4,6 +4,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -11,10 +12,11 @@ import sqlite3
 import subprocess
 import time
 
-from activity import git, private_directory, private_file, state_directory
+from activity import git, private_directory, private_file
 
 
 MAX_BYTES = 16 * 1024 * 1024
+RETIREMENT_RESERVE_PAGES = 4
 MAX_CURSOR = (1 << 63) - 1
 MAX_ATTEMPTS = 3
 ACCESS_SECONDS = 5
@@ -23,6 +25,10 @@ PUBLIC_HANDLE = re.compile(r"[0-9a-f]{64}")
 RECEIPT_TOKEN = re.compile(r"[0-9a-f]{32}")
 OID = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 ID = re.compile(r"[a-zA-Z0-9_-]{1,128}")
+
+
+class LedgerCapacityError(RuntimeError):
+    """The caller must stop delivery until an ended audience is retired."""
 
 
 def key(*parts):
@@ -100,15 +106,32 @@ CREATE TABLE IF NOT EXISTS notification_cursors (
     audience_id TEXT NOT NULL, stream_id TEXT NOT NULL, position INTEGER NOT NULL,
     PRIMARY KEY (audience_id, stream_id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS notification_observations (
+    audience_id TEXT NOT NULL, change_id TEXT NOT NULL,
+    PRIMARY KEY (audience_id, change_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS notification_observation_change
+    ON notification_observations(change_id, audience_id);
+CREATE TABLE IF NOT EXISTS notification_retired (
+    audience_id TEXT PRIMARY KEY
+) WITHOUT ROWID;
 """
 
 
 def outside_git(directory, workspace):
-    if any((parent / ".git").exists() for parent in (directory, *directory.parents)):
+    workspace = Path(workspace).resolve()
+    home = Path.home().resolve()
+    if any(
+        (parent / ".git").exists() and (parent != home or workspace == home)
+        for parent in (directory, *directory.parents)
+    ):
+        raise ValueError("notification state must be outside Git")
+    if directory.is_relative_to(home / ".git"):
         raise ValueError("notification state must be outside Git")
     try:
-        common = Path(git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir")
-                      .decode().strip()).resolve()
+        common = Path(os.fsdecode(
+            git(workspace, "rev-parse", "--path-format=absolute", "--git-common-dir").removesuffix(b"\n")
+        )).resolve()
     except subprocess.CalledProcessError:
         return
     if directory.is_relative_to(common):
@@ -120,8 +143,8 @@ class DeliveryLedger:
 
     @classmethod
     def for_workspace(cls, workspace):
-        workspace = Path(workspace)
-        return cls(state_directory(workspace).with_name("notification-delivery"), workspace=workspace)
+        base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        return cls(base / "tixology" / "notification-delivery", workspace=workspace)
 
     def __init__(self, directory, *, workspace=None, clock=time.time):
         directory = Path(directory)
@@ -136,27 +159,82 @@ class DeliveryLedger:
         with self.database() as db:
             db.executescript(SCHEMA)
 
+    @staticmethod
+    def used_pages(db):
+        return (
+            db.execute("PRAGMA page_count").fetchone()[0]
+            - db.execute("PRAGMA freelist_count").fetchone()[0]
+        )
+
     @contextmanager
-    def database(self, *, write=False):
+    def database(self, *, write=False, retirement=False):
         with closing(sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=0.25)) as db:
             db.execute("PRAGMA synchronous = FULL")
             page_size = db.execute("PRAGMA page_size").fetchone()[0]
-            db.execute(f"PRAGMA max_page_count = {MAX_BYTES // page_size}")
-            with db:
-                if write:
-                    db.execute("BEGIN IMMEDIATE")
-                yield db
+            limit = MAX_BYTES // page_size
+            db.execute(f"PRAGMA max_page_count = {limit}")
+            try:
+                with db:
+                    if write:
+                        db.execute("BEGIN IMMEDIATE")
+                    before = self.used_pages(db) if write and not retirement else 0
+                    yield db
+                    if write and not retirement:
+                        after = self.used_pages(db)
+                        if after > before and after > limit - RETIREMENT_RESERVE_PAGES:
+                            raise LedgerCapacityError("notification ledger full; retire an ended audience")
+            except sqlite3.OperationalError as error:
+                if getattr(error, "sqlite_errorcode", None) != sqlite3.SQLITE_FULL:
+                    raise
+                raise LedgerCapacityError("notification ledger full; retire an ended audience") from None
 
     @staticmethod
-    def seen_origin(db, change_id, attribution):
+    def retired(db, audience_id):
+        return db.execute(
+            "SELECT 1 FROM notification_retired WHERE audience_id = ?", (audience_id,)
+        ).fetchone() is not None
+
+    def is_retired(self, audience):
+        with self.database() as db:
+            return self.retired(db, audience.ledger_key())
+
+    def retire(self, audience):
+        """Irreversibly end one verified project audience and release its working state."""
+        audience_id = audience.ledger_key()
+        with self.database(write=True, retirement=True) as db:
+            if self.retired(db, audience_id):
+                return False
+            db.execute("DELETE FROM notification_deliveries WHERE audience_id = ?", (audience_id,))
+            db.execute("DELETE FROM notification_cursors WHERE audience_id = ?", (audience_id,))
+            db.execute("""
+                DELETE FROM notification_origins
+                WHERE attribution IS NOT NULL AND change_id IN (
+                    SELECT change_id FROM notification_observations WHERE audience_id = ?
+                ) AND NOT EXISTS (
+                    SELECT 1 FROM notification_observations
+                    WHERE change_id = notification_origins.change_id AND audience_id <> ?
+                )
+            """, (audience_id, audience_id))
+            db.execute("DELETE FROM notification_observations WHERE audience_id = ?", (audience_id,))
+            db.execute("INSERT INTO notification_retired VALUES (?)", (audience_id,))
+            return True
+
+    def seen_origin(self, db, audience_id, change_id, attribution):
+        if self.retired(db, audience_id):
+            return False
         db.execute("""
             INSERT INTO notification_origins VALUES (?, ?)
             ON CONFLICT(change_id) DO UPDATE SET attribution = NULL
             WHERE attribution IS NOT excluded.attribution
         """, (change_id, attribution))
-        return db.execute(
+        if db.execute(
             "SELECT attribution FROM notification_origins WHERE change_id = ?", (change_id,)
-        ).fetchone()[0] == attribution
+        ).fetchone()[0] != attribution:
+            return False
+        db.execute(
+            "INSERT OR IGNORE INTO notification_observations VALUES (?, ?)", (audience_id, change_id)
+        )
+        return True
 
     def screen(self, audience, change):
         """Reject incomplete, contradictory and self-originated work before ranking."""
@@ -165,7 +243,7 @@ class DeliveryLedger:
             return False
         change_id = change.ledger_key(audience.scope)
         with self.database(write=True) as db:
-            return self.seen_origin(db, change_id, attribution) and audience.session not in (
+            return self.seen_origin(db, audience.ledger_key(), change_id, attribution) and audience.session not in (
                 change.origin, change.editor
             )
 
@@ -182,7 +260,7 @@ class DeliveryLedger:
         audience_id = audience.ledger_key()
         receipt = secrets.token_hex(16)
         with self.database(write=True) as db:
-            if (not self.seen_origin(db, change_id, attribution)
+            if (not self.seen_origin(db, audience_id, change_id, attribution)
                     or audience.session in (change.origin, change.editor)):
                 return None
             now = self.clock()
@@ -277,7 +355,7 @@ class DeliveryLedger:
         audience_id = audience.ledger_key()
         stream_id = self.stream_key(stream)
         with self.database(write=True) as db:
-            if self.read_cursor(db, audience_id, stream_id) != previous:
+            if self.retired(db, audience_id) or self.read_cursor(db, audience_id, stream_id) != previous:
                 return False
             if position != previous:
                 db.execute("""
