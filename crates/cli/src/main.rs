@@ -5,6 +5,7 @@ mod agent;
 mod auth;
 mod claim_commands;
 mod dashboard;
+mod doctor;
 mod execution_trace;
 mod federation;
 mod graph_check;
@@ -311,6 +312,8 @@ enum MirrorCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Diagnose CLI, plugin, signing session, and service compatibility
+    Doctor(doctor::OptionsDoctor),
     #[command(hide = true)]
     ActivityWatchFiles {
         root: std::path::PathBuf,
@@ -1010,6 +1013,7 @@ impl Command {
                 | WorkflowCommand::Review(_),
             )
             | Self::Dashboard(_)
+            | Self::Doctor(_)
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
             | Self::Codex { .. }
@@ -1675,6 +1679,9 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Doctor(args) = &options.command {
+        return doctor::run(args, &options);
+    }
     if let Command::Code(command) = &options.command {
         return match command.execute() {
             Ok(()) => ExitCode::SUCCESS,
