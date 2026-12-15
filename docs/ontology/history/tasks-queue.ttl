@@ -1045,3 +1045,26 @@ tx:saveScopedCompletionSuggestions a tx:Decision ;
     tx:affects tx:completionSuggestions, tx:queue ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/completion_suggestions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/complete_suggestions.rs> .
+
+tx:history tx:includes tx:phaseStatusSnapshotChange .
+
+tx:phaseStatusSnapshotChange a tx:PullRequest ;
+    tx:number 460 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/460> ;
+    rdfs:label "feat(phases): report verified productive capacity" ;
+    tx:workItem "au-21" ;
+    tx:follows tx:productivePhaseScalingChange, tx:dispatchEligibilityExplanationChange, tx:atomicPhasePlansChange ;
+    rdfs:comment "Add a signed bounded phase status snapshot and CLI subcommand, document its scope and evidence rules, update both graphs and record the merge of PR 456." ;
+    tx:affects tx:phaseStatusSnapshot, tx:boundedPhaseScheduling, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The signed route first failed with HTTP 404. Final SQLite and local workerd runs passed empty and stalled queues, active capacity, evidence and generation fencing, expiry, partial and revoked read access, managed review and integration with unknown worker evidence, and the 128 versus 129 task boundary. Medians over 12 signed reads for two tasks with one lease and 128 tasks were 19.23 and 37.33 ms on native SQLite and 12.28 and 88.46 ms on workerd. The built CLI listed preview, apply and status and exercised the signed read. Default release domain and CLI checks passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/460/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/phase_status.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#inspect-phase-status> .
+
+tx:requireProductiveEvidenceForPhaseStatus a tx:Decision ;
+    rdfs:label "Verify workers against current lease generations" ;
+    rdfs:comment "Count active lease holders as verified when every active lease in the snapshot has recent productive evidence for its exact task, holder and generation. Use accepted file changes and successful Git commits with a resulting head for ordinary leases. Preserve unknown when a live lease lacks equivalent evidence, including managed review and integration leases. Withhold counts when visibility or examination scope is incomplete." ;
+    tx:recordedIn tx:phaseStatusSnapshotChange ;
+    tx:affects tx:phaseStatusSnapshot ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/phase_status.py> .
