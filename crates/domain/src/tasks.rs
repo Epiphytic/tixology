@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     Db, Failure, Operation,
     authority::{CLAIM, Grant, GrantRequest, READ, WRITE, validate_principal},
+    execution_brief::BriefFormat,
     forest::{CreateNode, StoredNode, not_found, tree},
     phase_acceptance::{accepted_phase_gate, validate_revision},
     validate_id,
@@ -136,6 +137,8 @@ struct ClaimRequest {
     lease_seconds: i64,
     #[serde(default)]
     linked_intake: bool,
+    #[serde(default)]
+    execution_brief: Option<BriefFormat>,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +147,8 @@ struct DirectClaimRequest {
     lease_seconds: i64,
     #[serde(default)]
     linked_intake: bool,
+    #[serde(default)]
+    execution_brief: Option<BriefFormat>,
     #[serde(default, deserialize_with = "deserialize_exact_claim")]
     exact: Option<ExactClaim>,
 }
@@ -509,6 +514,7 @@ impl Operation<'_> {
     pub(super) fn claim_next(&self) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
+        let brief = BriefFormat::requested(input.execution_brief, input.linked_intake)?;
         for lease in self.query(
             concat!(
                 "SELECT l.task_id, l.token, l.generation, l.claim_grant_id, l.expires_at, n.path
@@ -539,7 +545,7 @@ impl Operation<'_> {
                 self.ensure_claim_work_revision(&node, input.linked_intake)?;
                 let task = self.task_response(id, &node, &self.task_state(id)?, "leased")?;
                 let mut reply = lease_response(task, &lease);
-                self.attach_claim_context(id, &mut reply, true, input.linked_intake)?;
+                self.attach_claim_details(id, &mut reply, true, input.linked_intake, brief)?;
                 return Ok(reply);
             }
         }
@@ -548,8 +554,25 @@ impl Operation<'_> {
         };
         let id = row["id"].as_str().ok_or_else(Failure::internal)?;
         let mut reply = self.claim(id, deadline, false, input.linked_intake, None)?;
-        self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
+        self.attach_claim_details(id, &mut reply, false, input.linked_intake, brief)?;
         Ok(reply)
+    }
+
+    fn attach_claim_details(
+        &self,
+        id: &str,
+        reply: &mut Value,
+        resumed: bool,
+        linked: bool,
+        brief: bool,
+    ) -> Result<(), Failure> {
+        if brief {
+            self.attach_execution_brief(id, reply, false)?;
+            reply["resumed"] = json!(resumed);
+            Ok(())
+        } else {
+            self.attach_claim_context(id, reply, resumed, linked)
+        }
     }
 
     fn attach_claim_context(
@@ -600,6 +623,7 @@ impl Operation<'_> {
     pub(super) fn claim_task(&self, id: &str) -> Result<Value, Failure> {
         let input: DirectClaimRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
+        let brief = BriefFormat::requested(input.execution_brief, input.linked_intake)?;
         if let Some(exact) = input.exact {
             if input.linked_intake {
                 return Err(Failure::bad_request(
@@ -618,7 +642,7 @@ impl Operation<'_> {
             if exact.signer != self.req.principal {
                 return Err(Failure::forbidden());
             }
-            let fingerprint = json!([
+            let mut fingerprint = json!([
                 id,
                 input.lease_seconds,
                 exact.path,
@@ -627,8 +651,14 @@ impl Operation<'_> {
                 exact.version,
                 previous
             ]);
+            if brief {
+                fingerprint
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!(crate::execution_brief::FORMAT));
+            }
             let digest = format!("{:x}", Sha256::digest(fingerprint.to_string()));
-            return self.claim(
+            let mut reply = self.claim(
                 id,
                 deadline,
                 false,
@@ -637,17 +667,25 @@ impl Operation<'_> {
                     input: exact,
                     digest,
                 }),
-            );
+            )?;
+            if brief {
+                self.attach_execution_brief(id, &mut reply, true)?;
+            }
+            return Ok(reply);
         }
         let mut reply = self.claim(id, deadline, false, input.linked_intake, None)?;
+        if brief && !reply["task"]["path"].is_string() {
+            return Err(not_found());
+        }
         if reply["task"]["path"].is_string() {
-            self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
+            self.attach_claim_details(id, &mut reply, false, input.linked_intake, brief)?;
         }
         Ok(reply)
     }
 
     pub(super) fn force_claim(&self, id: &str) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
+        let brief = BriefFormat::requested(input.execution_brief, input.linked_intake)?;
         let mut reply = self.claim(
             id,
             self.lease_deadline(input.lease_seconds)?,
@@ -655,7 +693,7 @@ impl Operation<'_> {
             input.linked_intake,
             None,
         )?;
-        self.attach_claim_context(id, &mut reply, false, input.linked_intake)?;
+        self.attach_claim_details(id, &mut reply, false, input.linked_intake, brief)?;
         Ok(reply)
     }
 

@@ -1201,7 +1201,9 @@ tx:anchorHandoffsToLastTurn a tx:Decision ;
 tx:history tx:includes tx:scopedAgentMemoryChange .
 
 tx:scopedAgentMemoryChange a tx:PullRequest ;
-    tx:number 395 ; tx:state "open" ;
+    tx:number 395 ; tx:state "merged" ;
+    tx:mergeCommit commit:908091db37c28587e9c08ec676d55ce2c9d78f2c ;
+    tx:mergedAt "2026-12-15T08:58:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/395> ;
     rdfs:label "feat(memory): store scoped agent evidence (AK08)" ;
     tx:workItem "import-da606edb9387e0c0708e667cb75e44e0b0e7ec62bbd45e9fb356e13f0197221e" ;
@@ -1228,3 +1230,29 @@ tx:separateEvidenceScopeFromRetention a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#save-and-read-memory-ak08>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0110_knowledge_memory.sql> .
+
+tx:history tx:includes tx:claimExecutionBriefChange .
+
+tx:claimExecutionBriefChange a tx:PullRequest ;
+    tx:number 397 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/397> ;
+    rdfs:label "feat(domain): assemble signed execution briefs for task claims (AK05)" ;
+    tx:workItem "import-162ac0d39e09e6a395dd14cbce1baddcba8eaf35156be158b58546dd777488ea" ;
+    tx:follows tx:reconcileTaskProgressChange, tx:effectiveTicketPolicyChange, tx:scopedAgentMemoryChange ;
+    rdfs:comment "Add optional execution briefs on task claims, resumes and exact acquisitions. Let the holder read the brief again. Keep managed delivery for AK06. Add both host checks to conformance, update both graphs and record the merge of PR 395." ;
+    tx:affects tx:claimExecutionBrief, tx:claimContext, tx:claimResume, tx:context, tx:executionBriefBaseline, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Run PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native or use --host workerd. The normalized fresh payload had SHA-256 3b36aeb4f58e388497ab10cebe4a75a7779cb18dd4b2c1524e52981098dd5650 on both hosts. The signed fresh claim, exact acquisition and 128572-byte case took 32.01, 44.80 and 74.19 ms on SQLite and 18.90, 12.25 and 14.12 ms on local workerd. Both hosts rolled back oversized acquisitions. The native managed workflow gate passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/397/files>, commit:f48a131b06d4d9855e1652978fa1215320dddbba,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py> .
+
+tx:bindBriefToCurrentClaim a tx:Decision ;
+    rdfs:label "Recheck brief inputs for the current claim" ;
+    rdfs:comment "Preserve the acquisition handoff on exact replay. Recheck access and distinguish pinned inputs from live versions. Hash only the authorized payload. Keep optional memory available on request." ;
+    tx:follows tx:separateRequiredBriefFromOptionalKnowledge, tx:requireExplicitPolicyPromotion ;
+    tx:recordedIn tx:claimExecutionBriefChange ;
+    tx:affects tx:claimExecutionBrief, tx:claimResume ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f48a131b06d4d9855e1652978fa1215320dddbba/crates/domain/src/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f48a131b06d4d9855e1652978fa1215320dddbba/qa/agent_knowledge_brief.py> .

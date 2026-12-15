@@ -235,12 +235,21 @@ impl Operation<'_> {
 
     pub(super) fn pin_revision_context(&self, id: &str, revision: i64) -> Result<(), Failure> {
         let content = self.work_revision_content(id, revision)?;
-        let references: Vec<_> = content["edges"]
+        let references: std::collections::BTreeSet<_> = content["edges"]
             .as_array()
             .ok_or_else(Failure::internal)?
             .iter()
             .filter(|edge| edge["kind"] == "references")
             .map(|edge| &edge["to_id"])
+            .chain(
+                content["document"]["required_references"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|reference| reference["kind"] == "node")
+                    .map(|reference| &reference["id"]),
+            )
+            .filter_map(Value::as_str)
             .collect();
         let branches = json!(self.read_branches()?).to_string();
         let linked = !self

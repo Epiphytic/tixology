@@ -137,6 +137,60 @@ Use the signed SQLite and workerd tests above. To test an upgrade from
 schema 108, supply `--previous-progress-native PATH` or
 `--previous-progress-worker-config PATH`.
 
+## Get an execution brief (AK05)
+
+Send a signed claim request with `"execution_brief":"execution-brief-v1"`.
+Use `POST /tasks/claim-next` or `POST /tasks/{id}/claim`. The second route
+also accepts this field with the exact acquisition data. The intake
+capabilities response gives the supported format. Omit the field for a
+legacy claim. Do not use this field with `linked_intake`.
+
+The claim response contains the lease receipt and an `execution_brief`
+object. Keep the lease receipt private. For an active claim, the holder
+can send a signed `GET /tasks/{id}/execution-brief`. This route returns
+the brief object. Check its task ID, generation and revision against
+the claim. Verify its `sha256` against the compact UTF-8 JSON for
+`payload`. Sort object keys in Unicode scalar order. Preserve array
+order. Use safe JSON integers. Do not include the digest in its input.
+
+The task gives the acknowledged assignment and the live status. Check
+`pending_changes` for a proposed revision. The input revisions identify
+the pinned assignment, the live task version, the pending assignment
+and the signed rule revisions. The brief also gives the reconciled
+progress, the source of the next action and the source of each work
+report. A handoff summary identifies the saved report. The brief gives
+its work, state, blockers and verification in their respective fields.
+A reported verification requires an evidence check.
+
+The rule list includes the readable pinned rule documents and the
+applicable signed project rules. A rule document gives its pinned and
+live versions when available. Check `policy.ready` and resolve each
+conflict or missing permission before planning. For legacy task
+leases, `workflow` gives the declared ticket steps when present.
+These steps have ticket authority. Managed workflow leases use their
+own claim and workflow interfaces.
+
+The reference list includes readable task reference edges and the
+references in `document.required_references`. Use objects with
+`kind` and `id`. Select `node` for a Tix node or `memory` for a
+published memory record. The service includes the complete readable
+record. It uses the pinned node revision when available and gives the
+live version separately. External reference selectors stay in their
+source documents. A dependency gives its live status and its recorded
+outcome. Optional memory stays available through the memory read route.
+
+A known exact operation returns its current lease and checks the
+brief inputs again. Its acquisition handoff excludes checkpoints from
+the acquired generation. Read the brief route to include those
+checkpoints. A fresh request fails without acquiring a lease if a
+required reference is unavailable or the brief exceeds a limit.
+The service gives HTTP 413 above 512 KiB of payload data or 256 entries
+in the pinned rules, references or dependencies. A failed read leaves an
+existing lease available for recovery.
+
+Run `PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native`
+for SQLite. Use `--host workerd` for the local Worker.
+
 ## Save and read memory (AK08)
 
 Send a signed `POST /projects/{project}/memory/{id}` to publish a

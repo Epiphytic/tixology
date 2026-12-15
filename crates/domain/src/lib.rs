@@ -17,6 +17,7 @@ pub use deployment::{
     require_legacy_authority,
 };
 mod export;
+mod execution_brief;
 mod external_references;
 mod forest;
 mod history;
@@ -991,8 +992,14 @@ fn dispatch_with_context(
         ("GET", ["tasks", "intake-capabilities"]) if req.route == path => {
             return Ok(Reply {
                 status: 200,
-                body: json!({"linked_intake":"rdf-neighborhood-v1"}),
+                body: json!({"linked_intake":"rdf-neighborhood-v1",
+                             "execution_brief":execution_brief::FORMAT}),
             });
+        }
+        ("GET", ["tasks", id, "execution-brief"]) if req.route == path => {
+            return operation
+                .read_execution_brief(id)
+                .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", id, "policy"]) if req.route == path => {
             return operation
