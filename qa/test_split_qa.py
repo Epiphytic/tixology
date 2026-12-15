@@ -24,6 +24,7 @@ def commands(*targets):
 class SplitQA(unittest.TestCase):
     def test_agent_knowledge_contract_and_handoffs(self):
         self.assertEqual(commands("unit-tests").count("qa/test_execution_brief.py"), 1)
+        self.assertEqual(commands("unit-tests").count("qa/test_agent_knowledge_path_hook.py"), 1)
         for target, host in (("native", "native"), ("worker", "workerd")):
             plan = commands("conformance-" + target)
             self.assertEqual(plan.count("qa/agent_knowledge_handoff.py"), 1)

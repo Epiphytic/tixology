@@ -8,6 +8,7 @@ unit: unit-tests lint
 
 unit-tests:
 	python3 -B qa/test_execution_brief.py
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_agent_knowledge_path_hook.py
 	python3 -m unittest discover -s qa -p test_composable_plan.py
 	python3 -B qa/test_assignment_inventory.py
 	python3 -B qa/test_assignment_telemetry.py
