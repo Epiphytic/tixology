@@ -8,6 +8,7 @@ use crate::{
     Failure, Operation,
     authority::READ,
     forest::{StoredNode, not_found, tree},
+    task_handoffs::StoredHandoff,
     task_progress::ProgressInputs,
     tasks::MAX_SAFE_INTEGER,
     validate_id,
@@ -41,10 +42,38 @@ enum RequiredReference {
     Memory { id: String },
 }
 
+struct BriefClaim {
+    generation: Value,
+    revision: i64,
+    workflow: Option<Value>,
+    feedback: Option<Value>,
+    handoff: Option<StoredHandoff>,
+}
+
+pub(super) fn intake_capabilities(_project: &str) -> Value {
+    let capabilities = json!({"linked_intake":"rdf-neighborhood-v1", "execution_brief":FORMAT});
+    #[cfg(feature = "workflow-role-preview")]
+    if crate::workflow_registry::StagedProfile::Working.qualified_on_build() {
+        let mut capabilities = capabilities;
+        capabilities["managed_execution_brief"] = json!(FORMAT);
+        capabilities["project"] = json!(_project);
+        return capabilities;
+    }
+    capabilities
+}
+
 impl Operation<'_> {
     pub(super) fn read_execution_brief(&self, id: &str) -> Result<Value, Failure> {
-        let lease = self.owned_context_lease(id)?;
-        self.execution_brief(id, &lease, false)
+        match self.owned_context_lease(id) {
+            Ok(lease) => self.ordinary_execution_brief(id, &lease, false),
+            #[cfg(feature = "workflow-role-preview")]
+            Err(Failure { status: 404, .. })
+                if crate::workflow_registry::StagedProfile::Working.qualified_on_build() =>
+            {
+                self.managed_execution_brief(id)
+            }
+            Err(failure) => Err(failure),
+        }
     }
 
     pub(super) fn attach_execution_brief(
@@ -53,7 +82,7 @@ impl Operation<'_> {
         reply: &mut Value,
         exact: bool,
     ) -> Result<(), Failure> {
-        let brief = self.execution_brief(id, reply, exact)?;
+        let brief = self.ordinary_execution_brief(id, reply, exact)?;
         let fields = reply.as_object_mut().ok_or_else(Failure::internal)?;
         fields.remove("handoff");
         fields.insert(
@@ -65,7 +94,12 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn execution_brief(&self, id: &str, lease: &Value, exact: bool) -> Result<Value, Failure> {
+    fn ordinary_execution_brief(
+        &self,
+        id: &str,
+        lease: &Value,
+        exact: bool,
+    ) -> Result<Value, Failure> {
         let status = self.get_task_status(id, false)?;
         if status["status"] != "claimed"
             || status["claimant"] != self.req.principal
@@ -78,8 +112,83 @@ impl Operation<'_> {
             .work_state(id)?
             .ok_or_else(|| Failure::new(409, "resume the lease before reading an execution brief"))?
             .effective_revision;
+        let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
+        let generation = lease["generation"].as_str().ok_or_else(Failure::internal)?;
+        let feedback = self.detached_review_feedback(&node, token)?;
+        let handoff = self.latest_handoff(id, exact.then_some(generation))?;
+        self.project_execution_brief(
+            node,
+            BriefClaim {
+                generation: json!(generation),
+                revision,
+                workflow: None,
+                feedback,
+                handoff,
+            },
+        )
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    fn managed_execution_brief(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.load_node(id)?;
+        let lease = self.active_brief_role_lease(&node)?;
+        let revision = lease["work_revision"]
+            .as_i64()
+            .ok_or_else(Failure::internal)?;
+        let assignment = self.read_workflow_assignment(id)?;
+        let pin = &assignment["workflow"];
+        if pin["digest"] != lease["digest"]
+            || pin["state"] != lease["state"]
+            || assignment["work_revision"] != revision
+        {
+            return Err(not_found());
+        }
+        let steps = assignment["steps"]
+            .as_array()
+            .ok_or_else(Failure::internal)?
+            .iter()
+            .filter(|step| step["role"] == lease["role"])
+            .collect::<Vec<_>>();
+        let mut workflow = json!({
+            "authority":"managed-workflow", "id":pin["id"], "version":pin["version"],
+            "workflow_digest":pin["digest"], "state":pin["state"], "steps":steps,
+            "role":lease["role"], "lease_generation":lease["generation"],
+            "lease_event_id":lease["event_id"], "lease_expires_at":lease["expires_at"],
+        });
+        if let Some(mut artifact) = self.query(
+            "SELECT artifact.event_id, artifact.sha256, artifact.base, artifact.head, artifact.bytes
+               FROM workflow_working_role_events claim
+               JOIN workflow_working_artifacts artifact ON artifact.task_id = claim.task_id
+                    AND artifact.work_revision = claim.work_revision
+                    AND artifact.event_id = claim.artifact_event_id
+              WHERE claim.task_id = ?1 AND claim.event_id = ?2",
+            &[json!(id), lease["event_id"].clone()],
+        )?.pop() {
+            let sha256 = artifact["sha256"].as_str().ok_or_else(Failure::internal)?;
+            artifact["route"] = json!(format!("/tasks/{id}/workflow/attempts/1/artifact/{sha256}"));
+            workflow["artifact"] = artifact;
+        }
+        self.project_execution_brief(
+            node,
+            BriefClaim {
+                generation: lease["generation"].clone(),
+                revision,
+                workflow: Some(workflow),
+                feedback: None,
+                handoff: None,
+            },
+        )
+    }
+
+    fn project_execution_brief(
+        &self,
+        node: StoredNode,
+        claim: BriefClaim,
+    ) -> Result<Value, Failure> {
+        let id = &node.id;
+        let revision = claim.revision;
         let mut task = self.visible_work_task(id, revision)?;
-        task["status"] = status["status"].clone();
+        task["status"] = json!("claimed");
         task["priority"] = json!(node.priority);
 
         let mut assignment = json!({});
@@ -91,20 +200,17 @@ impl Operation<'_> {
             Vec::new()
         };
 
-        let token = lease["token"].as_str().ok_or_else(Failure::internal)?;
-        let generation = lease["generation"].as_str().ok_or_else(Failure::internal)?;
-        let feedback = self.detached_review_feedback(&node, token)?;
-        let handoff = self.latest_handoff(id, exact.then_some(generation))?;
         let pinned = StoredNode {
             document: task["document"].to_string(),
             ..node
         };
+        let id = &pinned.id;
         let mut progress = self.reconcile_task_progress(ProgressInputs {
             task: &pinned,
             revision,
             pending_revision: pending,
-            handoff: handoff.as_ref(),
-            review_feedback: feedback.as_ref(),
+            handoff: claim.handoff.as_ref(),
+            review_feedback: claim.feedback.as_ref(),
             observed_head: None,
         })?;
         let state = progress["state"].take();
@@ -147,13 +253,15 @@ impl Operation<'_> {
                 .iter()
                 .cloned(),
         );
-        let workflow = brief_workflow(&task["document"], revision);
+        let workflow = claim
+            .workflow
+            .unwrap_or_else(|| brief_workflow(&task["document"], revision));
 
         let references = self.brief_references(id, revision, &task, &branches, &mut budget)?;
         let dependencies = self.brief_dependencies(&task, &mut budget)?;
 
         envelope(json!({
-            "format":FORMAT, "project":self.project, "generation":generation,
+            "format":FORMAT, "project":self.project, "generation":claim.generation,
             "revision":revision, "task":task, "progress":progress,
             "rules":rules, "policy":{
                 "ready":policy["ready"], "requirements":policy["requirements"],

@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "Both host conformance targets check managed role briefs and single-attempt ordinary claim refusal, including unchanged ticket state after HTTP 409 and 413." ;
+    rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:comment "Both host conformance targets exercise signed unified search, including scope, paging, revocation, expiry and rebuild." ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:comment "Each host conformance target checks memory lifecycle changes, concurrent renewal and automatic cleanup after a missed maintenance run." ;
@@ -417,7 +419,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_claim_refusal.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,

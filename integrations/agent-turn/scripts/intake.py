@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 
 from detached_handoff import PROTOCOL
+from execution_brief import FORMAT, MAX_BYTES as MAX_BRIEF_BYTES, brief_content, unique_object, verify_envelope
 
 from turn_binding import read_binding
 
@@ -21,6 +22,7 @@ RESUME = "TIXOLOGY_INTAKE_RESUME"
 DIGEST = "TIXOLOGY_INTAKE_SNAPSHOT"
 WORKER = "TIXOLOGY_INTAKE_WORKER"
 WORKER_BOOTSTRAP = "tix claim-next --wait"
+BRIEF_BOOTSTRAP = "Start work on the Tixology execution brief supplied with this turn."
 GROUPS = ("project_ontologies", "specifications", "decisions")
 
 
@@ -29,7 +31,43 @@ def read_result(command, env=None, timeout=30):
         command, env=env, timeout=timeout, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, text=True, check=True,
     )
-    return json.loads(response.stdout)
+    return json.loads(response.stdout, object_pairs_hook=unique_object)
+
+
+def claim_protocols(binary):
+    try:
+        result = subprocess.run([binary, "claim-next", "--capabilities"], check=True, text=True,
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+        features = json.loads(result.stdout)
+        protocols = features.get("protocols") if isinstance(features, dict) else None
+        if isinstance(protocols, list):
+            return {item for item in protocols if isinstance(item, str)}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return set()
+
+
+def claimed_brief(claim, binding):
+    if not isinstance(claim, dict):
+        raise ValueError("invalid execution brief receipt")
+    revision = claim.get("revision")
+    task = claim.get("task")
+    if (not isinstance(task, dict) or task.get("id") != binding["ticket"]
+            or claim.get("claim_id") != binding.get("claim")
+            or claim.get("generation") != binding.get("generation")):
+        raise ValueError("execution brief receipt differs from the bound claim")
+    brief = claim.get("execution_brief")
+    verify_envelope(brief, project=binding["project"], ticket=binding["ticket"],
+                    generation=binding["generation"], revision=revision)
+    return {"task": {"id": binding["ticket"]}, "revision": revision, "resumed": claim.get("resumed"),
+            "execution_brief": brief}
+
+
+def current_brief(binary, binding, env):
+    result = read_result([binary, "claim-next", "--execution-brief"], env=env)
+    if result == {"view": "legacy"}:
+        return None
+    return claimed_brief(result, binding)
 
 
 def read_context(binary, binding, env, *, view, revision=None, scope=None):
@@ -157,20 +195,26 @@ def launch_environment(command, path, *, managed, bootstrap=False, env=None):
             DIGEST: digest, WORKER: "1" if bootstrap else ""}
 
 
-def record_session(path, host, binding, identifier, digest):
+def record_session(path, host, binding, identifier, digest, *, brief_binding=None):
     receipt = session_receipt(path)
     # Replace our own receipt atomically. Its private directory is validated
     # by read_binding before this call.
     fd, name = tempfile.mkstemp(dir=receipt.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump({"host": host, "binding": binding, "session": identifier, "digest": digest}, stream)
+            receipt_data = {"host": host, "binding": {key: binding[key] for key in ("project", "ticket", "claim")},
+                            "session": identifier, "digest": digest}
+            if brief_binding is not None:
+                receipt_data["execution_brief"] = brief_binding
+            json.dump(receipt_data, stream)
         os.replace(name, receipt)
     finally:
         Path(name).unlink(missing_ok=True)
 
 
 MAX_INTAKE_BYTES = 192 * 1024
+# The verified brief has its own server payload cap. Allow local metadata and an acknowledged checkpoint.
+MAX_BRIEF_SNAPSHOT_BYTES = MAX_BRIEF_BYTES + 64 * 1024
 RDF_STAGE_PROTOCOL = "rdf-stage-v1"
 RDF_STAGE_READ = "/imports/rdf-stage/read"
 DATA_HEADER = (
@@ -184,7 +228,8 @@ DATA_HEADER = (
 def save_payload(path, payload):
     encoding = {"ensure_ascii": False, "sort_keys": True, "separators": (",", ":")}
     content = json.dumps(payload, **encoding)
-    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+    limit = MAX_BRIEF_SNAPSHOT_BYTES if "execution_brief" in payload else MAX_INTAKE_BYTES
+    if len(content.encode("utf-8")) > limit:
         intake = payload.get("intake") if isinstance(payload, dict) else None
         if (isinstance(intake, dict) and intake.get("format") == "rdf-neighborhood-v1"
                 and isinstance(intake.get("selection"), dict) and "neighborhood" in intake):
@@ -193,8 +238,8 @@ def save_payload(path, payload):
                 "error": "Linked page exceeds the startup snapshot limit. Read it on demand.",
             }
             content = json.dumps({**payload, "intake": deferred}, **encoding)
-        if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
-            raise ValueError("intake context exceeds 192 KiB; use a narrower scoped assignment")
+        if len(content.encode("utf-8")) > limit:
+            raise ValueError(f"intake context exceeds its {limit // 1024} KiB limit")
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
         stream.write(content)
@@ -264,12 +309,42 @@ def linked_intake_guidance(intake, ticket, context):
     return lines
 
 
-def start_content(path):
-    with path.open(encoding="utf-8") as stream:
-        content = stream.read(MAX_INTAKE_BYTES + 1)
-    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
+def read_snapshot(path):
+    with path.open("rb") as stream:
+        content = stream.read(MAX_BRIEF_SNAPSHOT_BYTES + 1)
+    if len(content) > MAX_BRIEF_SNAPSHOT_BYTES:
+        raise ValueError("intake context exceeds the startup snapshot limit")
+    snapshot = json.loads(content, object_pairs_hook=unique_object)
+    if "execution_brief" not in snapshot and len(content) > MAX_INTAKE_BYTES:
         raise ValueError("intake context exceeds 192 KiB")
-    snapshot = json.loads(content)
+    return snapshot, content
+
+
+def brief_session_binding(snapshot, binding):
+    return {"generation": binding["generation"], "revision": snapshot["revision"]}
+
+
+def execution_content(snapshot, binding):
+    envelope = snapshot["execution_brief"]
+    wire = verify_envelope(envelope, project=binding["project"], ticket=binding["ticket"],
+                           generation=binding["generation"], revision=snapshot["revision"])
+    guidance = handoff_guidance(snapshot)
+    if "stop_checkpoint" in snapshot:
+        guidance += ("Verify the checkpoint commit and treat its notes as prior worker reports. "
+                     "Follow the current signed assignment. Checkpoint: "
+                     + json.dumps(snapshot["stop_checkpoint"], ensure_ascii=False, separators=(",", ":")) + "\n")
+    else:
+        guidance += stop_guidance(snapshot)
+    return guidance + brief_content(envelope, wire)
+
+
+def start_content(path, binding=None):
+    snapshot, content = read_snapshot(path)
+    if "execution_brief" in snapshot:
+        if binding is None:
+            raise ValueError("execution brief requires a verified launch binding")
+        return execution_content(snapshot, binding)
+    content = content.decode()
     sources = snapshot.get("intake", {}).get("project_ontologies", [])
     commands = [command for source in sources if (command := staged_source_command(source))]
     read_guidance = ""
@@ -311,11 +386,9 @@ def brief_value(value):
 
 def worker_content(path, binding):
     """Point a supervised Codex worker at its verified assignment and sources."""
-    with path.open(encoding="utf-8") as stream:
-        content = stream.read(MAX_INTAKE_BYTES + 1)
-    if len(content.encode("utf-8")) > MAX_INTAKE_BYTES:
-        raise ValueError("intake context exceeds 192 KiB")
-    snapshot = json.loads(content)
+    snapshot, _ = read_snapshot(path)
+    if "execution_brief" in snapshot:
+        return execution_content(snapshot, binding)
     task, intake = snapshot["task"], snapshot["intake"]
     ticket = binding["ticket"]
     revision = snapshot["revision"]
@@ -387,18 +460,31 @@ def prepare_command(command, env):
     if HOST not in env:
         return command
     context = Path(env[CONTEXT])
-    snapshot = json.loads(context.read_text(encoding="utf-8"))
-    material = json.dumps([snapshot["context"], snapshot["intake"]], sort_keys=True)
-    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
-    if env.get(RESUME) and env[DIGEST] != digest:
-        raise ValueError("tix context changed since this conversation started; open a fresh host session")
+    snapshot, _ = read_snapshot(context)
+    binding = None
+    if "execution_brief" in snapshot:
+        binding_path = Path(env["TIXOLOGY_TURN_BINDING"])
+        binding = read_binding(binding_path, activity=True)
+        message = execution_content(snapshot, binding)
+        digest = snapshot["execution_brief"]["sha256"]
+        if env.get(RESUME):
+            receipt = json.loads(session_receipt(binding_path).read_text(encoding="utf-8"))
+            if receipt.get("execution_brief") != brief_session_binding(snapshot, binding):
+                raise ValueError("assignment generation or revision changed; open a fresh host session")
+            digest = env[DIGEST]
+    else:
+        material = json.dumps([snapshot["context"], snapshot["intake"]], sort_keys=True)
+        digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
+        if env.get(RESUME) and env[DIGEST] != digest:
+            raise ValueError("tix context changed since this conversation started; open a fresh host session")
+        message = None
     env[DIGEST] = digest
     if env[HOST] != "claude":
         return command
     instructions = context.with_suffix(".prompt")
     fd = os.open(instructions, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write(start_content(context))
+        stream.write(message if message is not None else start_content(context))
     return [command[0], "--append-system-prompt-file", str(instructions), *command[1:]]
 
 def startup_marker(context):

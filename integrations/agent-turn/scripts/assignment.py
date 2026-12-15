@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from intake import CONTEXT, DIGEST, HOST, RESUME, session_id, session_receipt
+from intake import CONTEXT, DIGEST, HOST, RESUME, execution_content, require_startup, session_id, session_receipt
 from tix_command import identity_selection, recovery_deadline, recovery_options, tix_binary
 from turn_binding import read_binding
 
@@ -73,6 +73,9 @@ def prepare(env, binding):
         "signer_selectors": {key: env.get(key) for key in SIGNER_SELECTORS},
         "selection": identity_selection(binding["project"], env=env),
     }
+    if "execution_brief" in snapshot and role is None:
+        execution_content(snapshot, binding)
+        receipt["brief_startup"] = True
     return path.with_name(f"activation-{attempt}.json"), receipt
 
 
@@ -241,7 +244,7 @@ def signed_read(proof, env, deadline, *args):
     return json.loads(response.stdout)
 
 
-def verify_current(proof, path, env, deadline):
+def verify_current(proof, path, env, deadline, *, brief_startup=False):
     binding = proof["binding"]
     expected = {"id": binding["ticket"], "status": "claimed", "claimant": binding["signer"],
                 "generation": binding["generation"]}
@@ -253,18 +256,19 @@ def verify_current(proof, path, env, deadline):
             raise StaleAssignment("assignment generation is no longer current")
 
     verify_generation()
-    context = signed_read(proof, env, deadline, "request", "GET", f"/tasks/{binding['ticket']}/context/linked")
-    if (not isinstance(context, dict) or context.get("project") != binding["project"]
-            or context.get("revision") != proof["revision"]
-            or "pending_revision" not in context or context["pending_revision"] is not None):
-        raise StaleAssignment("signed work revision no longer matches assignment")
-    if proof["workflow"]:
-        try:
-            verify_workflow(signed_read(proof, env, deadline, "workflow", "status", binding["ticket"]),
-                            proof["workflow"], proof["revision"])
-        except ValueError as error:
-            raise StaleAssignment(str(error)) from error
-    verify_generation()
+    if not brief_startup:
+        context = signed_read(proof, env, deadline, "request", "GET", f"/tasks/{binding['ticket']}/context/linked")
+        if (not isinstance(context, dict) or context.get("project") != binding["project"]
+                or context.get("revision") != proof["revision"]
+                or "pending_revision" not in context or context["pending_revision"] is not None):
+            raise StaleAssignment("signed work revision no longer matches assignment")
+        if proof["workflow"]:
+            try:
+                verify_workflow(signed_read(proof, env, deadline, "workflow", "status", binding["ticket"]),
+                                proof["workflow"], proof["revision"])
+            except ValueError as error:
+                raise StaleAssignment(str(error)) from error
+        verify_generation()
     if read_binding(path, activity=True) != binding:
         raise StaleAssignment("assignment generation is no longer current")
 
@@ -275,11 +279,16 @@ def correlate(activation, env):
     env[PREFIX + "RUN_ID"] = activation["attempt"]
 
 
-def authorize(activation, event, env, *, deadline=None):
+def authorize(activation, event, env, *, deadline=None, brief_startup=False, brief_prompt=False):
     session, opening = validate_local(activation, event, env, allow_open=True)
     proof = delivery_proof(activation)
-    verify_current(proof, Path(activation["binding_path"]), env,
-                   min(deadline, recovery_deadline(3000)) if deadline is not None else recovery_deadline(3000))
+    verified_brief = activation.get("brief_startup") is True
+    if brief_prompt and verified_brief:
+        require_startup(env)
+    else:
+        verify_current(proof, Path(activation["binding_path"]), env,
+                       min(deadline, recovery_deadline(3000)) if deadline is not None else recovery_deadline(3000),
+                       brief_startup=verified_brief and opening and brief_startup)
     correlate(activation, env)
     if opening and pin_session(session_pin(Path(env[ACTIVATION])), session):
         print(json.dumps({"event": "assignment_authorized", "attempt": activation["attempt"]}),

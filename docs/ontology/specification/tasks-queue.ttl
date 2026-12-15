@@ -88,6 +88,8 @@ tx:boundClaimEnrollmentProof a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs> .
 
 tx:claimResume a tx:Capability ;
+    rdfs:comment "The CLI accepts --execution-brief for claim, claim-next and claim-exact. Exact replay retains the negotiated format. With an inherited binding, claim-next --execution-brief verifies the project, origin and signer and reads the current brief without acquiring work or returning a lease token." ;
+    rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:seeAlso tx:claimExecutionBrief ;
     rdfs:comment "A request for execution-brief-v1 checks current access and assembles the brief again on resume. A failed brief read leaves an existing lease available for recovery." ;
     rdfs:label "Resume the current principal and preserve lease identity" ;
@@ -97,12 +99,14 @@ tx:claimResume a tx:Capability ;
         tx:currentOntologyIntake,
         tx:linkedOntologyIntake,
         tx:workflowQueueWatches ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
         <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0010_agent_claims.sql> ;
     tx:partOf tx:queue ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/tests/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,

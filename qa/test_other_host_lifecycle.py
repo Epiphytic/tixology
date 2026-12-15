@@ -189,6 +189,7 @@ class OpenCodeTests(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True), patch.object(sys, "argv", [
                 "opencode_adapter.py", "--managed-http", "fixture"]), \
                 patch.object(assignment, "load", return_value=activation), \
+                patch("intake.read_snapshot", return_value=({}, b"{}")), \
                 patch.object(assignment, "verify_current", side_effect=assignment.StaleAssignment("retired")) as verify, \
                 patch.object(opencode_adapter, "request_from_environment") as request:
             with self.assertRaisesRegex(assignment.StaleAssignment, "retired"):

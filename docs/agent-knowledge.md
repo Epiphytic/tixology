@@ -340,3 +340,28 @@ Use `--host workerd` for the local Worker. Set `PYTHONPATH` to
 `crates/native/scripts`. Use `--previous-native` or
 `--previous-worker-config` to test an upgrade from schema 111.
 Use `--profile 60` to measure the signed search time for 120 matches.
+
+## Start work with a verified brief (AK06)
+
+Use the supervised launcher with agent-turn 0.23.0 or later.
+For manual acquisition, use `tix claim-next --execution-brief` or
+`tix claim TASK_ID --execution-brief`. Use `--turn-binding PATH` for
+a bound host. Keep the claim output private. It can contain a lease token.
+Use `tix claim-next --capabilities` to check local protocol support.
+
+If the client and service support `execution-brief-v1`, the launcher
+checks the project, task, generation, revision and SHA-256 digest before
+the host receives the assignment. A resumed host gets a new check.
+A managed role also requires the current workflow digest, role, lease
+event and an available step. Keep the legacy intake path for older peers.
+
+Read the full task and the applicable rules before planning.
+If `policy.ready` is false, resolve the listed problems first.
+Check the evidence for reported work. Optional memory stays out of the
+startup message.
+
+If a required source is unavailable or the brief exceeds the limit,
+correct the source or task before another attempt. Do not repeat a
+failed acquisition in a loop. If delivery fails after acquisition,
+keep the binding. Check the current lease and resume the same assignment
+after the problem is fixed.

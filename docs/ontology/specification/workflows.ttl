@@ -30,8 +30,10 @@ tx:workflowCredentialEnrollment a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_runtime.rs> .
 
 tx:workflowRoleStartupIntake a tx:Capability ;
+    rdfs:comment "For a negotiated brief the supervised Codex bootstrap directs the worker to start with the supplied brief. SessionStart provides its verified content before planning." ;
+    rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:label "Give each role actionable first input" ;
-    rdfs:comment "A generic supervised Codex worker receives exactly tix claim-next --wait as its first user input. Omit a custom prompt to select this entry point. The worker launch probes CLI support before claiming. The developer context gives project and revision, available phase and historical decision pointers, and private snapshot selectors for pinned rules and the authorized repository specification. It points to the canonical specification source when present, reports missing or unreadable sources explicitly, and keeps the complete authorized material in a private mode 0600 file. The compact project metadata drops nonprintable characters before applying its text limit.",
+    rdfs:comment "Without a negotiated brief, a generic supervised Codex worker receives tix claim-next --wait as its first user input. Omit a custom prompt to select this entry point. The worker launch probes CLI support before claiming. The developer context gives project and revision, available phase and historical decision pointers, and private snapshot selectors for pinned rules and the authorized repository specification. It points to the canonical specification source when present, reports missing or unreadable sources explicitly, and keeps the complete authorized material in a private mode 0600 file. The compact project metadata drops nonprintable characters before applying its text limit.",
         "At startup and after a role handoff, the first input gives the agent its role, assignment or queue and the signed commands to find the next relevant information. It names available tix and proposal IDs, explains which result fields to inspect and how to proceed from an empty page or queue. Claimed work points to assignment, current status, later comments, authorized specification and pinned rules. Reviewer, approver, coordinator and integrator guidance uses each role’s independent signer and scope.",
         "Detached reviewer guidance gives the signed decision command and the field for builder instructions when the service supports it. Use the handoff operation ID and review generation from the current review acquisition.",
         "For a verified tix, reviewer and integrator guidance gives the signed detached-review read when there is no explicit legacy review turn ID. An explicit legacy turn ID selects its exact review-readiness read.",
@@ -39,7 +41,7 @@ tx:workflowRoleStartupIntake a tx:Capability ;
         "In agent-turn 0.13.0, generic worker input gives the on-demand reader for an authorized staged canonical specification. An inline canonical specification uses the private snapshot selector. A negotiated detached-review-v1 claim also gives the commands to prepare review and hold.",
         "Qualification observes the actual first input of a fresh host, executes the advertised reads under its scoped signer and includes missing or unreadable evidence. Signed snapshot assembly and hook startup records support diagnosis.",
         "The role guidance helper builds read-only command lists for a reviewer, approver, coordinator, integrator or ontology reviewer from already verified role inputs. A signed proposal inspection supplies guidance for that exact proposal. A launcher using the helper includes the guidance in the first input and supplies the signed evidence itself when the independent host has no signing session.",
-        "Under an inherited turn binding, claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim, generation and effective revision. It checks the read scope across context pages and across legacy intake pages. With the linked format, it returns one neighborhood page or a recognized availability status. Its read-only response identifies the view as bound and omits lease custody material. It records task context without adding a lease resume and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work." ;
+        "Without a brief, bound claim-next reads the exact active assignment under the current signer through signed status, task, context and ontology intake reads. It checks the project, signer, claim, generation and effective revision. It checks the read scope across context pages and across legacy intake pages. With the linked format, it returns one neighborhood page or a recognized availability status. Its read-only response identifies the view as bound and omits lease custody material. It records task context without adding a lease resume and leaves the lease and queue unchanged. An explicit request to create another binding is rejected. Unbound claim-next still claims or waits for eligible work." ;
     rdfs:seeAlso tx:boundClaimCanonicalTempChange,
         tx:boundHostIntake,
         tx:cliWorkflowStatus,
@@ -51,7 +53,8 @@ tx:workflowRoleStartupIntake a tx:Capability ;
         tx:supervisedWorkerLoop,
         tx:workflowRoleStartupIntakeChange,
         tx:workflowStatusRoleGuidanceChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#give-each-workflow-agent-its-next-tix-commands>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#give-each-workflow-agent-its-next-tix-commands>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#give-a-scoped-role-its-next-tix-commands>,
@@ -62,7 +65,8 @@ tx:workflowRoleStartupIntake a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/review-apply.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_guidance.py> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
@@ -375,6 +379,8 @@ tx:agentWorkflows a tx:Capability ;
 
 
 tx:workflowScopedRoleStandby a tx:Capability ;
+    rdfs:comment "When the preview host advertises managed_execution_brief, standby checks the project, task, revision, role, lease digest, generation, event and usable step before launch. It requires at least five seconds left on the lease. A failed check retains the claim as brief_held for recovery." ;
+    rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:label "Scoped workflow and proposal standby listeners" ;
     rdfs:comment "An operator gives each enabled build, review, integration, or proposal listener its own enrolled workspace and expected signer in a private plan. The supervisor validates the plan and starts separate signing sessions. Each role checks its signer before reading queues. It can run continuously, for one pass, or in recovery-only mode. Local locks prevent two processes from running the same slot. A session watchdog stops the child process group after the supervisor closes its control stream.",
         "On a preview host with phase scheduling and scoped dispatch, role listeners register their availability and recheck signed phase readiness after wake or disconnect. They request the selected task with the server's role lease and retain the exact signer, digest, revision, generation and event ID. A restart checks the retained claim or recovers the signer's current lease without granting new work on its own. A confirmed submit receipt moves a build to artifact dispatch. Where claims and grant evidence still match, the listener records a task-scoped repair receipt and reports stalled, expired or unrecoverable work. An integration step that requires provider evidence waits for a verified observation.",

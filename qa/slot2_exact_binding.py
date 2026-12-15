@@ -31,13 +31,20 @@ sys.stdout.buffer.write(result.stdout.removeprefix(b"\\nrunning 1 test\\n"))
 sys.exit(result.returncode)
 '''
 HOST = '''#!/usr/bin/env python3
-import json, os
+import json, os, subprocess, sys
 from pathlib import Path
 assert "TIXOLOGY_LEASE_TOKEN" not in os.environ
 assert "TIXOLOGY_SECRET_KEY" not in os.environ
 context = Path(os.environ["TIXOLOGY_CLAIM_CONTEXT"])
-assert json.loads(context.read_text())["task"]["id"] == "target"
-context.with_suffix(".started").touch()
+snapshot = json.loads(context.read_text())
+assert snapshot["task"]["id"] == "target"
+assert snapshot["execution_brief"]["payload"]["task"]["document"]["description"] == "Required exact assignment."
+hook = Path(os.environ["TIXOLOGY_TURN_HOOK"]).with_name("intake-hook.py")
+event = {"hookEventName":"SessionStart", "conversationId":"a11a1111-aaaa-4444-bbbb-111111111111"}
+startup = subprocess.check_output([sys.executable, hook, "--assigned-hook"], input=json.dumps(event), text=True)
+prompt = json.loads(startup)["injectSteps"][0]["ephemeralMessage"]
+assert prompt.count("Required exact assignment.") == 1
+assert "jq " not in prompt
 '''
 
 
@@ -99,7 +106,8 @@ def exercise(root, origin, server, signer, cli):
     send("POST", "/grants", {"id": "slot2", "parent_id": "root-task", "recipient": BUILDER,
                             "branch": BRANCH, "actions": ["read", "claim"], "delegable": False}, expect=201)
     for ticket, path, priority in (("target", TARGET, 0), ("earlier", BRANCH + "earlier/", 100)):
-        send("POST", "/nodes", {"id": ticket, "path": path, "title": ticket, "priority": priority}, expect=201)
+        send("POST", "/nodes", {"id": ticket, "path": path, "title": ticket, "priority": priority,
+                                "document": {"description": "Required exact assignment."}}, expect=201)
     ready = send("GET", "/tasks/ready", actor=2)
     assert [row["id"] for row in ready] == ["earlier", "target"]
 
@@ -146,7 +154,7 @@ def exercise(root, origin, server, signer, cli):
         logs.extend((result.stdout, result.stderr))
         return result
 
-    start = [tix, "claim-exact", "--operation", operation_file, "--state-dir", destination]
+    start = [tix, "claim-exact", "--operation", operation_file, "--state-dir", destination, "--execution-brief"]
     replay = [tix, "claim-exact", "--operation", journal, "--state-dir", destination]
 
     def expect(result, code, message=None):
@@ -166,8 +174,9 @@ def exercise(root, origin, server, signer, cli):
 
     def check_journal(body):
         assert stat.S_IMODE(journal.stat().st_mode) == 0o600
-        assert json.loads(journal.read_bytes()) == operation
-        assert json.loads(body) == request
+        expected = request | {"execution_brief": "execution-brief-v1"}
+        assert json.loads(journal.read_bytes()) == operation | {"request": expected}
+        assert json.loads(body) == expected
 
     server.check_journal = check_journal
     expect(run(start), 3)  # The server commits, but the HTTP response body is lost.
@@ -179,7 +188,9 @@ def exercise(root, origin, server, signer, cli):
     expect(run(replay), 3)  # Missing mock store interrupts local token persistence.
     assert not binding.exists() and status("target") == acquired and len(server.claims) == 2
     store.mkdir(mode=0o700)
-    expect(run(replay), 0)
+    recovered = run(replay)
+    expect(recovered, 0)
+    assert b"execution_brief" in recovered.stdout and b"Required exact assignment." in recovered.stdout
     original = binding.read_bytes()
     file_id = binding.stat().st_ino
     record = json.loads(original)
@@ -204,7 +215,7 @@ def exercise(root, origin, server, signer, cli):
 
     expect(run([tix, "session", "check"], bound=True), 0)
     expect(run([tix, "claim-next"], bound=True), 0)
-    expect(run(["/usr/bin/env", f"TIXOLOGY_TURN_BINARY={tix}", sys.executable,
+    expect(run(["/usr/bin/env", f"TIXOLOGY_TURN_BINARY={tix}", "TIXOLOGY_RECOVERY_BUDGET_MS=3000", sys.executable,
                 ROOT / "integrations/agent-turn/scripts/agent-launch.py", "--expected-signer", BUILDER,
                 "--", host], bound=True), 0)
     assert json.loads(binding.with_suffix(".json.exit.json").read_text())["binding"] == record

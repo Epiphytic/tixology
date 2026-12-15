@@ -10,7 +10,7 @@ import subprocess
 import assignment
 
 from intake import (CONTEXT, DIGEST, HOST, RESUME, WORKER, record_session, session_id,
-                    start_content, startup_marker, worker_content)
+                    brief_session_binding, read_snapshot, start_content, startup_marker, worker_content)
 from turn_binding import read_binding
 
 
@@ -31,15 +31,20 @@ def startup(event, env):
         return {}
     if not resume and not agy and event.get("source") != "startup":
         return {}
-    if not resume or (host == "codex" and env.get(WORKER) == "1"):
+    snapshot, _ = read_snapshot(Path(context))
+    brief = "execution_brief" in snapshot
+    if brief or not resume or (host == "codex" and env.get(WORKER) == "1"):
         path = Path(env["TIXOLOGY_TURN_BINDING"])
-        binding = read_binding(path)
-    if host == "codex" and env.get(WORKER) == "1":
+        binding = read_binding(path, activity=brief)
+    if brief:
+        message = None if host in {"claude", "opencode"} else start_content(Path(context), binding)
+    elif host == "codex" and env.get(WORKER) == "1":
         message = worker_content(Path(context), binding)
     else:
         message = None if host == "claude" else start_content(Path(context))
     if not resume:
-        record_session(path, host, binding, session, env[DIGEST])
+        record_session(path, host, binding, session, env[DIGEST],
+                       brief_binding=brief_session_binding(snapshot, binding) if brief else None)
     startup_marker(context).touch(mode=0o600, exist_ok=True)
     if message is None:
         return {}
@@ -59,8 +64,8 @@ if __name__ == "__main__":
             activation = None
         event = json.load(sys.stdin)
         if activation:
-            assignment.authorize(activation, event, os.environ)
-        print(json.dumps(startup(event, os.environ)))
+            assignment.authorize(activation, event, os.environ, brief_startup=True)
+        print(json.dumps(startup(event, os.environ), ensure_ascii=False))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
         print(f"Tixology could not load the host's intake context: {error}.", file=sys.stderr)
         sys.exit(1)

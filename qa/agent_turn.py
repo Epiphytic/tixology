@@ -491,6 +491,8 @@ class AgentTurn(unittest.TestCase):
             "    sys.exit(0)\n"
             "with open(os.environ['TEST_BUDGET_LOG'], 'a') as output:\n"
             "    print(json.dumps([sys.argv[1:3], os.environ.get('TIXOLOGY_RECOVERY_BUDGET_MS')]), file=output)\n"
+            "if path := os.environ.get('TEST_EACH_CALL'):\n"
+            "    with open(path, 'a') as output: print(json.dumps(sys.argv[1:]), file=output)\n"
             "if sys.argv[1:] == ['session', 'check']:\n"
             "    sys.exit(0 if os.environ.get('TEST_SESSION_ACTIVE') == '1' else 1)\n"
             "if sys.argv[1:3] == ['session', 'run']:\n"
@@ -562,9 +564,29 @@ class AgentTurn(unittest.TestCase):
             "cli_name = os.environ.get('TEST_CLI_NAME', 'tix')\n"
             "if sys.argv[1:] == ['claim-next', '--help']:\n"
             "    print('Usage: tix claim-next [--wait]'); sys.exit(0)\n"
+            "def brief(binding, revision, resumed):\n"
+            "    task = dict(id=binding['ticket'], document={'description':'Required assignment'}, status='claimed')\n"
+            "    payload = dict(format='execution-brief-v1', project=binding['project'], generation=binding['generation'],\n"
+            "                   revision=revision, task=task, progress=dict(next_action='resume' if resumed else 'start'),\n"
+            "                   policy=dict(ready=True,requirements=[],conflicts=[],missing_permissions=[]),\n"
+            "                   input_revisions=dict(pinned=revision), workflow=None, state=None, review='pending',\n"
+            "                   rules=[{'body':'REQUIRED_RULE'}], references=[{'body':'REQUIRED_REFERENCE'}],\n"
+            "                   dependencies=[], pending_changes=[], blockers=[], verification=[])\n"
+            "    wire = json.dumps(payload, sort_keys=True, separators=(',', ':')).encode()\n"
+            "    result = dict(payload=payload, sha256=hashlib.sha256(wire).hexdigest())\n"
+            "    if os.environ.get('TEST_INVALID_BRIEF'): result['sha256'] = 'd' * 64\n"
+            "    print(json.dumps(dict(task=dict(id=binding['ticket']), claim_id=binding['claim'],\n"
+            "                          generation=binding['generation'], revision=revision, resumed=resumed,\n"
+            "                          token='FIXTURE_LEASE_SECRET', execution_brief=result)))\n"
             "if sys.argv[1:] == ['claim-next', '--capabilities']:\n"
+            "    if os.environ.get('TEST_EXECUTION_BRIEF'):\n"
+            "        print(json.dumps({'protocols': ['bound-claim-next-v1', 'execution-brief-v1']})); sys.exit(0)\n"
             "    if not os.environ.get('TEST_BOUND_CLAIM_READ'): sys.exit(2)\n"
             "    print(json.dumps({'protocols': ['bound-claim-next-v1']})); sys.exit(0)\n"
+            "if sys.argv[1:] == ['claim-next', '--execution-brief']:\n"
+            "    bound = json.loads(Path(os.environ['TIXOLOGY_TURN_BINDING']).read_text())\n"
+            "    brief(bound, int(os.environ.get('TEST_CLAIM_REVISION', 1)), bool(os.environ.get('TEST_EXISTING_BRIEF_SESSION')))\n"
+            "    sys.exit(0)\n"
             "if sys.argv[1:] == ['claim-next'] and os.environ.get('TEST_RECOVERY_REVISION'):\n"
             "    bound = json.loads(Path(os.environ['TIXOLOGY_TURN_BINDING']).read_text())\n"
             "    revision = int(os.environ['TEST_RECOVERY_REVISION'])\n"
@@ -578,6 +600,9 @@ class AgentTurn(unittest.TestCase):
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
             "    count = len(calls.read_text().splitlines())\n"
+            "    if status := os.environ.get('TEST_BRIEF_HTTP_REFUSAL'):\n"
+            "        print(f'tix: HTTP {status}', file=sys.stderr); sys.exit(1)\n"
+
             "    resumed = bool(os.environ.get('TEST_RESUME_FIRST')) and count == 2\n"
             "    ticket = 'ticket-1' if resumed else 'ticket-' + str(count)\n"
             "    if os.environ.get('TEST_RESUME_FIRST') and count > 2:\n"
@@ -590,6 +615,10 @@ class AgentTurn(unittest.TestCase):
             "    path.write_text(json.dumps(binding))\n"
             "    path.chmod(0o600)\n"
             "    revision = int(os.environ.get('TEST_CLAIM_REVISION', 1))\n"
+            "    if os.environ.get('TEST_EXECUTION_BRIEF'):\n"
+            "        assert '--execution-brief' in sys.argv and '--linked-intake' not in sys.argv\n"
+            "        brief(binding, revision, resumed); sys.exit(0)\n"
+
             "    print(json.dumps(dict(task=dict(id=binding['ticket']), claim_id=binding['claim'], revision=revision, resumed=resumed, token='FIXTURE_LEASE_SECRET', context={'rules': ['PINNED'], 'project_ontologies': ['STALE_GRAPH_ONLY'], 'secrets': ['PRIVATE_CATALOG']})))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1:3] == ['request', 'GET'] and sys.argv[3].endswith('/detached-review'):\n"
@@ -1366,11 +1395,16 @@ if os.environ.get("TEST_RESUME_FIRST") and ticket == "ticket-3":
     binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
     assert binding["ticket"] == ticket and binding["generation"] == "d" * 64
     assert context["resumed"] is False
-assert context["context"]["rules"] == ["PINNED"]
-assert "rules" not in context["intake"]
-assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
-    f"{ticket} graph page 1", f"{ticket} graph page 2",
-]
+if "execution_brief" in context:
+    prompt = Path(sys.argv[sys.argv.index("--append-system-prompt-file") + 1]).read_text()
+    assert prompt.count("REQUIRED_RULE") == prompt.count("REQUIRED_REFERENCE") == 1
+    assert "jq " not in prompt and "FIXTURE_LEASE_SECRET" not in prompt
+else:
+    assert context["context"]["rules"] == ["PINNED"]
+    assert "rules" not in context["intake"]
+    assert [g["turtle"] for g in context["intake"]["project_ontologies"]] == [
+        f"{ticket} graph page 1", f"{ticket} graph page 2",
+    ]
 if os.environ.get("TEST_HEARTBEATS"):
     import time
     if os.environ.get("TEST_BINDING_CHANGED"):
@@ -2210,6 +2244,74 @@ if death == "after-stop":
                 binding.parent.rmdir()
                 state.rmdir()
                 self.env.pop(fault)
+
+    def test_worker_uses_claim_brief_without_followup_assignment_reads(self):
+        path = self.directory / "signed-calls.jsonl"
+        self.env.update(TEST_EXECUTION_BRIEF="1", TEST_EACH_CALL=str(path))
+        result, state = self.worker_loop(complete=True, activity=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([row[1]["ticket"] for row in self.deliveries()], ["ticket-1", "ticket-2"])
+        self.assertEqual(list(state.iterdir()), [])
+        calls = [json.loads(line) for line in path.read_text().splitlines()]
+        self.assertEqual([call[2] for call in calls if call[:2] == ["request", "GET"]],
+                         ["/tasks/ticket-1/detached-review", "/tasks/ticket-2/detached-review"])
+        self.assertEqual(calls.count(["claim-next", "--capabilities"]), 1)
+
+    def test_worker_stops_after_one_rejected_brief_acquisition(self):
+        self.env["TEST_EXECUTION_BRIEF"] = "1"
+        for status in (409, 413):
+            with self.subTest(status=status):
+                self.env["TEST_BRIEF_HTTP_REFUSAL"] = str(status)
+                result, state = self.worker_loop(complete=True, activity=True)
+                self.assertIn(f"HTTP {status}", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.deliveries(), [])
+                self.assertEqual(list(state.iterdir()), [])
+                claims = self.binary_log.with_suffix(".claims")
+                self.assertEqual(len(claims.read_text().splitlines()), 1)
+                claims.unlink()
+
+    def test_manual_brief_updates_same_session_and_refuses_reassigned_generation(self):
+        self.env["TEST_EXECUTION_BRIEF"] = "1"
+        self.generation_binding(claim="first")
+        host = self.directory / "claude"
+        host.write_text(f"""#!{sys.executable}
+from pathlib import Path
+import json, os, subprocess, sys
+resumed = "--resume" in sys.argv
+event = dict(hook_event_name="SessionStart", source="resume" if resumed else "startup",
+             session_id="ab00abcd-1234-1234-1234-123412341234")
+subprocess.run([sys.executable, {str(HOOK.with_name("intake-hook.py"))!r}],
+               check=True, input=json.dumps(event), text=True)
+prompt = Path(sys.argv[sys.argv.index("--append-system-prompt-file") + 1]).read_text()
+assert prompt.count("REQUIRED_RULE") == prompt.count("REQUIRED_REFERENCE") == 1
+assert ('"next_action":"resume"' if resumed else '"next_action":"start"') in prompt
+assert "FIXTURE_LEASE_SECRET" not in prompt and "jq " not in prompt
+print("host started")
+""")
+        host.chmod(0o700)
+        command = [sys.executable, HOOK.with_name("agent-launch.py"), "--", host]
+        def start(*options):
+            return subprocess.run([*command, *options], env=self.env, cwd=self.directory,
+                                  text=True, capture_output=True, timeout=20)
+        first = start()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.env["TEST_EXISTING_BRIEF_SESSION"] = "1"
+        args = ("--resume", "ab00abcd-1234-1234-1234-123412341234")
+        resumed = start(*args)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("host started", resumed.stdout)
+        self.env["TEST_INVALID_BRIEF"] = "1"
+        invalid = start(*args)
+        self.assertIn("digest does not match", invalid.stderr)
+        self.assertNotIn("host started", invalid.stdout)
+        self.env.pop("TEST_INVALID_BRIEF")
+        binding = json.loads(self.binding.read_text())
+        binding["generation"] = "e" * 64
+        self.binding.write_text(json.dumps(binding))
+        reassigned = start(*args)
+        self.assertIn("generation or revision changed", reassigned.stderr)
+        self.assertNotIn("host started", reassigned.stdout)
 
     def test_manual_host_startup_receives_intake_and_only_resumes_the_same_claim(self):
         for host in ("codex", "claude", "agy"):

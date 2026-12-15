@@ -3,6 +3,8 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Failure, Operation,
+    authority::READ,
+    forest::{StoredNode, not_found, tree},
     watch::{DispatchScope, DispatchStage, task_readable},
     workflow_registry::{StagedProfile, hex_digest},
 };
@@ -357,7 +359,61 @@ fn stage_roles(stage: DispatchStage) -> [&'static str; 2] {
     }
 }
 
+fn role_stage(role: &str) -> Option<DispatchStage> {
+    [
+        DispatchStage::Build,
+        DispatchStage::Review,
+        DispatchStage::Integration,
+    ]
+    .into_iter()
+    .find(|stage| stage_roles(*stage).contains(&role))
+}
+
 impl Operation<'_> {
+    pub(super) fn active_brief_role_lease(&self, node: &StoredNode) -> Result<Value, Failure> {
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let mut rows = self.query(
+            "SELECT lease.role, lease.digest, lease.work_revision, lease.generation, lease.event_id,
+                    lease.grant_id, lease.effective_expires_at AS expires_at, pin.state
+               FROM workflow_working_role_leases entry
+               JOIN workflow_working_lease_fences lease ON lease.event_id = entry.event_id
+               JOIN task_workflow_pins pin ON pin.task_id = lease.task_id AND pin.digest = lease.digest
+               JOIN task_work_state work ON work.task_id = pin.task_id
+                    AND work.effective_revision = lease.work_revision
+               JOIN nodes node ON node.id = pin.task_id AND node.task_open = 1
+              WHERE entry.task_id = ?1 AND entry.holder = ?2
+                AND entry.recorded_at <= ?3 AND lease.active_until > ?3
+                AND NOT EXISTS (
+                    SELECT 1 FROM workflow_working_role_leases newer
+                     WHERE newer.task_id = entry.task_id AND newer.role = entry.role
+                       AND newer.generation > entry.generation
+                )
+              LIMIT 2",
+            &[json!(node.id), json!(self.req.principal), json!(self.now_micros)],
+        )?;
+        let lease = rows
+            .pop()
+            .filter(|_| rows.is_empty())
+            .ok_or_else(not_found)?;
+        let role = lease["role"].as_str().ok_or_else(Failure::internal)?;
+        let stage = role_stage(role).ok_or_else(not_found)?;
+        let state = lease["state"].as_str().ok_or_else(Failure::internal)?;
+        let grant = lease["grant_id"].as_str().ok_or_else(Failure::internal)?;
+        let digest = lease["digest"].as_str().ok_or_else(Failure::internal)?;
+        if !state_matches(stage, state)
+            || !self.dispatch_role_grant_live(stage, &node.path, grant)?
+            || !self
+                .qualified_staged_profile(digest)?
+                .is_some_and(StagedProfile::supports_working_roles)
+        {
+            return Err(not_found());
+        }
+        self.require_preview_signed_body()?;
+        Ok(lease)
+    }
+
     pub(super) fn dispatch_role_grant_live(
         &self,
         stage: DispatchStage,
@@ -929,14 +985,8 @@ impl Operation<'_> {
         let input: RepairRequest = self.parse()?;
         crate::validate_id(&input.operation_key)?;
         let path = self.dispatch_repair_path(id)?;
-        let stage = [
-            DispatchStage::Build,
-            DispatchStage::Review,
-            DispatchStage::Integration,
-        ]
-        .into_iter()
-        .find(|stage| stage_roles(*stage).contains(&input.role.as_str()))
-        .ok_or_else(|| Failure::bad_request("invalid workflow dispatch repair role"))?;
+        let stage = role_stage(&input.role)
+            .ok_or_else(|| Failure::bad_request("invalid workflow dispatch repair role"))?;
         let denied = || {
             Failure::new(
                 403,

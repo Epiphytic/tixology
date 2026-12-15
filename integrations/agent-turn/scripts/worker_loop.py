@@ -19,13 +19,16 @@ from detached_handoff import (
     ENABLED, PROTOCOL, RECOVERY_ATTEMPT, StaleHandoff, arm, arm_replacement, begin_replacement,
     load as load_handoff, prove_replacement, settle, supported,
 )
-from intake import CONTEXT, HOST, RESUME, DIGEST, read_context, read_result, save_payload, session_receipt, startup_marker
+from execution_brief import FORMAT
+from intake import (CONTEXT, HOST, RESUME, DIGEST, claim_protocols, claimed_brief, current_brief, read_context,
+                    read_result, save_payload, session_receipt, startup_marker)
 from lease_heartbeat import exit_receipt, lock_host, require_idle_host
 from tix_command import workspace_directory
 from turn_binding import read_binding, remove_status_hint
 
 
-def serve(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False):
+def serve(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False,
+          protocols=None):
     if not directory.is_absolute():
         raise ValueError("worker state directory must be absolute")
     metadata = directory.stat()
@@ -34,7 +37,7 @@ def serve(binary, directory, max_tickets, preflight, launch, recovery=None, resu
     fd = os.open(directory, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return run_worker(binary, directory, max_tickets, preflight, launch, recovery, resume_stop, reconcile)
+        return run_worker(binary, directory, max_tickets, preflight, launch, recovery, resume_stop, reconcile, protocols)
     finally:
         os.close(fd)
 
@@ -163,7 +166,7 @@ def reconcile_stop(binary, binding, bound, context, env):
     archive_stop(binding, bound, "settled", evidence, preserve_outbox=True)
 
 
-def recover_review(binary, directory, recovery, preflight, launch, hook):
+def recover_review(binary, directory, recovery, preflight, launch, hook, protocols):
     operation, revision, head = recovery
     if (not re.fullmatch(r"[0-9a-f]{64}", operation)
             or not re.fullmatch(r"[1-9][0-9]{0,15}", revision)
@@ -181,23 +184,25 @@ def recover_review(binary, directory, recovery, preflight, launch, hook):
     env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(path)}
     env.pop("TIXOLOGY_LEASE_TOKEN", None)
     preflight()
-    require_bound_claim_read(binary)
+    require_bound_claim_read(binary, protocols)
     proof, task = prove_replacement(binary, bound, original, revision, head, env)
 
     with tempfile.TemporaryDirectory(prefix="review-recovery-", dir=path.parent) as temporary:
         attempt = Path(temporary).name
         begin_replacement(path, attempt)
         context = Path(temporary) / "context.json"
-        pinned = read_context(binary, bound, env, view="context", revision=revision)
-        intake = read_context(binary, bound, env, view="intake", revision=revision,
-                              scope=pinned.pop("scope_digest"))
+        snapshot = current_brief(binary, bound, env) if FORMAT in protocols else None
+        if snapshot is None:
+            pinned = read_context(binary, bound, env, view="context", revision=revision)
+            intake = read_context(binary, bound, env, view="intake", revision=revision,
+                                  scope=pinned.pop("scope_digest"))
+            snapshot = {"task": task, "revision": revision, "resumed": True, "context": pinned, "intake": intake}
+        if snapshot["revision"] != revision:
+            raise ValueError("execution brief differs from the verified replacement revision")
         env.update({CONTEXT: str(context), ENABLED: "1", RECOVERY_ATTEMPT: attempt, "TIXOLOGY_TURN_HOOK": str(hook),
                     "TIXOLOGY_TRACE_REVISION": str(revision)})
-        save_payload(context, {
-            "task": task, "revision": revision, "resumed": True,
-            "context": pinned, "intake": intake, "handoff_protocol": PROTOCOL,
-            "review_recovery": {"operation_id": operation, "artifact_head": head},
-        })
+        snapshot.update(handoff_protocol=PROTOCOL, review_recovery={"operation_id": operation, "artifact_head": head})
+        save_payload(context, snapshot)
         if launch(env, bound) != 0:
             raise ValueError("agent host failed during review recovery")
 
@@ -308,6 +313,11 @@ def resume_retained(binary, binding, bound, context, env, preflight, launch, hoo
     preflight()
     decision = stop_supervisor.reserve(binding, bound, context, env)
     snapshot = json.loads(context.read_bytes())
+    if "execution_brief" in snapshot:
+        refreshed = current_brief(binary, bound, env)
+        if refreshed is None or refreshed["revision"] != snapshot["revision"]:
+            raise ValueError("retained Stop has no current brief for its verified revision")
+        snapshot.update(refreshed)
     snapshot["resumed"] = True
     snapshot["stop_checkpoint"] = decision
     resumed_context = binding.with_name("resumed-context.json")
@@ -345,7 +355,8 @@ def finish_or_resume(binary, binding, bound, context, revision, env, preflight, 
     return finish_claim(binary, binding.parent.parent, binding, bound, revision, env, hook, host_status, updates)
 
 
-def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False):
+def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False,
+               protocols=None):
     os.umask(0o077)
     subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
@@ -364,8 +375,10 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
                 CONTEXT, HOST, RESUME, DIGEST, "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION", ENABLED,
                 RECOVERY_ATTEMPT):
         os.environ.pop(key, None)
+    if protocols is None:
+        protocols = claim_protocols(binary)
     if recovery:
-        return recover_review(binary, directory, recovery, preflight, launch, hook)
+        return recover_review(binary, directory, recovery, preflight, launch, hook, protocols)
     for retained in sorted(directory.glob("claim-*/binding.json")):
         if reconcile:
             break
@@ -407,7 +420,10 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
     workspace = Path(workspace_directory() or os.getcwd())
     if max_tickets is not None and launched >= max_tickets:
         return 0
-    linked_option = ["--linked-intake"] if supports_linked_intake(binary) else []
+    if FORMAT in protocols:
+        intake_option = ["--execution-brief"]
+    else:
+        intake_option = ["--linked-intake"] if supports_linked_intake(binary) else []
     while max_tickets is None or launched < max_tickets:
         preflight()
         if resume_stop:
@@ -419,7 +435,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
         try:
             claim = read_result(
                 [binary, "claim-next", "--wait", "--lease-seconds", "900", "--turn-binding", binding,
-                 *linked_option],
+                 *intake_option],
                 timeout=None,
             )
             if claim is None:
@@ -431,11 +447,14 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
             turn_env = {**os.environ, "TIXOLOGY_TURN_BINDING": str(binding),
                         CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(hook)}
             revision = claim.get("revision")
-            pinned, intake = claimed_context(binary, claim, bound, turn_env)
-            context_bundle = {
-                "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
-                "context": pinned, "intake": intake,
-            }
+            if "execution_brief" in claim:
+                context_bundle = claimed_brief(claim, bound)
+            else:
+                pinned, intake = claimed_context(binary, claim, bound, turn_env)
+                context_bundle = {
+                    "task": claim["task"], "revision": revision, "resumed": claim.get("resumed"),
+                    "context": pinned, "intake": intake,
+                }
             if "assignment" in claim:
                 context_bundle["assignment"] = claim["assignment"]
             if bound.get("generation") and supported(binary, bound, turn_env):

@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 
-from intake import WORKER_BOOTSTRAP
+from intake import WORKER_BOOTSTRAP, claim_protocols
 from turn_binding import read_binding
 
 
@@ -162,17 +162,11 @@ def worker_command(host):
 
 
 
-def require_bound_claim_read(binary):
-    try:
-        probe = subprocess.run([binary, "claim-next", "--capabilities"], check=True, text=True,
-                               stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
-        features = json.loads(probe.stdout)
-        protocols = features.get("protocols") if isinstance(features, dict) else None
-        if isinstance(protocols, list) and "bound-claim-next-v1" in protocols:
-            return
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    raise SigningPreflightBlocked("generic workers require a CLI with read-only bound claim-next")
+def require_bound_claim_read(binary, protocols=None):
+    if protocols is None:
+        protocols = claim_protocols(binary)
+    if "bound-claim-next-v1" not in protocols:
+        raise SigningPreflightBlocked("generic workers require a CLI with read-only bound claim-next")
 
 
 def probe_command(host):
@@ -180,6 +174,30 @@ def probe_command(host):
     if prompt is None:
         raise SigningPreflightBlocked("a managed Codex loop requires an inline prompt")
     return command
+
+
+def manual_probe_command(host):
+    """Check the hook configuration in the same local workspace for a bound launch."""
+    config = []
+    options = iter(host[1:])
+    for argument in options:
+        if argument == "--":
+            break
+        option, equals, value = argument.partition("=")
+        if option in ("--cloud", "--worktree", "--dangerously-bypass-hook-trust"):
+            raise SigningPreflightBlocked("a bound intake requires local trusted workspace hooks")
+        if option in ("-c", "--config", "--enable", "--disable", "-p", "--profile", "-C", "--cd"):
+            value = value if equals else next(options, None)
+            if not value or value.startswith("-"):
+                raise SigningPreflightBlocked("invalid bound Codex option")
+            if option in ("-C", "--cd"):
+                if Path(value).resolve() != Path.cwd().resolve():
+                    raise SigningPreflightBlocked("Codex workspace differs from the assigned worktree")
+            else:
+                config.extend((option, value))
+        elif option == "--strict-config":
+            config.append(option)
+    return [host[0], *config, "app-server", "--listen", "stdio://"]
 
 
 def exchange(process, method, params=None, request_id=None):
@@ -231,10 +249,11 @@ def verify_worker_hooks(process, cwd, *, exact_plugin=False):
         raise SigningPreflightBlocked(failure) from None
 
 
-def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None):
+def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None, verified_brief=False,
+                      manual=False):
     if Path(host[0]).name != "codex":
         return
-    command = probe_command(host)
+    command = manual_probe_command(host) if manual else probe_command(host)
     alias = Path(host[0]) == Path.cwd().parent.parent / "held-bin/codex"
     checks = [
         ([binary, "session", "check"], "scoped signer unavailable in Codex"),
@@ -249,8 +268,9 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
                 'test "$TIXOLOGY_TURN_BINDING" = "$1" && exec "$2" session check',
                 "tix-signing-preflight", binding, binary,
             ], "bound lease unavailable in Codex"),
-            ([binary, "read", ticket], "signed ticket read failed in Codex"),
         ]
+        if not verified_brief:
+            checks.append(([binary, "read", ticket], "signed ticket read failed in Codex"))
     if expected_signer is not None:
         checks.insert(1, ([
             "/bin/sh", "-c", 'actual=$("$1" pubkey) && test "$actual" = "$2"',

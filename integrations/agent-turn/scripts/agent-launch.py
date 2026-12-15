@@ -18,9 +18,11 @@ from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
 from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff
+from execution_brief import FORMAT
 from intake import (
-    CONTEXT, HOST, HOSTS, WORKER_BOOTSTRAP, launch_environment, prepare_command, read_context, read_result,
-    require_managed_launch, require_startup, save_payload,
+    BRIEF_BOOTSTRAP, CONTEXT, HOST, HOSTS, WORKER_BOOTSTRAP, claim_protocols, current_brief,
+    launch_environment, prepare_command, read_context, read_result, read_snapshot, require_managed_launch,
+    require_startup, save_payload,
 )
 from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, lock_host, require_idle_host
 from opencode_adapter import EXIT_UNCONFIRMED
@@ -329,25 +331,30 @@ def main(arguments):
         require_managed_launch(host)
     if supervised:
         bootstrap = False
+        protocols = claim_protocols(binary) if host_name in HOSTS else set()
         if host_name == "codex":
             host = worker_command(host)
             bootstrap = host[-1] == WORKER_BOOTSTRAP
             if bootstrap:
-                require_bound_claim_read(binary)
+                require_bound_claim_read(binary, protocols)
 
         def launch_ticket(env, binding):
-            signing_preflight(binary, host, env, worker_hooks=True, expected_signer=options.expected_signer)
+            snapshot, _ = read_snapshot(Path(env[CONTEXT]))
+            brief = "execution_brief" in snapshot
+            invocation = [*host[:-1], BRIEF_BOOTSTRAP] if brief and bootstrap else host
+            signing_preflight(binary, invocation, env, worker_hooks=True, expected_signer=options.expected_signer,
+                              verified_brief=brief)
             if host_name in HOSTS:
                 assignment.require_generation(binding)
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
-            command = prepare_command(host, env)
+            command = prepare_command(invocation, env)
             if host_name == "opencode":
                 command = [sys.executable, str(Path(__file__).with_name("opencode_adapter.py")), *host[1:]]
             return launch(binary, "--attached-host", command, env, activity_host=host, binding=binding)
 
         return serve(binary, options.loop, options.max_tickets,
                      lambda: signing_preflight(binary, host, worker_hooks=True, expected_signer=options.expected_signer), launch_ticket,
-                     options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop)
+                     options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop, protocols)
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
@@ -356,21 +363,25 @@ def main(arguments):
         binding = read_binding(path, activity=True)
         assignment.require_generation(binding)
         env = launch_environment(host, path, managed=False)
-        pinned = read_context(binary, binding, env, view="context")
-        revision = pinned["revision"]
-        intake = read_context(binary, binding, env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
-        signed_revision = read_result([
-            binary, "request", "GET", f"/tasks/{binding['ticket']}/revision/{revision}",
-        ], env=env)
-        task = signed_revision.get("task")
-        if not isinstance(task, dict) or task.get("id") != binding["ticket"] or signed_revision.get("revision") != revision:
-            raise ValueError("intake assignment does not match the acknowledged tix revision")
+        snapshot = current_brief(binary, binding, env) if FORMAT in claim_protocols(binary) else None
+        if snapshot is None:
+            pinned = read_context(binary, binding, env, view="context")
+            revision = pinned["revision"]
+            intake = read_context(binary, binding, env, view="intake", revision=revision, scope=pinned.pop("scope_digest"))
+            signed_revision = read_result([
+                binary, "request", "GET", f"/tasks/{binding['ticket']}/revision/{revision}",
+            ], env=env)
+            task = signed_revision.get("task")
+            if not isinstance(task, dict) or task.get("id") != binding["ticket"] or signed_revision.get("revision") != revision:
+                raise ValueError("intake assignment does not match the acknowledged tix revision")
+            snapshot = {"task": task, "revision": revision, "context": pinned, "intake": intake}
         with tempfile.TemporaryDirectory(prefix="intake-", dir=path.parent) as directory:
             context = Path(directory) / "context.json"
-            save_payload(context, {
-                "task": task, "revision": revision, "context": pinned, "intake": intake,
-            })
+            save_payload(context, snapshot)
             env.update({CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py"))})
+            if "execution_brief" in snapshot and host_name == "codex":
+                signing_preflight(binary, host, env, worker_hooks=True, expected_signer=options.expected_signer,
+                                  verified_brief=True, manual=True)
             command = prepare_command(host, env)
             if host_name == "opencode":
                 command = [sys.executable, str(Path(__file__).with_name("opencode_adapter.py")), *host[1:]]

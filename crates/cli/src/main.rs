@@ -507,11 +507,14 @@ enum Command {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "stage", "stages"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
         #[arg(long, conflicts_with_all = ["stage", "stages"])]
         linked_intake: bool,
+        /// Request a verified execution brief when supported by the service
+        #[arg(long, conflicts_with_all = ["linked_intake", "stage", "stages"])]
+        execution_brief: bool,
         /// Write public hook binding and save lease in the native keystore
         #[arg(long, conflicts_with_all = ["stage", "stages"])]
         turn_binding: Option<std::path::PathBuf>,
@@ -540,6 +543,12 @@ enum Command {
         /// Take over a live claim
         #[arg(long)]
         force: bool,
+        /// Request a verified execution brief when supported by the service
+        #[arg(long)]
+        execution_brief: bool,
+        /// Write public hook binding and save lease in the native keystore
+        #[arg(long)]
+        turn_binding: Option<std::path::PathBuf>,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
@@ -551,6 +560,9 @@ enum Command {
         /// Absolute path to the private directory for operation.json and binding.json
         #[arg(long)]
         state_dir: std::path::PathBuf,
+        /// Request a verified execution brief with a new exact claim operation
+        #[arg(long)]
+        execution_brief: bool,
     },
     /// Extend a task lease
     Heartbeat {
@@ -1122,6 +1134,7 @@ impl Command {
                 id,
                 lease_seconds,
                 force,
+                ..
             } => {
                 validate_id(&id)?;
                 let action = if force { "force" } else { "claim" };
@@ -1702,7 +1715,7 @@ fn command_capabilities(command: &Command) -> Option<Value> {
         ],
         Command::ClaimNext {
             capabilities: true, ..
-        } => &["bound-claim-next-v1"],
+        } => &["bound-claim-next-v1", agent::EXECUTION_BRIEF_PROTOCOL],
         _ => return None,
     };
     Some(json!({"protocols": protocols}))

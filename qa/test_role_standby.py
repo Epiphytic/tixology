@@ -1,4 +1,5 @@
 """Exercise scoped queue admission and restart with an isolated process tree."""
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -47,6 +48,13 @@ elif args[:2] == ['approvals','list']:
     print(json.dumps({'proposals': [] if (p/'done').exists() else [{'id':'change'}], 'next':None}))
 elif args[:2] == ['approvals','show']:
     print(json.dumps(dict(id=args[-1],reviewer=f'{4:064x}',outcome='approved')))
+elif args == ['request','GET','/tasks/intake-capabilities']:
+    capabilities = {'execution_brief':'execution-brief-v1'}
+    if (p / 'execution_brief').exists():
+        capabilities.update(managed_execution_brief='execution-brief-v1', project='fixture')
+    print(json.dumps(capabilities))
+elif args[:2] == ['request','GET'] and args[2].endswith('/execution-brief'):
+    print((p / 'execution_brief').read_text())
 elif args[:2] == ['request','POST'] and args[2].endswith('/dispatch-repair'):
     body=json.load(sys.stdin)
     assert body['role']==role and body['lease_event_id']=='b'*64 and body['lease_generation']==1
@@ -132,6 +140,54 @@ Path('done').write_text(sys.argv[-1])
         result = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('idle', result.stdout)
+
+    def write_brief(self, *, event="b" * 64):
+        work = self.root / "build"
+        role = "https://tixology.dev/workflows/reviewed-build#builder"
+        step = dict(role=role, lease_generation=1, lease_event_id=event, unavailable=None,
+                    route="/tasks/current/workflow/attempts/1/start", lease_expires_at=4102444800000000)
+        document = {"description": "requirement starts " + "λ" * (255 * 1024) + " complete required source"}
+        payload = dict(format="execution-brief-v1", project="fixture", generation=1, revision=7,
+                       task=dict(id="current", document=document, status="claimed"), progress={},
+                       rules=[], policy=dict(ready=True, requirements=[], conflicts=[], missing_permissions=[]),
+                       references=[], dependencies=[], pending_changes=[], blockers=[], verification=[],
+                       state=None, review="pending", input_revisions={"pinned": 7},
+                       workflow=dict(authority="managed-workflow", workflow_digest="a" * 64,
+                                     role=role, lease_generation=1, lease_event_id=event,
+                                     lease_expires_at=step["lease_expires_at"], steps=[step]))
+        wire = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        envelope = {"payload": payload, "sha256": sha256(wire.encode()).hexdigest()}
+        (work / "execution_brief").write_text(json.dumps(envelope))
+        return work, wire
+
+    def test_managed_brief_arrives_once_before_planning(self):
+        self.config["roles"] = self.roles[:1]
+        work, wire = self.write_brief()
+        self.executable(self.host, """
+from pathlib import Path
+import sys
+assert sys.argv[-1] == '-p'
+Path('done').write_text(sys.stdin.read())
+""")
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((work / "done").read_text().count(wire), 1)
+        self.assertNotIn("Read the current signed state first", (work / "done").read_text())
+        calls = [json.loads(line) for line in (work / "calls").read_text().splitlines()]
+        self.assertEqual(calls.count(["request", "GET", "/tasks/current/execution-brief"]), 1)
+
+    def test_managed_brief_with_changed_fence_retains_claim_without_launch_or_retry(self):
+        self.config["roles"] = self.roles[:1]
+        work, _ = self.write_brief(event="e" * 64)
+        for _ in range(2):
+            result = self.invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("brief_held", result.stdout)
+            self.assertFalse((work / "done").exists())
+        self.assertEqual(len(list(self.root.glob("*.claim"))), 1)
+        calls = [json.loads(line) for line in (work / "calls").read_text().splitlines()]
+        self.assertEqual(calls.count(["request", "GET", "/tasks/current/execution-brief"]), 1)
+        self.assertEqual(sum("--task" in call and call[-3] == "current" for call in calls), 1)
 
     def test_proposal_needs_signed_outcome_after_disappearing(self):
         self.config['roles'] = self.roles[3:]

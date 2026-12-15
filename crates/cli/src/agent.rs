@@ -6,6 +6,8 @@ use std::{path::PathBuf, time::Instant};
 use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
 
 mod exact_claim;
+mod execution_brief;
+pub(super) const EXECUTION_BRIEF_PROTOCOL: &str = execution_brief::FORMAT;
 
 // The server receipt is final even when its local lease bookkeeping fails.
 fn committed_lease_error(_: CliError) -> CliError {
@@ -95,22 +97,32 @@ type Output<T> = std::result::Result<T, CliError>;
 
 const LINKED_INTAKE: &str = "rdf-neighborhood-v1";
 
-fn linked_intake_capability(status: StatusCode, body: &[u8]) -> Output<bool> {
+#[derive(Default)]
+struct IntakeProtocols {
+    linked: bool,
+    brief: bool,
+}
+
+fn intake_protocols(status: StatusCode, body: &[u8]) -> Output<IntakeProtocols> {
     if status != StatusCode::OK && status != StatusCode::NOT_FOUND {
         return Err(failure(format!("HTTP {status}")));
     }
-    let supplied: Value = serde_json::from_slice(body).map_err(failure)?;
+    let supplied = execution_brief::decode(body).map_err(failure)?;
     if status == StatusCode::NOT_FOUND && supplied["error"] == "route not found" {
-        return Ok(false);
+        return Ok(IntakeProtocols::default());
     }
     if status != StatusCode::OK || !supplied.is_object() {
-        return Err(failure("invalid linked intake capability response"));
+        return Err(failure("invalid intake capability response"));
     }
-    match supplied.get("linked_intake") {
+    let supports = |key: &str, protocol: &str| match supplied.get(key) {
         None => Ok(false),
-        Some(value) if value.is_string() => Ok(value == LINKED_INTAKE),
-        _ => Err(failure("invalid linked intake capability response")),
-    }
+        Some(value) if value.is_string() => Ok(value == protocol),
+        _ => Err(failure("invalid intake capability response")),
+    };
+    Ok(IntakeProtocols {
+        linked: supports("linked_intake", LINKED_INTAKE)?,
+        brief: supports("execution_brief", EXECUTION_BRIEF_PROTOCOL)?,
+    })
 }
 
 struct Client<'a> {
@@ -121,12 +133,20 @@ struct Client<'a> {
 
 impl Client<'_> {
     fn query(&self, request: Request) -> Output<Value> {
+        self.query_with(request, |bytes| serde_json::from_slice(bytes))
+    }
+
+    fn query_with(
+        &self,
+        request: Request,
+        decode: fn(&[u8]) -> serde_json::Result<Value>,
+    ) -> Output<Value> {
         let url = request
             .url(self.origin, self.project)
             .map_err(input_error)?;
         let mut res = response(request, url, self.credentials)?;
         let body = Zeroizing::new(res.body_mut().read_to_vec().map_err(unknown_outcome)?);
-        serde_json::from_slice(&body).map_err(unknown_outcome)
+        decode(&body).map_err(unknown_outcome)
     }
 
     #[cfg(feature = "workflow-role-preview")]
@@ -151,10 +171,13 @@ impl Client<'_> {
         workflow_integration::parse_receipt_lookup(status, &body, missing)
     }
 
-    fn linked_intake_supported(&self) -> Output<bool> {
+    fn intake_protocols(&self, requested: bool) -> Output<IntakeProtocols> {
+        if !requested {
+            return Ok(IntakeProtocols::default());
+        }
         let request = Request::new(Method::GET, "/tasks/intake-capabilities", None);
         let (status, body) = self.read_response(request)?;
-        linked_intake_capability(status, &body)
+        intake_protocols(status, &body)
     }
 
     fn read_linked_intake(&self, route: &str) -> Output<Value> {
@@ -196,6 +219,7 @@ impl Client<'_> {
         &self,
         request: Request,
         deadline: Instant,
+        decode: fn(&[u8]) -> serde_json::Result<Value>,
     ) -> std::result::Result<Value, AttemptFailure> {
         let url = request
             .url(self.origin, self.project)
@@ -213,7 +237,7 @@ impl Client<'_> {
         }
         let mut res = res;
         let body = Zeroizing::new(http_bytes(&mut res)?);
-        Ok(serde_json::from_slice(&body).map_err(unknown_outcome)?)
+        Ok(decode(&body).map_err(unknown_outcome)?)
     }
 
     fn wait_for(
@@ -229,6 +253,61 @@ impl Client<'_> {
             let mut socket = connect_watch_until(&watch, &url, self.credentials, deadline)?;
             Ok(move |deadline, clock| read_watch(&mut socket, deadline, clock))
         })
+    }
+
+    fn save_claim_binding(
+        &self,
+        claim: &mut Value,
+        binding: Option<(PathBuf, String)>,
+    ) -> Output<()> {
+        if let Some((path, owner)) = binding
+            && !claim.is_null()
+        {
+            let ticket = field(&claim["task"], "id")?;
+            let reference = field(claim, "claim_id")?;
+            let token = field(claim, "token")?;
+            let expires = claim["expires_at"]
+                .as_i64()
+                .ok_or_else(|| failure("missing lease deadline"))?;
+            lifecycle::lease(self.origin, self.project, reference, token, &owner, expires)
+                .map_err(committed_lease_error)?;
+            let mut binding = json!({"project":self.project,"ticket":ticket,"claim":reference});
+            if let Some(generation) = claim["generation"].as_str() {
+                binding["generation"] = json!(generation);
+                binding["origin"] = json!(self.origin);
+                binding["signer"] = json!(owner);
+            }
+            if claim["intake"]["format"] == LINKED_INTAKE {
+                binding["intake_format"] = json!(LINKED_INTAKE);
+            }
+            write_reference(&path, &binding).map_err(committed_lease_error)?;
+            claim.as_object_mut().unwrap().remove("token");
+        }
+        Ok(())
+    }
+
+    fn binding_owner(&self, path: Option<PathBuf>) -> Output<Option<(PathBuf, String)>> {
+        path.map(|path| {
+            self.credentials
+                .working_principal(self.project)
+                .map(|owner| (path, owner))
+                .map_err(input_error)
+        })
+        .transpose()
+    }
+
+    fn finish_claim(&self, claim: &mut Value, brief: bool) -> Output<()> {
+        if brief && !claim.is_null() {
+            execution_brief::check(
+                &claim["execution_brief"],
+                self.project,
+                field(&claim["task"], "id")?,
+                &claim["generation"],
+                &claim["revision"],
+            )
+        } else {
+            self.finish_context(claim)
+        }
     }
 
     fn finish_context(&self, claim: &mut Value) -> Output<()> {
@@ -359,8 +438,11 @@ impl Client<'_> {
                         .as_ref()
                         .map(|id| format!("/proposals?after={id}"))
                         .unwrap_or_else(|| "/proposals".into());
-                    let mut v =
-                        self.query_until(Request::new(Method::GET, route, None), deadline)?;
+                    let mut v = self.query_until(
+                        Request::new(Method::GET, route, None),
+                        deadline,
+                        |bytes| serde_json::from_slice(bytes),
+                    )?;
                     let rows = v["proposals"]
                         .as_array_mut()
                         .ok_or_else(|| failure("invalid approvals response"))?;
@@ -598,8 +680,39 @@ pub(crate) fn dispatch(
         Command::ClaimExact {
             operation,
             state_dir,
+            execution_brief,
         } => {
-            print_json(&exact_claim::bind(&c, &operation, &state_dir)?)?;
+            print_json(&exact_claim::bind(
+                &c,
+                &operation,
+                &state_dir,
+                execution_brief,
+            )?)?;
+        }
+        Command::Claim {
+            id,
+            force,
+            lease_seconds,
+            execution_brief,
+            turn_binding,
+        } if execution_brief || turn_binding.is_some() => {
+            if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
+                return Err(input_error(
+                    "use the existing turn binding for a read-only claim view",
+                ));
+            }
+            validate_id(&id).map_err(input_error)?;
+            let route = format!("/tasks/{id}/{}", if force { "force" } else { "claim" });
+            let brief = c.intake_protocols(execution_brief)?.brief;
+            let binding = c.binding_owner(turn_binding)?;
+            let mut claim = c.query_with(
+                claim_request(&route, lease_seconds, brief, false)?,
+                claim_decoder(brief),
+            )?;
+            execution_trace::claim(&claim);
+            c.save_claim_binding(&mut claim, binding)?;
+            c.finish_claim(&mut claim, brief)?;
+            print_json(&claim)?;
         }
         Command::ClaimNext {
             wait,
@@ -607,6 +720,7 @@ pub(crate) fn dispatch(
             turn_binding,
             capabilities: _,
             linked_intake,
+            execution_brief,
             ..
         } => {
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
@@ -621,22 +735,31 @@ pub(crate) fn dispatch(
                 let principal = credentials
                     .working_principal(project)
                     .map_err(input_error)?;
-                let linked = (linked_intake || binding["intake_format"] == LINKED_INTAKE)
-                    && c.linked_intake_supported()?;
-                let claim = read_bound_claim(
-                    &binding,
-                    origin,
-                    project,
-                    &principal,
-                    linked,
-                    |method, route| {
-                        if method == Method::POST {
-                            c.read_linked_intake(route)
-                        } else {
-                            c.query(Request::new(method, route, None))
-                        }
-                    },
-                )?;
+                let linked = linked_intake || binding["intake_format"] == LINKED_INTAKE;
+                let supported = c.intake_protocols(linked || execution_brief)?;
+                if execution_brief && !supported.brief {
+                    validate_execution_binding(&binding, origin, project, &principal)?;
+                    print_json(&json!({"view":"legacy"}))?;
+                    return Ok(None);
+                }
+                let claim = if execution_brief {
+                    read_bound_execution_brief(&c, &binding, &principal)?
+                } else {
+                    read_bound_claim(
+                        &binding,
+                        origin,
+                        project,
+                        &principal,
+                        linked && supported.linked,
+                        |method, route| {
+                            if method == Method::POST {
+                                c.read_linked_intake(route)
+                            } else {
+                                c.query(Request::new(method, route, None))
+                            }
+                        },
+                    )?
+                };
                 execution_trace::task_context(
                     field(&claim["task"], "id")?,
                     claim["claim_id"].as_str(),
@@ -645,52 +768,18 @@ pub(crate) fn dispatch(
                 print_json(&claim)?;
                 return Ok(None);
             }
-            let linked_intake = linked_intake && c.linked_intake_supported()?;
-            let binding_owner = turn_binding
-                .as_ref()
-                .map(|_| credentials.working_principal(project))
-                .transpose()
-                .map_err(input_error)?;
+            let supported = c.intake_protocols(linked_intake || execution_brief)?;
+            let brief = execution_brief && supported.brief;
+            let linked = !brief && (linked_intake || execution_brief) && supported.linked;
+            let binding = c.binding_owner(turn_binding)?;
             let mut claim = c.wait_for("tasks", wait, true, |deadline| {
-                let request = if linked_intake {
-                    Request::post(
-                        "/tasks/claim-next",
-                        json!({
-                            "lease_seconds": lease_seconds, "linked_intake": true
-                        }),
-                    )
-                } else {
-                    Request::lease("/tasks/claim-next", None, Some(lease_seconds))
-                        .map_err(input_error)?
-                };
-                let value = c.query_until(request, deadline)?;
+                let request = claim_request("/tasks/claim-next", lease_seconds, brief, linked)?;
+                let value = c.query_until(request, deadline, claim_decoder(brief))?;
                 Ok((!value.is_null()).then_some(value))
             })?;
             execution_trace::claim(&claim);
-            if let (Some(path), Some(owner)) = (turn_binding, binding_owner)
-                && !claim.is_null()
-            {
-                let ticket = field(&claim["task"], "id")?;
-                let reference = field(&claim, "claim_id")?;
-                let token = field(&claim, "token")?;
-                let expires = claim["expires_at"]
-                    .as_i64()
-                    .ok_or_else(|| failure("missing lease deadline"))?;
-                lifecycle::lease(origin, project, reference, token, &owner, expires)
-                    .map_err(committed_lease_error)?;
-                let mut binding = json!({"project":project,"ticket":ticket,"claim":reference});
-                if let Some(generation) = claim["generation"].as_str() {
-                    binding["generation"] = json!(generation);
-                    binding["origin"] = json!(origin);
-                    binding["signer"] = json!(owner);
-                }
-                if claim["intake"]["format"] == LINKED_INTAKE {
-                    binding["intake_format"] = json!(LINKED_INTAKE);
-                }
-                write_reference(&path, &binding).map_err(committed_lease_error)?;
-                claim.as_object_mut().unwrap().remove("token");
-            }
-            c.finish_context(&mut claim)?;
+            c.save_claim_binding(&mut claim, binding)?;
+            c.finish_claim(&mut claim, brief)?;
             print_json(&claim)?;
         }
         Command::TurnUpdate { .. } => {
@@ -899,6 +988,85 @@ fn paginate_context(
         context["next_cursor"] = page["next_cursor"].take();
     }
     Ok(())
+}
+
+fn claim_request(route: &str, lease_seconds: u64, brief: bool, linked: bool) -> Output<Request> {
+    if brief {
+        Ok(Request::post(
+            route,
+            json!({
+                "lease_seconds":lease_seconds, "execution_brief":EXECUTION_BRIEF_PROTOCOL,
+            }),
+        ))
+    } else if linked {
+        Ok(Request::post(
+            route,
+            json!({"lease_seconds":lease_seconds, "linked_intake":true}),
+        ))
+    } else {
+        Request::lease(route, None, Some(lease_seconds)).map_err(input_error)
+    }
+}
+
+fn claim_decoder(brief: bool) -> fn(&[u8]) -> serde_json::Result<Value> {
+    if brief {
+        execution_brief::decode
+    } else {
+        |bytes| serde_json::from_slice(bytes)
+    }
+}
+
+fn validate_execution_binding(
+    binding: &Value,
+    origin: &str,
+    project: &str,
+    signer: &str,
+) -> Output<()> {
+    let ticket = field(binding, "ticket")?;
+    validate_id(ticket).map_err(input_error)?;
+    if binding["project"] != project
+        || binding["origin"] != origin
+        || binding["signer"] != signer
+        || ["claim", "generation"].iter().any(|key| {
+            binding[*key].as_str().is_none_or(|value| {
+                value.len() != 64
+                    || !value
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            })
+        })
+    {
+        return Err(input_error(
+            "turn binding does not match this signing scope",
+        ));
+    }
+    Ok(())
+}
+
+fn read_bound_execution_brief(client: &Client<'_>, binding: &Value, signer: &str) -> Output<Value> {
+    validate_execution_binding(binding, client.origin, client.project, signer)?;
+    let ticket = field(binding, "ticket")?;
+    let envelope = client.query_with(
+        Request::new(
+            Method::GET,
+            format!("/tasks/{ticket}/execution-brief"),
+            None,
+        ),
+        execution_brief::decode,
+    )?;
+    let revision = &envelope["payload"]["revision"];
+    execution_brief::check(
+        &envelope,
+        client.project,
+        ticket,
+        &binding["generation"],
+        revision,
+    )?;
+    Ok(json!({
+        "view":"bound", "task":{"id":ticket}, "claim_id":binding["claim"],
+        "generation":binding["generation"], "revision":revision, "resumed":true,
+        "execution_brief":envelope,
+    }))
 }
 
 fn read_bound_claim(
@@ -1243,6 +1411,40 @@ fn dashboard_reader_branches(
 #[cfg(test)]
 mod cleanup_tests {
     use super::*;
+    #[test]
+    fn execution_brief_is_opt_in_for_each_claim_path() {
+        for args in [
+            vec!["tix", "claim-next", "--execution-brief"],
+            vec!["tix", "claim", "out", "--execution-brief"],
+            vec![
+                "tix",
+                "claim-exact",
+                "--operation",
+                "intent.json",
+                "--state-dir",
+                "/state",
+                "--execution-brief",
+            ],
+        ] {
+            assert!(Options::try_parse_from(&args).is_ok(), "{args:?}");
+        }
+        assert!(
+            Options::try_parse_from(["tix", "claim-next", "--stage", "build", "--execution-brief"])
+                .is_err()
+        );
+        let options = Options::try_parse_from(["tix", "claim-next", "--capabilities"]).unwrap();
+        assert!(
+            crate::command_capabilities(&options.command).unwrap()["protocols"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("execution-brief-v1"))
+        );
+    }
+
+    fn linked_intake_capability(status: StatusCode, body: &[u8]) -> Output<bool> {
+        intake_protocols(status, body).map(|advertised| advertised.linked)
+    }
+
     #[test]
     fn linked_intake_is_explicit_and_only_a_known_legacy_route_falls_back() {
         let options = Options::try_parse_from(["tix", "claim-next", "--linked-intake"]).unwrap();
