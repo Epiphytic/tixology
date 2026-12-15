@@ -3,9 +3,12 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import sys
 import unittest
 
 QA = Path(__file__).resolve().parent
+sys.path.insert(0, str(QA.parent / 'integrations/agent-turn/scripts'))
+from execution_brief import canonical, verify_envelope
 
 
 class ExecutionBrief(unittest.TestCase):
@@ -43,6 +46,27 @@ class ExecutionBrief(unittest.TestCase):
             return range(727 if text.startswith('{"payload"') else 1000)
         with self.assertRaisesRegex(ValueError, 'cost'):
             measure(vector, count)
+
+    def test_host_accepts_signed_document_values_and_rejects_omission(self):
+        payload = copy.deepcopy(self.vectors['fresh']['payload'])
+        payload['generation'] = 1
+        payload['policy'] = dict(ready=True, requirements=[], conflicts=[], missing_permissions=[])
+
+        def verify():
+            wire = canonical(payload)
+            return verify_envelope(
+                dict(payload=payload, sha256=hashlib.sha256(wire).hexdigest()),
+                project=payload['project'], ticket=payload['task']['id'],
+                generation=1, revision=payload['revision'],
+            )
+
+        del payload['task']['document']
+        with self.assertRaisesRegex(ValueError, 'incomplete'):
+            verify()
+        for document in (None, {}, [1], 'work', False, 1):
+            with self.subTest(document=document):
+                payload['task']['document'] = document
+                self.assertEqual(verify(), canonical(payload))
 
     def test_discretionary_knowledge_stays_out(self):
         for case in ('fresh', 'resume'):

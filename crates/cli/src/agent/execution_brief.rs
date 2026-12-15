@@ -45,7 +45,7 @@ pub(super) fn check(
     if objects.iter().any(|key| !payload[*key].is_object())
         || arrays.iter().any(|key| !payload[*key].is_array())
         || fields.iter().any(|key| payload.get(*key).is_none())
-        || !payload["task"]["document"].is_object()
+        || payload["task"].get("document").is_none()
         || !payload["policy"]["ready"].is_boolean()
         || policy_arrays
             .iter()
@@ -141,6 +141,39 @@ mod tests {
             br#"{"task":"\uD800"}"#,
         ] {
             assert!(decode(input).is_err(), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn execution_brief_accepts_any_canonical_document_and_rejects_an_omitted_document() {
+        let generation = json!("a".repeat(64));
+        let revision = json!(1);
+        let mut payload = json!({
+            "format": FORMAT, "project":"fixture", "generation":generation, "revision":revision,
+            "task":{"id":"ticket","title":"An assignment"}, "progress":{}, "rules":[],
+            "policy":{"ready":true,"requirements":[],"conflicts":[],"missing_permissions":[]},
+            "input_revisions":{"pinned":1}, "references":[], "dependencies":[], "pending_changes":[],
+            "workflow":null, "state":null, "review":"pending", "blockers":null, "verification":null,
+        });
+        let validate = |mut payload: Value| {
+            payload.sort_all_objects();
+            let canonical = serde_json::to_vec(&payload).unwrap();
+            let envelope = json!({
+                "sha256": format!("{:x}", Sha256::digest(&canonical)), "payload":payload,
+            });
+            check(&envelope, "fixture", "ticket", &generation, &revision)
+        };
+        assert!(validate(payload.clone()).is_err());
+        for document in [
+            Value::Null,
+            json!({}),
+            json!([1]),
+            json!("work"),
+            json!(false),
+            json!(1),
+        ] {
+            payload["task"]["document"] = document.clone();
+            assert!(validate(payload.clone()).is_ok(), "{document}");
         }
     }
 

@@ -48,7 +48,7 @@ def verify_envelope(envelope, *, project, ticket, generation, revision):
             or any(not isinstance(payload.get(key), dict) for key in REQUIRED_OBJECTS)
             or any(not isinstance(payload.get(key), list) for key in REQUIRED_ARRAYS)
             or any(key not in payload for key in REQUIRED_FIELDS)
-            or not isinstance(payload["task"].get("document"), dict)
+            or "document" not in payload["task"]
             or type(payload["policy"].get("ready")) is not bool
             or any(not isinstance(payload["policy"].get(key), list)
                    for key in ("requirements", "conflicts", "missing_permissions"))):
