@@ -39,6 +39,7 @@ impl Replay {
             | ["knowledge", "current"]
             | ["memory-permissions"]
             | ["search"]
+            | ["tasks", "list"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
             ["graph", "check"]
             | ["imports", "rdf-stage", "version" | "read"]

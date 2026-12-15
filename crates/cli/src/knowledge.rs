@@ -54,6 +54,81 @@ enum Source {
 }
 
 #[derive(Args)]
+pub(crate) struct List {
+    /// Ticket type
+    #[arg(long = "type", value_parser = ["bug", "feature", "task", "epic", "chore", "investigation", "decision"])]
+    kind: Option<String>,
+    /// Current ticket status
+    #[arg(long, value_parser = ["open", "blocked", "claimed", "awaiting-review", "reviewing", "held", "accepted", "completed"])]
+    status: Option<String>,
+    /// Native phase ID
+    #[arg(long)]
+    phase: Option<String>,
+    /// Exact priority
+    #[arg(long)]
+    priority: Option<u8>,
+    /// Exact working principal or "me"
+    #[arg(long)]
+    owner: Option<String>,
+    /// Exact repository-relative path in the ticket files
+    #[arg(long)]
+    file: Option<String>,
+    /// Exact discovery value
+    #[arg(long)]
+    discovery: Option<String>,
+    /// Native ID of an unfinished prerequisite
+    #[arg(long)]
+    blocker: Option<String>,
+    /// Current review state
+    #[arg(long, value_parser = ["none", "awaiting-review", "reviewing", "held", "accepted"])]
+    review: Option<String>,
+    /// Minimum age in seconds from the acceptance time
+    #[arg(long)]
+    older_than_seconds: Option<u32>,
+    /// Maximum age in seconds from the acceptance time
+    #[arg(long)]
+    newer_than_seconds: Option<u32>,
+    /// Text in the title, description, or aliases
+    #[arg(long)]
+    text: Option<String>,
+    /// Canonical task branch, including its final slash
+    #[arg(long)]
+    path: Option<String>,
+    /// Continuation from the previous list page
+    #[arg(long)]
+    cursor: Option<String>,
+    /// Maximum results, from 1 to 100
+    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=100))]
+    limit: u16,
+    #[command(flatten)]
+    completion: CompletionFlags,
+    #[command(flatten)]
+    output: Display,
+}
+
+#[derive(Args, Default)]
+struct CompletionFlags {
+    /// Include completed tickets
+    #[arg(long, conflicts_with = "completed_only")]
+    include_completed: bool,
+    /// Return only completed tickets
+    #[arg(long)]
+    completed_only: bool,
+}
+
+impl CompletionFlags {
+    fn selection(&self) -> Option<&'static str> {
+        if self.include_completed {
+            Some("all")
+        } else if self.completed_only {
+            Some("completed")
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Args)]
 pub(crate) struct Search {
     query: String,
     /// Canonical branch, including its final slash
@@ -65,6 +140,8 @@ pub(crate) struct Search {
     /// Maximum results, from 1 to 100
     #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=100))]
     limit: u16,
+    #[command(flatten)]
+    completion: CompletionFlags,
     #[command(flatten)]
     output: Display,
 }
@@ -232,10 +309,25 @@ impl<'a> Connection<'a> {
                 path: None,
                 offset: 0,
                 limit: work.limit,
+                completion: CompletionFlags::default(),
                 output: work.output,
             });
         }
         self.previous(work, "all")
+    }
+
+    pub(crate) fn list(&self, args: List) -> Output<()> {
+        let body = json!({
+            "type": args.kind, "status": args.status.map(|status| status.replace('-', "_")),
+            "phase": args.phase, "priority": args.priority, "owner": args.owner, "file": args.file,
+            "discovery": args.discovery, "blocker": args.blocker,
+            "review": args.review.map(|review| review.replace('-', "_")),
+            "older_than_seconds": args.older_than_seconds, "newer_than_seconds": args.newer_than_seconds,
+            "text": args.text, "path": args.path, "cursor": args.cursor, "limit": args.limit,
+            "completion": args.completion.selection(),
+        });
+        let result = self.exchange(Request::post("/tasks/list", body), false)?;
+        args.output.results(&result, "items")
     }
 
     pub(crate) fn search(&self, args: Search) -> Output<()> {
@@ -243,6 +335,9 @@ impl<'a> Connection<'a> {
             json!({"mode":"unified","query":args.query,"limit":args.limit,"offset":args.offset});
         if let Some(path) = args.path {
             body["scope"] = json!({"path":path});
+        }
+        if let Some(completion) = args.completion.selection() {
+            body["completion"] = json!(completion);
         }
         let result = self.exchange(Request::post("/search", body), false)?;
         args.output.results(&result, "hits")
@@ -345,4 +440,51 @@ fn status(error: &CliError, code: StatusCode) -> bool {
         .1
         .downcast_ref::<HttpFailure>()
         .is_some_and(|error| error.status == code)
+}
+
+#[cfg(test)]
+mod ticket_query_tests {
+    use clap::Parser;
+
+    use crate::Options;
+
+    #[test]
+    fn parses_ticket_query_filters() {
+        Options::try_parse_from([
+            "tix",
+            "list",
+            "--type",
+            "bug",
+            "--status",
+            "blocked",
+            "--phase",
+            "delivery",
+            "--priority",
+            "3",
+            "--owner",
+            "me",
+            "--file",
+            "src/lib.rs",
+            "--discovery",
+            "incident",
+            "--blocker",
+            "prerequisite",
+            "--review",
+            "none",
+            "--older-than-seconds",
+            "60",
+            "--newer-than-seconds",
+            "3600",
+            "--text",
+            "quartz",
+            "--include-completed",
+            "--json",
+        ])
+        .unwrap();
+        Options::try_parse_from(["tix", "search", "quartz", "--completed-only", "--json"]).unwrap();
+        assert!(
+            Options::try_parse_from(["tix", "list", "--completed-only", "--include-completed",])
+                .is_err()
+        );
+    }
 }

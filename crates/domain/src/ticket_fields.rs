@@ -1,7 +1,7 @@
 //! Typed interpretation of ticket documents without rewriting the stored JSON.
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{Failure, external_references::validate_references};
@@ -17,7 +17,7 @@ pub enum Schema<'a> {
     Unsupported(&'a Value),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TicketKind {
     Bug,

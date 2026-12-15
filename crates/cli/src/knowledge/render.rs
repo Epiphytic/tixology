@@ -97,6 +97,13 @@ impl Display {
             )
             .map_err(failure)?;
         }
+        if let Some(cursor) = result["next_cursor"].as_str() {
+            writeln!(
+                out,
+                "Read the next page with tix list and --cursor {cursor}."
+            )
+            .map_err(failure)?;
+        }
         if let Some(offset) = result["next_offset"].as_u64() {
             writeln!(
                 out,
@@ -109,7 +116,7 @@ impl Display {
 
     fn row(&self, out: &mut impl Write, row: &Value) -> io::Result<()> {
         let mut header = Vec::new();
-        for key in ["kind", "id", "title"] {
+        for key in ["kind", "id", "title", "status"] {
             if let Some(value) = row[key].as_str() {
                 header.push(text(value));
             }

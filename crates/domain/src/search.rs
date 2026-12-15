@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Failure, Operation};
+use crate::{Failure, Operation, ticket_list::Completion};
 
 pub(crate) mod previous_work;
 pub(crate) mod unified;
@@ -41,6 +41,7 @@ struct Search {
     mode: Option<SearchMode>,
     offset: Option<u32>,
     scope: Option<UnifiedScope>,
+    completion: Option<Completion>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +69,7 @@ impl Operation<'_> {
                 || input.scope.is_some()
                 || input.offset.is_some()
                 || input.include_history
+                || input.completion.is_some()
             {
                 return Err(Failure::bad_request("invalid previous work query fields"));
             }
@@ -99,14 +101,15 @@ impl Operation<'_> {
                     limit,
                     input.offset.unwrap_or_default(),
                     input.scope.unwrap_or_default(),
+                    input.completion.unwrap_or_default(),
                 )
                 .map(|page| json!(page));
         }
         validate_limit(limit)?;
         let terms = prefix_terms(&query)?;
-        if input.scope.is_some() || input.offset.is_some() {
+        if input.scope.is_some() || input.offset.is_some() || input.completion.is_some() {
             return Err(Failure::bad_request(
-                "scope and offset require unified search",
+                "scope, offset and completion require unified search",
             ));
         }
 
@@ -191,7 +194,7 @@ impl Operation<'_> {
     }
 }
 
-fn validate_limit(limit: u16) -> Result<(), Failure> {
+pub(super) fn validate_limit(limit: u16) -> Result<(), Failure> {
     if !(1..=MAX_LIMIT).contains(&limit) {
         return Err(Failure::bad_request(format!(
             "search limit must be between 1 and {MAX_LIMIT}"
@@ -200,7 +203,7 @@ fn validate_limit(limit: u16) -> Result<(), Failure> {
     Ok(())
 }
 
-fn prefix_terms(query: &str) -> Result<String, Failure> {
+pub(super) fn prefix_terms(query: &str) -> Result<String, Failure> {
     if query.len() > MAX_QUERY_BYTES || query.contains('\0') {
         return Err(Failure::bad_request(format!(
             "search query must be at most {MAX_QUERY_BYTES} bytes and contain no NUL characters"
@@ -220,7 +223,7 @@ fn prefix_terms(query: &str) -> Result<String, Failure> {
     Ok(terms)
 }
 
-fn hex_path(path: &str) -> String {
+pub(super) fn hex_path(path: &str) -> String {
     const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut hex = String::with_capacity(path.len() * 2);
     for byte in path.bytes() {

@@ -51,6 +51,7 @@ mod task_handoffs;
 mod task_progress;
 mod task_revisions;
 pub mod ticket_fields;
+mod ticket_list;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
 mod watch;
@@ -258,6 +259,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0111_knowledge_memory_lifecycle.sql"),
     include_str!("../../../migrations/0112_knowledge_search.sql"),
     include_str!("../../../migrations/0113_workflow_schedule_scaling.sql"),
+    include_str!("../../../migrations/0114_unfinished_ticket_paths.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1080,6 +1082,11 @@ fn dispatch_with_context(
         ("POST", ["graph", "check"]) if req.route == path => {
             return operation
                 .check_graph()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", "list"]) if req.route == path => {
+            return operation
+                .list_tickets()
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["search"]) => {

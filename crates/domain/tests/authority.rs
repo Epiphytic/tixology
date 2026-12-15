@@ -3109,3 +3109,245 @@ mod rdf_stage;
 
 #[path = "authority/knowledge_policy.rs"]
 mod knowledge_policy;
+
+#[test]
+fn ticket_list_and_search_scope_before_count_and_page() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("list-child", "root-task", CHILD, "/task/public/", &["read"]),
+        201,
+    );
+    host.conn.execute_batch(r#"
+        INSERT INTO nodes (id, path, title, priority, document, accepted_at, task_open) VALUES
+            ('a-done','/task/public/a/','Quartz complete',1,'{"issue_type":"bug","files":["src/lib.rs"],"discovery":"incident"}',1000000,0),
+            ('b-open','/task/public/b/','Quartz open',1,'{"issue_type":"bug","files":["src/lib.rs"],"discovery":["incident"]}',1000000,1),
+            ('c-lease','/task/public/c/','Quartz leased',1,'{"issue_type":"bug","files":["src/lib.rs"],"discovery":"incident"}',1000000,1),
+            ('d-blocked','/task/public/d/','Quartz blocked',1,'{"issue_type":"bug","files":["src/lib.rs"],"discovery":"incident"}',1000000,1),
+            ('e-future','/task/public/e/','Quartz future schema',1,'{"ticket_schema_version":2,"issue_type":"bug","files":["src/lib.rs"],"discovery":"incident"}',1000000,1),
+            ('hidden','/task/publicity/a/','Quartz hidden',1,'{"issue_type":"bug","files":["src/lib.rs"],"discovery":"incident"}',1000000,1);
+        INSERT INTO task_state (task_id, completed_at) VALUES ('a-done', 2);
+        INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at) VALUES ('c-lease','owner','tixtest',30,5);
+        INSERT INTO edges (from_id, to_id, kind) VALUES ('d-blocked','b-open','depends_on');
+    "#).unwrap();
+
+    let query = json!({"type":"bug","file":"src/lib.rs","discovery":"incident",
+                       "older_than_seconds":5,"priority":1,"text":"quartz","limit":1});
+    let first = host.invoke(CHILD, "POST", "/tasks/list", query.clone(), 200);
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["items"][0]["id"], "b-open");
+    let mut next = query.clone();
+    next["cursor"] = first["next_cursor"].clone();
+    let second = host.invoke(CHILD, "POST", "/tasks/list", next.clone(), 200);
+    assert_eq!(second["items"][0]["id"], "c-lease");
+    assert_eq!(second["items"][0]["status"], "claimed");
+    assert_eq!(second["total"], 3);
+    host.invoke(ROOT, "POST", "/tasks/list", next.clone(), 400);
+    next["file"] = json!("different.rs");
+    host.invoke(CHILD, "POST", "/tasks/list", next, 400);
+
+    let blocked = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/list",
+        json!({"status":"blocked","blocker":"b-open","text":"quartz"}),
+        200,
+    );
+    assert_eq!(blocked["total"], 1);
+    assert_eq!(blocked["items"][0]["id"], "d-blocked");
+
+    for (mode, count, id) in [
+        (None, 4, "b-open"),
+        (Some("all"), 5, "a-done"),
+        (Some("completed"), 1, "a-done"),
+    ] {
+        let mut list = json!({"text":"quartz","limit":1});
+        let mut search = json!({"query":"quartz","mode":"unified","limit":1});
+        if let Some(mode) = mode {
+            list["completion"] = json!(mode);
+            search["completion"] = json!(mode);
+        }
+        let listed = host.invoke(CHILD, "POST", "/tasks/list", list, 200);
+        let searched = host.invoke(CHILD, "POST", "/search", search, 200);
+        assert_eq!(listed["total"], count);
+        assert_eq!(searched["total"], count);
+        assert_eq!(listed["items"][0]["id"], id);
+        assert_eq!(searched["hits"][0]["id"], id);
+    }
+}
+
+#[test]
+fn unfinished_list_skips_completed_and_inaccessible_path_ranges() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant("list-scope", "root-task", CHILD, "/task/public/", &["read"]),
+        201,
+    );
+    host.conn.execute(
+        "INSERT INTO nodes (id, path, title) VALUES ('target','/task/public/target/','List target')",
+        [],
+    ).unwrap();
+    let counter = Cell::new((0, 0));
+    let request = Request {
+        method: "POST".into(),
+        route: "/tasks/list".into(),
+        body: br#"{"limit":100}"#.to_vec(),
+        principal: CHILD.into(),
+        operator: OP.into(),
+        now: 10,
+        valid_until: 20,
+        event_id: String::new(),
+    };
+    let measure = || {
+        counter.set((0, 0));
+        let response = dispatch(&Sql(&host.conn, Some(&counter)), &request).unwrap();
+        assert_eq!(response.body["total"], 1);
+        assert_eq!(response.body["items"][0]["id"], "target");
+        counter.get()
+    };
+    let before = measure();
+    host.conn
+        .execute_batch(
+            "
+        WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM seq WHERE i < 2048)
+        INSERT INTO nodes (id, path, title, task_open)
+        SELECT 'closed-' || i, '/task/public/padding/' || i || '/', 'Completed', 0 FROM seq
+        UNION ALL
+        SELECT 'hidden-' || i, '/task/publicity/padding/' || i || '/', 'Inaccessible', 1 FROM seq;
+    ",
+        )
+        .unwrap();
+    let after = measure();
+    eprintln!(
+        "list limit=100, 1 match, +2048 completed and +2048 hidden: {before:?} -> {after:?} (queries, VM steps)"
+    );
+    assert_eq!(before.0, after.0);
+    assert!(after.1 <= before.1 + 32);
+}
+
+#[test]
+fn unified_search_omits_completed_ticket_comments_and_exclusive_history() {
+    let mut host = Host::new();
+    host.bootstrap();
+    for (id, path) in [
+        ("closed", "/task/public/closed/"),
+        ("working", "/task/public/working/"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":"Daylight fixture"}),
+            201,
+        );
+        host.invoke(
+            ROOT,
+            "POST",
+            &format!("/tasks/{id}/comment"),
+            json!({"comment":"Daylight comment"}),
+            200,
+        );
+    }
+    for (id, affected) in [
+        ("closed-history", vec!["closed"]),
+        ("joint-history", vec!["closed", "working"]),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/history",
+            json!({
+                "id":id, "path":format!("/history/public/{id}/"), "title":"Daylight history",
+                "kind":"adr","commit":"a".repeat(40),"affected":affected,
+            }),
+            201,
+        );
+    }
+    let lease = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/closed/claim",
+        json!({"lease_seconds":120}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/closed/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let route = "/search";
+    let query = json!({"mode":"unified","query":"daylight","limit":2});
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "history-reader",
+            "root-history",
+            CHILD,
+            "/history/public/",
+            &["read"],
+        ),
+        201,
+    );
+    let independent_history = host.invoke(CHILD, "POST", route, query.clone(), 200);
+    assert_eq!(independent_history["total"], 2);
+    assert_eq!(independent_history["hits"][0]["id"], "closed-history");
+    let first = host.invoke(ROOT, "POST", route, query.clone(), 200);
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["next_offset"], 2);
+    assert_eq!(first["hits"][0]["id"], "joint-history");
+    assert_eq!(first["hits"][1]["id"], "working");
+    let last = host.invoke(
+        ROOT,
+        "POST",
+        route,
+        json!({"offset":2, "limit":2,
+        "mode":"unified","query":"daylight"}),
+        200,
+    );
+    assert_eq!(last["total"], 3);
+    assert_eq!(last["next_offset"], Value::Null);
+    assert_eq!(last["hits"][0]["ticket_id"], "working");
+
+    let audit = host.invoke(
+        ROOT,
+        "POST",
+        route,
+        json!({"mode":"unified","query":"daylight","completion":"all"}),
+        200,
+    );
+    assert_eq!(audit["total"], 6);
+    assert!(
+        audit["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["id"] == "closed-history")
+    );
+    assert!(
+        audit["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|hit| hit["ticket_id"] == "closed")
+    );
+    let completed = host.invoke(
+        ROOT,
+        "POST",
+        route,
+        json!({"mode":"unified","query":"daylight","completion":"completed"}),
+        200,
+    );
+    assert_eq!(completed["total"], 1);
+    assert_eq!(completed["hits"][0]["id"], "closed");
+}

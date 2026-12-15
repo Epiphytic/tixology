@@ -347,6 +347,8 @@ enum Command {
     Knowledge(knowledge::Knowledge),
     /// Search readable project records by text
     Search(knowledge::Search),
+    /// List readable tickets with filters
+    List(knowledge::List),
     /// Find the history of a ticket, phase, file, component, or symbol
     History(knowledge::PreviousWork),
     /// Find decisions for a ticket, phase, file, component, or symbol
@@ -854,6 +856,7 @@ impl Command {
             | Self::Current(_)
             | Self::Knowledge(_)
             | Self::Search(_)
+            | Self::List(_)
             | Self::History(_)
             | Self::Decisions(_)
             | Self::Learn(_) => {
@@ -2253,6 +2256,9 @@ fn run(
         }
         Command::Knowledge(args) => {
             return knowledge::Connection::new(&origin, &project, &credentials).knowledge(args);
+        }
+        Command::List(args) => {
+            return knowledge::Connection::new(&origin, &project, &credentials).list(args);
         }
         Command::Search(args) => {
             return knowledge::Connection::new(&origin, &project, &credentials).search(args);

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value, json};
 
-use crate::{Failure, Operation, knowledge_memory::MemoryScope};
+use crate::{Failure, Operation, knowledge_memory::MemoryScope, ticket_list::Completion};
 
 use super::{hex_path, prefix_terms, validate_limit};
 
@@ -32,6 +32,25 @@ WITH ranked AS MATERIALIZED (
         AND t.claim_id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[2]' END
         AND t.turn_id = CASE d.kind WHEN 'comment' THEN d.id ->> '$[3]' END
     WHERE knowledge_search_fts MATCH ?1
+      AND CASE ?5
+          WHEN 'completed' THEN d.kind = 'ticket' AND n.task_open = 0
+          WHEN 'unfinished' THEN CASE d.kind
+              WHEN 'ticket' THEN n.task_open = 1
+              WHEN 'comment' THEN n.task_open = 1
+              WHEN 'history' THEN NOT EXISTS (
+                  SELECT count(*)
+                  FROM edges e JOIN nodes affected ON affected.id = e.to_id
+                  WHERE e.from_id = d.id AND e.kind = 'records'
+                    AND EXISTS (
+                        SELECT 1 FROM json_each(?6) readable
+                        WHERE substr(affected.path, 1, length(readable.value)) = readable.value
+                    )
+                  HAVING min(substr(affected.path, 1, 6) = '/task/' AND affected.task_open = 0)
+              )
+              ELSE TRUE
+          END
+          ELSE TRUE
+      END
       AND CASE d.kind
           WHEN 'memory' THEN d.key IN (SELECT value FROM json_each(?2))
           WHEN 'comment' THEN t.rowid IS NOT NULL
@@ -208,6 +227,7 @@ impl Operation<'_> {
         limit: u16,
         offset: u32,
         mut scope: UnifiedScope,
+        completion: Completion,
     ) -> Result<UnifiedSearchPage, Failure> {
         validate_limit(limit)?;
         let terms = prefix_terms(query)?;
@@ -227,9 +247,14 @@ impl Operation<'_> {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        if matches!(completion, Completion::Completed) {
+            paths.retain(|path| path.starts_with("/task/"));
+        }
         let mut visible_memories = Vec::new();
         let content = format!("{{title body aliases}} : ({terms})");
-        if paths.iter().any(|path| path.starts_with("/task/")) {
+        if !matches!(completion, Completion::Completed)
+            && paths.iter().any(|path| path.starts_with("/task/"))
+        {
             let candidates = self.query(
                 MEMORY_CANDIDATES,
                 &[
@@ -274,6 +299,8 @@ impl Operation<'_> {
                 json!(json!(visible_memories).to_string()),
                 json!(limit),
                 json!(offset),
+                json!(completion),
+                json!(json!(branches).to_string()),
             ],
         )?;
         let total = rows

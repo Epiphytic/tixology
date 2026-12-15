@@ -29,6 +29,39 @@ is narrower than all unfinished tix. A tix with a blocker, a hold or
 a live claim can be absent from the ready queue. Use `tix status demo-17`
 to check a known tix.
 
+## List and search tix
+
+Use `tix list` to read one page of unfinished tix. The list includes tix
+with blockers, holds, live leases, and pending reviews.
+
+```sh
+tix list --phase demo-phase --status blocked
+tix list --type bug --owner me --file src/lib.rs
+tix list --discovery "test failure" --priority 100 --text retry
+tix list --blocker demo-17 --review none --newer-than-seconds 86400
+tix search retry --path /task/demo-phase/
+tix search retry --completed-only
+```
+
+List filters apply together. Use `--path` for a task branch. Use `--phase`
+for membership in a readable phase. Use `--owner me` for your signed
+identity. The list uses the live lease holder, the review or hold owner,
+or the assignee, in that order. The file and discovery filters use exact
+values from the ticket document. The age filters use the acceptance time.
+Use `--older-than-seconds` for a minimum age. Use `--newer-than-seconds`
+for a maximum age.
+
+List and text search omit completed tix by default. Add
+`--include-completed` to include them. Use `--completed-only` to read
+only completed tix. For list, `--status completed` also selects completed
+tix. Search can also return records such as specifications and comments.
+
+Use `--json` to get the page and its total match count. List returns
+tix in path order. Use `--cursor` with the returned `next_cursor` and the
+same filters to read the next list page. Search returns `next_offset` for
+use with `--offset`. Each page uses the current project records and read
+grants.
+
 ## Install from source
 
 Run these commands in a Tixology checkout.
