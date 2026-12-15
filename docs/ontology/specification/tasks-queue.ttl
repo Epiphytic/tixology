@@ -387,7 +387,23 @@ tx:scopedFindingCapture a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/finding_capture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
 
+tx:taskResolutionHistory a tx:Capability ;
+    rdfs:label "Record and read operational ticket resolutions" ;
+    rdfs:comment "A signed resolution requires the current ticket version, a reason and evidence. A later outcome requires the latest resolution event ID. Fixed requires completion evidence or the current ordinary lease and exact work revision. Duplicate and superseded require a readable replacement and a chain without the original ticket. The service checks at most 128 links.",
+        "Unsuccessful resolution closes the tix to new claims without satisfying dependencies or phase integration. These tix have resolved status and are excluded from default unfinished views and queue selection. Reopen makes the original tix eligible for normal claim and review and preserves the prior event.",
+        "The version 1 read returns the current visible record, reverse links, up to 32 visible history entries and the last visible replacement. Links to unreadable tix are excluded. The append-only ledger supplies operational outcomes." ;
+    tx:partOf tx:tasks ;
+    rdfs:seeAlso tx:queue, tx:phaseAcceptanceGates, tx:graphSolvabilityReport, tx:scopedTicketList, tx:migrations, tx:taskResolutionHistoryChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/task-resolution.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0116_task_resolutions.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/task_resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/task_resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
+
 tx:tasks a tx:Capability ;
+    rdfs:seeAlso tx:taskResolutionHistory ;
     rdfs:seeAlso tx:scopedFindingCapture ;
     rdfs:seeAlso tx:scopedTicketList ;
     rdfs:seeAlso tx:typedTicketFields ;
