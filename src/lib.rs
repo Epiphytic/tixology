@@ -133,7 +133,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
         || (method == "POST"
             && (route == "/imports/rdf-mirror/status"
                 || route == "/imports/validate"
-                || route == "/graph/check"
+                || matches!(route, "/graph/check" | "/graph/dependencies")
                 || route == "/tasks/list"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
@@ -177,4 +177,16 @@ fn schema_validation_is_an_exact_read_route() {
     ] {
         assert!(!is_read_only("POST", route));
     }
+}
+
+#[test]
+fn graph_dependencies_is_an_exact_read_route() {
+    assert!(is_read_only("POST", "/graph/dependencies"));
+    for route in [
+        "/graph/dependencies?task=example",
+        "/graph/dependencies/other",
+    ] {
+        assert!(!is_read_only("POST", route));
+    }
+    assert!(!is_read_only("PATCH", "/graph/dependencies"));
 }
