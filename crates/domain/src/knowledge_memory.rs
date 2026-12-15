@@ -40,7 +40,7 @@ SELECT p.path FROM json_each(?2) phase
 
 #[derive(Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
-struct MemoryScope {
+pub(super) struct MemoryScope {
     project: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     projects: Vec<String>,
@@ -72,7 +72,7 @@ struct CodeSymbol {
 }
 
 impl MemoryScope {
-    fn bind(&mut self, project: &str) -> Result<(), Failure> {
+    pub(super) fn bind(&mut self, project: &str) -> Result<(), Failure> {
         if self
             .project
             .as_deref()
@@ -122,6 +122,25 @@ impl MemoryScope {
             return Err(Failure::bad_request("invalid memory symbol"));
         }
         Ok(())
+    }
+
+    pub(super) fn applies_to(&self, context: &Self) -> bool {
+        fn compatible<T: PartialEq>(applicability: &[T], requested: &[T]) -> bool {
+            applicability.is_empty()
+                || requested.is_empty()
+                || applicability.iter().any(|item| requested.contains(item))
+        }
+
+        compatible(&self.projects, &context.projects)
+            && compatible(&self.tickets, &context.tickets)
+            && compatible(&self.phases, &context.phases)
+            && compatible(&self.capabilities, &context.capabilities)
+            && compatible(&self.components, &context.components)
+            && compatible(&self.files, &context.files)
+            && compatible(&self.symbols, &context.symbols)
+            && compatible(&self.tests, &context.tests)
+            && compatible(&self.platforms, &context.platforms)
+            && compatible(&self.versions, &context.versions)
     }
 }
 
@@ -350,6 +369,29 @@ impl Operation<'_> {
         row.response().map(Some)
     }
 
+    pub(super) fn memory_search_applicable(
+        &self,
+        id: &str,
+        context: &MemoryScope,
+        branch: Option<&str>,
+        read_branches: &[String],
+    ) -> Result<bool, Failure> {
+        let Some(row) = self.active_memory(id)? else {
+            return Ok(false);
+        };
+        let scope = row.scope()?;
+        if row.disposition != Disposition::Published || !scope.applies_to(context) {
+            return Ok(false);
+        }
+        let Some(paths) = self.memory_paths(&scope)? else {
+            return Ok(false);
+        };
+        Ok(paths
+            .iter()
+            .all(|path| read_branches.iter().any(|grant| path.starts_with(grant)))
+            && branch.is_none_or(|branch| paths.iter().any(|path| path.starts_with(branch))))
+    }
+
     pub(super) fn read_memory_suggestion(&self, id: &str) -> Result<Value, Failure> {
         let (row, paths) = self.memory_suggestion(id)?;
         if !self.can_read_memory_suggestion(&row, &paths)? {
@@ -436,6 +478,13 @@ impl Operation<'_> {
         &self,
         scope: &MemoryScope,
     ) -> Result<Option<BTreeSet<String>>, Failure> {
+        let Some(paths) = self.memory_paths(scope)? else {
+            return Ok(None);
+        };
+        Ok(self.has_memory_action(&paths, READ)?.then_some(paths))
+    }
+
+    fn memory_paths(&self, scope: &MemoryScope) -> Result<Option<BTreeSet<String>>, Failure> {
         if scope.project.as_deref() != Some(self.project) {
             return Ok(None);
         }
@@ -458,7 +507,7 @@ impl Operation<'_> {
             };
             paths
         };
-        Ok(self.has_memory_action(&paths, READ)?.then_some(paths))
+        Ok(Some(paths))
     }
 
     fn has_memory_action(&self, paths: &BTreeSet<String>, action: u8) -> Result<bool, Failure> {
