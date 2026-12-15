@@ -514,15 +514,24 @@ a report. Its applicability gives the reported task revision when available.
 Depth can be from zero to four. The result limit can be from one to 100.
 Items sort by shortest distance, kind and ID. The response sets `truncated`
 when more readable items match. It sets `complete` to false when the
-readable RDF sources have pending or unavailable indexes. HTTP 429 means
-the query exceeded a work limit. Lower the depth or use a more specific
-selector. The walk permits up to 256 entities, 1,024 assertion visits and
-256 KiB of assertion data. Native record reads also have work limits.
+readable RDF sources have pending or unavailable indexes. If more than
+256 active RDF sources are readable, the service skips the RDF graph.
+It still checks readable native records and direct memory scope matches.
+The response sets `complete` to false and `incomplete_reason` to
+`"source_limit"`. The CLI shows an incomplete coverage message, including
+when the result is empty.
+
+HTTP 429 means the query exceeded a work limit. Lower the depth or use a
+more specific selector. The walk permits up to 256 entities, 1,024
+assertion visits and 256 KiB of assertion data. Native record reads also
+have work limits.
 
 Run `python3 -B qa/agent_knowledge_previous_work.py --host native` for
 SQLite. Use `--host workerd` for local workerd. Set `PYTHONPATH` to
 `crates/native/scripts`. Use `--profile 8` to compare eight signed reads
-at depths one and four for a capability with 120 related decisions.
+at depths one and four for a capability with 120 related decisions and
+to measure direct reads with 257 readable RDF sources. Use `--cli PATH`
+to check the CLI with the signed fixture.
 
 ## Find knowledge and record evidence (AK12)
 
