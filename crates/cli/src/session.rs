@@ -1,5 +1,6 @@
 use super::*;
 
+pub(crate) mod doctor;
 pub(crate) mod recovery;
 use serde::Deserialize;
 use std::{
@@ -287,15 +288,24 @@ fn read_frame<T: serde::de::DeserializeOwned>(
 }
 
 fn read_encoded<T: serde::de::DeserializeOwned>(
-    mut stream: &UnixStream,
+    stream: &UnixStream,
     deadline: Instant,
+) -> io::Result<T> {
+    read_encoded_with(stream, || {
+        stream
+            .set_read_timeout(Some(remaining(deadline)?))
+            .map_err(|_| io::ErrorKind::InvalidInput.into())
+    })
+}
+
+fn read_encoded_with<T: serde::de::DeserializeOwned>(
+    mut stream: &UnixStream,
+    mut ready: impl FnMut() -> io::Result<()>,
 ) -> io::Result<T> {
     let mut data = Zeroizing::new(Vec::new());
     let mut chunk = Zeroizing::new([0; 4096]);
     loop {
-        stream
-            .set_read_timeout(Some(remaining(deadline)?))
-            .map_err(|_| io::ErrorKind::InvalidInput)?;
+        ready()?;
         let read = match stream.read(&mut *chunk) {
             Ok(0) if data.is_empty() => return Err(io::ErrorKind::UnexpectedEof.into()),
             Ok(0) => return Err(io::ErrorKind::InvalidData.into()),

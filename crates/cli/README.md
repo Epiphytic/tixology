@@ -62,6 +62,13 @@ same filters to read the next list page. Search returns `next_offset` for
 use with `--offset`. Each page uses the current project records and read
 grants.
 
+## Diagnose compatibility
+
+Run `tix doctor` to check the running CLI, selected agent-turn version,
+local hook files, inherited signing session, and service protocols.
+Use `--offline` to skip service requests and `--json` for automation.
+[Doctor reference](../../docs/workflow/cli-doctor.md).
+
 ## Install from source
 
 Run these commands in a Tixology checkout.
