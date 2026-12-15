@@ -30,7 +30,8 @@ SELECT edge.id, edge.revision, edge.policy ->> '$.selector.file' AS file,
        edge.policy ->> '$.selector.path_pattern' AS pattern
 FROM knowledge_policy_revisions edge
 WHERE edge.id > ?7 AND edge.effective_at <= ?1
-  AND (NOT ?10 OR edge.policy -> '$.lifecycle' IS NOT NULL)
+  AND (?10 = 0 OR (?10 = 1 AND edge.policy -> '$.lifecycle' IS NOT NULL)
+       OR (?10 = 2 AND edge.policy ->> '$.lifecycle.block_duplicate_submission' = 1))
   AND edge.policy IS NOT NULL AND (edge.expires_at IS NULL OR edge.expires_at > ?1)
   AND (edge.policy ->> '$.selector.ticket' IS NULL OR edge.policy ->> '$.selector.ticket' = ?2)
   AND (edge.policy ->> '$.selector.phase' IS NULL OR edge.policy ->> '$.selector.phase' IN (SELECT value FROM json_each(?3)))
@@ -48,6 +49,13 @@ SELECT edge.id, edge.revision, edge.effective_at, edge.expires_at, edge.policy, 
 FROM json_each(?1) selected JOIN knowledge_policy_revisions edge
   ON edge.id = selected.value ->> '$[0]' AND edge.revision = selected.value ->> '$[1]'
 ORDER BY edge.id";
+
+#[repr(i64)]
+enum RuleSelection {
+    All = 0,
+    Lifecycle = 1,
+    DuplicateEnforcement = 2,
+}
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -199,6 +207,8 @@ struct Promote {
 struct Lifecycle {
     admission_fields: BTreeSet<String>,
     require_solvability: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    block_duplicate_submission: bool,
     prerequisite_tickets: BTreeSet<String>,
     required_skills: BTreeSet<String>,
     qualified_principals: BTreeMap<String, BTreeSet<String>>,
@@ -645,9 +655,51 @@ impl Operation<'_> {
              WHERE member.task_id = ?1 AND substr(?2,1,length(phase.path)) = phase.path",
             &[json!(node.id), json!(node.path)],
         )?.into_iter().map(|row| row["id"].clone()).collect();
-        let matched =
-            self.matching_rule_revisions(&node.id, &phases, affected, unknown, lifecycle_only)?;
+        let matched = self.matching_rule_revisions(
+            &node.id,
+            &phases,
+            affected,
+            unknown,
+            if lifecycle_only {
+                RuleSelection::Lifecycle
+            } else {
+                RuleSelection::All
+            },
+        )?;
         self.query(MATCHED_RULES, &[json!(json!(matched).to_string())])
+    }
+
+    pub(super) fn duplicate_submission_blocked_by_policy(
+        &self,
+        node: &tixology::Node,
+        document: &Value,
+    ) -> Result<bool, Failure> {
+        if self.query(
+            "SELECT 1 FROM knowledge_policy_revisions edge
+             WHERE edge.policy -> '$.lifecycle' IS NOT NULL
+               AND edge.policy ->> '$.lifecycle.block_duplicate_submission' = 1
+               AND edge.effective_at <= ?1 AND (edge.expires_at IS NULL OR edge.expires_at > ?1)
+               AND NOT EXISTS (SELECT 1 FROM knowledge_policy_revisions newer
+                   WHERE newer.id = edge.id AND newer.revision > edge.revision AND newer.effective_at <= ?1)
+             LIMIT 1",
+            &[json!(self.req.now)],
+        )?.is_empty() {
+            return Ok(false);
+        }
+        let affected = Affected::from_ticket(&json!({"title":node.title,"document":document}))?;
+        let phases: Vec<_> = self.query(
+            "SELECT id FROM workflow_phases WHERE path <= ?1 AND substr(?1,1,length(path)) = path",
+            &[json!(node.path)],
+        )?.into_iter().map(|row| row["id"].clone()).collect();
+        Ok(!self
+            .matching_rule_revisions(
+                &node.id,
+                &phases,
+                &affected,
+                false,
+                RuleSelection::DuplicateEnforcement,
+            )?
+            .is_empty())
     }
 
     pub(super) fn lifecycle_configured(&self) -> Result<bool, Failure> {
@@ -951,7 +1003,7 @@ impl Operation<'_> {
         phases: &[Value],
         affected: &Affected,
         unknown: bool,
-        lifecycle_only: bool,
+        selection: RuleSelection,
     ) -> Result<Vec<Value>, Failure> {
         let mut args = [
             json!(self.req.now),
@@ -963,7 +1015,7 @@ impl Operation<'_> {
             json!(""),
             json!(CANDIDATE_PAGE),
             json!(unknown),
-            json!(lifecycle_only),
+            json!(selection as i64),
         ];
         let mut matched = Vec::new();
         let mut scanned = 0;

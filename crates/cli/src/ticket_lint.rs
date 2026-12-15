@@ -84,6 +84,8 @@ struct Report {
     checked: usize,
     drafts_skipped: usize,
     findings: Vec<Finding>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    duplicates: BTreeMap<String, Value>,
 }
 
 fn built_in_rules() -> BTreeMap<Kind, Vec<Rule>> {
@@ -292,8 +294,21 @@ pub(crate) fn run(connection: &Connection<'_>, project: &str, args: Lint) -> Res
     let mut report = Report::default();
     let mut inspect = |ticket: &str| {
         validate_id(ticket).map_err(input_error)?;
-        let node = connection.get(format!("/nodes/{ticket}"))?;
-        report.inspect(ticket, &node, &rules, args.include_drafts)
+        let node = connection.get(format!("/nodes/{ticket}?duplicates=1"))?;
+        let previous = report.checked;
+        report.inspect(ticket, &node, &rules, args.include_drafts)?;
+        if report.checked > previous
+            && let Some(candidates) = node.get("duplicates")
+            && (candidates["truncated"] == true
+                || candidates["matches"]
+                    .as_array()
+                    .is_some_and(|rows| !rows.is_empty()))
+        {
+            report
+                .duplicates
+                .insert(ticket.to_owned(), candidates.clone());
+        }
+        Ok(())
     };
     if let Some(ticket) = args.ticket {
         inspect(&ticket)?;

@@ -21,6 +21,8 @@ struct Input {
     description: Option<String>,
     kind: Option<String>,
     parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attach_to: Option<String>,
     expected_version: Option<i64>,
     priority: Option<u8>,
     binding: Option<Binding>,
@@ -76,7 +78,7 @@ impl Operation<'_> {
         )?.pop() else {
             return Ok(None);
         };
-        self.capture_task(row["parent_id"].as_str().ok_or_else(Failure::internal)?)?;
+        let parent = self.capture_task(row["parent_id"].as_str().ok_or_else(Failure::internal)?)?;
         if let Some(source) = row["source_id"].as_str() {
             self.capture_task(source)?;
         }
@@ -104,7 +106,73 @@ impl Operation<'_> {
                 receipt["phase"] = Value::Null;
             }
         }
+        if receipt["mode"] == "attach" && !self.permitted("task", &parent.path, WRITE)? {
+            return Err(Failure::forbidden());
+        }
+        if receipt.get("duplicates").is_some() {
+            let fields = receipt.as_object_mut().ok_or_else(Failure::internal)?;
+            let prior = fields.remove("duplicate_scope");
+            if prior.as_ref().and_then(Value::as_str)
+                != Some(self.capture_duplicate_scope()?.as_str())
+            {
+                fields.remove("duplicates");
+            }
+        }
         Ok(Some(receipt))
+    }
+
+    fn attach_finding(
+        &self,
+        target: &str,
+        input: &Input,
+        source: Option<&StoredNode>,
+        preview: bool,
+    ) -> Result<Value, Failure> {
+        validate_id(target)?;
+        if input.parent.is_some() || input.priority.is_some() || input.kind.is_some() {
+            return Err(Failure::bad_request(
+                "attach_to does not take a parent, priority or kind",
+            ));
+        }
+        let node = self.capture_task(target)?;
+        if input
+            .expected_version
+            .is_some_and(|version| version != node.version)
+        {
+            return Err(Failure::new(409, "attachment target version changed"));
+        }
+        if input.title.trim().is_empty()
+            || input.title.len() > 512
+            || input.title.chars().any(char::is_control)
+        {
+            return Err(Failure::bad_request(
+                "finding title requires 1 to 512 bytes without control characters",
+            ));
+        }
+        let comment = match &input.description {
+            Some(description) => format!("{}\n\n{description}", input.title),
+            None => input.title.clone(),
+        };
+        if comment.len() > MAX_DESCRIPTION {
+            return Err(Failure::new(
+                413,
+                "attachment title, separator and description exceed 16 KiB",
+            ));
+        }
+        if !preview {
+            self.consume_event()?;
+        }
+        let recorded = self.record_task_comment(&node, &comment, preview)?;
+        let mut receipt = json!({
+            "version":1,"mode":"attach","id":node.id,"target_version":node.version,
+            "discovered_from":source.map(|source| source.id.as_str()),
+        });
+        if preview {
+            receipt["preview"] = json!(true);
+        } else {
+            receipt["comment"] = recorded;
+        }
+        Ok(receipt)
     }
 
     pub(super) fn capture_finding(&self, preview: bool) -> Result<Value, Failure> {
@@ -148,6 +216,13 @@ impl Operation<'_> {
                 Ok(node)
             })
             .transpose()?;
+        if let Some(target) = &input.attach_to {
+            let receipt = self.attach_finding(target, &input, source.as_ref(), preview)?;
+            if !preview {
+                self.save_capture(key, &fingerprint, target, source.as_ref(), &receipt)?;
+            }
+            return Ok(receipt);
+        }
         let parent_id = input
             .parent
             .as_deref()
@@ -227,14 +302,23 @@ impl Operation<'_> {
         if preview {
             receipt["preview"] = json!(true);
         }
+        metadata.document(&mut ticket);
+        if (preview || !direct)
+            && let Some(report) = self.check_proposed_duplicates(&child, &ticket, preview)?
+        {
+            receipt["duplicates"] = report;
+        }
         if direct {
             if preview {
                 return Ok(receipt);
             }
             self.consume_event()?;
             self.require_mutation(&child.path)?;
-            metadata.document(&mut ticket);
-            self.insert_validated_node(ticket, child.clone(), priority, None, None)?;
+            let created =
+                self.insert_validated_node(ticket, child.clone(), priority, None, None)?;
+            if let Some(report) = created.get("duplicates") {
+                receipt["duplicates"] = report.clone();
+            }
             if let Some(owner) = &owner {
                 self.assign(&child.id, owner)?;
             }
@@ -252,6 +336,30 @@ impl Operation<'_> {
             }
             receipt["proposal_id"] = proposed["id"].clone();
         }
+        self.save_capture(key, &fingerprint, &parent.id, source.as_ref(), &receipt)?;
+        Ok(receipt)
+    }
+
+    fn capture_duplicate_scope(&self) -> Result<String, Failure> {
+        let mut task_branches = self.read_branches()?;
+        task_branches.retain(|branch| branch.starts_with("/task/"));
+        task_branches.sort_unstable();
+        task_branches.dedup();
+        digest(&task_branches)
+    }
+
+    fn save_capture(
+        &self,
+        key: &str,
+        fingerprint: &str,
+        parent: &str,
+        source: Option<&StoredNode>,
+        receipt: &Value,
+    ) -> Result<(), Failure> {
+        let mut receipt = receipt.clone();
+        if receipt.get("duplicates").is_some() {
+            receipt["duplicate_scope"] = json!(self.capture_duplicate_scope()?);
+        }
         self.query(
             "INSERT INTO finding_capture_receipts
                  (principal, request_key, request_digest, parent_id, source_id, response)
@@ -260,11 +368,11 @@ impl Operation<'_> {
                 json!(self.req.principal),
                 json!(key),
                 json!(fingerprint),
-                json!(parent.id),
-                json!(source.as_ref().map(|node| node.id.as_str())),
+                json!(parent),
+                json!(source.map(|node| node.id.as_str())),
                 json!(receipt.to_string()),
             ],
         )?;
-        Ok(receipt)
+        Ok(())
     }
 }

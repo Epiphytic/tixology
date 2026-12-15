@@ -70,7 +70,11 @@ def exercise(origin, cli, root, profile):
     assert all(f["fix"] for f in bug["findings"])
     assert lint("b-draft")["drafts_skipped"] == 1
     assert lint("b-draft", "--include-drafts", code=4)["checked"] == 1
-    assert lint("c-feature")["findings"] == []
+    feature = lint("c-feature")
+    assert feature["findings"] == []
+    candidates = feature["duplicates"]["c-feature"]["matches"]
+    assert "a-bug" in {item["id"] for item in candidates}
+    assert {"h-hidden", "c-feature", "g-completed"}.isdisjoint(item["id"] for item in candidates)
     assert lint("f-legacy")["findings"] == []
     assert lint("g-completed", code=4)["checked"] == 1
     assert invoke("lint", "h-hidden", actor=2, code=1) == ""
@@ -113,6 +117,16 @@ def exercise(origin, cli, root, profile):
         samples.append((perf_counter() - started) * 1000)
         assert report["checked"] == 5 + profile and issues(report) == issues(open_set)
     print(f"unfinished={profile + 6} checked={profile + 5} elapsed_ms={[round(ms, 2) for ms in samples]}")
+
+    preview = json.loads(invoke("add", "Lint fixture", "--parent", "c-feature",
+                                "--idempotency-key", "cli-preview", "--dry-run"))
+    assert preview["duplicates"]["matches"]
+    result = json.loads(invoke("add", "CLI evidence", "--attach", "c-feature",
+                               "--description", "Verified task evidence", "--idempotency-key", "cli-evidence"))
+    assert result["mode"] == "attach" and result["id"] == "c-feature"
+    repeat = json.loads(invoke("add", "CLI evidence", "--attach", "c-feature",
+                               "--description", "Verified task evidence", "--idempotency-key", "cli-evidence"))
+    assert result == repeat
 
 
 def main():

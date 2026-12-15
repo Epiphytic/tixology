@@ -19,7 +19,10 @@ pub(crate) struct CaptureArgs {
     /// Parent tix ID. A bound turn defaults to its own tix
     #[arg(long)]
     parent: Option<String>,
-    /// Commit only if the parent still has this version
+    /// Attach evidence to an existing writable tix
+    #[arg(long, conflicts_with_all = ["parent", "priority", "kind"])]
+    attach: Option<String>,
+    /// Commit only if the parent or attachment target still has this version
     #[arg(long)]
     expected_version: Option<i64>,
     /// Finding type
@@ -40,7 +43,7 @@ pub(crate) struct CaptureArgs {
     /// Check the authorized result without writing it
     #[arg(long)]
     dry_run: bool,
-    /// Print only the new tix or submitted proposal ID
+    /// Print only the tix or proposal ID
     #[arg(long)]
     ids_only: bool,
 }
@@ -50,6 +53,8 @@ pub(crate) struct CaptureArgs {
 struct Finding {
     title: String,
     parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attach_to: Option<String>,
     expected_version: Option<i64>,
     #[serde(rename = "kind")]
     issue_kind: Option<String>,
@@ -61,6 +66,7 @@ impl CaptureArgs {
     pub(crate) fn validate_input_mode(&self) -> Output<()> {
         if self.title == "-"
             && (self.parent.is_some()
+                || self.attach.is_some()
                 || self.expected_version.is_some()
                 || self.kind.is_some()
                 || self.description.is_some()
@@ -94,6 +100,7 @@ impl Finding {
             Self {
                 title: args.title.clone(),
                 parent: args.parent.clone(),
+                attach_to: args.attach.clone(),
                 expected_version: args.expected_version,
                 issue_kind: args.kind.clone(),
                 description,
@@ -125,8 +132,8 @@ impl Finding {
         {
             return Err(input_error("finding description exceeds 16 KiB"));
         }
-        if let Some(parent) = &self.parent {
-            validate_id(parent).map_err(input_error)?;
+        for id in [&self.parent, &self.attach_to].into_iter().flatten() {
+            validate_id(id).map_err(input_error)?;
         }
         Ok(())
     }
@@ -139,9 +146,9 @@ pub(super) fn run(client: &Client<'_>, args: CaptureArgs) -> Output<()> {
         validate_id(key).map_err(input_error)?;
     }
     let binding = current::load_binding()?;
-    if binding.is_none() && finding.parent.is_none() {
+    if binding.is_none() && finding.parent.is_none() && finding.attach_to.is_none() {
         return Err(input_error(
-            "add requires a turn binding or an explicit parent",
+            "add requires a turn binding, an explicit parent, or an attachment target",
         ));
     }
     let mut request = json!(finding);

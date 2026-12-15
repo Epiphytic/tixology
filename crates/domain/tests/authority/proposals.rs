@@ -153,3 +153,69 @@ fn deployment_upgrade_widens_implicit_grants_without_widening_explicit_grants() 
         );
     }
 }
+
+#[test]
+fn follow_up_inspection_survives_an_unreadable_live_parent() {
+    let mut host = super::Host::new();
+    host.bootstrap();
+    for (id, path, title) in [
+        ("parent", "/task/visible/parent/", "Parent"),
+        (
+            "candidate",
+            "/task/visible/candidate/",
+            "Decoder drops encrypted data",
+        ),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id":id,"path":path,"title":title}),
+            201,
+        );
+    }
+    for (id, recipient, role) in [
+        ("suggest", CHILD, "suggest"),
+        ("review", GRANDCHILD, "approve"),
+    ] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            json!({"id":id,"parent_id":"root-task","recipient":recipient,
+            "branch":"/task/visible/","actions":["read",role]}),
+            201,
+        );
+    }
+    let proposal = host.invoke(
+        CHILD,
+        "POST",
+        "/proposals",
+        json!({
+            "kind":"follow_up","parent_id":"parent","expected_version":1,
+            "id":"proposed","title":"Decoder drops encrypted data"
+        }),
+        201,
+    );
+    let route = format!("/proposals/{}", proposal["id"].as_str().unwrap());
+    let before = host.invoke(GRANDCHILD, "GET", &route, Value::Null, 200);
+    assert_eq!(before["duplicates"]["matches"][0]["id"], "candidate");
+
+    // Model a storage repair that moves the ticket while the proposal keeps
+    // its original reviewed scope.
+    host.conn
+        .execute(
+            "UPDATE nodes SET path = '/task/private/parent/' WHERE id = 'parent'",
+            [],
+        )
+        .unwrap();
+    host.invoke(GRANDCHILD, "GET", "/nodes/parent", Value::Null, 404);
+    for viewer in [CHILD, GRANDCHILD] {
+        let inspected = host.invoke(viewer, "GET", &route, Value::Null, 200);
+        assert_eq!(inspected["id"], proposal["id"]);
+        assert_eq!(inspected["outcome"], "pending");
+        assert!(inspected.get("duplicates").is_none());
+    }
+    host.invoke(ROOT, "POST", "/grants/review/revoke", Value::Null, 200);
+    host.invoke(GRANDCHILD, "GET", &route, Value::Null, 404);
+}

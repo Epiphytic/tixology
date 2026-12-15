@@ -3,7 +3,7 @@ name: phase-dependency-review
 description: Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
 ---
 
-Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, issues, problems, and new work from the phase in native Tix. Check live tix and pending proposals before dispatching a follow-up.
+Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, issues, problems, and new work from the phase in native Tix. Read the capture reply for likely duplicates before dispatching a follow-up.
 
 Use [tix-knowledge](../tix-knowledge/SKILL.md) when earlier work or a decision can resolve an open dependency question. Verify the cited evidence.
 
@@ -15,9 +15,17 @@ Run this review when a coordinator requests high parallelism, before increasing 
 4. Return the independent tix, each proposed dependency with direction and release milestone, any unresolved question and a justified worker count. Include current claims when counting slots. A concurrency cap alone cannot express ordering.
 5. Submit proposed graph or scope changes through the project's authorized workflow. Leave scoped work awaiting acceptance. Re-read state before dispatch. If a proposed hard edge would form a cycle, surface the conflict to the coordinator before dispatching the affected work.
 
-For the current CLI, export the readable graph with `printf '%s' '{"mode":"forest","history_limit":0}' | tix export jsonld -`. Check integration against the merge commit on the target branch. Record unverifiable milestones as unknown. When a producer revision changes after review or a proposed edge is rejected, repeat the affected portion of the review.
+If the dependency decision requires graph evidence outside the current tix and proposal, export the readable graph with `printf '%s' '{"mode":"forest","history_limit":0}' | tix export jsonld -`. Check integration against the merge commit on the target branch. Record unverifiable milestones as unknown. When a producer revision changes after review or a proposed edge is rejected, repeat the affected portion of the review.
 
 While a hard prerequisite is awaiting acceptance, coordinate a pause of generic claimers for the affected queue. Dispatch confirmed independent tix by ID with `tix claim ID`. This is a coordinator convention until the server enforces phase gates. Send supported tix and specification proposals with `tix suggest` for independent approval. Record unsupported changes with the authorized coordinator.
+
+## Check pending follow-ups before approval
+
+The `duplicates` field ranks readable unfinished tix. Pending proposals appear in the scoped approvals queue.
+
+1. Use `tix approvals show PROPOSAL_ID` to verify the follow-up and its `change.parent_id`. Check the ranked tix that can change the review decision.
+2. Before approving the follow-up, use `tix approvals list` to find other pending `follow_up` proposals with the same parent. Use `tix approvals list --after CURSOR` when another page can contain a related proposal.
+3. Compare the proposed change and evidence for each relevant sibling. If two proposals cover the same work, coordinate which one to approve. If a required scope is unreadable, ask the designated reviewer to check that scope before approval.
 
 ## Read a pinned workflow
 

@@ -588,9 +588,18 @@ fn dispatch_route(
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["nodes", id]) => {
-            return operation
-                .get_node(id)
-                .map(|body| Reply { status: 200, body });
+            let mut body = operation.get_node(id)?;
+            if req
+                .route
+                .split_once('?')
+                .is_some_and(|(_, query)| query == "duplicates=1")
+                && body["path"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with("/task/"))
+            {
+                body["duplicates"] = operation.inspect_ticket_duplicates(id)?;
+            }
+            return Ok(Reply { status: 200, body });
         }
         ("GET", ["history", id]) => {
             return operation
