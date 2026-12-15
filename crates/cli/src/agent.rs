@@ -5,6 +5,8 @@ use serde::Deserialize;
 use std::{path::PathBuf, time::Instant};
 use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
 
+mod current;
+pub(super) use current::AssignmentArgs;
 mod exact_claim;
 mod execution_brief;
 pub(super) const EXECUTION_BRIEF_PROTOCOL: &str = execution_brief::FORMAT;
@@ -643,6 +645,8 @@ pub(crate) fn dispatch(
         credentials,
     };
     match command {
+        Command::Context(args) => print_json(&current::view(&c, args, true)?)?,
+        Command::Current(args) => print_json(&current::view(&c, args, false)?)?,
         #[cfg(feature = "workflow-role-preview")]
         Command::Workflow(WorkflowCommand::Integration(integration)) => {
             let result = integration.run(
