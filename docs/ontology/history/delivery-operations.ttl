@@ -53,6 +53,28 @@ tx:reportUnavailableRoleEvidenceExplicitly a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/role_preflight.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/role_preflight.py> .
 
+tx:history tx:includes tx:codexPluginReleaseSelectionQualificationChange .
+
+tx:codexPluginReleaseSelectionQualificationChange a tx:PullRequest ;
+    tx:number 455 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/455> ;
+    rdfs:label "test(codex): qualify staged plugin selection at fresh launch and resume" ;
+    tx:workItem "codex-upgrade-01" ;
+    rdfs:comment "Qualify canonical staging and explicit reviewed release aliases with disposable Codex homes. Update both graphs and record the merge of PR 449." ;
+    tx:affects tx:codexPluginReleaseSelectionQualification, tx:codexPluginActiveSessionDeferral, tx:codexHookUpgradeReview, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Eight tests and the Codex 0.177.1 frontend matrix passed. One PostToolUse and Stop completed for each reviewed alias frontend. Canonical staging reproduced the fresh and cold-resume hook failures while the live original session completed. Across three isolated homes, median canonical discovery was 31.39 ms and median reviewed-alias tool turn was 2392.80 ms. Primary configuration, trust and installation were outside the fixture." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/455/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_staged_discovery.py> .
+
+tx:qualifyCodexAliasBeforeHookDiscovery a tx:Decision ;
+    rdfs:label "Select a reviewed release before fresh Codex hook discovery" ;
+    rdfs:comment "Use separate release aliases for staged candidates in a shared home. Verify source paths, reviewed trust and successful required hooks on fresh launches. Keep the original release for exact resume and retained handoffs." ;
+    tx:recordedIn tx:codexPluginReleaseSelectionQualificationChange ;
+    tx:affects tx:codexPluginReleaseSelectionQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_staged_discovery.py> .
+
 tx:history tx:includes tx:cliCurrentAssignmentChange .
 
 tx:cliCurrentAssignmentChange a tx:PullRequest ;
