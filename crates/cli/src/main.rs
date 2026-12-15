@@ -318,6 +318,11 @@ enum PhaseCommand {
         #[arg(long)]
         digest: String,
     },
+    /// Report signed task counts, capacity and worker evidence
+    Status {
+        /// Phase ID
+        id: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -382,7 +387,7 @@ enum Command {
     Lint(ticket_lint::Lint),
     /// Print a draft document for an issue type
     Template(ticket_lint::Template),
-    /// Preview or apply a structured phase plan
+    /// Preview or apply a phase plan and inspect phase status
     #[command(subcommand)]
     Phase(PhaseCommand),
     /// Find the history of a ticket, phase, file, component, or symbol
@@ -927,6 +932,10 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
+            Self::Phase(PhaseCommand::Status { id }) => {
+                validate_id(&id)?;
+                Request::new(Method::GET, format!("/phases/{id}/status"), None)
+            }
             Self::Workflow(WorkflowCommand::Status { id }) => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)

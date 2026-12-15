@@ -282,3 +282,37 @@ The edit file supplies a title, a document, or both. The revision argument is th
 A peer writer can use `tix comment TICKET 'Build image is available'`. Follow the informational stream with `tix comments TICKET --after SEQUENCE`. The agent-turn plugin checks for new comments between tools or model calls, and supplies a read command when it finds them. To replace a live holder, use `tix claim TICKET --force` with read, write and claim authority. Replacing an explicit assignee also requires reassignment authority. The prior owner loses its lease immediately.
 
 Workers can discover credentials for their current tix in the claim context. [Scoped secret delivery](scoped-secrets.md)
+
+## Inspect phase status
+
+Run `tix phase status PHASE` for a signed JSON snapshot. The report shows
+ready, blocked and active counts for build, review and integration, with
+phase-local slots where a schedule policy sets capacity. Readiness reflects
+the caller's eligibility. Claims still recheck current authorization and capacity.
+Bottlenecks and the suggested next action use fixed codes and include no
+worker identifiers or task evidence.
+
+A worker counts as verified when every active lease in this snapshot has recent
+productive evidence for its exact holder, task and generation. For ordinary
+claims, this is an accepted signed file-change batch or successful Git commit
+receipt with a resulting head. The server must have recorded the evidence
+within the active lease and the last five minutes. Managed leases without
+equivalent live-generation work evidence count as unknown. Registration,
+heartbeats and generic successful commands do not count as productive evidence.
+
+A caller with only descendant read authority receives an incomplete snapshot
+with unavailable counts. The report also withholds counts if examination
+would exceed 128 open tasks or 128 live leases. An unclassified count identifies
+open work the current host cannot assign to a supported dispatch stage.
+
+The [signed phase status fixture](../qa/phase_status.py) exercises the report
+with a disposable identity. Use the [phased coordinator preview build and
+local Worker configuration](workflow/phased-coordinator.md#replay-locally)
+to replay the managed review and integration checks. Run once per host.
+
+```sh
+PYTHONPATH=qa:crates/native/scripts python3 qa/phase_status.py \
+  --native "$NATIVE" --cli "$TIX" --signer "$SIGNER"
+PYTHONPATH=qa:crates/native/scripts python3 qa/phase_status.py \
+  --worker-config "$WORKER" --cli "$TIX" --signer "$SIGNER"
+```

@@ -92,7 +92,41 @@ fn state_matches(stage: DispatchStage, state: &str) -> bool {
     }
 }
 
+pub(super) fn phase_status_stage(state: &str) -> Option<&'static str> {
+    [
+        DispatchStage::Build,
+        DispatchStage::Review,
+        DispatchStage::Integration,
+    ]
+    .into_iter()
+    .find(|stage| state_matches(*stage, state))
+    .map(DispatchStage::name)
+}
+
 impl Operation<'_> {
+    pub(super) fn phase_status_dispatch_ready(
+        &self,
+        phase: &str,
+    ) -> Result<std::collections::BTreeSet<(String, &'static str)>, Failure> {
+        let mut ready = std::collections::BTreeSet::new();
+        for stage in [
+            DispatchStage::Build,
+            DispatchStage::Review,
+            DispatchStage::Integration,
+        ] {
+            let scope = DispatchScope {
+                phase: phase.into(),
+                stage,
+                task: None,
+            };
+            for row in self.dispatch_snapshot(&scope)?.0 {
+                let id = row["task_id"].as_str().ok_or_else(Failure::internal)?;
+                ready.insert((id.into(), stage.name()));
+            }
+        }
+        Ok(ready)
+    }
+
     pub(super) fn read_workflow_dispatch(&self) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
         let query = self

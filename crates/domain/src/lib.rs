@@ -44,6 +44,7 @@ mod phase_acceptance;
 #[cfg(feature = "workflow-role-preview")]
 mod phase_coverage_preview;
 mod phase_plan;
+mod phase_status;
 #[cfg(feature = "workflow-role-preview")]
 mod task_coverage_preview;
 pub use phase_acceptance::{VerifiedPhaseIntegration, record_verified_phase_integration};
@@ -1245,6 +1246,11 @@ fn dispatch_route(
         ("GET", ["phases", phase, "coverage-receipts", grant, key]) if req.route == path => {
             return operation
                 .read_phase_coverage_receipt(phase, grant, key)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["phases", id, "status"]) if req.route == path => {
+            return operation
+                .read_phase_status(id)
                 .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]

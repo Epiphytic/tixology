@@ -595,7 +595,7 @@ tx:stalePhaseAssignments a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_scaling.py> .
 
 tx:productivePhaseScaling a tx:Capability ;
-    rdfs:seeAlso tx:stalePhaseAssignments ;
+    rdfs:seeAlso tx:stalePhaseAssignments, tx:phaseStatusSnapshot ;
     rdfs:label "Adjust phase build capacity from observed progress" ;
     tx:partOf tx:boundedPhaseScheduling ;
     rdfs:comment "A project administrator inspects scaling on the signed preview schedule and posts observations to /phases/PHASE/schedule/scaling. A decision records its settings, evidence interval, active task IDs and start times, ready IDs, active and productive counts, limit, proposed tasks, reason, rolling metrics and next check. The decision retains at most 4096 observations from the current interval. The phase ledger preserves the original evidence timestamps. The administrator can set the observation window, evidence lifetime and worker budget. Zero budget pauses new builds.\n\nEach task's scaling_scope identifies files, named regions, interfaces and intended changes. Disjoint regions can share a file. A whole-file claim conflicts with any region of that file. Shared interfaces or changes conflict across files. A missing or invalid scope runs alone. Ranked suggestions confer no lease.\n\nFresh file changes, test results, advancing logs or resolved findings count as progress. Replayed evidence keeps its original timestamp. Closeout receipts supply accepted outcomes. A productive window can add one slot when independent demand exceeds available slots. Repeated weak windows or interference attributed to overlapping assignments reduce admissions and leave active claims to drain. An empty queue reports zero and can restart on new work." ;
@@ -645,3 +645,16 @@ tx:completionSuggestions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0123_completion_suggestions.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/complete_suggestions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
+tx:phaseStatusSnapshot a tx:Capability ;
+    rdfs:label "Inspect bounded phase dispatch and worker status" ;
+    rdfs:comment "Use tix phase status PHASE or signed GET /phases/PHASE/status for a single phase-local snapshot. Report ready, blocked, active and available scheduled slots by build, review and integration, reusing current eligibility and schedule policy. Slot counts are unavailable without a phase policy. Return fixed bottleneck codes and a next action without starting work. Open work outside the host's supported stage projection is unclassified.",
+        "A complete response requires phase and member read authority. Descendant-only visibility and more than 128 open tasks or live leases produce an incomplete response with unavailable counts. A caller without applicable read scope gets HTTP 404.",
+        "An ordinary worker's accepted file-change batch or successful Git commit receipt with a resulting head must match the exact task, holder and live generation. It must have been observed and recorded within the lease and the last five minutes, without future or expired evidence. All active leases for an actor must have productive evidence for that actor to count as verified. Managed leases without equivalent live-generation evidence count as unknown. Registration, heartbeats and generic successful commands do not qualify." ;
+    tx:partOf tx:boundedPhaseScheduling ;
+    rdfs:seeAlso tx:productivePhaseScaling, tx:dispatchEligibilityExplanation, tx:phaseStatusSnapshotChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#inspect-phase-status> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/phase_status.py> .

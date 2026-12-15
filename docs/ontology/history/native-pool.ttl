@@ -3434,7 +3434,9 @@ tx:requireExactNativeAcknowledgment a tx:Decision ;
 tx:history tx:includes tx:historicalNativeActivityReviewChange .
 
 tx:historicalNativeActivityReviewChange a tx:PullRequest ;
-    tx:number 458 ; tx:state "open" ;
+    tx:number 458 ; tx:state "merged" ;
+    tx:mergeCommit commit:ed3b6a5609f70aecd1a3d2b3aefb67b482de1b2d ;
+    tx:mergedAt "2026-12-15T23:14:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/458> ;
     rdfs:label "feat(native-pool): review retained activity without replaying historical events" ;
     tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" ;
