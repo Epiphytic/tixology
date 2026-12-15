@@ -331,7 +331,22 @@ tx:typedTicketFields a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
 
+tx:scopedTicketList a tx:Capability ;
+    rdfs:label "List scoped unfinished tix and opt in to completed work" ;
+    rdfs:comment "The signed list returns readable matches in path order. It includes unfinished work with blockers, holds, reviews or live leases. Completed work requires an explicit completion selection. Branch, phase and ticket filters apply together. Owner follows the live lease, review or hold owner, then the assignee. Age uses acceptance time. File and discovery filters match exact document values.",
+        "Each page uses one signed request and current grants. JSON returns the total and an optional cursor for the same filters. Unfinished listing uses the partial unfinished_ticket_paths index to seek readable task paths." ;
+    tx:partOf tx:tasks ;
+    rdfs:seeAlso tx:unifiedKnowledgeSearch, tx:unfinishedTicketDiscoveryChange,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#list-and-search-tix> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_list.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_list.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0114_unfinished_ticket_paths.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> .
+
 tx:tasks a tx:Capability ;
+    rdfs:seeAlso tx:scopedTicketList ;
     rdfs:seeAlso tx:typedTicketFields ;
     rdfs:label "Agent tix handoff and leasing" ;
     rdfs:comment "Agents can create and assign direct child tix, find dependency-ready work and use exclusive, recoverable leases to do that work. The tix lifecycle exposes open, claimed and completed status. Imported Beads tix use the same scheduler and readiness checks as native tix. Supervisors can predefine and assign work or provision independent workers to claim eligible tix from a shared queue. Approved follow-ups enter the queue unassigned. Numeric priority orders eligible new work. Claimed work tracks accepted inputs and proposals independently of the lease." ;
