@@ -360,12 +360,13 @@ def stop_process(proc, timeout):
 
 
 @contextmanager
-def client(fixture, url):
+def client(fixture, url, *, overrides=(), command=None):
     cmd = ["codex", "app-server", "--listen", "stdio://", "-c", 'model_provider="fixture"',
            "-c", 'model_providers.fixture.name="fixture"',
            "-c", f'model_providers.fixture.base_url="{url}"', "-c", 'analytics.enabled=false',
            "-c", "check_for_update_on_startup=false", "-c", "model_providers.fixture.request_max_retries=0",
            "-c", "model_providers.fixture.stream_max_retries=0"]
+    cmd = [*(command or cmd), *overrides]
     stderr = None if fixture.trace_hook_launch else subprocess.DEVNULL
     with subprocess.Popen(cmd, cwd=fixture.workspace, env=fixture.env, text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=stderr) as proc:
@@ -415,11 +416,15 @@ def loopback_model():
 
 
 @contextmanager
-def native_host(fixture):
+def native_host(fixture, *, overrides=(), resume=None, persistent=False, observe_thread=None):
     with loopback_model() as (server, url):
-        with client(fixture, url) as (send, responses):
-            thread_id = send("thread/start", {"cwd": str(fixture.workspace), "ephemeral": True,
-                                              "sandbox": "read-only", "approvalPolicy": "never"}, 2)["thread"]["id"]
+        with client(fixture, url, overrides=overrides) as (send, responses):
+            method = "thread/resume" if resume else "thread/start"
+            selection = {"threadId": resume} if resume else {"ephemeral": not persistent}
+            thread_id = send(method, {"cwd": str(fixture.workspace), "sandbox": "read-only",
+                                     "approvalPolicy": "never", **selection}, 2)["thread"]["id"]
+            if observe_thread:
+                observe_thread(thread_id)
 
             def turn(during_request=None):
                 server.requested.clear()
