@@ -59,7 +59,9 @@ tx:restrictOpaqueRulesToUnknownSearch a tx:Decision ;
 tx:history tx:includes tx:typedTicketFieldsChange .
 
 tx:typedTicketFieldsChange a tx:PullRequest ;
-    tx:number 422 ; tx:state "open" ;
+    tx:number 422 ; tx:state "merged" ;
+    tx:mergeCommit commit:4df07287cd27b30d84f0a5f0e0e0f0a83028b58d ;
+    tx:mergedAt "2026-12-15T19:14:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/422> ;
     rdfs:label "feat(domain): support versioned ticket fields and proposals" ;
     tx:workItem "au-05" ;
