@@ -455,3 +455,159 @@ fn schema_recheck_retained_work_retry_stops_on_428() {
         );
     }
 }
+
+#[test]
+fn rdf_retry_surfaces_only_allowlisted_service_quota_diagnostics() {
+    struct UnreadBody;
+
+    impl io::Read for UnreadBody {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            panic!("first response body must not be read");
+        }
+    }
+
+    let credentials = credentials();
+    let valid = r#"{"error":"RDF staging quota exhausted"}"#;
+    let query = Request::post("/imports/rdf-stage?probe=1", json!({}));
+    let mut unread = http::Response::builder()
+        .status(429)
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .body(ureq::Body::builder().reader(UnreadBody))
+        .unwrap();
+    assert!(rdf_quota_diagnostic(&query, &mut unread).is_none());
+
+    let oversized = format!("{valid}{}", " ".repeat(256));
+    for (route, detail, mime, chunked, expected) in [
+        ("/imports/rdf-stage", valid, "application/json", false, true),
+        ("/imports/rdf-stage", valid, "application/json", true, true),
+        ("/imports/rdf-stage", valid, "text/plain", false, false),
+        (
+            "/imports/rdf-stage",
+            &oversized,
+            "application/json",
+            false,
+            false,
+        ),
+        (
+            "/imports/rdf-stage",
+            &oversized,
+            "application/json",
+            true,
+            false,
+        ),
+        (
+            "/imports/rdf-stage",
+            r#"{"error":"RDF staging quota exhausted","detail":"fixture-secret"}"#,
+            "application/json",
+            false,
+            false,
+        ),
+        (
+            "/imports/rdf-stage",
+            r#"{"error":"fixture-secret","error":"RDF staging quota exhausted"}"#,
+            "application/json",
+            false,
+            false,
+        ),
+        (
+            "/imports/rdf-stage",
+            r#"{"error":"fixture-secret"}"#,
+            "application/json",
+            false,
+            false,
+        ),
+        (
+            "/imports/rdf-stage/id/advance",
+            valid,
+            "application/json",
+            false,
+            true,
+        ),
+        (
+            "/imports/rdf-stage/read",
+            valid,
+            "application/json",
+            false,
+            false,
+        ),
+        ("/tasks/add", valid, "application/json", false, false),
+    ] {
+        let first = http::Response::builder()
+            .status(429)
+            .header(http::header::CONTENT_TYPE, "application/json")
+            .body(ureq::Body::builder().reader(UnreadBody))
+            .unwrap();
+        let body = if chunked {
+            ureq::Body::builder().reader(io::Cursor::new(detail.as_bytes().to_vec()))
+        } else {
+            ureq::Body::builder().data(detail.as_bytes().to_vec())
+        };
+        let quota = http::Response::builder()
+            .status(429)
+            .header(http::header::CONTENT_TYPE, mime)
+            .header(RETRY_AFTER, "3")
+            .body(body)
+            .unwrap();
+
+        let error = recovery_budget::with_attempt(
+            Some(Instant::now() + Duration::from_millis(350)),
+            |_| {
+                run_script(
+                    Request::post(route, json!({})),
+                    &credentials,
+                    vec![("POST", route, Ok(first)), ("POST", route, Ok(quota))],
+                )
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.0, 3);
+        assert_eq!(
+            error.1.to_string().contains("rdf_staging_quota"),
+            expected,
+            "{route}"
+        );
+        assert!(!error.1.to_string().contains("fixture-secret"));
+    }
+}
+
+#[test]
+fn rdf_quota_does_not_replace_a_prior_ambiguity_or_survive_a_later_status() {
+    let credentials = credentials();
+    let route = "/imports/rdf-stage";
+    for (first, last, expected) in [
+        (503, None, "HTTP 503"),
+        (429, Some(403), "HTTP 429"),
+        (429, Some(503), "HTTP 429"),
+    ] {
+        let mut quota = response(429, r#"{"error":"RDF staging quota exhausted"}"#);
+        quota.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            "application/json".parse().unwrap(),
+        );
+        if last.is_none() {
+            quota
+                .headers_mut()
+                .insert(RETRY_AFTER, "3".parse().unwrap());
+        }
+        let mut steps = vec![
+            ("POST", route, Ok(response(first, []))),
+            ("POST", route, Ok(quota)),
+        ];
+        if let Some(status) = last {
+            let mut response = response(status, "{}");
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, "3".parse().unwrap());
+            steps.push(("POST", route, Ok(response)));
+        }
+        let error = recovery_budget::with_attempt(
+            Some(Instant::now() + Duration::from_millis(450)),
+            |_| run_script(Request::post(route, json!({})), &credentials, steps),
+        )
+        .unwrap_err();
+        let diagnostic = error.1.to_string();
+        assert_eq!(error.0, 3);
+        assert!(diagnostic.contains(expected), "{diagnostic}");
+        assert!(!diagnostic.contains("rdf_staging_quota"), "{diagnostic}");
+    }
+}

@@ -309,6 +309,59 @@ fn upload_recheck(body: &Value) -> Option<&str> {
         .then_some(source)
 }
 
+fn rdf_quota_diagnostic(request: &Request, response: &mut HttpResponse) -> Option<CliError> {
+    const LIMIT: u64 = 256;
+    if response.status() != StatusCode::TOO_MANY_REQUESTS
+        || request.method != Method::POST
+        || request.route.contains('?')
+        || !matches!(
+            request.route.split('/').collect::<Vec<_>>().as_slice(),
+            ["", "imports", "rdf-stage"]
+                | ["", "imports", "rdf-stage", _, "advance" | "commit"]
+                | ["", "imports", "rdf-stage", _, "parts", _]
+        )
+        || response
+            .headers()
+            .get(http::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            != Some("application/json")
+        || response
+            .body()
+            .content_length()
+            .is_some_and(|length| length > LIMIT)
+    {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Quota<'a> {
+        error: &'a str,
+    }
+    let bytes = Zeroizing::new(
+        response
+            .body_mut()
+            .with_config()
+            .limit(LIMIT)
+            .read_to_vec()
+            .ok()?,
+    );
+    let message = serde_json::from_slice::<Quota>(&bytes).ok()?.error;
+    let code = match message {
+        "RDF staging quota exhausted" => "rdf_staging_quota",
+        "RDF revision storage quota exhausted" => "rdf_revision_storage_quota",
+        "RDF proposal quota exhausted" => "rdf_proposal_quota",
+        "RDF proposal requires index capacity" | "schema validation requires index capacity" => {
+            "rdf_index_capacity"
+        }
+        _ => return None,
+    };
+    Some(unknown_outcome(format!(
+        "HTTP {} ({code})",
+        StatusCode::TOO_MANY_REQUESTS
+    )))
+}
+
 fn http_result(
     request: &Request,
     mut response: HttpResponse,
@@ -480,16 +533,25 @@ pub(super) fn recover_http<T>(
     let replay = Replay::for_request(request);
     let mut recovering: Option<Recovery> = None;
     let mut first_ambiguity = None;
+    let mut first_ambiguity_is_429 = false;
     let mut last_reason = None;
     loop {
         let started = Instant::now();
+        let mut rdf_quota = None;
         let result = exchange(
             request,
             url,
             recovering.as_ref().map(Recovery::deadline),
             recovering.is_some(),
         )
-        .and_then(|response| http_result(request, response, credentials))
+        .and_then(|mut response| {
+            // Only read a bounded diagnostic body on a retry. Its HTTP
+            // transport already has the existing recovery deadline.
+            if first_ambiguity_is_429 {
+                rdf_quota = rdf_quota_diagnostic(request, &mut response);
+            }
+            http_result(request, response, credentials)
+        })
         .and_then(|mut response| consume(&mut response));
         match result {
             Ok(value) => {
@@ -553,13 +615,17 @@ pub(super) fn recover_http<T>(
                 }
                 let retry = recovery.pause(&error);
                 let saved_error = if !matches!(replay, Replay::ReadOnly) && !error.not_sent {
+                    if first_ambiguity.is_none() {
+                        first_ambiguity_is_429 = error.reason == "http_429";
+                    }
                     first_ambiguity.get_or_insert(error.error);
                     None
                 } else {
                     Some(error.error)
                 };
                 if !retry {
-                    return Err(first_ambiguity
+                    return Err(rdf_quota
+                        .or(first_ambiguity)
                         .or(saved_error)
                         .expect("interruption has an error"));
                 }
