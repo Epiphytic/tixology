@@ -43,6 +43,7 @@ tx:repositoryHistorySnapshots a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/repository_history_publication.py> .
 
 tx:repositoryOntologyChecksumPublication a tx:Capability ;
+    rdfs:comment "Publisher tests assemble the specification and vocabulary separately. Each mutable graph must fit the 8192-statement limit for one rdf-stage-v1 upload." ;
     rdfs:label "Verify repository ontology publication with signed checksums" ;
     rdfs:comment "Read the exact ontology files and imports from the reviewed origin/main revision. Publish history before vocabulary and specification. Check origin/main again before each write.",
         "Run the CLI preflight on the exact publication bytes. Check the raw SHA-256 and the packing manifest. Calculate the tix-rdf-committed-parts-v1 SHA-256 from the ordered part digests. Check the signed response for the destination, source, version, profile and verified state. The profile requires whole-project read authority.",
