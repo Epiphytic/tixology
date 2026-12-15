@@ -227,6 +227,11 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         validate_document(&document)?;
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
+        let duplicates = if tree(&node.path) == "task" {
+            self.check_proposed_duplicates(&node, &document, false)?
+        } else {
+            None
+        };
 
         let rows = self.query(
             "INSERT INTO nodes (id, path, title, document, priority) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -249,6 +254,9 @@ impl Operation<'_> {
         }
         self.record_attribution(attribution, &stored.id, stored.version)?;
         let mut response = stored.response()?;
+        if let Some(report) = duplicates {
+            response["duplicates"] = report;
+        }
         if tree(&stored.path) == "task" {
             let warnings = self.lifecycle_admission_findings(&stored.id)?;
             if !warnings.is_empty() {

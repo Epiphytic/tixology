@@ -115,3 +115,31 @@ The [signed managed closeout fixture](../qa/lifecycle_policy_closeouts.py)
 checks technical approval and exact closeout for preview and working
 workflows. The [signed task fixture](../qa/tests/task_lifecycle_policy.rs)
 covers admission, lease eligibility, policy changes and the rule limit.
+
+## Check duplicates at submission
+
+Use `tix add` to capture work. Use `--dry-run` to inspect the route and
+the likely duplicates before a write. Review the `duplicates` field in
+capture, task creation, follow-up submission and pending proposal
+responses. `tix lint` includes duplicate reports by ticket ID. Lint
+reports duplicate candidates as warnings and retains its field check
+exit codes.
+
+Set `lifecycle.block_duplicate_submission` to `true` in an applicable
+signed rule to require duplicate reconciliation before submission.
+The server checks current policy in the same transaction as the write.
+It checks again when a reviewer approves a follow-up. The check ranks
+readable unfinished tix. Pending proposals stay in the proposal review
+queue. Concurrent suggestions can stay pending until a reviewer makes
+the first authorized write. It requires task read scope when a signed rule
+enforces the check. The report can mark the bounded scan as truncated.
+An enforced rule stops submission when likely duplicates exist or the
+scan is incomplete.
+
+Use `tix add "Finding title" --attach TICKET_ID --description "$finding"
+--idempotency-key FINDING_KEY` to record evidence on an existing tix.
+Attachment requires read and write access to that tix. The title,
+separator, and description must fit in 16 KiB together. Repeat the key
+and fields to recover the receipt. A capture replay preserves the
+original write result. It omits the saved match report when task read
+scope changes.

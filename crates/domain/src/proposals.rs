@@ -265,7 +265,14 @@ impl Operation<'_> {
         if !self.visible_proposal(&proposal)? {
             return Err(proposal_not_found());
         }
-        proposal.response(self)
+        let mut response = proposal.response(self)?;
+        if response["outcome"] == "pending"
+            && let Some(report) =
+                self.follow_up_duplicate_report(&decode(&proposal.change)?, true)?
+        {
+            response["duplicates"] = report;
+        }
+        Ok(response)
     }
 
     pub(super) fn list_proposals(&self, history: bool) -> Result<Value, Failure> {
@@ -403,7 +410,39 @@ impl Operation<'_> {
             return Ok(response);
         }
         let (scopes, before) = self.prepare_proposal(&change)?;
-        self.insert_proposal(&json!(change), &scopes, &before, None)
+        let duplicates = self.follow_up_duplicate_report(&change, false)?;
+        let mut response = self.insert_proposal(&json!(change), &scopes, &before, None)?;
+        if let Some(report) = duplicates {
+            response["duplicates"] = report;
+        }
+        Ok(response)
+    }
+
+    fn follow_up_duplicate_report(
+        &self,
+        change: &Change,
+        preview: bool,
+    ) -> Result<Option<Value>, Failure> {
+        let Change::FollowUp {
+            parent_id,
+            id,
+            title,
+            description,
+            ticket_fields,
+            capture,
+            ..
+        } = change
+        else {
+            return Ok(None);
+        };
+        let parent = self.task_for_proposal(parent_id)?;
+        let child = child_of(&parent, id, title)?;
+        let mut document =
+            patch_task_document(json!({}), description.clone(), ticket_fields.clone())?;
+        if let Some(capture) = capture {
+            capture.document(&mut document);
+        }
+        self.check_proposed_duplicates(&child, &document, preview)
     }
 
     pub(super) fn captured_follow_up(

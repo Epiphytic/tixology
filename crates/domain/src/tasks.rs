@@ -1121,6 +1121,15 @@ impl Operation<'_> {
         }
         let Comment { comment } = self.parse()?;
         let node = self.load_node(id)?;
+        self.record_task_comment(&node, &comment, false)
+    }
+
+    pub(super) fn record_task_comment(
+        &self,
+        node: &StoredNode,
+        comment: &str,
+        preview: bool,
+    ) -> Result<Value, Failure> {
         if tree(&node.path) != "task" {
             return Err(not_found());
         }
@@ -1130,6 +1139,9 @@ impl Operation<'_> {
         if comment.trim().is_empty() || comment.len() > 16_384 {
             return Err(Failure::bad_request("invalid comment"));
         }
+        if preview {
+            return Ok(Value::Null);
+        }
         self.query(
             "INSERT INTO task_turn_updates
              (task_id, owner, claim_id, turn_id, request_digest, comment, recorded_at, kind, revision)
@@ -1137,7 +1149,7 @@ impl Operation<'_> {
                      coalesce((SELECT effective_revision FROM task_work_state WHERE task_id = ?1), ?6))
              RETURNING rowid AS sequence, task_id, owner, comment, recorded_at, kind",
             &[
-                json!(id),
+                json!(node.id),
                 json!(self.req.principal),
                 json!(self.req.event_id),
                 json!(comment),

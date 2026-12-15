@@ -293,6 +293,70 @@ impl Operation<'_> {
         Ok(json!(result))
     }
 
+    pub(super) fn inspect_ticket_duplicates(&self, id: &str) -> Result<Value, Failure> {
+        self.rank_duplicate_tickets(Query {
+            ticket: Some(id.to_owned()),
+            proposed: None,
+            limit: Some(5),
+            include_completed: false,
+        })
+        .map(|matches| json!(matches))
+    }
+
+    pub(super) fn check_proposed_duplicates(
+        &self,
+        node: &tixology::Node,
+        document: &Value,
+        preview: bool,
+    ) -> Result<Option<Value>, Failure> {
+        let result = match self.rank_duplicate_tickets(Query {
+            ticket: None,
+            proposed: Some(Proposed {
+                title: node.title.clone(),
+                document: document.clone(),
+            }),
+            limit: Some(5),
+            include_completed: false,
+        }) {
+            Ok(result) => result,
+            Err(failure) if failure.status == 403 => {
+                // Write authority can be separate from task read authority.
+                // An enforced rule requires a readable scan before submission.
+                if !self.duplicate_submission_blocked_by_policy(node, document)? {
+                    return Ok(None);
+                }
+                if preview {
+                    return Ok(Some(json!({
+                        "version":1,"matches":[],"truncated":false,
+                        "blocked_by_policy":true,"unavailable":"task_read_scope_required",
+                    })));
+                }
+                return Err(Failure::new(
+                    409,
+                    "signed duplicate policy requires task read scope",
+                ));
+            }
+            Err(failure) => return Err(failure),
+        };
+        if result.matches.is_empty() && !result.truncated {
+            return Ok(None);
+        }
+        let blocked = self.duplicate_submission_blocked_by_policy(node, document)?;
+        let mut report = json!(result);
+        if blocked {
+            report["blocked_by_policy"] = json!(true);
+            if !preview {
+                let mut failure = Failure::new(
+                    409,
+                    "signed policy requires duplicate reconciliation before submission",
+                );
+                failure.body["duplicates"] = report;
+                return Err(failure);
+            }
+        }
+        Ok(Some(report))
+    }
+
     pub(super) fn rank_duplicate_tickets(&self, query: Query) -> Result<Matches, Failure> {
         let limit = query.limit.unwrap_or(10);
         if !(1..=50).contains(&limit) {
