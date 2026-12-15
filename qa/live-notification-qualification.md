@@ -33,8 +33,12 @@ the tool. Mandatory signed path policy makes its own decision before the tool.
 Use the claim startup path or an explicit lookup when the model must receive
 guidance before its first tool decision.
 
-Tests confirmed silence for the session that created a critical or new record,
-the session that last made a meaningful edit, and the commit origin session.
+Both installed hosts received synthetic eligibility responses with
+self-attributed candidates. The fixture counts those candidates before it
+returns the response. Each host suppressed critical and fresh records for
+the creator and the last meaningful editor. The hooks made zero content
+reads for those candidates. The commit origin session also received no
+notice.
 A peer session under the same fixture account received the relevant update.
 An unrelated file and a different project did not produce a notification.
 Two reads of the same protected file used one memory content read. Both hosts
@@ -50,19 +54,20 @@ The time starts at the first provider request and ends at the continuation
 that contains the file result. The on-demand control performs an explicit
 read of the fixture memory before it reads the target file.
 
-| Host | Case | Completed samples | Requests | Continuation time | Final request text growth | Eligibility and content reads |
+| Host | Case | Completed / attempted | Requests | Continuation time | Final request text growth | Eligibility and content reads |
 | --- | --- | ---: | ---: | ---: | ---: | --- |
-| Codex | Automatic | 2 | 2 | 422 ms | 174 tokens | 4 and 1 |
-| Codex | On demand | 2 | 3 | 598 ms | 90 tokens | 0 and 0, plus one explicit lookup |
-| Codex | No lookup | 2 | 2 | 348 ms | 45 tokens | 0 and 0 |
-| Claude Code | Automatic | 1 | 2 | 402 ms | 185 tokens | 4 and 1 |
-| Claude Code | On demand | 1 | 3 | 571 ms | 76 tokens | 0 and 0, plus one explicit lookup |
-| Claude Code | No lookup | 2 | 2 | 328 ms | 37 tokens | 0 and 0 |
+| Codex | Automatic | 2 / 2 | 2 | 422 ms | 174 tokens | 4 and 1 |
+| Codex | On demand | 2 / 2 | 3 | 598 ms | 90 tokens | 0 and 0, plus one explicit lookup |
+| Codex | No lookup | 2 / 2 | 2 | 348 ms | 45 tokens | 0 and 0 |
+| Claude Code | Automatic | 3 / 5 | 2 | 425 ms | 185 tokens | 4 and 1 |
+| Claude Code | On demand | 4 / 5 | 3 | 600 ms | 76 tokens | 0 and 0, plus one explicit lookup |
+| Claude Code | No lookup | 2 / 2 | 2 | 328 ms | 37 tokens | 0 and 0 |
 
-The reported successful samples did not retry a model request. One Claude
-automatic run and one Claude on-demand run reached their expected request
-counts but exceeded the host exit deadline. The measurements omit those
-incomplete runs. The samples do not estimate production model or service
+The reported successful samples did not retry a model request. Two Claude
+automatic runs and one Claude on-demand run reached their expected request
+counts but exceeded the 25-second host exit deadline. The measurements
+omit those incomplete runs. One separate Claude critical-editor isolation
+run also reached both model requests and timed out. A fresh run passed. The samples do not estimate production model or service
 latency. On the signed service fixture, 12 representative calls had median
 latencies of 33.72 ms on SQLite and 14.80 ms on workerd. A 257-record workload
 had medians of 37.35 ms and 19.47 ms.
@@ -88,7 +93,8 @@ PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant
 
 Run the upgrade and rollback fixture. It verifies zero, four, and zero memory
 hook registrations across the three installs in a single disposable home.
-Codex verifies the installed files and executable bits against each archive.
+Both hosts restore the initial plugin file bytes and permission modes on
+rollback. Codex also verifies its installed cache against each archive.
 Claude uses its local plugin directory. No persisted host trust changes are
 necessary. Both hosts also ran the older archive with a mid-session memory
 publication. Each host completed the file read with zero eligibility calls

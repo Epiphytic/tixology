@@ -22,13 +22,18 @@ if method == ("learn", "eligible"):
     candidates = []
     for item in catalog:
         if (call[3] != item["project"] or item["file"] not in files
-                or session in (item["origin_session"], item["revision_session"])
                 or query.get("ids", [item["id"]]) != [item["id"]]):
             continue
         candidates.append({field: item[field] for field in (
             "id", "meaningful_at", "meaningful_revision", "criticality", "reason",
             "origin_session", "revision_session",
         )})
+    # Deliberately return these rows to exercise the installed hook's
+    # independent self-suppression. A signed service normally filters them.
+    with (root / "counts.jsonl").open("a") as log:
+        for item in candidates:
+            if session in (item["origin_session"], item["revision_session"]):
+                print(json.dumps(["response", "self-candidate"]), file=log)
     reply = dict(format="memory-delivery-eligibility-v1", session=session,
                  candidates=candidates, next_cursor=None)
 elif method == ("learn", "read"):

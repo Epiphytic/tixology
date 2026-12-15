@@ -12,6 +12,7 @@ import shlex
 from pathlib import Path
 import secrets
 import shutil
+import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, gettempdir
@@ -50,7 +51,11 @@ def message_blocks(host, body):
     else:
         messages = body["input"]
     for message in messages:
-        role = message.get("role", "tool")
+        role = message.get("role")
+        if message.get("type") == "function_call_output":
+            role = "tool"
+        if role not in {"system", "developer", "user", "assistant", "tool"}:
+            continue
         contents = message.get("content", message.get("output", []))
         if isinstance(contents, str):
             yield role, contents
@@ -264,8 +269,13 @@ def stage_assignment(host, root, env, destination):
 
 
 def plugin_inventory(path):
-    return {file.relative_to(path): (file.read_bytes(), file.stat().st_mode & 0o111)
-            for file in path.rglob("*") if file.is_file() and not file.is_symlink()}
+    inventory = {}
+    for file in path.rglob("*"):
+        if file.is_symlink():
+            raise RuntimeError("unexpected symlink in plugin inventory")
+        if file.is_file():
+            inventory[file.relative_to(path)] = (file.read_bytes(), stat.S_IMODE(file.stat().st_mode))
+    return inventory
 
 
 def install_plugin(work, root, env, host, revision, *, registered=False):
@@ -301,6 +311,7 @@ def installation_cycle(host, old, new):
         env = isolated_environment(root)
         workspace = prepare_workspace(root, env)
         manifests = []
+        inventories = []
         for index, revision in enumerate((old, new, old)):
             if host == "codex" and index:
                 execute(["codex", "plugin", "remove", "agent-turn@tixology", "--json"], workspace, env)
@@ -309,8 +320,10 @@ def installation_cycle(host, old, new):
             count = sum("memory_hook.py" in hook["command"]
                         for groups in manifest["hooks"].values() for group in groups for hook in group["hooks"])
             manifests.append(count)
-        return {"host": host, "memory_hook_counts": manifests,
-                "qualified": manifests == [0, 4, 0]}
+            inventories.append(plugin_inventory(plugin))
+        restored = inventories[0] == inventories[2] != inventories[1]
+        return {"host": host, "memory_hook_counts": manifests, "restored_inventory": restored,
+                "qualified": manifests == [0, 4, 0] and restored}
 
 
 def run_host(model, command, work, env, binding, assigned_host):
@@ -431,6 +444,7 @@ def run_scenario(host, variant, revision, encode=None, *, edit=False):
                 "requests": len(receipts), "receipts": receipts, "resume_receipts": resume_receipts,
                 "elapsed_ms": elapsed, "eligibility_calls": calls.count(["learn", "eligible"]),
                 "content_reads": calls.count(["learn", "read"]),
+                "self_candidates": calls.count(["response", "self-candidate"]),
                 "commit_lookups": calls.count(["learn", "commit-origin"]),
                 "extra_requests": max(0, len(receipts) - 2),
                 "provider_retries": max(0, len(receipts) - len(actions) - 1)}
@@ -440,7 +454,9 @@ def validate_report(result, *, prior_plugin=False):
     """Validate fixture execution and every marker's placement in the final receipt."""
     variant = result["variant"]
     receipts = result["receipts"]
-    if len(receipts) != (3 if variant in {"on-demand", "duplicate"} else 2):
+    extra = int(variant in {"on-demand", "duplicate"})
+    if (len(receipts) != 2 + extra or result["requests"] != len(receipts)
+            or result["extra_requests"] != extra or result["provider_retries"] != 0):
         return False
     first, final = (receipts[index]["markers"] for index in (0, -1))
     commit = variant.startswith("commit-")
@@ -448,13 +464,20 @@ def validate_report(result, *, prior_plugin=False):
         return False
     if commit and not result["commit_lookups"]:
         return False
-    if not commit and variant not in {"on-demand", "control"} and not prior_plugin and not result["eligibility_calls"]:
+    if variant in {"on-demand", "control"}:
+        if any(result[field] for field in ("eligibility_calls", "commit_lookups", "content_reads")):
+            return False
+    elif not commit and bool(result["eligibility_calls"]) == prior_plugin:
+        return False
+    if variant.startswith("self") and (not result["self_candidates"] or result["content_reads"]):
         return False
     if result["edit"] and (not result["edit_observed"] or
                            [row.get("edit_applied") for row in receipts] != [False, True]):
         return False
     file = [] if result["edit"] else [["tool", "file"]]
-    memory = [["developer" if result["host"] == "codex" else "user", "memory"]]
+    codex = result["host"] == "codex"
+    memory = [["developer" if codex else "user", "memory"]]
+    continuation = memory + file if codex else file + memory
     if variant == "seeded" and not prior_plugin:
         return first == memory and final == memory + file and result["content_reads"] == 1
     if first:
@@ -462,11 +485,10 @@ def validate_report(result, *, prior_plugin=False):
     if variant == "on-demand":
         return receipts[1]["markers"] == [["tool", "memory"]] and final == [["tool", "memory"]] + file
     if variant == "duplicate" and not prior_plugin:
-        return (result["content_reads"] == 1 and sum(row[1] == "memory" for row in final) == 1
-                and sum(row[1] == "file" for row in final) == 2)
+        return (result["content_reads"] == 1 and receipts[1]["markers"] == continuation
+                and final == continuation + file)
     if variant in {"peer", "resume"} and not prior_plugin:
-        expected = memory + file if result["host"] == "codex" else file + memory
-        if final != expected or result["content_reads"] != 1:
+        if final != continuation or result["content_reads"] != 1:
             return False
         if variant == "resume":
             resumed = result["resume_receipts"]
@@ -474,8 +496,8 @@ def validate_report(result, *, prior_plugin=False):
                                              for row in resumed)
         return True
     if variant == "commit-peer":
-        return final == ([["developer", "commit"]] + file if result["host"] == "codex"
-                         else file + [["tool", "commit"]])
+        expected = [["developer", "commit"]] + file if codex else file + [["tool", "commit"]]
+        return result["commit_lookups"] >= 4 and result["content_reads"] == 0 and final == expected
     return final == file and result["content_reads"] == 0
 
 
