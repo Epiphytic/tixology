@@ -193,6 +193,30 @@ def exercise(host, options, state, signer):
     replayed_events, replayed_limits = ledger(state)
     assert replayed_events == events, replayed_events
     assert len(replayed_limits) == len(limits) + 1 and replayed_limits[:-1] == limits, replayed_limits
+    # Seed an accumulated history with the host stopped. The nearest old
+    # observation is just before the lease, even if it shares the same second.
+    with closing(sqlite3.connect(project_db(state))) as db, db:
+        (start,) = db.execute(
+            "SELECT MAX(recorded_at) FROM workflow_working_role_leases WHERE task_id = 'primary'"
+        ).fetchone()
+        db.executemany(
+            """INSERT INTO workflow_schedule_scaling_events
+               (phase_id, task_id, kind, digest, recorded_at)
+               VALUES ('release', 'primary', 'diff', ?, ?)""",
+            ((format(index, "064x"), start - 1) for index in range(4097)),
+        )
+    with host(state, **options) as origin:
+        result = request(origin, signer)("POST", STALE, {"phase": "release"})
+        progress = next(row for row in result["assignments"] if row["id"] == "primary")
+        assert progress["last_progress_at"] == events[0][3] // 1_000_000, progress
+
+    with closing(sqlite3.connect(project_db(state))) as db, db:
+        db.execute(
+            "UPDATE workflow_schedule_scaling_events SET recorded_at = ? WHERE recorded_at = ?",
+            (start, start - 1),
+        )
+    with host(state, **options) as origin:
+        request(origin, signer)("POST", STALE, {"phase": "release"}, status=413)
     return tuple(tuple(result[key] for key in ("active", "productive", "limit"))
                  for result in (baseline, expanded, replayed))
 

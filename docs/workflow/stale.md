@@ -25,6 +25,10 @@ compares it with the current lease. Evidence before the lease or after the
 observation time, repeated digests, and heartbeats do not advance progress.
 The server cannot establish process activity or an in-flight test from a lease.
 It reports unknown visibility when server evidence cannot settle the question.
+For a live integration lease, the server can confirm expiry. It has no
+verified in-flight progress or wait signal for that stage. The integration
+proof completes the assignment and retires its lease. Use a trusted worker
+snapshot when diagnosing an integration before that proof is recorded.
 
 Use a normalized local snapshot to replay a worker observation with the same
 classifier. Supply stable digests and times from verified receipts or trusted
@@ -61,7 +65,9 @@ The default idle threshold is 900 seconds, worker visibility lasts 300 seconds,
 a wait lasts at most 3600 seconds, and three distinct retries trigger a stale
 assessment. Time thresholds accept 1 to 86,400 seconds and retry limits accept
 1 to 64. Replay accepts up to 2 MiB with 512 assignments and 4,096 events.
-The server returns 413 when it exceeds the corresponding row limits.
+For the live query, the assignment limit applies to readable tickets. The
+server counts only evidence within the observed lease windows toward the
+4,096-event limit. It returns 413 if either limit is exceeded.
 
 The adaptive scaler defaults to 300-second stability and evidence windows for
 admitting healthy capacity. Stale detection gives individual assignments more
