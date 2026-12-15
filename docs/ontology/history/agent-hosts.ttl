@@ -775,3 +775,25 @@ tx:lookUpKnowledgeForOpenQuestions a tx:Decision ;
     tx:affects tx:scopedKnowledgeGuidance, tx:recordFindingsGuidance ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/6aa857df75be5ab42da9b6a9bc0a9488f36a9ab9/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/6aa857df75be5ab42da9b6a9bc0a9488f36a9ab9/docs/agent-knowledge.md#use-project-knowledge-during-an-assignment-ak13> .
+
+tx:history tx:includes tx:agentNotificationDeliveryLedgerChange .
+
+tx:agentNotificationDeliveryLedgerChange a tx:PullRequest ;
+    tx:number 440 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/440> ;
+    rdfs:label "feat(agent-turn): deduplicate scoped updates and suppress session echoes" ;
+    tx:workItem "au-34" ;
+    rdfs:comment "Add a shared delivery ledger for commit and memory adapters. Use exact audience retirement to release capacity and retain suppression and conflict fences. Feed integration follows separately. Update both graphs and record the merge of PR 439." ;
+    tx:affects tx:agentNotificationDeliveryLedger, tx:hostTurnHooks, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The original isolated plugin lacked the module and the test failed. After refreshing the isolated Codex plugin and matching its bytes to the checkout, 13 tests passed, including retirement at capacity, poisoned origin fencing, and active audience suppression. A synthetic profile used 1000 mixed changes and eight sessions with mocked access checks. Median offer time was 1.51 ms, p95 was 1.79 ms, and ledger size was 933888 bytes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/440/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/notification-delivery.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_notification_delivery.py> .
+
+tx:suppressReplayAfterUncertainNotificationOffer a tx:Decision ;
+    rdfs:label "Retain the offer before handing delivery to an adapter" ;
+    rdfs:comment "Persist the scoped offer receipt before adapter delivery. Suppress replay after an uncertain handoff so a reconnect cannot repeat an accepted notice. Permit retries of access checks within the ledger budget. Retire only the exact ended audience. Preserve fences for retired audiences and poisoned origins. Pause delivery when retained fences exhaust capacity." ;
+    tx:recordedIn tx:agentNotificationDeliveryLedgerChange ;
+    tx:affects tx:agentNotificationDeliveryLedger ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/notification_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_notification_delivery.py> .
