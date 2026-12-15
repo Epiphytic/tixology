@@ -20,7 +20,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ROOT / "crates/workflow/operating-inventory.md"
-PLUGIN = ROOT / "integrations/agent-turn"
+PLUGIN = Path(os.environ.get("TIX_ASSIGNMENT_TEST_PLUGIN", ROOT / "integrations/agent-turn"))
 sys.path.insert(0, str(PLUGIN / "scripts"))
 import assignment
 import trace_context
@@ -141,6 +141,8 @@ class AssignmentInventory(unittest.TestCase):
             "PATH": os.defpath,
             "TIXOLOGY_TURN_BINARY": str(self.binary),
         }
+        if "TIX_ASSIGNMENT_TEST_PLUGIN" in os.environ:
+            self.env["TIX_ASSIGNMENT_TEST_PLUGIN"] = str(PLUGIN)
         self.binding.write_text(json.dumps({
             "project": "fixture-project", "ticket": "fixture-ticket", "claim": "c" * 64,
             "generation": "a" * 64, "signer": "b" * 64, "origin": "https://fixture.invalid",
@@ -615,6 +617,16 @@ class AssignmentInventory(unittest.TestCase):
                 event = self.event(host, event_name)
                 if event_name == "SessionStart" and host != "agy":
                     event = {**event, "source": "startup"}
+                if script == "commit-notification-hook.py":
+                    self.calls.unlink(missing_ok=True)
+                    managed = self.activate(host, opening=event_name == "SessionStart")
+                    for mode, env in (("ordinary", {"TIXOLOGY_MEMORY_SESSION": "1" * 64}),
+                                      ("managed", managed)):
+                        result = self.invoke(mode, script, *args, event=event, **env)
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
+                        self.assertEqual(json.loads(result.stdout), {})
+                        self.assertEqual(self.effect_calls(), [])
+                    continue
                 for path in self.state.glob("binding.json.*"):
                     path.unlink()
                 self.context.with_suffix(".started").unlink(missing_ok=True)

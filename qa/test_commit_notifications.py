@@ -20,7 +20,7 @@ if PROFILE:
 
 sys.path.insert(0, str(Path(os.environ["TIX_NOTIFICATION_TEST_PLUGIN"]) / "scripts"))
 
-from commit_notifications import MAX_EVENTS, CommitFeed, capture_commits, commit_projection, deliver, material_rebase_commits
+from commit_notifications import MAX_EVENTS, CommitFeed, capture_commits, commit_projection, deliver, material_rebase_commits, rebase_state
 from notification_delivery import Audience, DeliveryLedger, LedgerCapacityError
 from path_policy import Ledger, shell_access
 from process_identity import process_start
@@ -137,6 +137,52 @@ class CommitNotifications(unittest.TestCase):
         self.git("rebase", "-q", "main", marker="tix-commit-noop")
         self.assertEqual(capture_commits(self.root, self.env, "rebase", "tix-commit-noop"), [])
 
+    def test_rebase_with_explicit_branch_uses_that_original_tip(self):
+        self.git("switch", "-qc", "topic")
+        (self.root / "topic").write_text("work from another session\n")
+        self.git("add", "topic")
+        self.git("commit", "-qm", "topic")
+        topic = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("commit", "--allow-empty", "-qm", "upstream")
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-qc", "other")
+        self.git("commit", "--allow-empty", "-qm", "other")
+        marker = "tix-commit-explicit-branch"
+        self.git("rebase", "-q", "main", "topic", marker=marker)
+        context = []
+        rewritten = capture_commits(self.root, self.env, "rebase", marker, rebase_context=context)
+        self.assertEqual(context, [topic, base])
+        self.assertEqual(material_rebase_commits(self.root, self.env, *context, rewritten), [])
+
+    def test_conflict_resolution_keeps_the_material_rewrite(self):
+        self.git("switch", "-qc", "topic")
+        path = self.root / "edit"
+        path.write_text("topic\n")
+        self.git("add", "edit")
+        self.git("commit", "-qm", "topic")
+        topic = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        path.write_text("upstream\n")
+        self.git("add", "edit")
+        self.git("commit", "-qm", "upstream")
+        base = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "topic")
+        started = subprocess.run(["git", "-C", self.root, "rebase", "main"],
+                                 env=self.env, capture_output=True)
+        self.assertEqual(started.returncode, 1)
+        context = rebase_state(self.root, self.env, shutil.which("git", path=os.defpath))
+        self.assertEqual(context, [topic, base])
+        path.write_text("upstream and topic\n")
+        self.git("add", "edit")
+        self.env["GIT_EDITOR"] = "true"
+        marker = "tix-commit-resolved-conflict"
+        self.git("rebase", "--continue", marker=marker)
+        rewritten = capture_commits(self.root, self.env, "rebase", marker, rebase_context=context)
+        expected = self.git("rev-parse", "HEAD")
+        self.assertEqual(rewritten, [expected])
+        self.assertEqual(material_rebase_commits(self.root, self.env, *context, rewritten), [expected])
+
     def test_amend_and_merge_reflog_markers(self):
         self.git("switch", "-qc", "topic")
         (self.root / "edit").write_text("topic content\n")
@@ -251,9 +297,10 @@ class CommitNotifications(unittest.TestCase):
         shim_git(workdir, origin_options, "commit", "-qm", "commit from shim")
         expected = self.git("rev-parse", "HEAD")
         self.git("-C", str(destination), "reset", "--hard", expected)
+        self.git("-C", str(destination), "switch", "-qc", "parked", "HEAD^")
         self.git("switch", "-qc", "new-base", "HEAD^")
         self.git("commit", "--allow-empty", "-qm", "new base")
-        shim_git(destination, peer_options, "rebase", "-q", "new-base")
+        shim_git(destination, peer_options, "rebase", "-q", "new-base", "peer")
         self.assertNotEqual(expected, self.git("-C", str(destination), "rev-parse", "HEAD"))
         substituted = {**origin_options, "TIXOLOGY_MEMORY_SESSION": "b" * 64}
         self.assertEqual(read(self.root, substituted, first, "old"), {})

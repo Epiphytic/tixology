@@ -120,7 +120,13 @@ The agent-turn Git shim records object IDs from successful `git commit`,
 to the local Git reflog for each observed command. A fast-forward merge
 does not generate a record. A rebase that repeats an equivalent patch with
 the same Git author and subject does not generate a second record. The
-comparison includes whitespace and patch context.
+comparison includes whitespace and patch context. For a branch rebase,
+the adapter uses the marked update in that branch's reflog to find its
+original tip. A rebase command that stops at a conflict supplies no
+notice. A successful `git rebase --continue` can supply notices for the
+commits it creates when the original tip and base are available in Git's
+rebase state. Earlier commands in the same rebase do not supply notices
+on continuation.
 The producer signs the full commit ID and the repository scope with its
 logical session key. The repository scope includes the canonical Tix
 origin, project and local Git common directory identity. The receiving

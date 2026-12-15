@@ -42,7 +42,7 @@ applicable transition. The package supplies the selection rules.
 ## Hooks
 
 [Codex and Claude Code](../../integrations/agent-turn/hooks/hooks.json) use the
-same eight command declarations. The `hook/claude/` inventory keys apply to both
+same eleven command declarations. The `hook/claude/` inventory keys apply to both
 hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the three
 `hook/native/` declarations. Its event payload and context output have different
 fields. These manifests ship in agent-turn 0.27.0.
@@ -52,13 +52,16 @@ fields. These manifests ship in agent-turn 0.27.0.
 | `hook/native/PreInvocation/turn-update.py comments --assigned-hook` | Adapter | Read later tix comments for the bound claim. |
 | `hook/native/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
 | `hook/native/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
+| `hook/claude/PostToolUse/commit-notification-hook.py` | Adapter | Check for commit notices on the current file footprint. |
 | `hook/claude/PostToolUse/turn-update.py comments --assigned-hook` | Adapter | Read later tix comments for the bound claim. |
 | `hook/claude/PreToolUse/path_policy_hook.py` | Adapter | Check signed policy before a tool reads or changes repository files. |
+| `hook/claude/SessionStart/commit-notification-hook.py` | Adapter | Start or resume the local commit feed for the verified logical session. |
 | `hook/claude/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
 | `hook/claude/SessionStart/path_policy_hook.py` | Adapter | Start path policy for a managed role. Restore applicable obligations after a context reset. |
 | `hook/claude/SessionStart/trace-hook.py --assigned-hook` | Adapter | Record the start of the session when trace collection is enabled. |
 | `hook/claude/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
 | `hook/claude/SubagentStart/trace-hook.py --assigned-hook` | Adapter | Record the start of a subagent when trace collection is enabled. |
+| `hook/claude/UserPromptSubmit/commit-notification-hook.py` | Adapter | Check for commit notices on the retained file footprint. |
 | `hook/claude/UserPromptSubmit/trace-hook.py --assigned-hook` | Adapter | Record prompt activity when trace collection is enabled. |
 
 ### Assignment entry points

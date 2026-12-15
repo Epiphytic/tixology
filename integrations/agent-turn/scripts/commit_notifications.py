@@ -72,24 +72,54 @@ def git(root, env, *args, binary="git", deadline=None):
                 child.kill()
 
 
+def reflog_entries(root, env, ref, binary):
+    rows = git(root, env, "reflog", "show", "-n", str(2 * MAX_EVENTS_PER_COMMAND + 8),
+               "--format=%H%x00%gs", "-z", ref, binary=binary).rstrip(b"\0").split(b"\0")
+    return list(zip(rows[::2], rows[1::2]))
+
+
+def branch_rebase_start(root, env, ref, token, head, base, binary):
+    from git_activity_capture import ref_name
+
+    if ref_name(ref) is None or not ref.startswith(b"refs/heads/"):
+        return []
+    rows = reflog_entries(root, env, ref.decode("utf-8"), binary)
+    finish = token + b" (finish): " + ref + b" onto " + base
+    for index, (oid, message) in enumerate(rows[:-1]):
+        if oid == head and message == finish:
+            return [rows[index + 1][0].decode("ascii"), base.decode("ascii")]
+    return []
+
+
 def capture_commits(root, env, operation, marker, *, binary="git", rebase_context=None):
     """Read worktree-local reflog entries created by this invocation."""
-    rows = git(root, env, "reflog", "show", "-n", str(2 * MAX_EVENTS_PER_COMMAND + 8),
-               "--format=%H%x00%gs", "-z", "HEAD", binary=binary).rstrip(b"\0").split(b"\0")
     token = marker.encode("ascii")
     commits = {}
-    entries = list(zip(rows[::2], rows[1::2]))
+    entries = reflog_entries(root, env, "HEAD", binary)
+    start = finish = None
+    finish_prefix = b" (finish): returning to "
     for index, (oid, message) in enumerate(entries):
         if not message.startswith(token):
             continue
         action = message[len(token):]
-        if (rebase_context is not None and action.startswith(b" (start): ") and index + 1 < len(entries)):
-            rebase_context[:] = [entries[index + 1][0].decode("ascii"), oid.decode("ascii")]
+        if action.startswith(finish_prefix):
+            finish = (oid, action.removeprefix(finish_prefix))
+        if action.startswith(b" (start): ") and index + 1 < len(entries):
+            start = (entries[index + 1][0], oid)
         if (operation == "commit" and action.startswith(b": ")
                 or operation == "merge" and action.startswith(b": Merge made by ")
                 or operation == "rebase" and REBASE_WRITE.match(action)):
             if OID.fullmatch(object_id := oid.decode("ascii")):
                 commits[object_id] = None
+    if commits and rebase_context is not None and start:
+        original, base = start
+        if finish:
+            # With an explicit branch operand, HEAD can start on another branch.
+            # Use the matching target ref update to identify the original tip.
+            head, ref = finish
+            rebase_context[:] = branch_rebase_start(root, env, ref, token, head, base, binary)
+        else:
+            rebase_context[:] = [original.decode("ascii"), base.decode("ascii")]
     if len(commits) > MAX_EVENTS_PER_COMMAND:
         raise LedgerCapacityError("commit notification command exceeded its commit limit")
     return list(reversed(commits))
