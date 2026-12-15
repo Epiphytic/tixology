@@ -881,9 +881,17 @@ impl Operation<'_> {
         id: &str,
         principal: &str,
     ) -> Result<bool, Failure> {
+        Ok(self.lifecycle_claim_rejection(id, principal)?.is_none())
+    }
+
+    pub(super) fn lifecycle_claim_rejection(
+        &self,
+        id: &str,
+        principal: &str,
+    ) -> Result<Option<Failure>, Failure> {
         match self.enforce_lifecycle_claim_for(id, principal) {
-            Ok(()) => Ok(true),
-            Err(failure) if failure.status == 409 => Ok(false),
+            Ok(()) => Ok(None),
+            Err(failure) if failure.status == 409 => Ok(Some(failure)),
             Err(failure) => Err(failure),
         }
     }

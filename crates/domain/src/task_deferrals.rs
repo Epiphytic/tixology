@@ -62,13 +62,15 @@ pub(super) fn expire(db: &dyn Db, now: i64) -> Result<(), Failure> {
 }
 
 impl Operation<'_> {
+    pub(super) fn active_deferral_until(&self, id: &str) -> Result<Option<i64>, Failure> {
+        Ok(self.query(
+            "SELECT deferred_until FROM task_deferrals WHERE task_id = ?1 AND deferred_until > ?2",
+            &[json!(id), json!(self.req.now)],
+        )?.pop().and_then(|row| row["deferred_until"].as_i64()))
+    }
+
     pub(super) fn task_is_deferred(&self, id: &str) -> Result<bool, Failure> {
-        Ok(!self
-            .query(
-                "SELECT 1 FROM task_deferrals WHERE task_id = ?1 AND deferred_until > ?2",
-                &[json!(id), json!(self.req.now)],
-            )?
-            .is_empty())
+        Ok(self.active_deferral_until(id)?.is_some())
     }
 
     pub(super) fn require_task_not_deferred(&self, id: &str) -> Result<(), Failure> {

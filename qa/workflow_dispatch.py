@@ -11,13 +11,13 @@ import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Barrier
-from time import monotonic
+from time import monotonic, sleep, time
 import tomllib
 from unittest.mock import patch
 
 from rdf_revision_index import project_db, schema_version
 from run import native, worker
-from workflow_lifecycle_first_event import BRANCH, PROJECT, request
+from workflow_lifecycle_first_event import BRANCH, BUILD, PROJECT, request
 from workflow_phased_coordinator import PACKAGE, enroll
 from workflow_schedule import policy, seed, wait_until
 from workflow_staged_integration import approve_and_claim, prepare
@@ -77,6 +77,13 @@ def exercise(host, root, signer, cli):
             "branch": BRANCH + "visible/", "actions": ["read"], "delegable": False,
         }, status=201)
         assert api("GET", QUEUE, actor=4)["tasks"] == []
+        why = QUEUE.replace("/dispatch?", "/dispatch/why?") + "&task=visible"
+        blocked = QUEUE.replace("/dispatch?", "/dispatch/blocked?")
+        builder = api("GET", why, actor=3)
+        assert builder["eligible"] and builder["stage"] == "build", builder
+        scoped = api("GET", why, actor=4)
+        assert not scoped["eligible"] and scoped["blockers"], scoped
+        assert {row["id"] for row in api("GET", blocked, actor=4)["tasks"]} == {"visible"}
         with cli_watch(cli, origin, root) as listener:
             initial = next_frame(listener)
             assert initial["type"] == "snapshot" and initial["tasks"] == []
@@ -98,6 +105,18 @@ def exercise(host, root, signer, cli):
             key, claimed = next((key, reply) for key, reply in results if not reply["resumed"])
             assert claimed["task_id"] == "visible"
             assert claimed["lease"]["generation"] == 1
+            resumed_why = api("GET", why, actor=3)
+            assert resumed_why["resumable"] and not resumed_why["eligible"]
+            assert resumed_why["lease"]["expires_at_micros"] == claimed["lease"]["expires_at"]
+            explained = api("GET", QUEUE.replace("/dispatch?", "/dispatch/explain?"), actor=3)
+            live, = explained["live"]
+            assert live["task"]["task_id"] == "visible" and live["explanation"]["resumable"]
+            observer = api("GET", why, actor=4)
+            assert not observer["eligible"] and not observer["resumable"]
+            assert observer["role"] == claimed["role"], observer
+            assert observer["lease"] == {"expires_at_micros": claimed["lease"]["expires_at"], "held_by_caller": False}
+            assert "active_role_lease" in {reason["code"] for reason in observer["blockers"]}
+            api("GET", why.replace("task=visible", "task=hidden"), actor=4, status=404)
             assert all(reply["lease"]["event_id"] == claimed["lease"]["event_id"] for _, reply in results)
 
             while True:
@@ -166,6 +185,36 @@ def exercise(host, root, signer, cli):
         assert renewed["live"][0]["event_id"] == claimed["lease"]["event_id"]
 
 
+def timed_policy_parity(host, root, signer):
+    with host(root / "timed-policy") as origin:
+        api = request(origin, signer)
+        seed(api)
+        policy(api)
+        enroll(api, "governed")
+        api("POST", PROJECT + "/rules/dispatch-explain/promote", {
+            "expected_revision": 0, "selector": {"ticket": "governed"},
+            "lifecycle": {"required_skills": ["release"]},
+        }, status=201)
+        task = PROJECT + "/tasks/governed"
+        api("POST", task + "/accept", {})
+        until = int(time()) + 4
+        api("POST", task + "/defer", {"until": until, "reason": "Wait for maintenance",
+            "expected_sequence": 0, "operation_key": "defer-managed"})
+        queue = QUEUE + "&task=governed"
+        why = queue.replace("/dispatch?", "/dispatch/why?")
+        before = api("GET", why, actor=3)
+        assert [row["code"] for row in before["blockers"]] == ["deferred", "lifecycle_policy"]
+        assert before["role"] == BUILD + "builder"
+        assert api("GET", queue, actor=3)["tasks"] == []
+        assert api("POST", CLAIM, call_body("before-expiry", task="governed"), actor=3)["task_id"] is None
+        sleep(max(0, until - time()) + 0.1)
+        assert [row["code"] for row in api("GET", why, actor=3)["blockers"]] == ["lifecycle_policy"]
+        schedule = api("GET", PROJECT + "/phases/release/schedule", actor=3)
+        assert [row["task_id"] for row in schedule["ready"]] == ["governed"], schedule
+        assert api("GET", queue, actor=3)["tasks"] == []
+        assert api("POST", CLAIM, call_body("after-expiry", task="governed"), actor=3)["task_id"] is None
+
+
 def expired_repair(host, root, signer):
     with host(root / "expiry") as origin:
         api = request(origin, signer)
@@ -224,6 +273,12 @@ def other_roles(host, root, signer):
             before = api("GET", QUEUE.removesuffix("build") + stage + "&task=" + task, actor=actor)
             planned, = before["tasks"]
             assert planned["step"]["route"] == route.removeprefix(PROJECT)
+            why = QUEUE.removesuffix("build").replace("/dispatch?", "/dispatch/why?") + stage + "&task=" + task
+            explanation = api("GET", why, actor=actor)
+            assert explanation["eligible"] and explanation["role"] == planned["claim_role"], explanation
+            assert explanation["work_revision"] == planned["work_revision"]
+            explain = why.replace("/dispatch/why?", "/dispatch/explain?")
+            assert api("GET", explain, actor=actor)["tasks"][0]["task"] == planned
             input = call_body(f"dispatch-{body['idempotency_key']}", task, stage)
             stage_builders = []
             if not claims or stage == "integration":
@@ -341,6 +396,7 @@ def main():
                 exercise(host, root, signer, cli)
                 other_roles(host, root, signer)
                 expired_repair(host, root, signer)
+                timed_policy_parity(host, root, signer)
         print(f"{label}: dispatch, retained claim, wake, scoped replay, resync and lease repair passed in {monotonic() - started:.2f}s")
 
 

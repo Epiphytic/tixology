@@ -31,7 +31,9 @@ tx:inspectHookInventoryWithoutStartingHost a tx:Decision ;
 tx:history tx:includes tx:scopedRolePreflightChange .
 
 tx:scopedRolePreflightChange a tx:PullRequest ;
-    tx:number 450 ; tx:state "open" ;
+    tx:number 450 ; tx:state "merged" ;
+    tx:mergeCommit commit:157cd8e73c1453f81ff56cfd7a9091a7f9f1264f ;
+    tx:mergedAt "2026-12-15T22:40:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/450> ;
     rdfs:label "feat(workflow): preflight scoped roles without taking work" ;
     tx:workItem "au-11" ;

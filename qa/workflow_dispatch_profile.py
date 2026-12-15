@@ -24,7 +24,7 @@ def query_steps(db, statement, phase, size):
 
     db.set_progress_handler(tick, 1)
     try:
-        rows = db.execute(statement, (phase, 513, None, False)).fetchall()
+        rows = db.execute(statement, (phase, 513, None, False, 0)).fetchall()
     finally:
         db.set_progress_handler(None, 0)
     if len(rows) != size:

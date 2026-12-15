@@ -39,7 +39,7 @@ struct Candidate {
 }
 
 impl ScheduleStage {
-    fn from_step(step: &Value) -> Option<Self> {
+    pub(crate) fn from_step(step: &Value) -> Option<Self> {
         match step["event"]
             .as_str()?
             .strip_prefix("https://tixology.dev/workflows/reviewed-build#")?

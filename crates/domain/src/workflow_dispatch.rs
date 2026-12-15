@@ -7,6 +7,7 @@ use crate::{
     forest::{StoredNode, not_found, tree},
     watch::{DispatchScope, DispatchStage, task_readable},
     workflow_registry::{StagedProfile, hex_digest},
+    workflow_schedule::ScheduleStage,
 };
 
 const REPLAY_WINDOW: i64 = 2_048;
@@ -171,6 +172,233 @@ impl Operation<'_> {
             "type": if previous.is_none() { "snapshot" } else { "resync_required" },
             "cursor": binding.cursor(current), "tasks": tasks, "live": live,
             "expiry_alerts": expiry_alerts,
+        }))
+    }
+
+    pub(super) fn explain_workflow_dispatch(&self, view: &str) -> Result<Value, Failure> {
+        self.require_preview_signed_body()?;
+        let query = self
+            .req
+            .route
+            .split_once('?')
+            .ok_or_else(|| Failure::bad_request("workflow dispatch requires phase and stage"))?
+            .1;
+        let (scope, _) = DispatchScope::parse(query, false)?;
+        if view == "why" && scope.task.is_none() {
+            return Err(Failure::bad_request("workflow why requires a task"));
+        }
+        let phase_path =
+            match scope.authorize(self.db, &self.req.principal, self.req.now, self.evidence) {
+                Err(failure) if view == "why" && failure.status == 403 => return Err(not_found()),
+                result => result?,
+            };
+        let (ready, expiries) = self.dispatch_snapshot(&scope)?;
+        let live = self.dispatch_live(&scope)?;
+        if view == "explain" {
+            let mut tasks = Vec::with_capacity(ready.len());
+            for candidate in &ready {
+                let id = candidate["task_id"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?;
+                tasks.push(json!({"task":candidate,"explanation":
+                    self.explain_dispatch_task(&scope,id,Some(candidate),None,false)?}));
+            }
+            let mut resumable = Vec::with_capacity(live.len());
+            for lease in &live {
+                let id = lease["task_id"].as_str().ok_or_else(Failure::internal)?;
+                resumable.push(json!({"task":lease,"explanation":
+                    self.explain_dispatch_task(&scope,id,None,Some(lease),false)?}));
+            }
+            return Ok(json!({"tasks":tasks,"live":resumable,"expiry_alerts":expiries}));
+        }
+        if let Some(task) = scope.task.as_deref() {
+            let explanation = self.explain_dispatch_task(
+                &scope,
+                task,
+                ready.iter().find(|row| row["task_id"] == task),
+                live.iter().find(|row| row["task_id"] == task),
+                expiries.iter().any(|row| row["task_id"] == task),
+            )?;
+            return if view == "why" {
+                Ok(explanation)
+            } else if explanation["eligible"] == true || explanation["resumable"] == true {
+                Ok(json!({"tasks":[],"truncated":false}))
+            } else {
+                Ok(json!({"tasks":[explanation],"truncated":false}))
+            };
+        }
+
+        let branches = self.read_branches()?;
+        let mut tasks = Vec::new();
+        let mut truncated = false;
+        let rows = self.query(
+            "SELECT n.id,pin.state FROM workflow_phase_members member JOIN nodes n ON n.id=member.task_id
+             JOIN task_workflow_pins pin ON pin.task_id=n.id
+             WHERE member.phase_id=?1 AND n.task_open=1
+               AND substr(n.path,1,length(?4))=?4 AND EXISTS (
+               SELECT 1 FROM json_each(?2) branch WHERE substr(n.path,1,length(branch.value))=branch.value
+             ) ORDER BY n.path LIMIT ?3",
+            &[json!(scope.phase),json!(json!(branches).to_string()),json!(PAGE_SIZE+1),json!(phase_path)],
+        )?;
+        for (index, row) in rows.into_iter().enumerate() {
+            if index == PAGE_SIZE as usize {
+                truncated = true;
+                break;
+            }
+            let task = row["id"].as_str().ok_or_else(Failure::internal)?;
+            let state = row["state"].as_str().ok_or_else(Failure::internal)?;
+            if !state_matches(scope.stage, state)
+                || ready.iter().any(|candidate| candidate["task_id"] == task)
+                || live.iter().any(|lease| lease["task_id"] == task)
+            {
+                continue;
+            }
+            tasks.push(self.explain_dispatch_task(
+                &scope,
+                task,
+                None,
+                None,
+                expiries.iter().any(|row| row["task_id"] == task),
+            )?);
+        }
+        Ok(json!({"tasks":tasks,"truncated":truncated}))
+    }
+
+    fn explain_dispatch_task(
+        &self,
+        scope: &DispatchScope,
+        id: &str,
+        ready: Option<&Value>,
+        live: Option<&Value>,
+        expired: bool,
+    ) -> Result<Value, Failure> {
+        use crate::dispatch_explanation::blocker;
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        let pin = self.workflow_pin(id)?;
+        let state = pin.as_ref().and_then(|pin| pin["state"].as_str());
+        let stage_active = state.is_some_and(|state| state_matches(scope.stage, state));
+        let work_revision = self.effective_work_revision(id)?.unwrap_or(node.version);
+        let pending = ready.is_none() && live.is_none();
+        let schedule_stage = match scope.stage {
+            DispatchStage::Build => ScheduleStage::Build,
+            DispatchStage::Review => ScheduleStage::Review,
+            DispatchStage::Integration => ScheduleStage::Integration,
+        };
+        let projection = if pending && stage_active {
+            Some(self.read_workflow(id)?)
+        } else {
+            None
+        };
+        let step = projection
+            .as_ref()
+            .and_then(|workflow| workflow["steps"].as_array())
+            .into_iter()
+            .flatten()
+            .find(|step| ScheduleStage::from_step(step) == Some(schedule_stage));
+        let stage_roles = stage_roles(scope.stage);
+        let inferred_role = if stage_active
+            && matches!(scope.stage, DispatchStage::Review)
+            && state.is_some_and(|state| {
+                state.strip_prefix(STATE_BASE).is_some_and(|state| {
+                    state.starts_with("technical-")
+                        || state == "waiting-for-approval"
+                        || state == "approval-request-ready"
+                })
+            }) {
+            stage_roles[1]
+        } else {
+            stage_roles[0]
+        };
+        let role = ready
+            .and_then(|row| row["claim_role"].as_str())
+            .or_else(|| live.and_then(|row| row["role"].as_str()))
+            .or_else(|| {
+                step.and_then(|step| step["role"].as_str())
+                    .filter(|role| stage_roles.contains(role))
+            })
+            .unwrap_or(inferred_role);
+        let mut lease =
+            live.map(|row| json!({"expires_at_micros":row["expires_at"],"held_by_caller":true}));
+        let mut reasons = Vec::new();
+        if pending {
+            reasons.extend(self.dispatch_deferral_blocker(id)?);
+            if matches!(scope.stage, DispatchStage::Build) {
+                reasons.extend(self.dispatch_policy_blocker(id)?);
+            }
+            if !self.workflow_phase_ready(id)? {
+                reasons.push(blocker(
+                    "prerequisite",
+                    "inspect_task_and_phase_prerequisites",
+                ));
+            }
+            if expired {
+                reasons.push(blocker("expired_role_lease", "recover_workflow_lease"));
+            }
+            if !stage_active {
+                reasons.push(blocker("workflow_stage_inactive", "inspect_workflow"));
+            } else if let Some(pin) = &pin {
+                lease = self.query(
+                    "SELECT effective_expires_at AS expires_at_micros, holder = ?6 AS own
+                     FROM workflow_working_lease_fences
+                     WHERE task_id=?1 AND role=?2 AND digest=?3 AND work_revision=?4 AND active_until>?5
+                     ORDER BY generation DESC LIMIT 1",
+                    &[json!(id),json!(role),pin["digest"].clone(),json!(work_revision),
+                      json!(self.now_micros),json!(self.req.principal)],
+                )?.pop().map(|row| json!({
+                    "expires_at_micros":row["expires_at_micros"],"held_by_caller": row["own"] == 1,
+                }));
+                if lease.is_some() {
+                    reasons.push(blocker("active_role_lease", "wait_for_lease_release"));
+                }
+            }
+            if reasons.is_empty()
+                && let Some(step) = step
+            {
+                if let Some(code) = step["unavailable"].as_str() {
+                    let mut reason = blocker("workflow_step_unavailable", "inspect_workflow");
+                    reason["step_reason"] = json!(code);
+                    reasons.push(reason);
+                } else if let Some(grant) = step["grant_id"].as_str() {
+                    if !self.dispatch_role_grant_live(scope.stage, &node.path, grant)? {
+                        reasons.push(blocker("role_authority", "request_role_grant"));
+                    } else if !self.schedule_has_capacity(id, schedule_stage, false)? {
+                        reasons.push(blocker("schedule_capacity", "wait_for_capacity"));
+                    } else if !self.dispatch_budget_available(
+                        id,
+                        &node.path,
+                        role,
+                        u64::try_from(work_revision).map_err(|_| Failure::internal())?,
+                        1,
+                    )? {
+                        reasons.push(blocker("dispatch_budget", "check_workflow_budget"));
+                    }
+                }
+            }
+            if reasons.is_empty() {
+                reasons.push(blocker("dispatch_unavailable", "inspect_workflow"));
+            }
+        }
+        let action = if live.is_some() {
+            "resume_dispatch"
+        } else if ready.is_some_and(|row| row["requires_provider_observation"] == true) {
+            "provide_integration_observation"
+        } else if ready.is_some() {
+            "dispatch"
+        } else {
+            reasons[0]["next_action"]
+                .as_str()
+                .ok_or_else(Failure::internal)?
+        };
+        Ok(json!({
+            "id":id,"path":node.path,"stage":scope.stage.name(),"phase":scope.phase,"role":role,
+            "workflow_state":pin.as_ref().map(|value| &value["state"]),
+            "observed_at":self.req.now,"node_version":node.version,
+            "work_revision":work_revision,
+            "lease":lease,
+            "eligible":ready.is_some(),"resumable":live.is_some(),"next_action":action,"blockers":reasons,
         }))
     }
 
