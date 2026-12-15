@@ -491,7 +491,7 @@ tx:dashboardBrowserIdentityLifecycleChange a tx:PullRequest ;
     rdfs:label "feat(dashboard): manage an enrolled browser identity" ;
     tx:workItem "dash-web-03" ;
     tx:follows tx:portableDashboardBrowserClientChange ;
-    rdfs:comment "Add explicit enrollment, reopening, logout and local identity removal. Provide public fingerprint and recovery guidance through worker responses. Update both graphs and record the merge of PR 449." ;
+    rdfs:comment "Add explicit enrollment, reopening, logout and local identity removal. Provide public fingerprint and recovery guidance through worker responses. Update both graphs and record the merge of PR 456." ;
     tx:affects tx:dashboardBrowserIdentityLifecycle, tx:portableDashboardBrowserClient, tx:verification, tx:repositoryOntologies ;
     tx:verification "Chrome rejected the new explicit enrollment action before implementation. Nine synthetic loopback visits passed per browser in desktop Chrome and Firefox with a prebuilt native verifier and synthetic signer. Cases covered continuity, profile and origin isolation, a two-tab race, nonexportable stored wrapping, logout, device removal, stale signing and deletion refusal, re-enrollment, denied and cleared storage, and private restart. Final signed read samples took 24 and 32 ms respectively. Brotli startup JavaScript and Wasm measured 6540 and 44848 bytes. All-feature Wasm Clippy passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/457/files>,
