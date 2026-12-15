@@ -31,10 +31,9 @@ scalar is encrypted with Web Crypto AES-GCM using a nonexportable wrapping
 key. Rust reads and writes the wrapped key record in the worker's IndexedDB.
 The module waits for the store transaction to commit before it uses a new
 key. If a different tab commits a key first, it reads the committed key.
-The record is bound to the current origin. The public interface gives the
-caller only the public key and whether an existing key was opened. There is
-no raw-key import, key export, or raw signing method in the production
-browser interface.
+The record is bound to the current origin. The worker returns public
+identity metadata, lifecycle state and recovery guidance. The browser
+interface limits signing to the typed operations.
 
 Web Crypto receives a transient buffer through its browser bindings. This
 design does not protect a key from compromised code on the trusted origin.
@@ -47,6 +46,47 @@ The pairing operations are typed for the proposed server contract. Local
 qualification uses the task and list reads on the existing native host.
 The invitation server, lifecycle, and deployed HTTPS checks have separate
 qualification.
+
+## Browser identity lifecycle
+
+Use the worker's `open` action at startup. It returns the full public
+key as the device fingerprint when an enrolled key is available. Display
+that fingerprint to the operator for comparison at approval. If the
+worker reports `missing`, show the enrollment guidance. Use `enroll`
+only when the user explicitly starts pairing. A fresh profile or cleared
+site storage requires a new invitation. An unavailable or damaged store
+returns `unavailable` and recovery guidance. Enrollment does not overwrite
+a damaged record.
+
+Use `logout` to release the current worker's signer and clear the page's
+private results. The wrapped key stays available for a later `open`.
+Use `removeDevice` with the opened identity to remove its wrapped record.
+The worker returns the removed identity's public fingerprint. Revoke its
+grant separately with the issuing identity. Removing the local device
+cannot revoke a copy of the key or a grant on the server. Use a new
+invitation to enroll a new device. If site data was cleared or a profile
+was lost, use the original enrollment record to identify its old grant.
+
+Each new signed operation checks that the opened identity is still current
+in browser storage. A worker with an obsolete identity must open again
+before it can sign. Removal checks the identity in the write transaction
+so an old worker cannot delete a replacement. Requests already sent can
+finish. Stop using the worker and clear the current page on logout or
+device removal. Requests from other profiles have separate signing state.
+
+Private browsing can discard the wrapped record when its session ends.
+Test for the current identity on every launch. Avoid approving a
+short-lived profile for access that you need after restart.
+
+The loopback fixture runs nine visits per browser. It covers signed reads
+after restart, different origins and profiles, server revocation, concurrent
+enrollment from two tabs, logout, device removal, stale tab refusal, cleared
+or denied storage, and a private session followed by a private restart. It
+checks the stored record shape and the wrapping key's nonexportable flag.
+The macOS qualification passed in desktop Chrome and Firefox. Auth startup
+measured 6,540 bytes of JavaScript and 44,848 bytes of Wasm with Brotli.
+Same-origin signed reads in the final runs took 24 ms in Chrome and 32 ms
+in Firefox. These are single synthetic samples.
 
 ## Graph navigation
 

@@ -81,6 +81,21 @@ impl KeyStore {
         request_result(&request).await
     }
 
+    async fn remove(&self, sealed: &[u8; 48]) -> Result<bool, JsValue> {
+        let tx = self
+            .0
+            .transaction_with_str_and_mode(STORE, IdbTransactionMode::Readwrite)?;
+        let store = tx.object_store(STORE)?;
+        let key = JsValue::from_str(SLOT);
+        let record = request_result(&store.get(&key)?).await?;
+        if record.is_undefined() || sealed_bytes(&record)? != *sealed {
+            return Ok(false);
+        }
+        store.delete(&key)?;
+        transaction_complete(&tx).await?;
+        Ok(true)
+    }
+
     async fn insert(&self, record: &Object) -> Result<(), JsValue> {
         let tx = self
             .0
@@ -89,6 +104,16 @@ impl KeyStore {
             .add_with_key(record, &JsValue::from_str(SLOT))?;
         transaction_complete(&tx).await
     }
+}
+
+fn sealed_bytes(record: &JsValue) -> Result<[u8; 48], JsValue> {
+    let buffer: ArrayBuffer = get(record, "sealed")?.dyn_into()?;
+    if buffer.byte_length() != 48 {
+        return Err(JsValue::from_str("invalid wrapped dashboard key"));
+    }
+    let mut sealed = [0; 48];
+    Uint8Array::new(&buffer).copy_to(&mut sealed);
+    Ok(sealed)
 }
 
 async fn request_result(request: &IdbRequest) -> Result<JsValue, JsValue> {
@@ -117,6 +142,7 @@ async fn transaction_complete(tx: &IdbTransaction) -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub struct BrowserSigner {
     signer: NostrSigner,
+    sealed: [u8; 48],
     existing: bool,
 }
 
@@ -145,8 +171,20 @@ impl BrowserSigner {
         }
         Ok(Some(Self {
             signer,
+            sealed: sealed_bytes(&record)?,
             existing: false,
         }))
+    }
+
+    /// Check the stored identity before sending a new signed request.
+    pub async fn is_current(&self) -> Result<bool, JsValue> {
+        let record = KeyStore::open(&scope()?).await?.read().await?;
+        Ok(!record.is_undefined() && sealed_bytes(&record)? == self.sealed)
+    }
+
+    /// Delete only the record belonging to this signer.
+    pub async fn remove(&self) -> Result<bool, JsValue> {
+        KeyStore::open(&scope()?).await?.remove(&self.sealed).await
     }
 
     pub fn existing(&self) -> bool {
@@ -259,6 +297,7 @@ impl BrowserSigner {
             NostrSigner::new(&secret).map_err(|_| JsValue::from_str("invalid dashboard key"))?;
         Ok(Self {
             signer,
+            sealed: sealed_bytes(record)?,
             existing: true,
         })
     }

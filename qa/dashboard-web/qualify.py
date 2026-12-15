@@ -64,6 +64,12 @@ def fixture(assets):
             if path == "/proof.mjs":
                 script = HERE / "proof.mjs"
                 return self.respond(200, script.read_bytes(), "text/javascript")
+            if path == "/storage-denied-worker.mjs":
+                # Exercise an exception from the worker's browser storage API.
+                script = (b'import "/client-worker.mjs";'
+                          b'Object.defineProperty(globalThis, "indexedDB", {get() {'
+                          b'throw new DOMException("Fixture storage denied", "SecurityError"); }});')
+                return self.respond(200, script, "text/javascript")
             files = {
                 "/client-worker.mjs": assets / "client-worker.mjs",
                 "/auth.js": assets / "auth.js",
@@ -124,7 +130,7 @@ def stop_browser(process):
         process.wait(timeout=5)
 
 
-def visit(engine, binary, profile, page, case, expected, launcher=None):
+def visit(engine, binary, profile, page, case, expected, launcher=None, *, private=False):
     _, origin, public, results = page
     start = f"{origin}/"
     if launcher:
@@ -135,10 +141,13 @@ def visit(engine, binary, profile, page, case, expected, launcher=None):
         options = [
             "--headless=new", f"--user-data-dir={profile}", "--use-mock-keychain",
             "--disable-background-networking", "--disable-component-update", "--no-proxy-server",
-            "--disable-default-apps", "--disable-extensions", "--no-first-run",
+            "--disable-default-apps", "--disable-extensions", "--disable-popup-blocking", "--no-first-run",
         ]
     else:
+        (profile / "user.js").write_text('user_pref("dom.disable_open_during_load", false);\n')
         options = ["--headless", "--no-remote", "--profile", str(profile)]
+    if private:
+        options.append("--incognito" if engine == "chrome" else "--private-window")
     with subprocess.Popen(
         [binary, *options, url], start_new_session=True,
         env={"PATH": os.environ["PATH"], "HOME": str(profile.parent)},
@@ -211,7 +220,21 @@ def exercise(args, engine, binary):
                 admin("POST", "/grants/browser/revoke")
                 visit(engine, binary, profile, stable, "revoked",
                       {"stored": True, "key": key, "signed": 404, "marker": False})
-                print(json.dumps({"browser": engine, "tests": 5, "same_key_after_restart": True,
+                visit(engine, binary, fresh, stable, "lifecycle", {
+                    "missing": "missing", "sameKey": True, "exactlyOneNew": True,
+                    "validFingerprint": True, "encrypted": True,
+                    "loggedOut": True, "reopened": True, "removed": True, "deniedAfterRemoval": True,
+                    "requiresEnrollment": True, "changedKey": True, "staleRemovalRefused": True,
+                    "deniedAfterClear": True, "cleared": True,
+                })
+                visit(engine, binary, fresh, stable, "storage-denied", {
+                    "state": "unavailable", "guidance": True, "noKey": True, "refused": True,
+                })
+                visit(engine, binary, profile, stable, "private-enroll",
+                      {"state": "ready", "key": True}, private=True)
+                visit(engine, binary, profile, stable, "private-restart",
+                      {"state": "missing", "key": False}, private=True)
+                print(json.dumps({"browser": engine, "tests": 9, "same_key_after_restart": True,
                                   "native_read_ms": returning["read_ms"],
                                   "authorized_startup_ms": returning["startup_ms"]}), flush=True)
 
