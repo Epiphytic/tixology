@@ -416,15 +416,15 @@ tx:dashboardBrowserAccessProofChange a tx:PullRequest ;
     tx:workItem "dash-web-01" ;
     rdfs:comment "Document browser dashboard design and add a disposable native-verifier proof. Update both graphs and record the merge of PR 432." ;
     tx:affects tx:dashboardBrowserAccessProof, tx:localAgentActivityDashboard, tx:verification, tx:repositoryOntologies ;
-    tx:verification "After the expected initial failure, all five visits passed on Chrome 159 and Firefox 151. Both profiles kept the key across launcher port changes. Native Rust verified signed Nostr GET and POST requests. Three cold loopback baseline runs each rendered 52 phase rows and transferred 29226 bytes. Median first render was 1339 ms. Safari, mobile browsers, and deployed workerd await qualification." ;
+    tx:verification "After the expected initial failure, all five visits passed in each of Chrome 159 and Firefox 151 on one Mac. The fixture requires macOS, applications in /Applications and the Chrome mock Keychain. Both profiles kept the key across launcher port changes. Native Rust verified signed Nostr GET and POST requests. Three cold loopback baseline runs each rendered 52 phase rows and transferred 29226 bytes. The median time to first render of the phase list was 1339 ms, excluding browser startup and fixture seeding. Safari, mobile browsers, deployed workerd and production HTTPS await qualification." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/436/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md#proof-and-reproducibility>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+        <https://github.com/Epiphytic/tixology/blob/28b31a73fd5ba543841529dac1c749076bad9ae3/docs/workflow/browser-dashboard-design.md#proof-and-reproducibility>,
+        <https://github.com/Epiphytic/tixology/blob/28b31a73fd5ba543841529dac1c749076bad9ae3/qa/dashboard-web/qualify.py> .
 
 tx:keepDashboardBrowserKeyAtStableOrigin a tx:Decision ;
     rdfs:label "Keep the browser key at a stable dashboard origin" ;
     rdfs:comment "Use a stable origin for each deployment and keep the browser key in the selected browser profile. The launcher may change ports while directing the browser to the assigned stable origin." ;
     tx:recordedIn tx:dashboardBrowserAccessProofChange ;
     tx:affects tx:dashboardBrowserAccessProof ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md#origin-and-scope>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/28b31a73fd5ba543841529dac1c749076bad9ae3/docs/workflow/browser-dashboard-design.md#origin-and-scope>,
+        <https://github.com/Epiphytic/tixology/blob/28b31a73fd5ba543841529dac1c749076bad9ae3/qa/dashboard-web/qualify.py> .

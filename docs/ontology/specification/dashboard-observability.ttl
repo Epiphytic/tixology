@@ -134,7 +134,7 @@ tx:dashboardCommandHistoryDisplay a tx:Capability ;
 tx:dashboardBrowserAccessProof a tx:Capability ;
     rdfs:label "Qualify browser signing in a disposable dashboard proof" ;
     rdfs:comment "The design uses one stable HTTPS browser origin per deployment. The disposable browser fixture persists a key at one origin across different launcher ports and verifies isolation at a different origin or in a fresh profile. The native Rust verifier checks signed GET and POST requests under scoped grants, rejects modified requests, and enforces revocation.",
-        "Desktop Chrome and Firefox passed the local feasibility proof. Safari, mobile browsers, deployed workerd and production HTTPS await qualification." ;
+        "The proof requires macOS with desktop Chrome and Firefox in /Applications and uses the Chrome mock Keychain. Both browsers passed on one Mac. Safari, mobile browsers, deployed workerd and production HTTPS await qualification." ;
     tx:partOf tx:localAgentActivityDashboard ;
     rdfs:seeAlso tx:dashboardBrowserAccessProofChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md> ;
