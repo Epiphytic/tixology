@@ -647,11 +647,21 @@ fn maintain_project(
     } else {
         None
     };
+    let invitation_deadline = if version >= 117 {
+        tixology_domain::reap_dashboard_invitations(&db, now)
+            .map_err(|error| error.body.to_string())?;
+        tixology_domain::next_dashboard_invitation_deadline(&db)
+            .map_err(|error| error.body.to_string())?
+            .map(|deadline| deadline.max(now + 1))
+    } else {
+        None
+    };
     let next = lease_deadline
         .into_iter()
         .chain(action_deadline)
         .chain(rdf_deadline)
         .chain(memory_deadline)
+        .chain(invitation_deadline)
         .min();
     #[cfg(feature = "workflow-role-preview")]
     let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {

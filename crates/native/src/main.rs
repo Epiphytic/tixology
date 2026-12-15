@@ -143,6 +143,27 @@ struct Server {
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
+    if !tixology_domain::is_dashboard_invitation_target(request.uri().path()) {
+        return handle_request(server, request).await;
+    }
+    let mut response =
+        if request.method() != axum::http::Method::POST || request.uri().query().is_some() {
+            error(StatusCode::NOT_FOUND, "route not found")
+        } else {
+            handle_request(server, request).await
+        };
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
+    response.headers_mut().insert(
+        axum::http::header::REFERRER_POLICY,
+        axum::http::HeaderValue::from_static("no-referrer"),
+    );
+    response
+}
+
+async fn handle_request(server: Server, request: Request) -> axum::response::Response {
     let (parts, body) = request.into_parts();
     let unauthorized = (
         StatusCode::UNAUTHORIZED,

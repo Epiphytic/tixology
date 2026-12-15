@@ -70,8 +70,8 @@ grants. Each authorization must bind the displayed public-key fingerprint.
 
 ## Invitation and grant lifecycle
 
-These are proposed protocol requirements. Select exact routes and receipt
-schemas after the authorization and browser qualification gates.
+The lifecycle requirements apply to the dashboard and its issuer. The
+server API below implements invitation issuance, pairing and approval.
 
 | Situation | Required behavior |
 | --- | --- |
@@ -91,6 +91,76 @@ storage eviction, reconnect, restart, and first-use access from ordinary chat
 links. Test preview clients with GET and HEAD and ensure those requests never
 create a grant. Verify that a browser reader cannot invoke write, claim,
 delegation, administration, or cross-branch graph routes.
+
+## Invitation API
+
+Use project-scoped POST requests under
+`/projects/PROJECT/dashboard/invitations/`. All responses use `Cache-Control:
+no-store` and `Referrer-Policy: no-referrer`. GET, HEAD and requests with
+query strings to this API return a generic 404 without consulting project
+data. The dashboard serves its public pairing shell separately.
+
+| Route | Signed JSON request | Success |
+| --- | --- | --- |
+| `issue` | Issuer sends `scope` and optional `grant_seconds`. | 201 with `version`, `invitation_id`, `secret`, `expires_at`, `scope` and `grant_seconds`. |
+| `pair` | Browser sends `invitation_id` and `secret` in the body of a Nostr-signed request. | 200 with `version`, `invitation_id`, `browser_key` and invitation `expires_at`. |
+| `approve` | Issuer sends `invitation_id` and the exact paired `browser_key` after checking the displayed fingerprint and issued scope. | 200 with `version`, `invitation_id`, `browser_key`, `grant_id` and grant `expires_at`. |
+| `cancel` | Issuer sends `invitation_id` before approval and expiry. | 200 with `version`, `invitation_id` and `cancelled: true`. |
+| `receipt` | The paired browser sends only `invitation_id` in a fresh Nostr-signed request. | Returns the approval receipt for 600 seconds after approval while the grant is live. |
+
+The response version is `1`. The invitation ID and secret are 32 and 64
+lowercase hexadecimal characters respectively. Keep the secret in the
+fragment or transfer it separately. The browser signs the exact POST body
+and absolute URL with its Nostr key and a fresh nonce. The secret acts as the
+invitation challenge. The server binds the pair to the verified public key.
+The first valid browser key occupies the pairing slot. Pairing confers no
+read rights. If the fingerprint differs from the one displayed by the intended
+browser, cancel and issue a new invitation.
+
+The scope is an existing selected task or specification branch, such as
+`/task/releases/verify/` or `/spec/formats/csv/`. The issuer needs a live,
+delegable read grant covering that branch. The parent is fixed at issue and
+its authority is rechecked on pair and approval. Grant duration starts at
+approval, defaults to 86,400 seconds and accepts 1 through 604,800 seconds,
+capped by the parent’s expiry. The grant carries only read authority and
+cannot delegate or renew. Revoke it using its ordinary grant ID.
+
+Both pairing and first approval require server time strictly before the
+invitation's issue time plus 600 seconds. Approval commits the grant and
+consumes the invitation in one project transaction. For an uncertain result,
+the same issuer can retry approval with the same key and a fresh signed
+event while the receipt is available. The browser can check its receipt
+during that interval. Receipt lookups consume the signed Nostr event so a
+retry needs a fresh signature. An exact event replay returns 409. Unknown
+invitations, wrong proofs, revoked authority, expired invitations and
+unavailable receipts return a generic 403.
+
+Storage keeps a digest of the pairing secret. Approval and cancellation
+erase the digest. The project's maintenance timer removes pending and
+cancelled invitations at their invitation deadline, and approved receipts
+600 seconds after approval, in batches of up to 64. The receipt deadline
+does not shorten a live read grant. Once removed, the invitation cannot
+be reconstructed or approved again.
+
+The project audit records one entry per successful issue, first pair,
+approval and cancellation, regardless of issuer authentication mechanism.
+Entries contain the operation, timestamp, authenticated principal,
+mechanism, opaque invitation ID and relevant grant ID. Retries do not
+create another transition entry. Audit entries survive cleanup of
+invitation state. Keep pairing secrets, digests, scope and raw request and
+response bodies out of audit and operational diagnostics, including at
+reverse proxies and on the client.
+
+Verify with a disposable signed native and workerd origin and the migration
+rewind fixture.
+
+```sh
+cargo test --locked --manifest-path crates/domain/Cargo.toml --lib dashboard_invitations
+cargo test --locked --manifest-path qa/Cargo.toml --test dashboard_invitations
+PYTHONPATH=qa:crates/native/scripts python3 -B qa/dashboard_invitation_hosts.py --host native --profile 20
+PYTHONPATH=qa:crates/native/scripts python3 -B qa/dashboard_invitation_hosts.py --host workerd --profile 20
+python3 -B qa/test_workflow_working_role_schema.py
+```
 
 ## Startup budgets
 

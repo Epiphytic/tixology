@@ -7,6 +7,10 @@ mod actions;
 pub use actions::{next_action_deadline, reap_action_evidence};
 mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
+mod dashboard_invitations;
+pub use dashboard_invitations::{
+    is_dashboard_invitation_target, next_dashboard_invitation_deadline, reap_dashboard_invitations,
+};
 mod context;
 mod deployment;
 pub use deployment::{
@@ -264,6 +268,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0114_unfinished_ticket_paths.sql"),
     include_str!("../../../migrations/0115_finding_capture_receipts.sql"),
     include_str!("../../../migrations/0116_task_resolutions.sql"),
+    include_str!("../../../migrations/0117_dashboard_invitations.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -334,6 +339,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if route.starts_with("dashboard/invitations/") {
+        return 2048;
+    }
     if method == "POST" && route.starts_with("memory/") {
         return knowledge_memory::MAX_MEMORY_INPUT_BYTES;
     }
@@ -495,6 +503,15 @@ fn dispatch_with_context(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
+        ("POST", ["dashboard", "invitations", "issue"]) if req.route == path => true,
+        (
+            "POST",
+            [
+                "dashboard",
+                "invitations",
+                "pair" | "approve" | "cancel" | "receipt",
+            ],
+        ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
         ("GET", ["workflow", "dispatch"]) => {
             return operation
@@ -1375,6 +1392,11 @@ fn dispatch_with_context(
         ["bootstrap"] => operation.issue_roots(false),
         ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),
+        ["dashboard", "invitations", "issue"] => operation.dashboard_invitation_issue(),
+        ["dashboard", "invitations", "pair"] => operation.dashboard_invitation_pair(),
+        ["dashboard", "invitations", "approve"] => operation.dashboard_invitation_approve(),
+        ["dashboard", "invitations", "cancel"] => operation.dashboard_invitation_cancel(),
+        ["dashboard", "invitations", "receipt"] => operation.dashboard_invitation_receipt(),
         ["pool-bindings"] => operation.add_pool_binding(),
         ["pool-bindings", id, "remove"] => operation.remove_pool_binding(id),
         ["principals", principal, "disable"] => operation.disable_principal(principal),

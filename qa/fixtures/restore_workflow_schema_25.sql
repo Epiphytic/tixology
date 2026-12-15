@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS dashboard_invitations;
+
 DROP TRIGGER IF EXISTS task_resolution_phase_gate;
 DROP TRIGGER IF EXISTS task_resolution_watch;
 DROP TRIGGER IF EXISTS task_resolution_no_update;

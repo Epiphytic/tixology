@@ -430,3 +430,27 @@ tx:keepDashboardBrowserKeyAtStableOrigin a tx:Decision ;
     tx:affects tx:dashboardBrowserAccessProof ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/28b31a73fd5ba543841529dac1c749076bad9ae3/docs/workflow/browser-dashboard-design.md#origin-and-scope>,
         <https://github.com/Epiphytic/tixology/blob/28b31a73fd5ba543841529dac1c749076bad9ae3/qa/dashboard-web/qualify.py> .
+
+tx:history tx:includes tx:dashboardReaderInvitationsChange .
+
+tx:dashboardReaderInvitationsChange a tx:PullRequest ;
+    tx:number 437 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/437> ;
+    rdfs:label "feat(dashboard): pair browser readers with scoped invitations" ;
+    tx:workItem "dash-web-04" ;
+    tx:follows tx:dashboardBrowserAccessProofChange ;
+    rdfs:comment "Add scoped pairing and approval, bounded receipt recovery, and schema 117. Update both graphs and record the merge of PR 434." ;
+    tx:affects tx:dashboardReaderInvitations, tx:localAgentActivityDashboard, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Two signed conformance cases passed on each of native SQLite and local workerd. Restart, audit, nonce replay, retention and exact expiry checks passed. Fourteen schema rewind tests passed through schema 117." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/437/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_invitations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invitation_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0117_dashboard_invitations.sql> .
+
+tx:approveOnlyExactPairedBrowserKey a tx:Decision ;
+    rdfs:label "Approve the exact paired browser key for one read scope" ;
+    rdfs:comment "Bind the first verified browser key to the invitation. Recheck the original parent grant and the key during approval. Retain the durable grant and audit after short-lived receipt state expires." ;
+    tx:recordedIn tx:dashboardReaderInvitationsChange ;
+    tx:affects tx:dashboardReaderInvitations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_invitations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md> .
