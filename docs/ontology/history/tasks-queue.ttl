@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:graphSolvabilityOracleChange .
+
+tx:graphSolvabilityOracleChange a tx:PullRequest ;
+    tx:number 418 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/418> ;
+    rdfs:label "test(workflow): specify graph solvability with an exhaustive oracle" ;
+    tx:workItem "au-12" ;
+    rdfs:comment "Document the current task and phase mutation guards, specify the completion and wait categories, and add an independent offline oracle. Update both repository graphs." ;
+    tx:affects tx:graphSolvabilityOracle, tx:phaseAcceptanceGates, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_graph_solvability_oracle.py. Six tests passed, including 32768 three-task cases and 4096 cases with alternative actions." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/418/files>,
+        commit:b2e4886f7fa470f3e60831bb6004b43103099e71,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/graph_solvability_oracle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
+
+tx:classifyCompletionByAvailableFacts a tx:Decision ;
+    rdfs:label "Check each goal under ordered fact assumptions" ;
+    rdfs:comment "Keep each tix, revision and gate fact distinct. Find a route for each required goal with local actions first. Then test known external waits and missing evidence. A structural cycle can still have an alternative route, and one runnable tix gives no evidence about another goal." ;
+    tx:recordedIn tx:graphSolvabilityOracleChange ;
+    tx:affects tx:graphSolvabilityOracle, tx:phaseAcceptanceGates ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
