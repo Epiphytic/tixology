@@ -650,6 +650,13 @@ def main():
             if not args.recover_only and sum(r["stage"] == "build" for r in plan["roles"]) > 1:
                 monitor = ScalingMonitor(plan, path.parent)
                 monitor.tick(time.monotonic())
+                while monitor.failures:
+                    if args.once:
+                        return 1
+                    if stopping:
+                        return 0
+                    time.sleep(.2)
+                    monitor.tick(time.monotonic())
             failures = {}
             retry = {}
             failed = False

@@ -79,6 +79,36 @@ Do not remove a retained claim until you verify the server state.
 Stop the supervisor with SIGTERM.
 Retire the scoped grants after the last verified handoff.
 
+### Run a pool with multiple builders
+
+Add one independently enrolled build row per available worker. Run the parent
+in the project administrator's signing session from the selected project.
+The parent reads the phase schedule and records scaling decisions. Its
+signing session and profile stay out of the child environments. A failed
+initial decision delays startup with bounded backoff. A single pass exits
+unsuccessfully in that case. Recovery-only mode never starts new work.
+
+The roster sets the available workers. The [phase policy](../../docs/workflow/phase-schedule.md)
+sets the maximum number of simultaneous claims. For example, put
+`"scaling": {"window": 1800, "ttl": 300, "budget": 5}` in the plan to
+allow up to five builders with a 30-minute observation window and five
+minutes of evidence freshness. Choose a window appropriate to the role
+lease and the workload. Listeners can stay connected at zero demand.
+Only the claim transaction authorizes an assignment.
+
+The parent checks claim and milestone changes and reassesses at least every
+30 seconds while available. It hashes declared files in the assigned
+workspace against a baseline for each live assignment. It skips unsafe
+paths, links and observations over 64 files or 16 MiB. Only digests go
+to Tix. For long tests, the trusted test or build harness can atomically
+replace `SIGNER.milestone` beside the plan with one ASCII line containing
+`TASK START KIND SHA256`. Use the task ID and start second from the signed
+schedule's `scaling.active_scopes`, one of `test`, `log`, or `resolved`,
+and the lowercase digest of a new result, advancing build milestone or
+resolved review finding. Never emit a timer tick or a new attempt ID as
+evidence. Replaying a digest cannot refresh the observation. Keep this
+directory private and remove stale receipts after the assignment ends.
+
 ## Recover a supervisor Stop checkpoint
 
 On a dedicated, clean worker checkout, add `--resume-stop-once` to the usual
