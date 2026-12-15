@@ -3105,3 +3105,6 @@ mod rdf_linked_intake;
 mod rdf_neighborhood;
 #[path = "authority/rdf_stage.rs"]
 mod rdf_stage;
+
+#[path = "authority/knowledge_policy.rs"]
+mod knowledge_policy;

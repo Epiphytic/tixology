@@ -21,6 +21,7 @@ mod external_references;
 mod forest;
 mod history;
 mod imports;
+mod knowledge_policy;
 mod manifest_registry;
 pub use imports::{mirror_delivery, schema_shapes};
 pub mod mirror_github;
@@ -244,6 +245,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0105_manifest_registry_mirror.sql"),
     include_str!("../../../migrations/0106_manifest_registry_checkpoint.sql"),
     include_str!("../../../migrations/0107_task_handoffs.sql"),
+    include_str!("../../../migrations/0108_knowledge_policy.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -975,6 +977,11 @@ fn dispatch_with_context(
                 body: json!({"linked_intake":"rdf-neighborhood-v1"}),
             });
         }
+        ("GET", ["tasks", id, "policy"]) if req.route == path => {
+            return operation
+                .resolve_task_policy(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "context", "linked"]) => {
             return operation
                 .get_linked_claim_context(id)
@@ -1227,6 +1234,7 @@ fn dispatch_with_context(
             ["bootstrap" | "grants" | "nodes" | "edges" | "history" | "pool-bindings"]
             | ["roots", "recover"],
         ) => true,
+        ("POST", ["rules", _, "promote" | "revoke"]) if req.route == path => true,
         ("POST", ["pool-bindings", _, "remove"] | ["principals", _, "disable"]) => false,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
@@ -1259,6 +1267,8 @@ fn dispatch_with_context(
         ["grants", id, "revoke"] => operation.revoke_grant(id),
         ["keys", key, "revoke"] => operation.revoke_key(key),
         ["nodes"] => operation.create_node(),
+        ["rules", id, "promote"] => operation.promote_policy(id),
+        ["rules", id, "revoke"] => operation.revoke_policy(id),
         ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
         ["nodes", id, "external-references"] => operation.attach_external_reference(id),

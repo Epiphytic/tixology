@@ -258,16 +258,20 @@ tx:watches a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/worker_pool.rs> .
 
 tx:context a tx:Capability ;
+    rdfs:comment "A separate signed read resolves mandatory rules for the effective ticket revision before planning. It does not change a lease or add rules to the claim response." ;
+    rdfs:seeAlso tx:effectiveTicketPolicy ;
     rdfs:label "Authorized context and linked-data export" ;
     rdfs:comment "POST /exports/{format} selects a graph and serializes it as yaml, jsonld or turtle. The CLI provides export and read. Clients can retrieve a readable node by ID after encountering it in a boundary marker. The Turtle import mode exports a selected source graph. Claim context adds an authorized view of the current tix, project specifications, relevant recorded decisions, rules, turn notes, effective grant scopes and a redacted secret catalog." ;
     rdfs:seeAlso tx:planDepthLimitedRdfRetrieval,
         tx:proposeExternalRecordReferences ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/lib.rs> ;
     tx:partOf tx:specification ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/tests/formats.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs> .
@@ -361,3 +365,19 @@ tx:taskProgressHandoffs a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#save-a-progress-report-ak02> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
+
+tx:effectiveTicketPolicy a tx:Capability ;
+    rdfs:label "Resolve signed rules for an effective ticket revision" ;
+    tx:partOf tx:context ;
+    rdfs:seeAlso tx:authority, tx:migrations, tx:executionBriefBaseline ;
+    rdfs:comment "Signed POST requests to /rules/{id}/promote and /rules/{id}/revoke require write access to /spec/rules/ and the expected revision. A new rule starts with expected revision zero. The highest effective revision controls the rule. Expiry or revocation cannot restore an earlier revision.",
+        "GET /tasks/{id}/policy checks the effective assignment. All selectors must match. Selectors cover project, phase membership, ticket, capability IRI, component, file and path pattern. The resolver checks declared paths and file names it recognizes in the ticket. A file and pattern in the same selector must match the same path.",
+        "The response combines equal obligations with the same effect and retains the source rule IDs and revisions. Requirements cover permissions, follow-up tickets, paired edits, tests, approvals and migrations. Opposing effects or missing required permissions set ready to false. An unreadable ticket returns HTTP 404. An unreadable applicable rule returns HTTP 403.",
+        "The resolver scans at most 2048 candidates and allows up to 256 rules after path matching. It limits the result to 256 KiB. Exceeding a limit returns HTTP 409 without a partial result." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0108_knowledge_policy.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-policy.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/knowledge_policy_upgrade.py> .
