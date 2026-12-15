@@ -1433,7 +1433,9 @@ tx:reportIncompletePreviousWork a tx:Decision ;
 tx:history tx:includes tx:authorityFixtureBooleanBindingChange .
 
 tx:authorityFixtureBooleanBindingChange a tx:PullRequest ;
-    tx:number 409 ; tx:state "open" ;
+    tx:number 409 ; tx:state "merged" ;
+    tx:mergeCommit commit:4d7cb856ba9d06aa751f030bca0f74d5792b2b0a ;
+    tx:mergedAt "2026-12-15T12:22:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/409> ;
     rdfs:label "test(domain): bind booleans in the authority fixture (AK16)" ;
     tx:workItem "ak16-domain-release" ;
@@ -1441,7 +1443,7 @@ tx:authorityFixtureBooleanBindingChange a tx:PullRequest ;
     rdfs:seeAlso tx:reportIncompletePreviousWork ;
     rdfs:comment "Bind boolean SQL arguments as integers in the domain authority test fixture. Production policy behavior is unchanged. Update both graphs, record the merge of PR 408 and document the dev retry." ;
     tx:affects tx:verification, tx:effectiveTicketPolicy, tx:repositoryOntologies ;
-    tx:verification "All ten knowledge_policy authority tests failed on the PR 407 merge because the SQLite fixture rejected false. All ten passed in 20.05 seconds after the fix. Domain Clippy passed for all targets with warnings denied.",
+    tx:verification "All ten knowledge_policy authority tests failed on the PR 407 merge because the SQLite fixture rejected false. All ten passed in 20.05 seconds after the fix. The Opus review reran the authority suite with 171 tests passed and two ignored. Domain Clippy passed for all targets with warnings denied.",
         "On dev at 038e43b8 the same scoped worker retrieved authorized file memory in JSON and text with incomplete graph coverage due to source_limit. Reads preserved the expiry timestamp. Two seconds after expiry the query returned no matches and GET returned HTTP 404. Signed canary ak16-dev-26f3cf98 completed with comment 2862." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/409/files>, commit:4feec422f8eeb6af95724cdfed3b33a1f3a0b0d6,
         commit:038e43b815d4099c348076acd42917541a53f8e8,
