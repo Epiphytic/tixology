@@ -27,6 +27,55 @@ commands for a ticket. The response contains `scope`, `permissions` and
 requires the write grant. The service checks grants when it processes each
 command. A missing or unreadable ticket produces the same scoped help error.
 
+## Role preflight
+
+Use preflight before you take or resume the current role. Run it in the
+intended Git worktree with the exact effective work revision.
+
+```sh
+tix preflight TASK --role builder --revision 3 --json
+tix preflight TASK --role ontology-reviewer --revision 3 --offline
+```
+
+Select `coordinator`, `builder`, `ontology-reviewer`, `technical-reviewer`,
+or `integrator`. Select the independent review role specified by the
+workflow. The coordinator check follows the current coordinator step for
+that ticket. A plain builder ticket uses the ordinary claim gates. Managed
+roles use the qualified workflow projection for the selected signer.
+
+Run the online check in the existing signing session. It uses the
+launcher's selected project or the explicit `--origin` and `--project`.
+The service checks the revision, prerequisites, scoped authority,
+recorded evidence, and handoff for the current role. For a lease
+acquisition, it checks schedule capacity, lease retry limits, and budget
+availability. A ready report applies to the current read. The acquisition
+or transition still performs its own checks.
+
+The CLI checks the local Git tool, the pinned worktree when available, the
+working tree status, and the required artifact object. Preserve local
+changes before using a clean checkout. A provider attestation must come
+from the integration adapter. Use `--offline` for the local checks when
+service evidence is unavailable.
+
+The CLI and the signed `GET /tasks/ID/preflight?role=ROLE&revision=N` use
+`role-preflight-v1`. The report contains the task ID, role, verified signing
+principal, expected and effective revisions, workflow digest, transition,
+artifact head, and
+`checks`. Values that require unavailable evidence are null. Each check
+contains `check`, `status`, `code`, and `action`. The statuses are
+`pass`, `failed`, and `unavailable`. Every failed or unavailable check
+supplies a corrective action.
+
+| Exit | Result |
+| --- | --- |
+| 0 | All checks passed. |
+| 1 | One or more checks failed. |
+| 2 | The command input is invalid. |
+| 4 | No check failed, and at least one result is unavailable. |
+
+The service returns a report for a readable ticket even if a gate fails.
+A missing or unreadable ticket returns the same scoped error.
+
 ## Capture and recovery
 
 1. Give each capture a stable ID and a readable scope.

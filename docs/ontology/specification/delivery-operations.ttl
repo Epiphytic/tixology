@@ -778,7 +778,21 @@ tx:cliCurrentAssignment a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/current.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/execution_brief.rs> .
 
+tx:scopedRolePreflight a tx:Capability ;
+    rdfs:label "Check a scoped role at the exact work revision" ;
+    rdfs:comment "The read-only CLI and signed GET /tasks/ID/preflight use role-preflight-v1 for coordinator, builder, ontology reviewer, technical reviewer and integrator. Use the selected signing principal and expected work revision. Check authority, dependencies, current transition, evidence and handoff. For lease acquisition also check capacity, retry limits and budget availability.",
+        "Local checks cover Git, the pinned worktree, worktree dirt and required artifact object. Offline mode performs local checks. Missing evidence, including unavailable integration provider attestation, is reported as unavailable. Failed or unavailable gates include corrective actions. A missing or unreadable tix gives the same scoped error. The acquisition or transition rechecks its gates." ;
+    tx:partOf tx:cliCompatibilityDoctor ;
+    rdfs:seeAlso tx:workflowScopedRoleStandby, tx:scopedRolePreflightChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-cli-contract.md#role-preflight> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/role_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor/preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/role_preflight.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/role_preflight_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/role_preflight.py> .
+
 tx:cliCompatibilityDoctor a tx:Capability ;
+    rdfs:seeAlso tx:scopedRolePreflight ;
     rdfs:label "Diagnose CLI, host, signing and service compatibility" ;
     rdfs:comment "The doctor command checks the CLI version and launcher, host executables, the selected agent-turn package, declared hook files and source inventory where available. Native hook enablement and trust remain unverified. An explicit directory has priority over an explicit version. Either selection takes priority over the inherited Claude package directory. A retained version can be inspected in place. Automatic cache selection examines up to 32 entries and requires an explicit selection for larger caches or multiple installed versions.",
         "Doctor uses the inherited broker to check public identity, scope and any turn binding. Optional read probes check the selected service. Without a verified signer, the probe can observe reachability and an authentication challenge. Offline mode omits HTTP. Each broker message has a 500 ms limit, each probe has a 600 ms limit and the report has a four-second diagnostic deadline.",

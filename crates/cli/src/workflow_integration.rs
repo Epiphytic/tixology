@@ -4,17 +4,13 @@ mod merge;
 mod observation;
 
 use super::*;
+use crate::bounded_process::process_output;
 use clap::{Args as ClapArgs, Subcommand};
 use github::{AuthorizedPull, Decimal, GitHub};
 use serde::Deserialize;
-use std::{
-    os::unix::process::CommandExt,
-    path::PathBuf,
-    process::{Command as ChildCommand, ExitStatus, Stdio},
-    sync::mpsc,
-    thread,
-    time::Instant,
-};
+use std::path::PathBuf;
+#[cfg(test)]
+use std::time::Instant;
 
 pub(super) const INTEGRATION_PREVIEW_DIGEST: &str =
     "40930aaffd1e6581b77c3e8d1dc90795ff029de67830e57132f38de1e430f524";
@@ -711,58 +707,6 @@ fn checked_oid(value: &str) -> Result<()> {
     }
 }
 
-fn process_output(
-    command: &mut ChildCommand,
-    limit: usize,
-    deadline: Instant,
-) -> Result<(ExitStatus, Vec<u8>)> {
-    if Instant::now() >= deadline {
-        return Err("integration verifier deadline exceeded".into());
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
-    let result = (|| -> Result<_> {
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("missing integration verifier output pipe")?;
-        let (sender, receiver) = mpsc::sync_channel(1);
-        thread::Builder::new().spawn(move || {
-            let mut bytes = Vec::new();
-            let read = stdout.take(limit as u64 + 1).read_to_end(&mut bytes);
-            let _ = sender.send(read.map(|_| bytes));
-        })?;
-        let bytes = receiver
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| "integration verifier deadline exceeded or output unavailable")??;
-        if bytes.len() > limit {
-            return Err("integration verifier output exceeds its byte limit".into());
-        }
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return Ok((status, bytes));
-            }
-            if Instant::now() >= deadline {
-                return Err("integration verifier deadline exceeded".into());
-            }
-            thread::sleep(Duration::from_millis(2));
-        }
-    })();
-    if result.is_err() {
-        if let Ok(group) = i32::try_from(child.id()) {
-            // The process group was created above for this child and its helpers.
-            unsafe { libc::kill(-group, libc::SIGKILL) };
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -806,7 +750,7 @@ mod tests {
     #[test]
     fn verifier_subprocess_is_bounded_by_bytes_and_time() {
         let output = process_output(
-            ChildCommand::new("sh").args(["-c", "printf 123456789"]),
+            std::process::Command::new("sh").args(["-c", "printf 123456789"]),
             8,
             Instant::now() + Duration::from_secs(2),
         )
@@ -814,7 +758,7 @@ mod tests {
         assert!(output.to_string().contains("byte limit"));
 
         let timed = process_output(
-            ChildCommand::new("sh").args(["-c", "sleep 10"]),
+            std::process::Command::new("sh").args(["-c", "sleep 10"]),
             8,
             Instant::now() + Duration::from_millis(20),
         )

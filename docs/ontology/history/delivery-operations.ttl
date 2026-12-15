@@ -28,6 +28,29 @@ tx:inspectHookInventoryWithoutStartingHost a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/cli-doctor.md#plugin-and-hooks>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor/plugin.rs> .
 
+tx:history tx:includes tx:scopedRolePreflightChange .
+
+tx:scopedRolePreflightChange a tx:PullRequest ;
+    tx:number 450 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/450> ;
+    rdfs:label "feat(workflow): preflight scoped roles without taking work" ;
+    tx:workItem "au-11" ;
+    tx:follows tx:cliCompatibilityDoctorChange ;
+    rdfs:comment "Add signed and local role preflight with versioned checks and corrective actions. Update both graphs and record the merge of PR 449." ;
+    tx:affects tx:scopedRolePreflight, tx:cliCompatibilityDoctor, tx:workflowScopedRoleStandby, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Signed SQLite and local workerd passed all five roles, exact gate and principal checks, dirty, offline and timeout checks, and handoff reconciliation. Durable state stayed unchanged. Missing provider evidence returned unavailable. Across 16 ordinary and five scoped reads, medians were 28.32 and 39.44 ms on SQLite and 8.68 and 15.07 ms on workerd. Local smoke and repository ontology checks passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/450/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-cli-contract.md#role-preflight>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/role_preflight.py> .
+
+tx:reportUnavailableRoleEvidenceExplicitly a tx:Decision ;
+    rdfs:label "Distinguish a failed role gate from unavailable evidence" ;
+    rdfs:comment "Return signed read-only evidence for the current role and revision. Report unavailable checks separately and leave lease acquisition and transition authority to the existing write operations." ;
+    tx:recordedIn tx:scopedRolePreflightChange ;
+    tx:affects tx:scopedRolePreflight ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/role_preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/role_preflight.py> .
+
 tx:history tx:includes tx:cliCurrentAssignmentChange .
 
 tx:cliCurrentAssignmentChange a tx:PullRequest ;
