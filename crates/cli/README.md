@@ -61,7 +61,8 @@ or `--legacy` for the previous text format. Use `--json` to get the
 complete page, exact times, and total match count. Both `--legacy`
 and `--json` keep the previous default limit of 20. Use `--limit`
 to set the page size explicitly. Use `--fields id,status` to select
-JSON row fields or `--ids-only` to print one ID per line.
+JSON row fields or `--ids-only` to print one ID per line. Both default
+to five results.
 
 List returns tix in path order. Use `--cursor` with the returned
 `next_cursor` and the same filters to read the next list page. Search

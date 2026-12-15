@@ -92,9 +92,8 @@ fn relative_age(row: &Value, now: u64) -> Option<String> {
     })
 }
 
-fn id(out: &mut impl Write, row: &Value) -> Output<()> {
-    let id = row["id"]
-        .as_str()
+fn id(out: &mut impl Write, value: Option<&str>) -> Output<()> {
+    let id = value
         .filter(|id| !id.is_empty() && !id.chars().any(char::is_control))
         .ok_or_else(|| {
             failure("result has no source ID. Use --json to inspect the complete response.")
@@ -118,7 +117,7 @@ impl Display {
         }
         if self.ids_only {
             for row in rows {
-                id(&mut out, row)?;
+                id(&mut out, row["id"].as_str())?;
             }
             let mut notices = io::stderr().lock();
             resolution_notice(&mut notices, result)?;
@@ -133,7 +132,9 @@ impl Display {
                 details(&mut out, "Files", &row["files"]).map_err(failure)?;
             }
         } else if rows.is_empty() {
-            if incomplete {
+            if result["resolution"] == "matched" {
+                writeln!(out, "No results on this page.").map_err(failure)?;
+            } else if incomplete {
                 writeln!(out, "No results matched in the records searched.").map_err(failure)?;
             } else {
                 writeln!(out, "No readable results matched.").map_err(failure)?;
@@ -170,6 +171,12 @@ impl Display {
         }
         if !header.is_empty() {
             writeln!(out, "{}", header.join(" · "))?;
+        }
+        if self.brief {
+            if let Some(line) = legacy_summary(row).and_then(|summary| summary.lines().next()) {
+                writeln!(out, "  {}", text(line))?;
+            }
+            return Ok(());
         }
         if !self.evidence {
             if let Some(summary) = legacy_summary(row) {
@@ -217,18 +224,24 @@ impl Display {
         fallback_id: &str,
         outcome: &str,
     ) -> Output<()> {
-        if self.json || self.full || self.legacy {
+        if self.brief || self.evidence {
+            return self.row(&mut io::stdout().lock(), result).map_err(failure);
+        }
+        if self.json || self.full || self.legacy || !self.fields.is_empty() {
             return self.record(result);
         }
-        let id = result["id"]
+        let identifier = result["id"]
             .as_str()
             .or_else(|| result["track"].as_str())
             .unwrap_or(fallback_id);
+        if self.ids_only {
+            return id(&mut io::stdout().lock(), Some(identifier));
+        }
         let outcome = result["disposition"]
             .as_str()
             .or_else(|| result["action"].as_str())
             .unwrap_or(outcome);
-        let mut fields = vec![short(id), short(outcome)];
+        let mut fields = vec![short(identifier), short(outcome)];
         if let Some(sequence) = result["sequence"]
             .as_u64()
             .or_else(|| result["lifecycle"]["sequence"].as_u64())
@@ -251,7 +264,7 @@ impl Display {
         } else if !self.fields.is_empty() {
             json(&mut out, &self.project(result))
         } else if self.ids_only {
-            id(&mut out, result)
+            id(&mut out, result["id"].as_str())
         } else if self.brief && result["id"].is_string() {
             brief_row(&mut out, result).map_err(failure)
         } else if self.full || self.brief || (!self.evidence && result["id"].as_str().is_none()) {

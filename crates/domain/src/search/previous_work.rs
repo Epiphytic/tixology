@@ -636,11 +636,6 @@ impl Operation<'_> {
             .sort_unstable_by(|a, b| (a.distance, a.kind, &a.id).cmp(&(b.distance, b.kind, &b.id)));
         let next = offset + u32::from(limit);
         let next_offset = ((next as usize) < items.len()).then_some(next);
-        let items: Vec<_> = items
-            .into_iter()
-            .skip(offset as usize)
-            .take(usize::from(limit))
-            .collect();
         let resolution = if items.is_empty() {
             Resolution::NotFound
         } else {
@@ -652,7 +647,11 @@ impl Operation<'_> {
             incomplete_reason: graph.incomplete_reason,
             truncated: next_offset.is_some(),
             next_offset,
-            items,
+            items: items
+                .into_iter()
+                .skip(offset as usize)
+                .take(usize::from(limit))
+                .collect(),
             candidates: vec![],
         })
     }

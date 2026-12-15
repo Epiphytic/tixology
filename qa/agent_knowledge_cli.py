@@ -180,7 +180,8 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     assert denied == missing and "404" in denied
     denied = invoke("learn", "help", "--ticket", "ticket", "--phase", "delivery", actor=4, code=1)
     assert denied == missing
-    suggestion = ("learn", "record", "idea", "Quartz needs a warm cache.", "--ticket", "ticket")
+    suggestion = ("learn", "record", "idea", "Quartz needs a warm cache.", "--ticket", "ticket",
+                  "--evidence", EVIDENCE)
     suggested = read(*suggestion, actor=2)
     assert suggested["disposition"] == "suggested" and suggested == read(*suggestion, actor=2)
     assert "idea" not in {item["id"] for item in read("search", "quartz", actor=2)["hits"]}
@@ -189,6 +190,8 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     approved = read("learn", "approve", "idea", actor=3)
     assert approved["disposition"] == "published" and approved == read("learn", "approve", "idea", actor=3)
     assert read("learn", "read", "idea", actor=2) == approved
+    assert invoke("learn", "approve", "idea", "--brief", actor=3) == "idea\n  Quartz needs a warm cache.\n"
+    assert invoke("learn", "approve", "idea", "--evidence", actor=3) == f"idea\n  Evidence {EVIDENCE}\n"
 
     # Use a signed lease for the CLI's read-only selector without native credential storage.
     claim = send("POST", "/tasks/ticket/claim", {"lease_seconds": 300}, actor=2)
@@ -262,6 +265,9 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     assert read("learn", "record", "unbound", "Project evidence.")["scope"] == {"project": PROJECT}
 
     assert read("learn", "activate-version", "cli", "v1")["version"] == "v1"
+    for track, flag in (("brief-track", "--brief"), ("evidence-track", "--evidence")):
+        assert invoke("learn", "activate-version", track, "v1", flag) == ""
+        assert read("learn", "version", track)["version"] == "v1"
     assert "409" in invoke("learn", "activate-version", "cli", "v2", "--expected-version", "v0", code=1)
     assert read("learn", "version", "cli")["version"] == "v1"
     proxy.drop.add(("POST", f"/projects/{PROJECT}/memory-versions/cli"))
@@ -337,6 +343,10 @@ def compact_output(invoke, read, proxy):
     assert "SECOND LINE" in legacy and "test:compact-evidence" in legacy and len(brief) < len(legacy) / 2
     assert "SECOND LINE" in invoke(*command, "--full", "--limit", "1")
     assert not invoke(*command, "--offset", "8", "--ids-only")
+    for offset in ("8", "9"):
+        empty_page = read(*command, "--offset", offset)
+        assert empty_page["resolution"] == "matched" and not empty_page["items"], empty_page
+        assert "No results on this page." in invoke(*command, "--offset", offset)
     assert "field" in invoke(*command, "--fields", "id,id", code=2)
     assert "accepted_at" in invoke("list", "--fields", "id,accepted_at", "--limit", "1")
     assert " ago" in invoke("list", "--limit", "1")

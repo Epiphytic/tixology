@@ -604,8 +604,8 @@ detailed text format and its default limit of 20 results.
 
 Use `--json` for complete response fields and exact times. Its default
 limit is 20 for compatibility with scripts. Use `--fields id,kind` to
-get a JSON page with only those fields in each row. Page information
-stays in the response. Use `--ids-only` for one ID per line on standard
+get a JSON page with only those fields in each row and a default limit
+of five. Page information stays in the response. Use `--ids-only` for one ID per line on standard
 output. Page instructions go to standard error in this mode.
 
 Use `--limit` to set the page size from 1 to 100. Repeat the query with

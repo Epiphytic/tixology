@@ -154,7 +154,7 @@ pub(crate) struct Receipt {
 pub(crate) struct Review {
     id: String,
     #[command(flatten)]
-    output: WriteDisplay,
+    output: Display,
 }
 
 #[derive(Args)]
@@ -165,7 +165,7 @@ pub(crate) struct ActivateVersion {
     #[arg(long)]
     expected_version: Option<String>,
     #[command(flatten)]
-    output: WriteDisplay,
+    output: Display,
 }
 
 #[derive(Args)]
@@ -401,6 +401,8 @@ impl Connection<'_> {
             Learn::Read(args) => args.output.validate()?,
             Learn::Receipt(args) => args.output.validate()?,
             Learn::Version(args) => args.output.validate()?,
+            Learn::Approve(args) | Learn::Reject(args) => args.output.validate()?,
+            Learn::ActivateVersion(args) => args.output.validate()?,
             _ => {}
         }
         match command {
