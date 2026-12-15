@@ -6,7 +6,9 @@
 tx:history tx:includes tx:cliRoleHelpChange .
 
 tx:cliRoleHelpChange a tx:PullRequest ;
-    tx:number 421 ; tx:state "open" ;
+    tx:number 421 ; tx:state "merged" ;
+    tx:mergeCommit commit:cc56a3a83a4563bec32583b94f02cd04eec5933f ;
+    tx:mergedAt "2026-12-15T19:04:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/421> ;
     rdfs:label "feat(cli): group help by role and explain unfinished work" ;
     tx:workItem "au-02" ;
