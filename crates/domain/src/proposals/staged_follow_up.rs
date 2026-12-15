@@ -143,10 +143,10 @@ impl Operation<'_> {
             return Err(Failure::forbidden());
         }
 
-        let Approval::Create(child, document) = self.plan_approval(id, change)? else {
+        let Approval::Create(child, document, priority) = self.plan_approval(id, change)? else {
             return Err(Failure::internal());
         };
-        let result = self.insert_unaccepted_follow_up(document, child)?;
+        let result = self.insert_unaccepted_follow_up(document, child, priority)?;
         let result_id = result["id"].as_str().ok_or_else(Failure::internal)?;
         let version = result["version"].as_i64().ok_or_else(Failure::internal)?;
         let revision = self.effective_work_revision(result_id)?.unwrap_or(version);

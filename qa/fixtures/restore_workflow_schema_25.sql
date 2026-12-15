@@ -1,3 +1,6 @@
+DROP TABLE IF EXISTS finding_capture_receipts;
+
+
 -- Remove the schema 114 path index before replaying task migrations.
 DROP INDEX IF EXISTS unfinished_ticket_paths;
 

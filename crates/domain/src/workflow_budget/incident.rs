@@ -135,6 +135,7 @@ impl Operation<'_> {
                 self.insert_unaccepted_follow_up(
                     json!({"root":root.id,"finding":fingerprint,"capability":input.capability,"phase":input.phase,"class":input.class}),
                     record,
+                    crate::forest::DEFAULT_TASK_PRIORITY,
                 )?;
                 json!(child)
             } else {

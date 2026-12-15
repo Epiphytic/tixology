@@ -42,6 +42,7 @@ impl Replay {
             | ["tasks", "list"]
             | ["secrets", "check" | "status"] => Self::ReadOnly,
             ["graph", "check"]
+            | ["tasks", "add", "preview"]
             | ["imports", "rdf-stage", "version" | "read"]
             | ["imports", "rdf-mirror", "status"]
             | ["registry", "read" | "payload" | "discover" | "receipt"]
@@ -52,6 +53,7 @@ impl Replay {
                 Self::ReadOnly
             }
             // These endpoints compare a stored request digest for replay.
+            ["tasks", "add"] if path == request.route => Self::Idempotent,
             ["tasks", "handoff" | "provision"] | ["tasks", _, "turn"] => Self::Idempotent,
             // Begin rediscovers the manifest-bound upload. Advance continues
             // durable validation, and the part and commit routes replay receipts.

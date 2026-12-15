@@ -314,6 +314,8 @@ enum MirrorCommand {
 enum Command {
     /// Diagnose CLI, plugin, signing session, and service compatibility
     Doctor(doctor::OptionsDoctor),
+    /// Capture a finding under an authorized parent
+    Add(agent::add::CaptureArgs),
     #[command(hide = true)]
     ActivityWatchFiles {
         root: std::path::PathBuf,
@@ -855,7 +857,8 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Context(_)
+            Self::Add(_)
+            | Self::Context(_)
             | Self::Current(_)
             | Self::Knowledge(_)
             | Self::Search(_)
@@ -1681,6 +1684,12 @@ fn main() -> ExitCode {
     });
     if let Command::Doctor(args) = &options.command {
         return doctor::run(args, &options);
+    }
+    if let Command::Add(args) = &options.command
+        && let Err((code, error)) = args.validate_input_mode()
+    {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+        return ExitCode::from(code);
     }
     if let Command::Code(command) = &options.command {
         return match command.execute() {

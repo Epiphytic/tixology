@@ -51,7 +51,7 @@ pub(super) fn view(client: &Client<'_>, args: AssignmentArgs, context: bool) -> 
     }
 }
 
-fn load_binding() -> Output<Option<Value>> {
+pub(super) fn load_binding() -> Output<Option<Value>> {
     env::var_os("TIXOLOGY_TURN_BINDING")
         .map(|path| {
             if path.is_empty() || path == "-" {

@@ -19,6 +19,7 @@ pub use deployment::{
 mod execution_brief;
 mod export;
 mod external_references;
+mod finding_capture;
 mod forest;
 mod graph_check;
 pub mod graph_solvability;
@@ -260,6 +261,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0112_knowledge_search.sql"),
     include_str!("../../../migrations/0113_workflow_schedule_scaling.sql"),
     include_str!("../../../migrations/0114_unfinished_ticket_paths.sql"),
+    include_str!("../../../migrations/0115_finding_capture_receipts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1161,6 +1163,16 @@ fn dispatch_with_context(
             return operation
                 .rdf_retrieval(action)
                 .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", "add", "preview"]) if req.route == path => {
+            return operation
+                .capture_finding(true)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["tasks", "add"]) if req.route == path => {
+            return operation
+                .capture_finding(false)
+                .map(|body| Reply { status: 201, body });
         }
         ("POST", ["imports", "validate"]) if req.route == path => {
             return operation
