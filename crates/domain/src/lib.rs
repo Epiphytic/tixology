@@ -1091,6 +1091,12 @@ fn dispatch_with_context(
                 .check_graph()
                 .map(|body| Reply { status: 200, body });
         }
+        #[cfg(feature = "workflow-role-preview")]
+        ("POST", ["workflow", "stale"]) if req.route == path => {
+            return operation
+                .read_stale_work()
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["tasks", "list"]) if req.route == path => {
             return operation
                 .list_tickets()

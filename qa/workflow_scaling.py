@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent
 import role_standby as standby
 
 SCALING = RELEASE + "/scaling"
+STALE = RELEASE.split("/phases/", 1)[0] + "/workflow/stale"
 DECISION_KEYS = {"active", "productive", "limit", "admit", "reason", "next"}
 
 
@@ -123,6 +124,10 @@ def exercise(host, options, state, signer):
         primary_route, primary_body = claim_request(primary)
         conflict_route, conflict_body = claim_request(conflict)
 
+        send("POST", STALE, {"phase": "release"}, actor=3, status=403)
+        assert send("POST", STALE, {"phase": "release"})["assignments"] == []
+        send("POST", STALE, {"phase": "release", "thresholds": {"idle": 0}}, status=400)
+        send("POST", STALE, {"phase": "missing"}, status=404)
         assert decision(send)["limit"] == 1
         send("POST", SCALING, {}, actor=3, status=403)
         baseline = decision(send, {"window": 1, "ttl": 2, "budget": 2})
@@ -131,6 +136,10 @@ def exercise(host, options, state, signer):
 
         receipt = send("POST", primary_route, primary_body, actor=3, raw=True)
         window_open = monotonic() + 1.05
+        (unknown,) = send("POST", STALE, {"phase": "release"})["assignments"]
+        assert (unknown["id"], unknown["state"], unknown["reason"]) == (
+            "primary", "unknown", "worker_visibility_unknown",
+        ), unknown
         stale_claim = {**conflict_body, "expected_revision": conflict_body["expected_revision"] + 1}
         send("POST", conflict_route, stale_claim, actor=3, status=409)
         send("POST", conflict_route, conflict_body, actor=3, status=409)
@@ -145,6 +154,10 @@ def exercise(host, options, state, signer):
         send("POST", SCALING, {"events": [{**observation, "kind": "accepted"}]}, status=400)
         observation, expanded = observe_workspace(send, state.with_name(f"{state.name}-workspace"), window_open)
         assert expanded["active"] == expanded["productive"] == 1, expanded
+        stale = send("POST", STALE, {"phase": "release"})
+        assert stale["protocol"] == "stale-v1", stale
+        (progress,) = stale["assignments"]
+        assert progress["state"] == "progress" and "digest" not in progress, progress
         assert expanded["limit"] == 2 and len(expanded["admit"]) == 1, expanded
         assert expanded["admit"][0] in {"left", "right"}, expanded
         send("POST", conflict_route, conflict_body, actor=3, status=409)
@@ -180,6 +193,30 @@ def exercise(host, options, state, signer):
     replayed_events, replayed_limits = ledger(state)
     assert replayed_events == events, replayed_events
     assert len(replayed_limits) == len(limits) + 1 and replayed_limits[:-1] == limits, replayed_limits
+    # Seed an accumulated history with the host stopped. The nearest old
+    # observation is just before the lease, even if it shares the same second.
+    with closing(sqlite3.connect(project_db(state))) as db, db:
+        (start,) = db.execute(
+            "SELECT MAX(recorded_at) FROM workflow_working_role_leases WHERE task_id = 'primary'"
+        ).fetchone()
+        db.executemany(
+            """INSERT INTO workflow_schedule_scaling_events
+               (phase_id, task_id, kind, digest, recorded_at)
+               VALUES ('release', 'primary', 'diff', ?, ?)""",
+            ((format(index, "064x"), start - 1) for index in range(4097)),
+        )
+    with host(state, **options) as origin:
+        result = request(origin, signer)("POST", STALE, {"phase": "release"})
+        progress = next(row for row in result["assignments"] if row["id"] == "primary")
+        assert progress["last_progress_at"] == events[0][3] // 1_000_000, progress
+
+    with closing(sqlite3.connect(project_db(state))) as db, db:
+        db.execute(
+            "UPDATE workflow_schedule_scaling_events SET recorded_at = ? WHERE recorded_at = ?",
+            (start, start - 1),
+        )
+    with host(state, **options) as origin:
+        request(origin, signer)("POST", STALE, {"phase": "release"}, status=413)
     return tuple(tuple(result[key] for key in ("active", "productive", "limit"))
                  for result in (baseline, expanded, replayed))
 

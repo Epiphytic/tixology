@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "rdf")]
 pub mod rdf;
 pub mod redaction;
+pub mod stale;
 
 /// Maximum signed request envelope size, including JSON encoding.
 pub const MAX_BODY_BYTES: usize = 64 * 1024;
@@ -136,6 +137,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                 || matches!(route, "/graph/check" | "/graph/dependencies")
                 || route == "/tasks/add/preview"
                 || route == "/tasks/list"
+                || route == "/workflow/stale"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
                 || route == "/schemas/history"

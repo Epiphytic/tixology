@@ -109,17 +109,12 @@ struct Evidence {
 
 impl Evidence {
     fn progress(&self) -> bool {
-        matches!(
-            self.kind.as_str(),
-            "diff" | "test" | "log" | "resolved" | "accepted"
-        )
+        tixology::stale::scaling_progress(&self.kind)
     }
 
     fn interference(&self) -> bool {
-        matches!(
-            self.kind.as_str(),
-            "overlap" | "invalidated" | "repair" | "review_retry" | "test_retry"
-        )
+        matches!(self.kind.as_str(), "overlap" | "invalidated" | "repair")
+            || tixology::stale::retry(&self.kind)
     }
 
     fn key(&self) -> (&str, &str, &str) {
@@ -502,6 +497,48 @@ mod tests {
         assert_eq!(later["productive"], 0);
         assert_eq!(later["limit"], 1);
         assert!(later["metrics"]["idle_slot_seconds"].as_u64().unwrap() > 0);
+    }
+
+    #[test]
+    fn same_trace_expires_scaler_productivity_before_stale_progress() {
+        use tixology::stale::{Snapshot, State, Thresholds, assess};
+
+        let assignment = task("a", "a.rs");
+        let checked = event("a", 2, "test", "verified-test");
+        let original = decide(&input(
+            3,
+            Value::Null,
+            vec![assignment.clone()],
+            vec![],
+            vec![checked.clone()],
+        ));
+        assert_eq!(original["productive"], 1);
+        let events = vec![
+            checked,
+            event("a", 19, "test", "verified-test"),
+            event("a", 20, "heartbeat", "alive"),
+        ];
+        let later = decide(&input(
+            20,
+            original,
+            vec![assignment.clone()],
+            vec![],
+            events.clone(),
+        ));
+        assert_eq!(later["productive"], 0);
+        let mut snapshot: Snapshot = serde_json::from_value(json!({
+            "now": 20, "events": events,
+            "active": [{"id": assignment["id"], "stage": "build", "start": assignment["start"],
+                        "expires": 80, "worker": {"state": "running", "at": 20}}]
+        }))
+        .unwrap();
+        let thresholds = Thresholds {
+            idle: 30,
+            ..Thresholds::default()
+        };
+        assert_eq!(assess(&snapshot, thresholds)[0].state, State::Progress);
+        snapshot.now = 32;
+        assert_eq!(assess(&snapshot, thresholds)[0].state, State::Stale);
     }
 
     #[test]

@@ -150,3 +150,6 @@ mod scaling;
 
 #[cfg(feature = "workflow-role-preview")]
 mod adaptive;
+
+#[cfg(feature = "workflow-role-preview")]
+mod stale;
