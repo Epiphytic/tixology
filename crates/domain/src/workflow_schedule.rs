@@ -44,6 +44,52 @@ impl Operation<'_> {
         stage: ScheduleStage,
         replacing_ordinary_lease: bool,
     ) -> Result<bool, Failure> {
+        if !self.static_schedule_has_capacity(task, stage, replacing_ordinary_lease)? {
+            return Ok(false);
+        }
+        match stage {
+            ScheduleStage::Build => {
+                self.adaptive_build_has_capacity(task, replacing_ordinary_lease)
+            }
+            #[cfg(feature = "workflow-role-preview")]
+            ScheduleStage::Review | ScheduleStage::Integration => Ok(true),
+        }
+    }
+
+    #[cfg(not(feature = "workflow-role-preview"))]
+    fn adaptive_build_has_capacity(
+        &self,
+        task: &str,
+        replacing_ordinary_lease: bool,
+    ) -> Result<bool, Failure> {
+        // Hosts without the preview policy can still enforce a pause or
+        // admit one builder without evaluating scope conflicts.
+        Ok(self
+            .query(
+                "SELECT 1 FROM workflow_phase_members member
+                 JOIN workflow_schedule_scaling_limits limits USING (phase_id)
+                 WHERE member.task_id = ?1 AND (
+                    limits.build_limit = 0 OR EXISTS (
+                        SELECT 1 FROM workflow_schedule_phase_leases lease
+                        WHERE lease.phase_id = member.phase_id AND lease.stage = 'build'
+                          AND lease.expires_at > ?2 AND (?3 = 0 OR lease.task_id != ?1)
+                    )
+                 ) LIMIT 1",
+                &[
+                    json!(task),
+                    json!(self.now_micros),
+                    json!(replacing_ordinary_lease),
+                ],
+            )?
+            .is_empty())
+    }
+
+    fn static_schedule_has_capacity(
+        &self,
+        task: &str,
+        stage: ScheduleStage,
+        replacing_ordinary_lease: bool,
+    ) -> Result<bool, Failure> {
         Ok(self
             .query(
                 "SELECT 1 FROM workflow_phase_members member
@@ -68,3 +114,9 @@ impl Operation<'_> {
 
 #[cfg(feature = "workflow-role-preview")]
 mod preview;
+
+#[cfg(feature = "workflow-role-preview")]
+mod scaling;
+
+#[cfg(feature = "workflow-role-preview")]
+mod adaptive;

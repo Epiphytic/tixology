@@ -254,6 +254,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0110_knowledge_memory.sql"),
     include_str!("../../../migrations/0111_knowledge_memory_lifecycle.sql"),
     include_str!("../../../migrations/0112_knowledge_search.sql"),
+    include_str!("../../../migrations/0113_workflow_schedule_scaling.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1095,11 +1096,10 @@ fn dispatch_with_context(
                 .map(|body| Reply { status: 200, body });
         }
         #[cfg(feature = "workflow-role-preview")]
-        ("POST", ["phases", _, "schedule"] | ["phases", _, "schedule", "listeners"])
-            if req.route == path =>
-        {
-            false
-        }
+        (
+            "POST",
+            ["phases", _, "schedule"] | ["phases", _, "schedule", "listeners" | "scaling"],
+        ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["phases", _, "coverage" | "coverage-authority"]) if req.route == path => false,
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
@@ -1386,6 +1386,8 @@ fn dispatch_with_context(
         ["phases", id, "schedule"] => operation.set_phase_schedule(id),
         #[cfg(feature = "workflow-role-preview")]
         ["phases", id, "schedule", "listeners"] => operation.record_phase_schedule_listener(id),
+        #[cfg(feature = "workflow-role-preview")]
+        ["phases", id, "schedule", "scaling"] => operation.record_phase_scaling(id),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),
