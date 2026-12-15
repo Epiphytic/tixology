@@ -8,7 +8,9 @@ pub use actions::{next_action_deadline, reap_action_evidence};
 mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
 mod dashboard_invitations;
-pub use dashboard_invitations::is_dashboard_invitation_target;
+pub use dashboard_invitations::{
+    is_dashboard_invitation_target, next_dashboard_invitation_deadline, reap_dashboard_invitations,
+};
 mod context;
 mod deployment;
 pub use deployment::{
@@ -501,17 +503,15 @@ fn dispatch_with_context(
         .split('/')
         .collect();
     let created = match (req.method.as_str(), parts.as_slice()) {
-        ("POST", ["dashboard", "invitations", "receipt"]) if req.route == path => {
-            return operation
-                .dashboard_invitation_receipt()
-                .map(|body| Reply { status: 200, body });
-        }
         ("POST", ["dashboard", "invitations", "issue"]) if req.route == path => true,
-        ("POST", ["dashboard", "invitations", "pair" | "approve" | "cancel"])
-            if req.route == path =>
-        {
-            false
-        }
+        (
+            "POST",
+            [
+                "dashboard",
+                "invitations",
+                "pair" | "approve" | "cancel" | "receipt",
+            ],
+        ) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
         ("GET", ["workflow", "dispatch"]) => {
             return operation
@@ -1396,6 +1396,7 @@ fn dispatch_with_context(
         ["dashboard", "invitations", "pair"] => operation.dashboard_invitation_pair(),
         ["dashboard", "invitations", "approve"] => operation.dashboard_invitation_approve(),
         ["dashboard", "invitations", "cancel"] => operation.dashboard_invitation_cancel(),
+        ["dashboard", "invitations", "receipt"] => operation.dashboard_invitation_receipt(),
         ["pool-bindings"] => operation.add_pool_binding(),
         ["pool-bindings", id, "remove"] => operation.remove_pool_binding(id),
         ["principals", principal, "disable"] => operation.disable_principal(principal),

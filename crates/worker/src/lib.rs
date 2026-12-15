@@ -728,11 +728,16 @@ impl DurableObject for Project {
                         .map_err(database_error)?
                         .map(|deadline| deadline.max(now + 1));
                 }
+                tixology_domain::reap_dashboard_invitations(&db, now).map_err(database_error)?;
+                let invitation_deadline = tixology_domain::next_dashboard_invitation_deadline(&db)
+                    .map_err(database_error)?
+                    .map(|deadline| deadline.max(now + 1));
                 let deadline = lease_deadline
                     .into_iter()
                     .chain(action_deadline)
                     .chain(rdf_deadline)
                     .chain(memory_deadline)
+                    .chain(invitation_deadline)
                     .min();
                 #[cfg(feature = "workflow-role-preview")]
                 let deadline = {
@@ -876,11 +881,15 @@ fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let memory = next_memory_deadline(db)
         .map_err(database_error)?
         .map(|deadline| deadline.max(now + 1));
+    let invitation = tixology_domain::next_dashboard_invitation_deadline(db)
+        .map_err(database_error)?
+        .map(|deadline| deadline.max(now + 1));
     let deadline = lease
         .into_iter()
         .chain(action)
         .chain(rdf)
         .chain(memory)
+        .chain(invitation)
         .min();
     #[cfg(feature = "workflow-role-preview")]
     let deadline = deadline

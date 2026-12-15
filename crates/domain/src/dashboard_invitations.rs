@@ -2,11 +2,10 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{Failure, Operation};
+use super::{Db, Failure, Operation};
 use crate::authority::{Grant, GrantRequest, READ, is_nostr_principal};
 
 const INVITE_SECONDS: i64 = 600;
-const RECEIPT_SECONDS: i64 = 600;
 const DEFAULT_GRANT_SECONDS: i64 = 86_400;
 const MAX_GRANT_SECONDS: i64 = 604_800;
 
@@ -14,6 +13,29 @@ pub fn is_dashboard_invitation_target(path: &str) -> bool {
     path.strip_prefix("/projects/")
         .and_then(|rest| rest.split_once('/'))
         .is_some_and(|(_, route)| route.starts_with("dashboard/invitations/"))
+}
+
+pub fn next_dashboard_invitation_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
+    Ok(db
+        .query(
+            "SELECT retire_at FROM dashboard_invitations ORDER BY retire_at, id LIMIT 1",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .pop()
+        .and_then(|row| row["retire_at"].as_i64()))
+}
+
+pub fn reap_dashboard_invitations(db: &dyn Db, now: i64) -> Result<(), Failure> {
+    db.query(
+        "DELETE FROM dashboard_invitations WHERE id IN (
+            SELECT id FROM dashboard_invitations
+            WHERE retire_at <= ?1 ORDER BY retire_at, id LIMIT 64
+         )",
+        &[json!(now)],
+    )
+    .map_err(|_| Failure::internal())?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -52,7 +74,7 @@ struct Invitation {
     expires_at: i64,
     grant_seconds: i64,
     browser_key: Option<String>,
-    approved_at: Option<i64>,
+    retire_at: i64,
     grant_id: Option<String>,
     cancelled_at: Option<i64>,
 }
@@ -96,7 +118,7 @@ impl Operation<'_> {
         let row = self
             .query(
                 "SELECT id, issuer, parent_id, scope, expires_at, grant_seconds, browser_key,
-                        approved_at, grant_id, cancelled_at
+                        retire_at, grant_id, cancelled_at
                  FROM dashboard_invitations WHERE id = ?1",
                 &[json!(id)],
             )?
@@ -146,14 +168,6 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
-        self.query(
-            "DELETE FROM dashboard_invitations WHERE id IN (
-                SELECT id FROM dashboard_invitations
-                WHERE secret_digest IS NOT NULL AND expires_at <= ?1
-                ORDER BY expires_at, id LIMIT 64
-             )",
-            &[json!(self.req.now)],
-        )?;
         let id = random_hex::<16>()?;
         let secret = random_hex::<32>()?;
         let expires_at = self.req.now + INVITE_SECONDS;
@@ -172,7 +186,7 @@ impl Operation<'_> {
                 json!(grant_seconds),
             ],
         )?;
-        self.audit_mutation("dashboard-invitation-issued", &id, &parent)?;
+        self.audit_pool("dashboard-invitation-issued", &id, Some(&parent), None)?;
         Ok(json!({
             "version":1, "invitation_id":id, "secret":secret, "expires_at":expires_at,
             "scope":input.scope, "grant_seconds":grant_seconds
@@ -202,6 +216,14 @@ impl Operation<'_> {
         )?;
         if paired.is_empty() {
             return Err(Failure::forbidden());
+        }
+        if invite.browser_key.is_none() {
+            self.audit_pool(
+                "dashboard-invitation-paired",
+                &invite.id,
+                Some(&invite.parent_id),
+                None,
+            )?;
         }
         Ok(json!({
             "version":1, "invitation_id":invite.id,
@@ -252,6 +274,12 @@ impl Operation<'_> {
         if consumed.is_empty() {
             return Err(Failure::forbidden());
         }
+        self.audit_pool(
+            "dashboard-invitation-approved",
+            &invite.id,
+            Some(&grant_id),
+            None,
+        )?;
         Ok(approval(
             &invite.id,
             &input.browser_key,
@@ -262,26 +290,32 @@ impl Operation<'_> {
 
     pub(super) fn dashboard_invitation_cancel(&self) -> Result<Value, Failure> {
         let input: Lookup = self.parse_invitation()?;
-        let cancelled = self.query(
-            "UPDATE dashboard_invitations
-             SET cancelled_at = COALESCE(cancelled_at, ?3), secret_digest = NULL,
-                 browser_key = NULL, paired_at = NULL
-             WHERE id = ?1 AND issuer = ?2 AND ?3 >= issued_at AND ?3 < expires_at
-               AND grant_id IS NULL
-             RETURNING parent_id",
-            &[
-                json!(input.invitation_id),
-                json!(self.req.principal),
-                json!(self.req.now),
-            ],
-        )?;
-        let row = cancelled.first().ok_or_else(Failure::forbidden)?;
-        let parent = row["parent_id"].as_str().ok_or_else(Failure::internal)?;
-        self.audit_mutation(
-            "dashboard-invitation-cancelled",
-            &input.invitation_id,
-            parent,
-        )?;
+        let invite = self.invitation(&input.invitation_id)?;
+        if invite.issuer != self.req.principal
+            || self.req.now >= invite.expires_at
+            || invite.grant_id.is_some()
+        {
+            return Err(Failure::forbidden());
+        }
+        if invite.cancelled_at.is_none() {
+            let cancelled = self.query(
+                "UPDATE dashboard_invitations
+                 SET cancelled_at = ?2, secret_digest = NULL, browser_key = NULL, paired_at = NULL
+                 WHERE id = ?1 AND ?2 >= issued_at AND ?2 < expires_at
+                   AND grant_id IS NULL AND cancelled_at IS NULL
+                 RETURNING id",
+                &[json!(invite.id), json!(self.req.now)],
+            )?;
+            if cancelled.is_empty() {
+                return Err(Failure::forbidden());
+            }
+            self.audit_pool(
+                "dashboard-invitation-cancelled",
+                &invite.id,
+                Some(&invite.parent_id),
+                None,
+            )?;
+        }
         Ok(json!({"version":1, "invitation_id":input.invitation_id, "cancelled":true}))
     }
 
@@ -296,10 +330,10 @@ impl Operation<'_> {
     }
 
     fn invitation_receipt(&self, invite: &Invitation) -> Result<Value, Failure> {
-        let (Some(grant_id), Some(approved_at)) = (&invite.grant_id, invite.approved_at) else {
+        let Some(grant_id) = &invite.grant_id else {
             return Err(Failure::forbidden());
         };
-        if self.req.now >= approved_at + RECEIPT_SECONDS {
+        if self.req.now >= invite.retire_at {
             return Err(Failure::forbidden());
         }
         let grant = self.live_grant(grant_id)?.ok_or_else(Failure::forbidden)?;

@@ -132,6 +132,21 @@ fn preview_pair_race_and_read_only_approval() {
         p.check(winner, "POST", RECEIPT, Some(lookup(&invite)), 200),
         approved
     );
+    let body = lookup(&invite).to_string();
+    let signature = p.signed(winner, "POST", RECEIPT, body.as_bytes());
+    assert_eq!(
+        p.send("POST", RECEIPT, body.as_bytes(), Some(&signature)).0,
+        200
+    );
+    assert_eq!(
+        p.send("POST", RECEIPT, body.as_bytes(), Some(&signature)).0,
+        409
+    );
+    let fresh = p.signed(winner, "POST", RECEIPT, body.as_bytes());
+    assert_eq!(
+        p.send("POST", RECEIPT, body.as_bytes(), Some(&fresh)).0,
+        200
+    );
     p.check(loser, "POST", RECEIPT, Some(lookup(&invite)), 403);
     p.check(loser, "POST", PAIR, Some(pair_body(&invite)), 403);
     p.check(winner, "GET", "/nodes/selected", None, 200);

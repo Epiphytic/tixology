@@ -130,15 +130,26 @@ invitation's issue time plus 600 seconds. Approval commits the grant and
 consumes the invitation in one project transaction. For an uncertain result,
 the same issuer can retry approval with the same key and a fresh signed
 event while the receipt is available. The browser can check its receipt
-during that interval. Unknown invitations, wrong proofs, revoked authority,
-expired invitations and unavailable receipts return a generic 403.
+during that interval. Receipt lookups consume the signed Nostr event so a
+retry needs a fresh signature. An exact event replay returns 409. Unknown
+invitations, wrong proofs, revoked authority, expired invitations and
+unavailable receipts return a generic 403.
 
 Storage keeps a digest of the pairing secret. Approval and cancellation
-erase the digest. Issuance removes up to 64 expired pending invitations,
-and expiry prevents redemption even while an expired record awaits
-cleanup. Use only the opaque ID, operation and grant identifiers in audit
-and operational diagnostics. Avoid logging request and response bodies,
-including at reverse proxies and on the client.
+erase the digest. The project's maintenance timer removes pending and
+cancelled invitations at their invitation deadline, and approved receipts
+600 seconds after approval, in batches of up to 64. The receipt deadline
+does not shorten a live read grant. Once removed, the invitation cannot
+be reconstructed or approved again.
+
+The project audit records one entry per successful issue, first pair,
+approval and cancellation, regardless of issuer authentication mechanism.
+Entries contain the operation, timestamp, authenticated principal,
+mechanism, opaque invitation ID and relevant grant ID. Retries do not
+create another transition entry. Audit entries survive cleanup of
+invitation state. Keep pairing secrets, digests, scope and raw request and
+response bodies out of audit and operational diagnostics, including at
+reverse proxies and on the client.
 
 Verify with a disposable signed native and workerd origin and the migration
 rewind fixture.
