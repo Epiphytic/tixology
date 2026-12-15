@@ -317,6 +317,12 @@ enum Command {
     /// Start a temporary signing session for a local command
     #[command(subcommand)]
     Session(session::Control),
+    /// Run Codex with a local, profile-scoped signing session
+    #[command(disable_help_flag = true)]
+    Codex {
+        #[arg(last = true, value_name = "CODEX_ARGS")]
+        arguments: Vec<std::ffi::OsString>,
+    },
     /// Collect, inspect or delete checkout-scoped execution traces
     #[command(subcommand)]
     Trace(execution_trace::Control),
@@ -986,6 +992,7 @@ impl Command {
             | Self::Dashboard(_)
             | Self::ActivityWatchFiles { .. }
             | Self::Session(_)
+            | Self::Codex { .. }
             | Self::Ticket(_)
             | Self::Reference(_)
             | Self::Credentials(_)
@@ -1594,22 +1601,37 @@ fn spool_export(response: &mut HttpResponse) -> std::result::Result<File, Attemp
     Ok(export)
 }
 
+fn cli_matches() -> std::result::Result<clap::ArgMatches, clap::Error> {
+    let parser = Options::command();
+    let mut arguments: Vec<_> = env::args_os().collect();
+    // Everything after the selected Codex subcommand belongs to Codex, including
+    // flags that Tix otherwise understands and any literal argument separator.
+    if let Some(index) = (1..arguments.len()).find(|&index| {
+        arguments[index] == "codex"
+            && parser
+                .clone()
+                .try_get_matches_from(&arguments[..=index])
+                .is_ok_and(|matches| matches.subcommand_name() == Some("codex"))
+    }) {
+        arguments.insert(index + 1, "--".into());
+    }
+    parser.try_get_matches_from(arguments)
+}
+
 fn main() -> ExitCode {
     recovery_budget::initialize();
     let clock = Clock::start();
-    let mut matches = Options::command()
-        .try_get_matches()
-        .unwrap_or_else(|error| {
-            let code = u8::try_from(error.exit_code()).unwrap_or(2);
-            if code != 0 {
-                execution_trace::begin_recovery(vec!["parse".into()], false);
-                execution_trace::finish_recovery(clock, code, true);
-            }
-            if trace_store::TraceStore::might_be_enabled() {
-                execution_trace::parse_exit(clock, &error);
-            }
-            error.exit()
-        });
+    let mut matches = cli_matches().unwrap_or_else(|error| {
+        let code = u8::try_from(error.exit_code()).unwrap_or(2);
+        if code != 0 {
+            execution_trace::begin_recovery(vec!["parse".into()], false);
+            execution_trace::finish_recovery(clock, code, true);
+        }
+        if trace_store::TraceStore::might_be_enabled() {
+            execution_trace::parse_exit(clock, &error);
+        }
+        error.exit()
+    });
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
@@ -1717,6 +1739,7 @@ fn main() -> ExitCode {
 fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     match command {
         Command::Session(session::Control::Run { no_prompt, .. }) => !no_prompt,
+        Command::Codex { .. } => terminal && !session::active(),
         Command::Key(_)
         | Command::Init(_)
         | Command::Setup(_)
@@ -1815,14 +1838,27 @@ fn run(
             "session run --no-prompt is supported on macOS only",
         ));
     }
+    let codex = matches!(options.command, Command::Codex { .. });
+    let inherited_session = session::active();
+    if codex {
+        if env::var_os("TIXOLOGY_TURN_BINDING").is_some()
+            || env::var_os("TIXOLOGY_HOOK_ACTIVATION").is_some()
+            || env::var_os("TIXOLOGY_AUTHORIZED_ATTEMPT").is_some()
+        {
+            return Err(input_error("launch managed turns with agent-launch.py"));
+        }
+        if inherited_session {
+            session::require_complete()?;
+        }
+    }
     if matches!(options.command, Command::Session(session::Control::Check)) {
         session::require_active()?;
     }
     let starting_session = matches!(
         options.command,
         Command::Session(session::Control::Run { .. })
-    );
-    if session::active()
+    ) || (codex && !inherited_session);
+    if inherited_session
         && matches!(
             options.command,
             Command::Session(session::Control::Run { .. })
@@ -1864,7 +1900,7 @@ fn run(
     let supplied_profile = options.profile.clone();
     let mut pointer_credentials = None;
     let pointer = if let Some(path) = options.identity_file.as_deref() {
-        if starting_session && path == Path::new("-") {
+        if (starting_session || codex) && path == Path::new("-") {
             return Err(input_error(
                 "signing session requires an identity file path",
             ));
@@ -2030,7 +2066,7 @@ fn run(
         validate_id(project).map_err(input_error)?;
         return config.login(name, project, origin.as_deref());
     }
-    let session_target = if matches!(options.command, Command::Session(_)) {
+    let session_target = if codex || matches!(options.command, Command::Session(_)) {
         Some(session::Target::new(
             origin.as_deref(),
             options.project.as_deref(),
@@ -2059,7 +2095,7 @@ fn run(
     execution_trace::identity(identity_clock, &selected, options.project.as_deref());
     let credentials = selected?;
     if let Some(target) = session_target {
-        match &options.command {
+        let (command, attended_recovery) = match options.command {
             Command::Session(session::Control::Check) => {
                 return session::check(&target, &credentials);
             }
@@ -2067,38 +2103,42 @@ fn run(
                 command,
                 attended_recovery,
                 ..
-            }) => {
-                if let Some(pointer) = pointer
-                    && credentials.public_key().map_err(input_error)? != pointer.public_key
-                {
-                    return Err(input_error(
-                        "selected identity does not match the pinned public key",
-                    ));
-                }
-                let site_profile = site.as_ref().map(|site| site.profile(false));
-                let profile = options
-                    .profile
-                    .as_deref()
-                    .or(site_profile.as_deref())
-                    .unwrap_or(keystore::DEFAULT_PROFILE);
-                return session::run(
-                    command,
-                    session::Launch {
-                        profile,
-                        supplied_profile: supplied_profile.as_deref(),
-                        explicit_selection: explicit_signer,
-                        identity_file: options.identity_file.as_deref(),
-                        site: options.site.as_deref(),
-                        target,
-                        attended_recovery: *attended_recovery,
-                    },
-                    &credentials,
-                );
+            }) => (command, attended_recovery),
+            Command::Codex { mut arguments } => {
+                arguments.insert(0, "codex".into());
+                (arguments, false)
             }
             _ => {
                 unreachable!("validated signing session target requires a signing session command")
             }
+        };
+        if let Some(pointer) = pointer
+            && credentials.public_key().map_err(input_error)? != pointer.public_key
+        {
+            return Err(input_error(
+                "selected identity does not match the pinned public key",
+            ));
         }
+        let site_profile = site.as_ref().map(|site| site.profile(false));
+        let profile = options
+            .profile
+            .as_deref()
+            .or(site_profile.as_deref())
+            .unwrap_or(keystore::DEFAULT_PROFILE);
+        let launch = session::Launch {
+            profile,
+            supplied_profile: supplied_profile.as_deref(),
+            explicit_selection: explicit_signer,
+            identity_file: options.identity_file.as_deref(),
+            site: options.site.as_deref(),
+            target,
+            attended_recovery,
+        };
+        return match (codex, inherited_session) {
+            (true, true) => session::exec_inherited(&command, launch, &credentials),
+            (true, false) => session::run_interactive(&command, launch, &credentials),
+            (false, _) => session::run(&command, launch, &credentials),
+        };
     }
 
     if matches!(options.command, Command::Pubkey) {

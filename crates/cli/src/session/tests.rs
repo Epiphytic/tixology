@@ -8,13 +8,25 @@ fn isolated_exact_claim_session() {
     let Some(arguments) = env::var_os("TIX_TEST_SESSION_COMMAND") else {
         return;
     };
+    if env::var_os("TIX_TEST_SESSION_INTERACTIVE").is_some() {
+        // SAFETY: This test runs in an isolated child with an open PTY slave on stdin.
+        unsafe {
+            assert!(libc::setsid() > 0);
+            assert_eq!(libc::ioctl(libc::STDIN_FILENO, libc::TIOCSCTTY as _, 0), 0);
+        }
+    }
     let command: Vec<String> = serde_json::from_str(arguments.to_str().unwrap()).unwrap();
     let command: Vec<_> = command.into_iter().map(OsString::from).collect();
     let key: u8 = env::var("TIX_TEST_SESSION_KEY").unwrap().parse().unwrap();
     let profile = env::var("TIXOLOGY_PROFILE").unwrap();
     let origin = env::var("TIXOLOGY_ORIGIN").unwrap();
     let project = env::var("TIXOLOGY_PROJECT").unwrap();
-    let outcome = run(
+    let launch = if env::var_os("TIX_TEST_SESSION_INTERACTIVE").is_some() {
+        run_interactive
+    } else {
+        run
+    };
+    let outcome = launch(
         &command,
         Launch {
             profile: &profile,
@@ -899,5 +911,105 @@ mod dropped_exchange {
             assert!(!debug.contains("private-body"));
             assert!(!debug.contains("localhost"));
         }
+    }
+}
+
+#[test]
+fn interactive_child_can_handle_ctrl_c_and_keep_the_broker() {
+    use std::{io::Read, os::fd::FromRawFd, process::Stdio};
+
+    let mut master = -1;
+    let mut slave = -1;
+    // SAFETY: The first two arguments are writable descriptors, and the other
+    // arguments request the default terminal configuration and no slave name.
+    assert_eq!(
+        unsafe {
+            libc::openpty(
+                &mut master,
+                &mut slave,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        },
+        0
+    );
+    // SAFETY: openpty returned two new owned descriptors.
+    let (mut terminal, stdin) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+    // SAFETY: Both descriptors are still open and the attributes are valid after tcgetattr.
+    unsafe {
+        assert_eq!(libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        assert_eq!(libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC), 0);
+        let mut attributes = std::mem::zeroed();
+        assert_eq!(libc::tcgetattr(slave, &mut attributes), 0);
+        attributes.c_lflag |= libc::ISIG | libc::ICANON;
+        attributes.c_cc[libc::VINTR] = 3;
+        assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &attributes), 0);
+    }
+
+    let script = r#"
+        trap '/bin/sleep .1; test -S "$TIXOLOGY_SESSION_SOCKET" && exit 43; exit 44' INT
+        echo ready
+        read -r line
+        exit 45
+    "#;
+    let mut child = Process::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "session::tests::isolated_exact_claim_session",
+            "--nocapture",
+        ])
+        .env_clear()
+        .env("TIX_TEST_SESSION_INTERACTIVE", "1")
+        .env(
+            "TIX_TEST_SESSION_COMMAND",
+            json!(["/bin/sh", "-c", script]).to_string(),
+        )
+        .env("TIX_TEST_SESSION_KEY", "1")
+        .env("TIXOLOGY_PROFILE", "fixture")
+        .env("TIXOLOGY_ORIGIN", "http://127.0.0.1")
+        .env("TIXOLOGY_PROJECT", "fixture")
+        .stdin(Stdio::from(stdin.try_clone().unwrap()))
+        .stdout(Stdio::from(stdin.try_clone().unwrap()))
+        .stderr(Stdio::from(stdin))
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut output = Vec::new();
+    let read_terminal = |mut terminal: &File, output: &mut Vec<u8>| -> io::Result<()> {
+        let mut fd = libc::pollfd {
+            fd: terminal.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let timeout = remaining(deadline)?.as_millis() as libc::c_int;
+        // SAFETY: The descriptor is open and fd points to one valid entry.
+        if unsafe { libc::poll(&mut fd, 1, timeout) } <= 0 {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
+        let mut bytes = [0; 256];
+        let count = terminal.read(&mut bytes)?;
+        if count == 0 {
+            return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+        }
+        output.extend_from_slice(&bytes[..count]);
+        Ok(())
+    };
+    let result = (|| {
+        while !output.ends_with(b"ready\r\n") {
+            read_terminal(&terminal, &mut output)?;
+        }
+        terminal.write_all(&[3])?;
+        while !output.ends_with(b"exit status: 43\r\n") {
+            read_terminal(&terminal, &mut output)?;
+        }
+        Ok::<_, io::Error>(())
+    })();
+    drop(terminal);
+    let _ = child.kill();
+    child.wait().unwrap();
+    if let Err(error) = result {
+        Directory::reap_abandoned();
+        panic!("{error}: {}", String::from_utf8_lossy(&output));
     }
 }
