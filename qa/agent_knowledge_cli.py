@@ -62,7 +62,7 @@ def relay():
                 return
             self.wfile.write(payload)
 
-        do_GET = do_POST = forward
+        do_GET = do_POST = do_PUT = forward
 
         def log_message(self, *_args):
             pass
@@ -169,6 +169,10 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     page = read("search", "quartz", "--path", "/task/public/", "--limit", "1")
     assert page["next_offset"] == 1 and page["hits"][0] not in read("search", "quartz", "--path", "/task/public/", "--offset", "1")["hits"]
     assert "No readable results matched" in invoke("search", "inapplicableword")
+    past_end_search = ("search", "quartz", "--path", "/task/public/", "--offset", "100")
+    past_end = read(*past_end_search)
+    assert past_end["total"] > 0 and not past_end["hits"] and past_end["next_offset"] is None
+    assert invoke(*past_end_search) == "No results on this page.\n"
 
     rights = read("learn", "help", "--ticket", "ticket", actor=2)
     assert rights["permissions"] == {"read": True, "write": False, "approve": False,
@@ -457,6 +461,21 @@ def ticket_listing(invoke, read, send, proxy, profile):
                 assert page["total"] == profile + 5
                 assert len(page["items"]) == min(limit, profile + 5)
             print(f"list rows={profile + 5} limit={limit} reads=5 mean_ms={(perf_counter() - start) * 200:.2f}")
+
+    # A live list cursor can outlast the last matching row on its next page.
+    cursor_tasks = ("page-first", "page-last")
+    for ticket in cursor_tasks:
+        send("POST", "/nodes", {"id": ticket, "path": branch + ticket + "/",
+                                "title": "Cursorfixture " + ticket, "document": document})
+    command = ("list", "--text", "Cursorfixture", "--limit", "1", "--status", "open")
+    page = read(*command, actor=2)
+    assert page["total"] == 2 and ids(page) == list(cursor_tasks[:1])
+    send("PUT", f"/nodes/{cursor_tasks[1]}", {"expected_version": 1, "title": "Other fixture"})
+    continuation = (*command, "--cursor", page["next_cursor"])
+    tail = read(*continuation, actor=2)
+    assert tail == {"total": 1, "items": [], "next_cursor": None}
+    assert invoke(*continuation, actor=2) == "No results on this page.\n"
+    assert invoke("list", "--text", "NoSuchCursorfixture", actor=2) == "No readable results matched.\n"
 
 
 def main():

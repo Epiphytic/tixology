@@ -132,7 +132,9 @@ impl Display {
                 details(&mut out, "Files", &row["files"]).map_err(failure)?;
             }
         } else if rows.is_empty() {
-            if result["resolution"] == "matched" {
+            if result["resolution"] == "matched"
+                || result["total"].as_u64().is_some_and(|total| total > 0)
+            {
                 writeln!(out, "No results on this page.").map_err(failure)?;
             } else if incomplete {
                 writeln!(out, "No results matched in the records searched.").map_err(failure)?;
