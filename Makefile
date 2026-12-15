@@ -63,6 +63,7 @@ conformance-native:
 	python3 qa/run.py --host native
 	python3 qa/deployment.py native
 	python3 -B qa/agent_knowledge_handoff.py --host native
+	python3 -B qa/agent_knowledge_memory.py --host native
 
 conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
@@ -70,6 +71,7 @@ conformance-worker:
 	python3 qa/run.py --host worker
 	python3 qa/deployment.py worker
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
+	python3 -B qa/agent_knowledge_memory.py --host workerd
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview
