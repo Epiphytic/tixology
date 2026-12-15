@@ -472,6 +472,8 @@ tx:agentMemoryLifecycle a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs> .
 
 tx:unifiedKnowledgeSearch a tx:Capability ;
+    rdfs:seeAlso tx:taskResolutionHistory ;
+    rdfs:comment "The unfinished filter excludes resolved and completed tix. The completed filter requires successful completion evidence. The all filter and previous-work discovery show unsuccessful terminal tix as resolved." ;
     rdfs:seeAlso tx:knowledgeCli ;
     rdfs:comment "The signed CLI supports a branch path and offset through tix search. Text supplied to tix knowledge also selects unified search." ;
     rdfs:label "Search authorized project records together" ;

@@ -246,9 +246,9 @@ tx:taskResolutionHistoryChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/435> ;
     rdfs:label "feat(tasks): record explicit ticket resolutions and replacements" ;
     tx:workItem "au-08" ;
-    rdfs:comment "Add signed resolution commands and schema 116 history with scoped replacement links. Verify completion gates, claim and list behavior, and schema rewind. Update both graphs and record the merge of PR 433." ;
+    rdfs:comment "Add signed resolution commands and schema 116 history with scoped replacement links. Verify completion gates, claim, list and search behavior, restricted reopen and schema rewind. Update both graphs and record the merge of PR 436." ;
     tx:affects tx:taskResolutionHistory, tx:tasks, tx:phaseAcceptanceGates, tx:graphSolvabilityReport, tx:queue, tx:migrations, tx:verification, tx:repositoryOntologies ;
-    tx:verification "The API and CLI regressions failed before implementation. Four signed resolution cases and four graph checks passed on each of SQLite and local workerd. A 128-link read took 49.14 ms on SQLite and 17.18 ms on workerd. The 129th link was rejected. Signed checks verified hidden links, reopen replay, dependency and phase gates, and queue, list and claim behavior. Fourteen schema rewind tests passed through schema 116. CLI wire and help checks and preview compilation passed." ;
+    tx:verification "The API and CLI regressions failed before implementation. Six signed resolution cases and four graph checks passed on each of SQLite and local workerd. The SQLite review regression first failed on resolved search. Restricted reopen requires visibility of the replacement. A 128-link read took 49.14 ms on SQLite and 17.18 ms on workerd. The 129th link was rejected. Signed checks verified hidden links, reopen replay, dependency and phase gates, and queue, list and claim behavior. Fourteen schema rewind tests passed through schema 116. CLI wire and help checks and preview compilation passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/435/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/task-resolution.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/task_resolution.rs>,
