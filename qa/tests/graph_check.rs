@@ -310,3 +310,152 @@ fn signed_explanations_keep_cycles_and_valid_repairs_stable() {
     assert_eq!(repaired["current"], proposed["current"]);
     assert_eq!(repaired["proposed"]["outcome"], "feasible");
 }
+
+fn shared_outcome(initial: &str, external: &str, unknown: &str, rules: &str) -> &'static str {
+    include_str!("../fixtures/graph-safety.tsv")
+        .lines()
+        .find_map(|line| {
+            let cells = line.split('\t').collect::<Vec<_>>();
+            match cells.as_slice() {
+                ["a", i, e, u, r, expected]
+                    if (*i, *e, *u, *r) == (initial, external, unknown, rules) =>
+                {
+                    Some(*expected)
+                }
+                _ => None,
+            }
+        })
+        .expect("shared graph vector")
+}
+
+fn diagnostic_outcome<'a>(report: &'a Value, goal: &str) -> &'a str {
+    assert_eq!(report["visibility"], "complete");
+    assert_eq!(report["findings_truncated"], false);
+    report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|finding| finding["milestone"] == goal)
+        .map_or("feasible", |finding| finding["outcome"].as_str().unwrap())
+}
+
+#[test]
+fn shared_cycle_vector_rejects_a_plan_without_partial_writes() {
+    assert_eq!(shared_outcome("-", "-", "-", "a:b;b:a"), "infeasible");
+    let p = Project::new();
+    p.bootstrap();
+    let mut plan = json!({
+        "version":1, "operation_key":"safety-cycle",
+        "phase":{"id":"safety-cycle","path":"/task/safety-cycle/"},
+        "tasks":[{"local_id":"a","title":"First"},{"local_id":"b","title":"Second"}],
+        "relationships":[{"from":"a","kind":"depends_on","to":{"local":"b"}}]
+    });
+    let preview = p.check(1, "POST", "/phases/plan/preview", Some(plan.clone()), 200);
+    plan["relationships"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"from":"b","kind":"depends_on","to":{"local":"a"}}));
+    p.check(1, "POST", "/phases/plan/preview", Some(plan.clone()), 409);
+    plan["expected_digest"] = preview["digest"].clone();
+    p.check(1, "POST", "/phases/plan", Some(plan.clone()), 409);
+    p.check(1, "GET", "/phases/safety-cycle", None, 404);
+    for id in preview["task_ids"].as_object().unwrap().values() {
+        p.check(
+            1,
+            "GET",
+            &format!("/nodes/{}", id.as_str().unwrap()),
+            None,
+            404,
+        );
+    }
+    plan["relationships"].as_array_mut().unwrap().pop();
+    assert_eq!(p.check(1, "POST", "/phases/plan", Some(plan), 201), preview);
+}
+
+#[test]
+fn shared_external_vector_projects_plan_and_timed_deferral_without_a_graph_edit() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    let p = Project::new();
+    p.bootstrap();
+    node(&p, "x", json!({}));
+    node(&p, "y", json!({}));
+    let lease = p.check(
+        1,
+        "POST",
+        "/tasks/x/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/x/complete",
+        Some(json!({"token":lease["token"],"revision":lease["revision"]})),
+        200,
+    );
+    let x = p.check(1, "GET", "/nodes/x", None, 200);
+    let mut plan = json!({
+        "version":1, "operation_key":"safety-wait",
+        "phase":{"id":"safety-wait","path":"/task/safety-wait/"},
+        "tasks":[{"local_id":"a","title":"Goal"},{"local_id":"b","title":"Done prerequisite"},
+                 {"local_id":"c","title":"Waiting prerequisite"}],
+        "relationships":[
+            {"from":"a","kind":"depends_on","to":{"local":"b"}},
+            {"from":"a","kind":"depends_on","to":{"local":"c"}},
+            {"from":"b","kind":"depends_on","to":{"ticket":"x","expected_version":x["version"]}},
+            {"from":"c","kind":"depends_on","to":{"ticket":"y","expected_version":1}}
+        ]
+    });
+    let preview = p.check(1, "POST", "/phases/plan/preview", Some(plan.clone()), 200);
+    plan["expected_digest"] = preview["digest"].clone();
+    assert_eq!(p.check(1, "POST", "/phases/plan", Some(plan), 201), preview);
+    let a = preview["task_ids"]["a"].as_str().unwrap();
+    let goal = format!("task/{a}/completed");
+    let now = || SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let until = now().as_secs() + 8;
+    p.check(1,"POST","/tasks/y/defer",Some(json!({
+        "until":until,"operation_key":"maintenance","expected_sequence":0,"reason":"Wait for maintenance"
+    })),200);
+    let graph = || p.check(1, "POST", "/graph/check", Some(json!({})), 200)["current"].clone();
+    let edges = || {
+        p.check(
+            1,
+            "POST",
+            "/graph/dependencies",
+            Some(json!({"task":a,"depth":4,"include_completed":true})),
+            200,
+        )["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| json!([row["kind"], row["consumer"]["id"], row["producer"]["id"]]))
+            .collect::<Vec<_>>()
+    };
+    let before = graph();
+    assert_eq!(
+        diagnostic_outcome(&before, &goal),
+        shared_outcome("x", "y", "z", "a:b,c;b:x;c:y")
+    );
+    let finding = before["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["milestone"] == goal)
+        .unwrap();
+    assert!(
+        finding["witness"]["assumptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|fact| fact["kind"] == "deferred")
+    );
+    let original_edges = edges();
+    assert!(!original_edges.is_empty());
+    let original = p.check(1, "GET", "/nodes/y", None, 200);
+    std::thread::sleep(
+        Duration::from_secs(until).saturating_sub(now()) + Duration::from_millis(150),
+    );
+    assert_eq!(diagnostic_outcome(&graph(), &goal), "feasible");
+    assert_eq!(edges(), original_edges);
+    assert_eq!(p.check(1, "GET", "/nodes/y", None, 200), original);
+}

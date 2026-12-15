@@ -238,6 +238,7 @@ pub fn verify_graph_safety(lean: &Path) -> io::Result<()> {
         "feasible_supported",
         "conditional_supported",
         "infeasible_excludes_upper",
+        "infeasible_excludes_subset",
         "entails_monotone",
     ];
     let toolchain = Toolchain::open(lean)?;

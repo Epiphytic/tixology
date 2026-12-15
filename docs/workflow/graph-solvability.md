@@ -134,9 +134,15 @@ alternative.
 
 Signed SQLite and local workerd fixtures exercise the transaction guard,
 including competing graph edits, rollback, repair of over-limit legacy data,
-resolution chains, and valid phase alternatives. The Lean model covers the
-normalized completion rules. The host fixtures check projection, authority,
-and transaction isolation.
+resolution chains, and valid phase alternatives. One shared vector maps to
+a two-task cycle in a phase plan. Preview and apply reject it, and the
+corrected plan can use the same operation key. Another shared vector maps
+to a plan with a completed input and a timed deferral. Its goal changes
+from conditional to feasible at expiry. The test checks that the
+relationships and stored node stay unchanged. The native plan format
+provides conjunctive dependencies. The shared opaque and alternative rules
+remain part of the normalized model tests. The host fixtures also check
+projection, authority, and transaction isolation.
 
 Run the ignored profile to measure projection and classification for a
 4,096-task chain and a 4,096-task graph with 32,768 relationships. The fixture
