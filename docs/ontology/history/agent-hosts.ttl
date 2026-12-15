@@ -799,3 +799,26 @@ tx:suppressReplayAfterUncertainNotificationOffer a tx:Decision ;
     tx:affects tx:agentNotificationDeliveryLedger ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/notification_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_notification_delivery.py> .
+
+tx:history tx:includes tx:localCommitNotificationsChange .
+
+tx:localCommitNotificationsChange a tx:PullRequest ;
+    tx:number 444 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/444> ;
+    rdfs:label "feat(agent-turn): notify collaborating sessions of relevant commits" ;
+    tx:workItem "au-35" ;
+    tx:follows tx:agentNotificationDeliveryLedgerChange ;
+    rdfs:comment "Add a scoped local cross-worktree commit feed and logical session proof. Update both graphs and record the merge of PR 443." ;
+    tx:affects tx:localCommitNotifications, tx:agentNotificationDeliveryLedger, tx:boundGitActivity, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Eight installed-plugin tests passed, including explicit branch rebase and conflict continuation. The inventory check failed before synchronization and then passed 19 tests. Thirteen ledger tests, 42 integration tests and the typed proof test passed. Checks covered a second session rebasing the producer's work without an echo, selector resume, same and distinct account signers, renames, deletions and merge. A disposable Codex run confirmed ten hook completions. Inserting 1024 records with four paths each took 28.20 ms and the overlap query took 0.54 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/444/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/notification-delivery.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_commit_notifications.py> .
+
+tx:bindCommitNoticesToVerifiedLocalOrigins a tx:Decision ;
+    rdfs:label "Verify the exact commit and repository scope before delivery" ;
+    rdfs:comment "Use the logical session proof for origin and current signed path access for the displayed projection. Keep recent out-of-scope records available for later overlap. Suppress rebased equivalent patches and retain delivery state across resumes." ;
+    tx:recordedIn tx:localCommitNotificationsChange ;
+    tx:affects tx:localCommitNotifications ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/commit_origin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_commit_notifications.py> .

@@ -295,6 +295,19 @@ class DeliveryLedger:
             """, (now + RETRY_SECONDS, receipt))
         return None
 
+    def pending(self, audience, changes):
+        """Return candidate object IDs that can still reserve an offer now."""
+        now = self.clock()
+        audience_id = audience.ledger_key()
+        with self.database() as db:
+            for change in changes:
+                row = db.execute("""
+                    SELECT state, attempts, next_at FROM notification_deliveries
+                    WHERE audience_id = ? AND change_id = ?
+                """, (audience_id, change.ledger_key(audience.scope))).fetchone()
+                if row is None or (row[0] in ("checking", "retry") and row[1] < MAX_ATTEMPTS and row[2] <= now):
+                    yield change.subject
+
     def retry_at(self, audience, change):
         """Read the deadline for a retryable access check without advancing the feed."""
         attribution = change.attribution()

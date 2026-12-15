@@ -83,7 +83,9 @@ tx:separateMemorySessionFromAccountAuthority a tx:Decision ;
 tx:history tx:includes tx:authenticatedMemoryEligibilityChange .
 
 tx:authenticatedMemoryEligibilityChange a tx:PullRequest ;
-    tx:number 443 ; tx:state "open" ;
+    tx:number 443 ; tx:state "merged" ;
+    tx:mergeCommit commit:78d5e5147bf41908ee335298247f4c3ad5cf8cab ;
+    tx:mergedAt "2026-12-15T21:14:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/443> ;
     rdfs:label "feat(memory): score relevant updates for authenticated sessions" ;
     tx:workItem "au-33" ;

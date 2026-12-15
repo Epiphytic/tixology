@@ -6,6 +6,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import signal
@@ -481,8 +482,23 @@ def main(real, args):
     # Probes, imports of optional collector state, and SQLite work must never
     # replace the underlying Git status or print evidence to the terminal.
     started = time.monotonic()
+    operation, cwd = command_location(args)
+    command_env = os.environ
+    marker = None
+    recovery_range = ()
+    if (operation in {"commit", "merge", "rebase"} and cwd is not None
+            and "TIXOLOGY_MEMORY_SESSION" in os.environ and "TIXOLOGY_HOOK_ACTIVATION" in os.environ
+            and not REDIRECT.intersection(os.environ) and "GIT_REFLOG_ACTION" not in os.environ):
+        marker = "tix-commit-" + secrets.token_hex(16)
+        command_env = {**os.environ, "GIT_REFLOG_ACTION": marker}
+        if operation == "rebase" and "--continue" in args:
+            try:
+                from commit_notifications import rebase_state
+                recovery_range = rebase_state(cwd, os.environ, real)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
     try:
-        with subprocess.Popen([real, *args]) as child:
+        with subprocess.Popen([real, *args], env=command_env) as child:
             def forward(signum, _frame):
                 try:
                     child.send_signal(signum)
@@ -501,6 +517,12 @@ def main(real, args):
     except Exception:
         # A broken collector cannot turn an already completed Git command into a failure.
         pass
+    if marker and status == 0:
+        try:
+            from commit_notifications import publish
+            publish(real, cwd, os.environ, operation, marker, recovery_range)
+        except Exception:
+            print("Tixology could not record the commit notice.", file=sys.stderr)
     if status < 0:
         signum = -status
         if signum not in (signal.SIGKILL, signal.SIGSTOP):

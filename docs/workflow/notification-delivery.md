@@ -103,3 +103,68 @@ the repository's plugin test instructions, run the synthetic suite.
 ```sh
 TIX_NOTIFICATION_TEST_PLUGIN="$installed" python3 -B qa/test_notification_delivery.py --profile
 ```
+
+## Local Git commit notices
+
+An assigned Codex or Claude Code session can receive commit notices from
+another assigned session in a linked worktree. Enable signed path policy on the destination assignment. Use a CLI that
+supports `tix learn commit-origin`.
+Set up the [logical session key](memory-criticality.md#logical-session-setup)
+before launch. Keep the same key on resume. Give each new session a
+separate key, including sessions that use the same account signer. The
+launch binds the capability by its hash. The private feed binds the
+verified public key to the native session ID across launches.
+
+The agent-turn Git shim records object IDs from successful `git commit`,
+`git merge` and `git rebase` commands. It writes a unique action marker
+to the local Git reflog for each observed command. A fast-forward merge
+does not generate a record. A rebase that repeats an equivalent patch with
+the same Git author and subject does not generate a second record. The
+comparison includes whitespace and patch context. For a branch rebase,
+the adapter uses the marked update in that branch's reflog to find its
+original tip. A rebase command that stops at a conflict supplies no
+notice. A successful `git rebase --continue` can supply notices for the
+commits it creates when the original tip and base are available in Git's
+rebase state. Earlier commands in the same rebase do not supply notices
+on continuation.
+The producer signs the full commit ID and the repository scope with its
+logical session key. The repository scope includes the canonical Tix
+origin, project and local Git common directory identity. The receiving
+hook verifies the proof again. Git author metadata is shown for attribution.
+The verified session proof sets the notification origin.
+
+The hook checks for notices after a tool call and when the user submits a
+prompt. The session footprint includes known edit paths and recent explicit
+file accesses. A recent commit can become eligible after the session first
+accesses a matching file. The hook checks current signed read permissions
+for the paths it will show. Each notice contains the full commit ID,
+subject, author, applicable paths and a path-limited Git diff command.
+The command is an argument list. Quote each argument as a separate shell
+word if you run the command in a shell.
+
+A rename can match the old path, the new path, or both. A deletion can match
+a path still in the session footprint. Paths come from the commit tree
+difference against its first parent. Working-tree changes do not supply
+commit paths. A command outside the assigned Git shim, a Git command with
+an existing reflog action, or an unavailable local commit object gives no
+notice. The hook does not contact other machines for commits.
+
+The private local feed retains up to 1,024 records for 24 hours and has an
+8 MiB SQLite limit. Each Git operation can supply up to 64 commit IDs.
+A rebase can compare up to 128 original commits. Each commit can supply up
+to 256 changed paths. A hook gives up to four
+notices with up to 12 paths each. The tool keeps its original exit status
+when the feed cannot record a notice. The producer reports the failure.
+Keep the delivery ledger and the feed together across session resumes.
+
+After you refresh the isolated plugin installation, run the fixture suite.
+
+```sh
+TIX_NOTIFICATION_TEST_PLUGIN="$installed" python3 -B qa/test_commit_notifications.py --profile
+cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tix proof_binds_exact_commit_and_scope
+```
+
+The fixture drives the installed hooks and Git shim. It checks delivery to
+different logical sessions with the same signer and with different signers.
+It uses a test Tix process and synthetic session proof. The Rust test
+verifies the native proof against the exact scope and object ID.

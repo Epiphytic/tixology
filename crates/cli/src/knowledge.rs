@@ -1,3 +1,4 @@
+mod commit_origin;
 mod duplicates;
 mod learning;
 mod render;

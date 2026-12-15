@@ -14,6 +14,8 @@ const SEQUENCE_LIMIT: u64 = 9_007_199_254_740_991;
 pub(crate) enum Learn {
     /// Create or retire the native key for one logical memory session
     Session(MemorySession),
+    /// Authenticate or verify local commit notices for a logical session
+    CommitOrigin(super::commit_origin::CommitOrigin),
     /// Show which learning operations the signer can use in a scope
     #[command(visible_alias = "tools")]
     Help(Help),
@@ -460,6 +462,7 @@ impl Connection<'_> {
         }
         match command {
             Learn::Session(args) => args.run(),
+            Learn::CommitOrigin(args) => args.run(),
             Learn::Help(args) => self.learn_help(args),
             Learn::Record(args) => self.record(args),
             Learn::Eligible(args) => self.eligible(args),

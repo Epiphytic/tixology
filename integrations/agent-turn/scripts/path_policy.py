@@ -71,9 +71,9 @@ class Ledger:
                 self.original = json.dumps(self.data, sort_keys=True)
                 if self.data["session"] != self.session:
                     if self.clear:
-                        self.data.update(session=self.session, announced=[], pending=[], reset=None)
+                        self.data.update(session=self.session, announced=[], pending=[], reset=None, commit_notice_paths=[])
                     elif self.open_session:
-                        self.data.update(session=self.session, announced=[], pending=[], reset=None, tracked=[])
+                        self.data.update(session=self.session, announced=[], pending=[], reset=None, tracked=[], commit_notice_paths=[])
                     else:
                         raise ValueError("path policy session changed without an authorized reset")
             if not hasattr(self, "original"):
@@ -293,7 +293,16 @@ def commit_has_message(words):
     return message
 
 
+COMMIT_DIFF = ("--literal-pathspecs", "--no-replace-objects", "show", "--format=", "--no-ext-diff",
+               "--no-textconv", "--no-renames", "--no-notes", "--no-show-signature", "--no-color",
+               "--diff-merges=first-parent")
+
+
 def git_paths(words):
+    flags, paths = separate_paths(words)
+    if (len(flags) == len(COMMIT_DIFF) + 1 and tuple(flags[:-1]) == COMMIT_DIFF
+            and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", flags[-1]) and paths):
+        return "read", paths, False
     while words and words[0] in {"--no-pager", "--no-optional-locks"}:
         words = words[1:]
     if not words:
@@ -441,7 +450,7 @@ def footprint(event, root):
     return ToolAccess(kind, checked, unknown or uncertain)
 
 
-def signed_policy(binding, revision, env, *, event_id=None, include_declared_revision_paths=False):
+def signed_policy(binding, revision, env, *, event_id=None, include_declared_revision_paths=False, deadline=None):
     def resolve(access, paths, unknown):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", binding["ticket"]) or len(paths) > MAX_PATHS:
             raise ValueError("invalid path policy request")
@@ -457,7 +466,8 @@ def signed_policy(binding, revision, env, *, event_id=None, include_declared_rev
         if event_id is not None:
             body["event_id"] = event_id
         result = subprocess.run(command, input=json.dumps(body), capture_output=True, check=True,
-                                **recovery_options(recovery_deadline(4500), env=env), text=True)
+                                **recovery_options(min(deadline or float("inf"), recovery_deadline(4500)),
+                                                   env=env), text=True)
         reply = json.loads(result.stdout, object_pairs_hook=unique_object)
         expected = {"format": FORMAT, "project": binding["project"], "ticket": binding["ticket"],
                     "revision": revision}
