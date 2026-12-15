@@ -502,7 +502,24 @@ fn dispatch_with_context(
         .unwrap_or_default()
         .split('/')
         .collect();
-    let created = match (req.method.as_str(), parts.as_slice()) {
+    if graph_check::guard::route(req, &parts) {
+        return graph_check::guard::guard_request(&operation, &parts, || {
+            dispatch_route(&operation, path, &parts, transport)
+        });
+    }
+    dispatch_route(&operation, path, &parts, transport)
+}
+
+pub use graph_check::guard::guard_graph_mutation;
+
+fn dispatch_route(
+    operation: &Operation<'_>,
+    path: &str,
+    parts: &[&str],
+    transport: Option<SecretTransport<'_>>,
+) -> Result<Reply, Failure> {
+    let req = operation.req;
+    let created = match (req.method.as_str(), parts) {
         ("POST", ["dashboard", "invitations", "issue"]) if req.route == path => true,
         (
             "POST",
@@ -1374,7 +1391,7 @@ fn dispatch_with_context(
     // These handlers check current authority and exact content before returning
     // a saved receipt. They consume the request event before the first write.
     if !matches!(
-        parts.as_slice(),
+        parts,
         ["imports", "rdf-stage", _, "parts", _]
             | ["imports", "rdf-stage", _, "commit"]
             | ["registry", "publish" | "revoke"]
@@ -1383,7 +1400,7 @@ fn dispatch_with_context(
     ) {
         operation.consume_event()?;
     }
-    let body = match parts.as_slice() {
+    let body = match parts {
         ["proposals"] => operation.propose(),
         ["secrets", action] => operation.manage_secrets(action),
         #[cfg(feature = "workflow-role-preview")]

@@ -22,6 +22,7 @@ struct Task {
     unsuccessful_resolution: i64,
     accepted_at: Option<i64>,
     opaque: i64,
+    covering_task_id: Option<String>,
     defer_until: Option<String>,
 }
 
@@ -96,14 +97,39 @@ fn read<T: DeserializeOwned>(
         .map(Some)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Limits {
+    tasks: usize,
+    phases: usize,
+    relationships: usize,
+    include_verified_phases: bool,
+}
+
+pub(super) const DIAGNOSTIC_LIMITS: Limits = Limits {
+    tasks: MAX_TASKS,
+    phases: MAX_PHASES,
+    relationships: MAX_RELATIONSHIPS,
+    include_verified_phases: true,
+};
+pub(super) const WRITE_LIMITS: Limits = Limits {
+    tasks: 4_096,
+    phases: 512,
+    relationships: 32_768,
+    include_verified_phases: false,
+};
+
 pub(super) fn load(
     operation: &Operation<'_>,
     changes: &[Change],
+    limits: Limits,
 ) -> Result<Option<Snapshot>, Failure> {
     let Some(tasks) = read::<Task>(
         operation,
         concat!(
-            "SELECT n.id, n.task_open AS open, n.accepted_at,
+            "WITH covering AS MATERIALIZED (
+                SELECT covered_task_id, covering_task_id FROM workflow_task_coverage_active
+            )
+            SELECT n.id, n.task_open AS open, n.accepted_at,
                 EXISTS (SELECT 1 FROM task_resolution_current resolution
                         WHERE resolution.task_id = n.id AND resolution.outcome <> 'fixed')
                     AS unsuccessful_resolution,
@@ -113,11 +139,13 @@ pub(super) fn load(
             crate::workflow_packages::unbudgeted_workflow_gate!(),
             ") OR EXISTS (SELECT 1 FROM workflow_task_coverage_latest
                              WHERE covered_task_id = n.id AND decision = 'approve')) AS opaque,
+                covering.covering_task_id,
                 CASE WHEN json_type(n.document, '$.defer_until') IS NULL THEN NULL
                      WHEN json_type(n.document, '$.defer_until') = 'text'
                         AND length(json_extract(n.document, '$.defer_until')) <= 80
                      THEN json_extract(n.document, '$.defer_until') ELSE '' END AS defer_until
          FROM nodes n LEFT JOIN task_state state ON state.task_id = n.id
+         LEFT JOIN covering ON covering.covered_task_id = n.id
          WHERE n.path >= '/task/' AND n.path < '/task0' AND state.completed_at IS NULL
            AND (n.task_open = 1 OR (n.accepted_at IS NOT NULL AND EXISTS (
                     SELECT 1 FROM workflow_phase_members member
@@ -125,18 +153,20 @@ pub(super) fn load(
                     WHERE member.task_id = n.id AND resolution.outcome <> 'fixed'
                 ))) LIMIT ?1"
         ),
-        MAX_TASKS,
+        limits.tasks,
         None,
     )?
     else {
         return Ok(None);
     };
+    let include_verified = json!(i64::from(limits.include_verified_phases));
     let Some(phases) = read::<Phase>(
         operation,
         "SELECT id, stage, revision FROM workflow_phases
-         WHERE path >= '/task/' AND path < '/task0' LIMIT ?1",
-        MAX_PHASES,
-        None,
+         WHERE path >= '/task/' AND path < '/task0'
+           AND (?2 = 1 OR stage IS NOT 'verified_integration') LIMIT ?1",
+        limits.phases,
+        Some(&include_verified),
     )?
     else {
         return Ok(None);
@@ -153,7 +183,7 @@ pub(super) fn load(
         operation,
         "SELECT phase_id, task_id FROM workflow_phase_members
          WHERE task_id IN (SELECT value FROM json_each(?2)) LIMIT ?1",
-        MAX_RELATIONSHIPS,
+        limits.relationships,
         Some(&unfinished),
     )?
     else {
@@ -167,7 +197,7 @@ pub(super) fn load(
            AND NOT EXISTS (
                 SELECT 1 FROM task_state WHERE task_id = to_id AND completed_at IS NOT NULL
            ) LIMIT ?1",
-        MAX_RELATIONSHIPS,
+        limits.relationships,
         Some(&unfinished),
     )?
     else {
@@ -175,10 +205,13 @@ pub(super) fn load(
     };
     let Some(phase_edges) = read::<Edge>(
         operation,
-        "SELECT consumer_id AS consumer, producer_id AS producer, override_revision AS revision
-         FROM workflow_phase_prerequisites LIMIT ?1",
-        MAX_RELATIONSHIPS,
-        None,
+        "SELECT edge.consumer_id AS consumer, edge.producer_id AS producer,
+                edge.override_revision AS revision
+         FROM workflow_phase_prerequisites edge
+         LEFT JOIN workflow_phases producer ON producer.id = edge.producer_id
+         WHERE ?2 = 1 OR producer.stage IS NOT 'verified_integration' LIMIT ?1",
+        limits.relationships,
+        Some(&include_verified),
     )?
     else {
         return Ok(None);
@@ -261,7 +294,7 @@ impl Snapshot {
         }
     }
 
-    pub(super) fn project(&self, edges: &Edges, now: i64) -> Option<Projection> {
+    pub(super) fn project(&self, edges: &Edges, now: i64, limits: Limits) -> Option<Projection> {
         let mut projection = Projection {
             graph: Graph::default(),
             assumptions: BTreeMap::new(),
@@ -293,7 +326,7 @@ impl Snapshot {
                     }
                     for member in phase_members.get(from.as_str()).into_iter().flatten() {
                         inherited_edges += 1;
-                        if inherited_edges > MAX_RELATIONSHIPS {
+                        if inherited_edges > limits.relationships {
                             return None;
                         }
                         task_requires
@@ -318,8 +351,10 @@ impl Snapshot {
                     "workflow_evidence",
                     false,
                 );
-                projection.rule(goal, vec![unknown]);
-                continue;
+                requires.push(unknown);
+            }
+            if let Some(covering) = &task.covering_task_id {
+                requires.push(task_goal(covering));
             }
             if task.accepted_at.is_none() {
                 requires.push(projection.assumption(
@@ -383,5 +418,82 @@ impl Snapshot {
             projection.rule(goal, requires);
         }
         Some(projection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph_solvability::{Outcome, classify};
+
+    #[test]
+    fn opaque_route_retains_review_deferral_and_required_dependencies() {
+        let snapshot = Snapshot {
+            tasks: [(
+                "covered".into(),
+                Task {
+                    id: "covered".into(),
+                    open: 1,
+                    accepted_at: None,
+                    unsuccessful_resolution: 0,
+                    opaque: 1,
+                    covering_task_id: Some("covering".into()),
+                    defer_until: Some("2099-01-01".into()),
+                },
+            )]
+            .into(),
+            named_endpoints: BTreeMap::new(),
+            phases: BTreeMap::new(),
+            members: vec![Membership {
+                phase_id: "consumer".into(),
+                task_id: "covered".into(),
+            }],
+            edges: [
+                ((Kind::DependsOn, "covered".into(), "explicit".into()), None),
+                (
+                    (
+                        Kind::PhasePrerequisite,
+                        "consumer".into(),
+                        "producer".into(),
+                    ),
+                    None,
+                ),
+            ]
+            .into(),
+        };
+        let projection = snapshot.project(&snapshot.edges, 0, WRITE_LIMITS).unwrap();
+        assert_eq!(
+            projection.graph.rules[0].requires,
+            [
+                "date/task/covered",
+                "phase/producer/verified",
+                "review/task/covered",
+                "task/covering/completed",
+                "task/explicit/completed",
+                "workflow/covered"
+            ]
+        );
+        assert_eq!(
+            classify(&projection.graph)["task/covered/completed"],
+            Outcome::Infeasible
+        );
+        assert!(
+            projection
+                .graph
+                .external
+                .contains(&"review/task/covered".into())
+        );
+        assert!(
+            projection
+                .graph
+                .external
+                .contains(&"date/task/covered".into())
+        );
+        assert!(
+            projection
+                .graph
+                .unknown
+                .contains(&"workflow/covered".into())
+        );
     }
 }

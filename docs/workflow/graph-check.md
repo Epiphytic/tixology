@@ -82,6 +82,41 @@ completion and phase integration. Its proposed graph is a solvability
 projection. The existing signed mutation guards also check authority,
 current workflow state, and structural rules when a change is applied.
 
+## Graph changes
+
+The service checks a graph change in the transaction that applies it.
+It checks the final result of a batch after all references are available.
+A change that makes a previously solvable task or phase impossible
+returns HTTP 409. The service rolls back its writes and receipts.
+A duplicate or superseded resolution does not complete the original
+ticket. If other work requires that completion, change the requirement
+before you close the original ticket.
+
+The check permits repairs and unrelated changes when an older graph
+already has impossible goals. A wait for review or uncertain workflow
+evidence does not by itself make a goal impossible. The service can
+still detect a mandatory prerequisite with no completion route.
+A scoped client receives the conflict without identifiers for the
+affected work. Use a signer with root task read access to diagnose it.
+
+The write check covers up to 4,096 relevant tasks, 512 unfinished
+phases, and 32,768 relationships in each input set or in the expanded
+phase prerequisites. Successful task completion and verified phase
+integration remove work from these limits. An unsuccessful resolution
+of required phase work still counts because its completion is missing.
+
+If the service cannot check the graph within these limits, it rejects
+graph edits and rolls them back. Successful task completion and
+verified phase integration can continue after the usual checks for
+authority, revision, and evidence. This lets an older project return
+under the limits in more than one step. The diagnostic command has
+separate, smaller limits.
+
+The check runs after task creation, graph edits, and phase and workflow
+changes. It also checks revision application and withdrawal, proposal
+approvals, handoffs, Beads imports, and ticket resolutions. Read operations and operations that
+do not change the graph can continue without the write check.
+
 ## Inspect dependencies
 
 Use `tix graph dependencies` to inspect a tix or phase. The CLI sends one

@@ -33,19 +33,12 @@ fn view(p: &Project, actor: u8, id: &str) -> Value {
 }
 
 #[test]
-fn unresolved_replacement_does_not_satisfy_dependencies_and_reopen_recovers_work() {
+fn a_resolved_replacement_cannot_become_a_prerequisite_and_reopen_recovers_work() {
     let p = Project::new();
     p.bootstrap();
     for id in ["original", "replacement", "consumer"] {
         node(&p, id);
     }
-    p.check(
-        1,
-        "POST",
-        "/edges",
-        Some(json!({"from_id":"consumer","to_id":"original","kind":"depends_on"})),
-        201,
-    );
 
     let result = resolve(&p, "original", "duplicate", Some("replacement"), 200);
     assert_eq!(result["current"]["outcome"], "duplicate");
@@ -54,13 +47,20 @@ fn unresolved_replacement_does_not_satisfy_dependencies_and_reopen_recovers_work
         view(&p, 1, "replacement")["reverse"][0]["task_id"],
         "original"
     );
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({"from_id":"consumer","to_id":"original","kind":"depends_on"})),
+        409,
+    );
     let ready = p.check(1, "GET", "/tasks/ready", None, 200);
     assert!(
         !ready
             .as_array()
             .unwrap()
             .iter()
-            .any(|node| node["id"] == "original" || node["id"] == "consumer")
+            .any(|node| node["id"] == "original")
     );
     let list = p.check(1, "POST", "/tasks/list", Some(json!({})), 200);
     assert!(!list.to_string().contains("original"));
@@ -90,13 +90,6 @@ fn unresolved_replacement_does_not_satisfy_dependencies_and_reopen_recovers_work
         Some(json!({"token":other["token"]})),
         200,
     );
-    p.check(
-        1,
-        "POST",
-        "/tasks/consumer/claim",
-        Some(json!({"lease_seconds":60})),
-        409,
-    );
     let reopened = p.check(1, "POST", "/tasks/original/resolve", Some(json!({
         "outcome":"reopened","expected_version":1,"expected_resolution":result["current"]["event_id"], "reason":"Restore the required work","evidence":["urn:fixture:reopen"]
     })), 200);
@@ -105,6 +98,20 @@ fn unresolved_replacement_does_not_satisfy_dependencies_and_reopen_recovers_work
         2
     );
     assert_eq!(view(&p, 1, "replacement")["reverse"], json!([]));
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({"from_id":"consumer","to_id":"original","kind":"depends_on"})),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/consumer/claim",
+        Some(json!({"lease_seconds":60})),
+        409,
+    );
     let lease = p.check(
         1,
         "POST",
@@ -163,7 +170,7 @@ fn resolution_chains_reject_transitive_cycles_and_hide_both_link_directions() {
 }
 
 #[test]
-fn reopening_recovers_an_accepted_phase_gate_without_counting_a_replacement_as_work() {
+fn noncompletion_resolution_cannot_break_an_accepted_phase_gate() {
     let p = Project::new();
     p.bootstrap();
     p.check(
@@ -189,39 +196,17 @@ fn reopening_recovers_an_accepted_phase_gate_without_counting_a_replacement_as_w
         Some(json!({"tasks":["work"]})),
         200,
     );
-    let resolved = resolve(&p, "work", "obsolete", None, 200);
     let planned = || p.check(1, "POST", "/graph/check", Some(json!({})), 200)["current"].clone();
-    assert_eq!(planned()["outcome"], "infeasible");
-    assert_eq!(
-        planned()["findings"][0]["milestone"],
-        "phase/build/verified"
-    );
-    assert_eq!(
-        planned()["findings"][0]["witness"]["unreachable"],
-        json!(["task/work/completed"])
-    );
-    assert_eq!(
-        p.check(1, "GET", "/tasks/work/status", None, 200)["status"],
-        "resolved"
-    );
-    let reopen = json!({
-        "outcome":"reopened","expected_version":1,"expected_resolution":resolved["current"]["event_id"],
-        "reason":"Reinstate accepted work","evidence":["urn:fixture:phase-review"]
-    });
-    let route = "/tasks/work/resolve";
-    let body = reopen.to_string();
-    let auth = p.signed(1, "POST", route, body.as_bytes());
-    let first = p.send("POST", route, body.as_bytes(), Some(&auth));
-    assert_eq!(first.0, 200, "{}", first.1);
-    assert_eq!(p.send("POST", route, body.as_bytes(), Some(&auth)), first);
-    assert_eq!(planned()["outcome"], "conditional");
+    let before = planned();
+    assert_eq!(before["outcome"], "conditional");
+    resolve(&p, "work", "obsolete", None, 409);
+    assert_eq!(planned(), before);
+    assert_eq!(view(&p, 1, "work")["history"], json!([]));
     assert_eq!(
         p.check(1, "GET", "/tasks/work/status", None, 200)["status"],
         "open"
     );
 
-    // A previous request cannot reapply its outcome after the event changes.
-    resolve(&p, "work", "obsolete", None, 409);
     let lease = p.check(
         1,
         "POST",
@@ -327,7 +312,7 @@ fn search_and_previous_work_distinguish_unsuccessful_resolution_from_completion(
         1,
         "POST",
         "/phases/classification/accept",
-        Some(json!({"tasks":["active","success","unsuccessful"]})),
+        Some(json!({"tasks":["active","success"]})),
         200,
     );
     let lease = p.check(

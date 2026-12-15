@@ -203,7 +203,22 @@ tx:graphSolvabilityReport a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
 
+tx:transactionalGraphSolvabilityGuard a tx:Capability ;
+    rdfs:label "Check graph solvability inside write transactions" ;
+    rdfs:comment "Compare the graph before and after an authoritative write, including final batch results after references are available. A newly impossible task or phase gives HTTP 409 and rolls back writes and receipts. Existing impossible goals allow repairs and unrelated writes. A scoped client sees the conflict without affected identifiers.",
+        "The guard covers 4096 relevant tix, 512 unfinished phases and 32768 relationships per input set or expanded phase prerequisites. When it cannot check a graph edit within those bounds, it rolls back the edit. Successful task completion and verified phase integration can continue under their usual authority, revision and evidence checks, permitting gradual repair of older graphs. Unsuccessful resolutions leave required completion unsatisfied." ;
+    tx:partOf tx:graphSolvabilitySolver ;
+    rdfs:seeAlso tx:phaseAcceptanceGates, tx:taskResolutionHistory, tx:transactionalGraphSolvabilityGuardChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-check.md#graph-changes> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/guard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/snapshot.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_write_guard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_write_guard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/graph_guard_legacy_limits.py> .
+
 tx:graphSolvabilitySolver a tx:Capability ;
+    rdfs:seeAlso tx:transactionalGraphSolvabilityGuard ;
     rdfs:seeAlso tx:graphSolvabilityReport ;
     rdfs:label "Compute completion goal solvability in the domain" ;
     rdfs:comment "Classify a normalized snapshot of exact facts and rules. Return one outcome per distinct goal in goal-name order. Each rule requires all its prerequisites. Separate rules can produce the same fact. For each assumption level, a fixed-point worklist processes each attainable fact and each prerequisite occurrence at most once.\n\nEvaluate opaque rules only at the unknown level. Each opaque rule carries prerequisites known to be necessary for that route. It can make a goal unknown when those prerequisites are attainable. A supported route can still establish a feasible or conditional result. Callers supply normalized facts and rules for the selected snapshot." ;
