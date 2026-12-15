@@ -3430,3 +3430,28 @@ tx:requireExactNativeAcknowledgment a tx:Decision ;
     tx:affects tx:nativeHostContinuation, tx:acknowledgedStopRecovery ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/opencode_adapter.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py> .
+
+tx:history tx:includes tx:historicalNativeActivityReviewChange .
+
+tx:historicalNativeActivityReviewChange a tx:PullRequest ;
+    tx:number 458 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/458> ;
+    rdfs:label "feat(native-pool): review retained activity without replaying historical events" ;
+    tx:workItem "pool-slot1-qa196-reassignment-retained-62829970" ;
+    tx:follows tx:nativePoolTerminalActivityReattachmentChange ;
+    rdfs:comment "Add offline review of pinned historical activity evidence while retaining outbox delivery state and custody evidence. Update the detached-reassignment fixture for the current claim capability probe. Update both graphs and reconcile the merge of PR 456." ;
+    tx:affects tx:reviewHistoricalNativeActivity, tx:boundHostActivity, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Ten synthetic tests checked exact stale rows, complete admitted history, refusals and byte-identical inputs. The 128-row sample took 61.45 ms for 69,632 source bytes and produced a 25,348-byte private proof.",
+        "Three simulated detached worker launch cases failed on the rebased base when the subprocess mock refused claim-next --capabilities. The fixture now advertises the current local capabilities and checks the execution-brief claim arguments. Fourteen detached-reassignment cases passed and three host-gated cases were skipped. The mock stops before any acquisition." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/458/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical-activity-review.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment.py> .
+
+tx:reviewHistoricalNonDeliveryWithoutReattachment a tx:Decision ;
+    rdfs:label "Keep an offline non-delivery proof separate from runtime reattachment" ;
+    rdfs:comment "Pin the approved evidence envelope and original outbox digest. Compare the accepted records with authenticated evidence and preserve all original delivery states. Keep the runtime claim and reattachment rules in force." ;
+    tx:recordedIn tx:historicalNativeActivityReviewChange ;
+    tx:affects tx:reviewHistoricalNativeActivity ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical_activity_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py> .

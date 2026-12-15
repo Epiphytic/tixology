@@ -259,12 +259,14 @@ tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
         tx:nativePoolHeldReassignmentLoopInitializationChange,
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:nativePoolTerminalActivityReattachmentChange,
+        tx:reviewHistoricalNativeActivity,
         tx:runExactHeldNativeProvider ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
         <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/integrations/agent-turn/scripts/worker_loop.py#L23> ;
     tx:partOf tx:recoverNativeSlotAfterDetachedSuccessor ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/qa/test_native_pool_detached_reassignment.py#L133>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/qa/test_native_pool_detached_reassignment.py#L136>,
         <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/qa/test_native_pool_terminal_activity.py> .
 
@@ -933,3 +935,12 @@ tx:nativeStopRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/stop_supervisor.py>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/native_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/host_lifecycle_service.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_host_lifecycle.py> .
+
+tx:reviewHistoricalNativeActivity a tx:Capability ;
+    rdfs:label "Review retained native worker activity offline" ;
+    rdfs:comment "Review one historical run from an approved private outbox snapshot under its original task, reporter and generation. Use a separately authenticated evidence envelope with a pinned digest. Match the approved historical claim, replacement completion and accepted action history. The allowed nonaccepted records are stale Git command observations followed by one stale run end, or one stale run end. Reject unrelated nonaccepted records, overflow, newer activity, busy locks and changed input. The review uses no network and publishes a private hashed record of historical non-delivery. It keeps the source rows and their delivery state. The receipt confers no recovery or launch authority." ;
+    tx:partOf tx:boundHostActivity ;
+    rdfs:seeAlso tx:recoverNativeSlotAfterDetachedHold, tx:historicalNativeActivityReviewChange,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical-activity-review.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical_activity_review.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py> .
