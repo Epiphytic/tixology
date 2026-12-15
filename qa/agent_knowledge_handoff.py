@@ -12,7 +12,7 @@ from threading import Barrier
 from time import monotonic
 from urllib.parse import urlsplit
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from run import ROOT, native, suite_worker
 from signing import OPERATOR, authorize, build_signer
 from slot2_exact_claim import BUILDER, OTHER, SPLIT, signed
@@ -212,7 +212,7 @@ def exercise(host, state, signer, predecessor=None):
         send("POST", DETACHED + "/checkpoint", exact_checkpoint, actor=2, expect=404)
 
     with closing(sqlite3.connect(project_db(state))) as db:
-        assert schema_version(db) == 107
+        assert schema_version(db) == latest_schema_version()
         assert db.execute("SELECT sequence FROM task_progress_handoffs ORDER BY sequence").fetchall() == [(n,) for n in range(1, 7)]
     print(json.dumps({
         "durable_records": 6, "context_rules": 20,
