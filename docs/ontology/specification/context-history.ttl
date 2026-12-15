@@ -451,7 +451,21 @@ tx:claimExecutionBrief a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py> .
 
+tx:authenticatedMemoryEligibility a tx:Capability ;
+    rdfs:label "Rank readable memory updates for a verified logical session" ;
+    rdfs:comment "The exact signed read POST /memory-eligibility requires destination session proof bound to the route, body and project principal. Check current authorization, applicability, lifetime, and verified creator and meaningful editor before scoring. Suppress the destination session's own creations and meaningful edits before applying critical and new overrides.",
+        "Use criticality and integer decay from meaningful revision time. The critical, automatic new and explicit new reasons have precedence over score threshold. Rank results by rank, meaningful time and ID. Discovery supports a lexical ID cursor and up to 256 examined records per page. A page below threshold can be empty with continuation. Known-ID checks accept up to 64 records. Results omit memory bodies and evidence." ;
+    tx:partOf tx:memoryCriticalityAndSessionOrigin ;
+    rdfs:seeAlso tx:authenticatedMemoryEligibilityChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/memory-eligibility.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory/eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/learning.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory/criticality_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/memory_eligibility.py> .
+
 tx:memoryCriticalityAndSessionOrigin a tx:Capability ;
+    rdfs:seeAlso tx:authenticatedMemoryEligibility ;
     rdfs:label "Record memory criticality and verified session origin" ;
     rdfs:comment "A memory has critical, high, medium or low criticality and defaults to medium. A requested new window lasts 1 through 86400 seconds from publication, capped by expiry. Reads, unchanged confirmations, renewals and retries leave that deadline in place. Meaningful changes such as criticality, dispute or new evidence update the meaningful revision and time. A replacement inherits its predecessor's criticality unless explicitly overridden. A successor starts a new period only when requested.",
         "An independent logical session key can sign an inner proof bound to the account principal, exact project route and mutation body. The proof records session origin without granting authority. It must satisfy the 60-second authentication window and use a key distinct from the account signer. On Linux, Secret Service uses the memory-origin purpose for the session key, separate from nostr-signing account keys. The first origin is immutable. Meaningful revision, last change and review can record distinct sessions. A resumed session can reuse its key. Legacy callers can omit origin proof and retain unknown attribution." ;
