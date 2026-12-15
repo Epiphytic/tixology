@@ -31,6 +31,8 @@ class ExecutionBrief(unittest.TestCase):
             for key in ('rules', 'task', 'progress', 'workflow', 'references'):
                 broken = copy.deepcopy(vector)
                 del broken['payload'][key]
+                broken['sha256'] = hashlib.sha256(json.dumps(
+                    broken['payload'], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
                 with self.assertRaises(ValueError):
                     measure(broken)
 

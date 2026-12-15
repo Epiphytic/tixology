@@ -19,6 +19,8 @@ def measure(vector, encode=None):
     payload = vector['payload']
     if hashlib.sha256(wire(payload).encode()).hexdigest() != vector['sha256']:
         raise ValueError('changed payload')
+    if not {'rules', 'task', 'progress', 'workflow', 'references'} <= payload.keys():
+        raise ValueError('missing execution inputs')
     task = payload['task']
     progress = payload['progress']
     snapshot = dict(task=task, revision=payload['revision'], context=dict(rules=payload['rules']),

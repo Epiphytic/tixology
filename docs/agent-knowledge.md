@@ -20,7 +20,8 @@ The default search covers specifications and optional history. See
 Start each dependent task after the prerequisite merges and passes its checks.
 Reserve migration 0107 for AK02 progress, 0108 for AK04 policy selectors,
 0109 for AK08 memory, and 0110 for AK10 search. Integrate migrations in
-number order. Recheck the sequence on main before each merge. Test upgrades
+number order. AK03 reads the AK02 records and existing comments.
+AK07 uses local session state. Neither requires a new SQL migration. Recheck the sequence on main before each merge. Test upgrades
 from the preceding version on SQLite and workerd. Keep old clients operational.
 
 1. AK02 saves a versioned handoff in the transition transaction. Use the
