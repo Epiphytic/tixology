@@ -333,7 +333,19 @@ tx:exactReservedClaimAcquisition a tx:Capability ;
     tx:partOf tx:queue ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/f28a24f42c8ba6d0480a52f406649ec69346b27e/qa/slot2_exact_claim.py> .
 
+tx:ticketTemplatesAndLint a tx:Capability ;
+    rdfs:label "Print ticket drafts and check ticket quality" ;
+    rdfs:comment "The CLI prints draft templates offline for supported issue types. Template and lint can use the same project rules file. Entries replace the default rules for their types. Each rule selects a required field, its format and a suggested fix.",
+        "Lint reads an explicit tix, a readable phase or the readable project set. Phase and project checks omit completed tix by default. Lint skips draft tickets unless requested. Version 1 and legacy objects use the type rules. Findings have stable ticket and field order. Exit 4 indicates findings." ;
+    tx:partOf tx:typedTicketFields ;
+    rdfs:seeAlso tx:scopedTicketList, tx:ticketTemplatesAndLintChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ticket_lint.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ticket_lint.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_lint_hosts.py> .
+
 tx:typedTicketFields a tx:Capability ;
+    rdfs:seeAlso tx:ticketTemplatesAndLint ;
     rdfs:label "Read and propose edits to versioned ticket fields" ;
     rdfs:comment "The typed reader accepts schema version 1 and legacy objects without a version. It distinguishes missing fields from invalid values and preserves text and lists as distinct values. Unsupported versions and non-object documents remain available as raw JSON. The node, work revision and forest RDF JSON literal use the existing document storage.\n\nTicket edit and follow-up proposals accept a ticket_fields patch. The proposal validates the keys and values, rejects typed edits to unsupported versions, and uses the existing external reference validation. A ticket edit records the prior values of patched keys, including explicit null, and omits absent keys. Approval applies only the proposed fields and requested title or description edits under existing scope and base-version checks. Date and relation fields describe the work." ;
     tx:partOf tx:tasks ;

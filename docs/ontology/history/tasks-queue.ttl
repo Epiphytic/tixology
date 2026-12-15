@@ -187,6 +187,29 @@ tx:bindFindingReplayToExactSourceTurn a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/finding_capture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs> .
 
+tx:history tx:includes tx:ticketTemplatesAndLintChange .
+
+tx:ticketTemplatesAndLintChange a tx:PullRequest ;
+    tx:number 433 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/433> ;
+    rdfs:label "feat(cli): add ticket templates and project lint rules" ;
+    tx:workItem "au-09" ;
+    tx:follows tx:typedTicketFieldsChange ;
+    rdfs:comment "Add offline draft templates and read-only ticket checks with configurable project rules. Update both graphs and record the merge of PR 430." ;
+    tx:affects tx:ticketTemplatesAndLint, tx:typedTicketFields, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The initial check failed because the CLI commands were absent. The CLI suite passed 213 tests with 20 ignored. Clippy passed. The signed fixture exposed 126 visible unfinished tix and checked 125 with a page limit of 100. Across three runs, SQLite took 2937 to 3005 ms and local workerd took 829 to 851 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/433/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_lint_hosts.py> .
+
+tx:shareTemplateAndLintFieldRules a tx:Decision ;
+    rdfs:label "Use the same project field rules for drafts and lint" ;
+    rdfs:comment "Keep rules in a local project file that both commands can read. Let unfinished scans omit completed records and skip drafts unless requested. Use signed reads for list pages and individual documents." ;
+    tx:recordedIn tx:ticketTemplatesAndLintChange ;
+    tx:affects tx:ticketTemplatesAndLint ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ticket_lint.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
