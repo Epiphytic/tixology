@@ -1,0 +1,107 @@
+# Live notification qualification
+
+The local fixture tests installed agent-turn hooks in Codex CLI 0.177.1 and
+Claude Code 2.1.332 on macOS. The plugin archive comes from commit `94aae122`.
+Each test uses a new host home and two temporary Git worktrees. The model
+provider listens on loopback. The fixture supplies its own synthetic identity.
+It records request counts, fixture marker order, text byte counts, and timing.
+It does not retain request bodies, host identifiers, or credential values.
+
+The host test uses a local CLI fixture for assignment checks, memory records,
+and commit proofs. It publishes a synthetic record or a commit from the other
+worktree after the first model request. The commit feed test uses synthetic
+proofs. The separate commit producer fixture tests the real Git shim.
+The signed service test uses disposable SQLite and workerd databases with
+synthetic Nostr keys. It tests authorization, scope, creator and editor
+suppression, score decay, expiry of explicit new state, and the critical
+override. It also revokes access after a successful record read and checks
+that the next record read and exact eligibility recheck return 404.
+
+## Receipt order
+
+| Case | Codex CLI | Claude Code |
+| --- | --- | --- |
+| Memory available on a declared path at startup | First request contains developer memory | First request contains user memory |
+| Memory published after the first request | The continuation contains developer memory, then the tool result | The continuation contains the tool result, then user memory |
+| Edit with applicable memory published after the first request | The edit completes before the continuation with developer memory | The edit completes before the continuation with user memory |
+| Commit in the other Git worktree | The continuation contains developer commit context, then the tool result | The continuation contains the commit context in the tool result |
+| On-demand control | An explicit lookup retrieves memory before the file tool | An explicit lookup retrieves memory before the file tool |
+
+The tool can finish before the model receives optional memory. A notice in a
+PreToolUse hook does not make the host sample the model again before executing
+the tool. Mandatory signed path policy makes its own decision before the tool.
+Use the claim startup path or an explicit lookup when the model must receive
+guidance before its first tool decision.
+
+Tests confirmed silence for the session that created a critical or new record,
+the session that last made a meaningful edit, and the commit origin session.
+A peer session under the same fixture account received the relevant update.
+An unrelated file and a different project did not produce a notification.
+Two reads of the same protected file used one memory content read. Both hosts
+resumed the same conversation with one copy of the original advice and no
+second memory content read.
+
+## Local measurements
+
+Input tokens below count text in the model request with the cached
+`o200k_base` vocabulary. These counts exclude provider framing, tool schemas,
+cache accounting, and all output tokens. They are not billed token counts.
+The time starts at the first provider request and ends at the continuation
+that contains the file result. The on-demand control performs an explicit
+read of the fixture memory before it reads the target file.
+
+| Host | Case | Completed samples | Requests | Continuation time | Final request text growth | Eligibility and content reads |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| Codex | Automatic | 2 | 2 | 422 ms | 174 tokens | 4 and 1 |
+| Codex | On demand | 2 | 3 | 598 ms | 90 tokens | 0 and 0, plus one explicit lookup |
+| Codex | No lookup | 2 | 2 | 348 ms | 45 tokens | 0 and 0 |
+| Claude Code | Automatic | 1 | 2 | 402 ms | 185 tokens | 4 and 1 |
+| Claude Code | On demand | 1 | 3 | 571 ms | 76 tokens | 0 and 0, plus one explicit lookup |
+| Claude Code | No lookup | 2 | 2 | 328 ms | 37 tokens | 0 and 0 |
+
+The reported successful samples did not retry a model request. One Claude
+automatic run and one Claude on-demand run reached their expected request
+counts but exceeded the host exit deadline. The measurements omit those
+incomplete runs. The samples do not estimate production model or service
+latency. On the signed service fixture, 12 representative calls had median
+latencies of 33.72 ms on SQLite and 14.80 ms on workerd. A 257-record workload
+had medians of 37.35 ms and 19.47 ms.
+
+## Reproduce
+
+Run the unit and installed-hook fixtures.
+
+```sh
+python3 -B -m unittest qa.test_live_notification_delivery qa.test_memory_delivery qa.test_assignment_inventory
+```
+
+Run the host fixture with an installed Codex CLI or Claude Code. Set `--host`
+to the host under test. Use `--variant` to select the case. Add `--tokenize`
+only when the local tokenizer cache contains the required vocabulary.
+
+```sh
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant peer
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --variant peer --edit
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --variant resume
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant on-demand
+```
+
+Run the upgrade and rollback fixture. It verifies zero, four, and zero memory
+hook registrations across the three installs in a single disposable home.
+Codex verifies the installed files and executable bits against each archive.
+Claude uses its local plugin directory. No persisted host trust changes are
+necessary.
+
+```sh
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --upgrade-from 2eb30b9e
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --upgrade-from 2eb30b9e
+```
+
+Run the signed service fixture with `qa/memory_eligibility.py`. Supply the
+local synthetic signer with `--signer`. Select a local native executable
+with `--native` or a build-free local workerd configuration with
+`--worker-config`. The test manages its own temporary database directory.
+
+Only Codex CLI and Claude Code are qualified here. The model provider and
+the assignment CLI in the host test are fixture services. The signed service
+and real Git shim results are separate tests.
