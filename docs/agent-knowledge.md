@@ -19,7 +19,8 @@ The default search covers specifications and optional history. See
 
 Start each dependent task after the prerequisite merges and passes its checks.
 Reserve migration 0107 for AK02 progress, 0108 for AK04 policy selectors,
-0109 for AK03 progress order, 0110 for AK08 memory, and 0111 for AK10 search.
+0109 for AK03 progress order, 0110 for AK08 memory, 0111 for AK09 memory
+lifetime, and 0112 for AK10 search.
 Integrate migrations in number order. AK03 uses migration 0109 to record
 the turn order at each new handoff. AK07 uses local session state.
 Recheck the sequence on main before each merge. Test upgrades
@@ -240,7 +241,7 @@ Use `{"kind":"ttl","seconds":86400}` to set a different interval. The
 interval can be from one second to 365 days. Use `{"kind":"permanent"}`
 only with project administrator authority. Approval of a permanent
 suggestion also requires that authority.
-AK09 adds bounded cleanup of expired content and keeps audit evidence.
+See the next section for other lifetime types and cleanup.
 
 Remove credentials from the record before you send it. The service
 redacts common credential forms in the body and evidence. If it finds
@@ -254,3 +255,73 @@ Run `python3 -B qa/agent_knowledge_memory.py --host native` for SQLite.
 Use `--host workerd` for the local Worker. Set `PYTHONPATH` to
 `crates/native/scripts`. To check an upgrade, supply `--previous-native`
 or `--previous-worker-config` for the schema before the memory migration.
+
+
+## Set memory lifetime (AK09)
+
+Set one `lifetime` on a memory record. If you omit it, the service uses the
+project TTL of 30 days. Use these values on the existing memory routes.
+
+| Lifetime | Example | When the record expires |
+| --- | --- | --- |
+| Project TTL | `{"kind":"ttl","seconds":86400}` | At creation plus the interval |
+| Absolute time | `{"kind":"absolute","expires_at":1800000000}` | At the given Unix second |
+| Session | `{"kind":"session","ticket":"out","generation":"<claim-generation>"}` | When that claim generation ends |
+| Ticket | `{"kind":"ticket","ticket":"out"}` | When the ticket closes |
+| Phase | `{"kind":"phase","phase":"output"}` | When the phase has verified integration |
+| Workflow run | `{"kind":"workflow_run","ticket":"out","enrollment":"<enrollment-event-id>"}` | When that enrollment ends or a later enrollment replaces it |
+| Version | `{"kind":"version","track":"cli","version":"v1.0"}` | When a new version becomes active for that track |
+| Revision | `{"kind":"revision","ticket":"out","revision":2}` | When the effective ticket revision changes |
+| Permanent | `{"kind":"permanent"}` | When an administrator retires or replaces it |
+
+Set an absolute expiry from one second to 365 days after the request time.
+This limit applies when you create or renew a record.
+
+Include the ticket or phase in the matching scope array. Use the current
+claim generation for a session. Keep the lease token private. Use the
+enrollment event ID from the signed workflow record for a workflow run.
+A claim heartbeat can extend the same session. A read never extends the
+session or the memory lifetime. A ticket can close independently of a
+phase. If a ticket or a phase opens again, its expired memory stays hidden.
+
+A project administrator can activate a version with a signed
+`POST /projects/{project}/memory-versions/{track}`. Supply `version` and
+`expected_version`. Omit `expected_version` for the first version on a
+track. Use a version label only once on each track.
+
+For a published record, send a signed request to
+`POST /projects/{project}/memory/{id}/{action}`. Supply
+`expected_sequence` and optional `evidence` references. Use zero for a
+record with no lifecycle sequence. Use the latest sequence in
+`lifecycle.sequence` on subsequent changes. A stale sequence returns HTTP
+409. A signer needs read and write authority on all scope paths.
+
+- Use `confirm` to confirm the record or resolve a challenge. To renew or
+  change retention, include a new `lifetime`. A new TTL starts from the
+  time of confirmation. A confirmation without a lifetime keeps the
+  current expiry.
+- Use `challenge` to mark the record as disputed. A read returns that
+  status in `lifecycle.challenged`.
+- Use `replace` to publish a successor. Supply a new `replacement_id`
+  and a memory draft as `replacement`. Copy the existing scope into the
+  draft. The successor becomes visible when the previous record retires.
+- Use `retire` to end the record without a successor.
+
+A confirmation, replacement or retirement of a permanent record also
+requires project administrator authority. A record that expires or
+retires returns HTTP 404 on reads and updates. Its ID cannot be reused.
+The service applies visibility before ranking. Evidence references and
+audit records remain after cleanup. The project timer removes disposable
+body and scope data and removes their entries from the maintenance indexes.
+
+The default cleanup grace period is seven days. A project administrator
+can send a signed `POST /projects/{project}/memory-retention` with
+`grace_seconds` from zero to 31536000. The grace period starts at the
+known expiry time or when maintenance detects the end of a scoped lifetime.
+The service starts a new batch after a missed job and continues from the
+saved position. The grace period does not give access to expired data.
+
+Run `python3 -B qa/agent_knowledge_memory_lifecycle.py --host native` for
+SQLite. Use `--host workerd` for the local Worker. Set `PYTHONPATH` to
+`crates/native/scripts`. Supply `--previous-native` or
+`--previous-worker-config` for an upgrade from schema 110.

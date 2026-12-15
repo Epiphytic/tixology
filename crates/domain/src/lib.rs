@@ -23,6 +23,7 @@ mod forest;
 mod history;
 mod imports;
 mod knowledge_memory;
+pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 mod knowledge_policy;
 mod manifest_registry;
 pub use imports::{mirror_delivery, schema_shapes};
@@ -251,6 +252,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0108_knowledge_policy.sql"),
     include_str!("../../../migrations/0109_task_progress_order.sql"),
     include_str!("../../../migrations/0110_knowledge_memory.sql"),
+    include_str!("../../../migrations/0111_knowledge_memory_lifecycle.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1261,6 +1263,12 @@ fn dispatch_with_context(
         ("POST", ["rules", _, "promote" | "revoke"]) if req.route == path => true,
         ("POST", ["memory", _] | ["memory", _, "suggest"]) if req.route == path => true,
         ("POST", ["memory", _, "suggest", "approve" | "reject"]) if req.route == path => false,
+        (
+            "POST",
+            ["memory", _, "confirm" | "challenge" | "replace" | "retire"]
+            | ["memory-retention"]
+            | ["memory-versions", _],
+        ) if req.route == path => false,
         ("POST", ["pool-bindings", _, "remove"] | ["principals", _, "disable"]) => false,
         ("POST", ["grants" | "keys", _, "revoke"]) | ("PUT" | "PATCH", ["nodes", _]) => false,
         _ => return Err(Failure::new(404, "route not found")),
@@ -1298,6 +1306,9 @@ fn dispatch_with_context(
         ["memory", id] => operation.store_memory(id, false),
         ["memory", id, "suggest"] => operation.store_memory(id, true),
         ["memory", id, "suggest", decision] => operation.review_memory(id, *decision == "approve"),
+        ["memory", id, action] => operation.change_memory(id, action),
+        ["memory-retention"] => operation.configure_memory_retention(),
+        ["memory-versions", track] => operation.activate_memory_version(track),
         ["history"] => operation.append_history(),
         ["nodes", id] => operation.update_node(id),
         ["nodes", id, "external-references"] => operation.attach_external_reference(id),

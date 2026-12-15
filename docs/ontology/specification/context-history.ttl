@@ -414,21 +414,25 @@ tx:reconciledTaskProgress a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
 tx:scopedAgentMemory a tx:Capability ;
+    rdfs:comment "A record can also expire at an absolute time or when a linked session, ticket, phase, workflow enrollment, version or revision ends. Reads check the lifetime without renewing it." ;
+    rdfs:seeAlso tx:agentMemoryLifecycle ;
     rdfs:label "Publish and read scoped agent evidence" ;
     tx:partOf tx:memory ;
     rdfs:seeAlso tx:authority, tx:effectiveTicketPolicy, tx:executionTraces, tx:migrations ;
     rdfs:comment "Signed POST and GET requests to /projects/{project}/memory/{id} publish and read memory-v1 records. The service records the author and creation time. Confidence is observation, hypothesis or verification. A verification needs evidence after redaction.",
         "Each operation checks read access on every linked ticket and phase or on /task/ when there are no such links. Publishing also requires write access. Related project IDs, capability IRIs, components, files, symbols, tests, platforms and versions describe the subject and grant no access.",
         "The /suggest route accepts suggestions with suggest access. The author and authorized reviewers can read a suggestion. A different signer with read and approve access can use /suggest/approve or /suggest/reject. Approval preserves the author, confidence and original expiry.",
-        "The default lifetime is 30 days. A finite lifetime can range from one second to 365 days. Permanent publication, suggestion and approval require project administrator authority. Expiry immediately hides the record and keeps the ID reserved. A missing, expired or inaccessible record returns HTTP 404. A duplicate ID returns HTTP 409 only when the caller can read the existing record.",
+        "The default lifetime is 30 days. An explicit TTL can range from one second to 365 days. Permanent publication, suggestion and approval require project administrator authority. Expiry immediately hides the record and keeps the ID reserved. A missing, expired or inaccessible record returns HTTP 404. A duplicate ID returns HTTP 409 only when the caller can read the existing record.",
         "The service redacts common credential formats in the body and evidence and rejects them in IDs and scope values. The request limit is 16384 bytes and the body limit is 8192 UTF-8 bytes. A record allows 64 scope references including at most 16 ticket and phase links in total. It allows 32 evidence references." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0110_knowledge_memory.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/src/redaction.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#save-and-read-memory-ak08> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> .
 
 tx:claimExecutionBrief a tx:Capability ;
     rdfs:label "Assemble an authorized execution brief for a task claim" ;
@@ -448,3 +452,23 @@ tx:claimExecutionBrief a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py> .
+
+tx:agentMemoryLifecycle a tx:Capability ;
+    rdfs:label "Expire agent memory and collect its disposable content" ;
+    tx:partOf tx:scopedAgentMemory ;
+    rdfs:seeAlso tx:migrations, tx:verification ;
+    rdfs:comment "Absolute expiry must be from one second to 365 days after the creation or renewal request. A session follows the active claim generation. A heartbeat can extend it. A ticket lifetime ends at closure and a phase lifetime ends at verified integration. Reopening either does not restore expired memory. Other lifetimes can follow the current workflow enrollment, effective ticket revision or active version on a track.",
+        "Signed POST requests to /memory/{id}/{action} can confirm, challenge, replace or retire a published record. The caller needs read and write access on all linked paths. A stale expected_sequence returns HTTP 409. Confirmation clears a challenge and preserves the expiry unless the caller supplies a new lifetime. Replacement publishes a new ID in the same scope and retires the original in one transaction.",
+        "Project administrators manage /memory-versions/{track} and /memory-retention. A version label can be used only once per track. Confirmation, replacement and retirement of permanent records require administrator authority.",
+        "Expired or retired records return HTTP 404 immediately. Cleanup waits seven days by default. The administrator can set a grace period of zero to 31536000 seconds. The period starts at the known end time or when maintenance detects a lost binding.",
+        "The native project timer and Worker alarm each check up to 64 bindings and clear up to 64 due bodies and scopes per maintenance pass. The scan position persists between passes. The ID, author, evidence references, review metadata and lifecycle history remain." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_memory/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0111_knowledge_memory_lifecycle.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#set-memory-lifetime-ak09> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs> .

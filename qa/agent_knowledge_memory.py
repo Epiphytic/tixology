@@ -172,6 +172,10 @@ def run(host, state, signer, predecessor=None):
             assert "sentinel" not in json.dumps(create("invalid", invalid, expect=400))
         create("oversize", draft | {"body": "é" * 8300}, expect=413)
         assert send("GET", "/memory/invalid", expect=404) == missing
+        absolute_deadline = int(time()) + DAY
+        absolute = create("absolute", draft | {"lifetime": {"kind": "absolute", "expires_at": absolute_deadline}})
+        assert absolute["expires_at"] == absolute_deadline
+        assert send("GET", "/memory/absolute", actor=4) == absolute
         short = create("short", draft | {"lifetime": {"kind": "ttl", "seconds": 1}})
 
         other_anchors = [f"limit-{i}" for i in range(15)]

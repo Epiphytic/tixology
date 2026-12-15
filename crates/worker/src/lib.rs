@@ -11,8 +11,8 @@ use tixology_domain::{
     Db, Failure, MIGRATIONS, PoolEvidence, SecretTransport, WatchEvent, WatchFilter,
     apply_deployment_page, authorize_deployment_bootstrap, dispatch_authenticated_project,
     drain_watch_events, is_nostr_principal, is_read_only, next_action_deadline, next_deadline,
-    next_rdf_stage_deadline, parse_root_recipient, pending_project_migrations,
-    reap_action_evidence, reap_expired, reap_rdf_stages,
+    next_memory_deadline, next_rdf_stage_deadline, parse_root_recipient,
+    pending_project_migrations, reap_action_evidence, reap_expired, reap_memory, reap_rdf_stages,
 };
 use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verify_http};
 use wasm_bindgen::prelude::*;
@@ -702,10 +702,18 @@ impl DurableObject for Project {
                         .map_err(database_error)?
                         .map(|deadline| deadline.max(now + 1));
                 }
+                let mut memory_deadline = next_memory_deadline(&db).map_err(database_error)?;
+                if memory_deadline.is_some_and(|due| due <= now) {
+                    reap_memory(&db, now).map_err(database_error)?;
+                    memory_deadline = next_memory_deadline(&db)
+                        .map_err(database_error)?
+                        .map(|deadline| deadline.max(now + 1));
+                }
                 let deadline = lease_deadline
                     .into_iter()
                     .chain(action_deadline)
                     .chain(rdf_deadline)
+                    .chain(memory_deadline)
                     .min();
                 #[cfg(feature = "workflow-role-preview")]
                 let deadline = {
@@ -846,7 +854,15 @@ fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     let rdf = next_rdf_stage_deadline(db, now)
         .map_err(database_error)?
         .map(|deadline| deadline.max(now + 1));
-    let deadline = lease.into_iter().chain(action).chain(rdf).min();
+    let memory = next_memory_deadline(db)
+        .map_err(database_error)?
+        .map(|deadline| deadline.max(now + 1));
+    let deadline = lease
+        .into_iter()
+        .chain(action)
+        .chain(rdf)
+        .chain(memory)
+        .min();
     #[cfg(feature = "workflow-role-preview")]
     let deadline = deadline
         .into_iter()
