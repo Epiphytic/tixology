@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:cliCurrentAssignmentChange .
+
+tx:cliCurrentAssignmentChange a tx:PullRequest ;
+    tx:number 423 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/423> ;
+    rdfs:label "feat(cli): show verified context and current assignment" ;
+    tx:workItem "au-03" ;
+    tx:follows tx:cliRoleHelpChange ;
+    rdfs:comment "Add read-only context and current commands with brief and full JSON views. Check the signed assignment evidence, update both graphs, and record the merge of PR 421." ;
+    tx:affects tx:cliCurrentAssignment, tx:cli, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Seven assignment tests passed in both default and preview configurations. A sequential run took 1.25 seconds for more than 20 signed loopback requests. Two capability tests and four execution brief unit tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/423/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#read-the-effective-context-and-assignment>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/current.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/current.rs> .
+
+tx:requireVerifiedBindingForAssignmentReads a tx:Decision ;
+    rdfs:label "Require current evidence for a bound assignment" ;
+    rdfs:comment "Check the binding against the selected scope and signed server reads before showing progress or role. Permit a record and status view when an unbound explicit read has no accessible brief. Return only fields intended for the selected view." ;
+    tx:recordedIn tx:cliCurrentAssignmentChange ;
+    tx:affects tx:cliCurrentAssignment ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/current.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/current.rs> .
+
 tx:history tx:includes tx:cliRoleHelpChange .
 
 tx:cliRoleHelpChange a tx:PullRequest ;

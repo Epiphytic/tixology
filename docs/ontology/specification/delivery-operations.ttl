@@ -838,7 +838,21 @@ tx:cliRoleHelp a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/role_help.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help.rs> .
 
+tx:cliCurrentAssignment a tx:Capability ;
+    rdfs:label "Read selected CLI context and current assignment" ;
+    rdfs:comment "The read-only context command returns the selected origin, project, public principal and assignment. Without a binding or explicit ID, the assignment is null. The current command requires a bound or explicit ID and returns the assignment itself.",
+        "A bound read checks the signing scope, execution brief digest, intake claim and revision, and active claim generation. Invalid bindings and mismatched explicit IDs stop the read. An unbound explicit read uses a verified ordinary or managed brief when available. If the brief returns not found, the CLI can use authorized status, task and workflow reads. This view has null role and progress.",
+        "The brief view reports assignment state, revision, pending revision, role, owning phase and available progress. Full adds selected description, criteria and first action. Both views expose allowlisted JSON fields. Unknown work is null. An empty work list represents an available list with no entries." ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:cliCurrentAssignmentChange, tx:verifiedBriefDelivery,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#read-the-effective-context-and-assignment> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/current.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/execution_brief.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/current.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/execution_brief.rs> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:cliCurrentAssignment ;
     rdfs:seeAlso tx:cliRoleHelp ;
     rdfs:comment "Tix selectors precede the codex subcommand. It forwards the remaining arguments to Codex, including flags shared with Tix, and returns the host exit status." ;
     rdfs:seeAlso tx:signingSession ;
