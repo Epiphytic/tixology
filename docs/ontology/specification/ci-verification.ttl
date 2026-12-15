@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:agentKnowledgeInvariants ;
+    rdfs:comment "The Lean test and both signed host conformance targets share agent knowledge vectors. Each host target runs its invariant fixture once." ;
     rdfs:comment "Both host conformance targets check managed role briefs and single-attempt ordinary claim refusal, including unchanged ticket state after HTTP 409 and 413." ;
     rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:comment "Both host conformance targets exercise signed unified search, including scope, paging, revocation, expiry and rebuild." ;
@@ -419,7 +421,9 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_claim_refusal.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_invariants.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/agent_knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_claim_refusal.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_search.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory_lifecycle.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
@@ -529,3 +533,22 @@ tx:assignmentTelemetryBaseline a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_formatting_trial.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_telemetry_baseline.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/assignment-baseline.json> .
+
+tx:agentKnowledgeInvariants a tx:Capability ;
+    rdfs:label "Verify assignment, delivery and memory invariants against shared examples" ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:claimExecutionBrief, tx:effectiveTicketPolicy, tx:verifiedBriefDelivery, tx:agentMemoryLifecycle, tx:unifiedKnowledgeSearch ;
+    rdfs:comment "workflow-lean verify-agent-knowledge --lean ABSOLUTE_LEAN compiles the model, proofs and one theorem per fixture row with the pinned toolchain. It checks the axiom reports against the allowlist, runs leanchecker --fresh on AgentKnowledgeCases and rejects a changed toolchain identity.",
+        "The model assumes resolved host facts and atomic operations. Only exact acknowledgment promotes a pending revision. Resume checks authority, generation, pinned revision, digest and an unexpired lease. Conflicts stop action and required actions precede suggestions.",
+        "In the model, automatic delivery requires an authorized, mandatory, unseen session, policy ID and revision combination. An authorized explicit reread can repeat delivery. Reset clears only the selected session. Search filters hidden records before ranking, counting and paging. Reads never renew memory. Collection after the grace period clears body and scope while preserving evidence, audit and ID reservation.",
+        "Signed SQLite and local workerd requests check acknowledgment, revocation, takeover, policy conflict, optional memory exclusion and the exact lease and memory deadlines. Storage checks cover retention during grace and collection with preserved evidence and reserved IDs. These fixtures leave repeated delivery, reset and ranked page comparisons to separate harness tests." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/AgentKnowledge.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/agent_knowledge_cases.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/AgentKnowledgeProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/agent_knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-knowledge-invariants.tsv>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_invariants.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .

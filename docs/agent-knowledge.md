@@ -365,3 +365,48 @@ correct the source or task before another attempt. Do not repeat a
 failed acquisition in a loop. If delivery fails after acquisition,
 keep the binding. Check the current lease and resume the same assignment
 after the problem is fixed.
+
+## Verify agent knowledge invariants (AK14)
+
+Use the [pinned Lean toolchain](../crates/workflow-lean/README.md#qualify-an-approval-enabled-package).
+Set `TIX_WORKFLOW_LEAN` to its absolute `bin/lean` path. Run this check
+from the repository root. The Lean CI job runs the same test.
+
+```sh
+cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --test agent_knowledge
+```
+
+The test reports the axioms for each theorem in
+[`AgentKnowledgeProof.lean`](../crates/workflow-lean/lean/AgentKnowledgeProof.lean).
+It permits only the standard Lean axioms on the qualification allowlist.
+It checks proofs and vectors with `leanchecker` in a fresh environment.
+The compiler and checker must come from the same verified toolchain.
+
+| Contract | Lean input and result |
+| --- | --- |
+| Assignment and resume | The assignment gives the pinned and pending revisions. An exact acknowledgment can promote the pending revision. Resume returns the pinned revision after checks for current authority, generation, revision, lease time and digest. |
+| Policy precedence | The resolved policy gives its ready state and required action. A conflict stops planning. A required action takes precedence over an informational suggestion. |
+| Delivery | The ledger uses the session, policy ID and revision as its key. An automatic delivery requires an unseen key for mandatory content. An authorized reread can deliver the same content again. A reset removes only that session's ledger entries. |
+| Visibility and ranking | The host supplies the authorization, publication state and current lifetime facts. The search filters the records before ranking, counting and paging. Hidden candidates have no effect on the result. |
+| Expiry and retention | The upper time limit is exclusive. A replaced lease generation loses access to its session memory. A read leaves the record and its lifetime unchanged. Collection waits for the grace period and keeps the ID, evidence and audit records. |
+
+Use the [same vectors](../qa/fixtures/agent-knowledge-invariants.tsv) for
+the model and signed host checks. The host checks cover the pinned
+assignment across acknowledgment, authority after revocation, takeover,
+policy conflicts, optional memory exclusion from the brief, the exact
+expiry second, the grace period and ID reservation after collection.
+They align the model's small time values with the host clock. The
+client-side digest check uses the returned bytes. The service checks
+current authority on the signed request.
+
+```sh
+PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_invariants.py --host native
+PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_invariants.py --host workerd
+```
+
+AK15 uses the delivery vectors for repeated, explicit and reset actions
+in the agent harness and the ranking vectors for the search endpoint.
+The proofs operate on resolved host facts and a sequence of atomic
+operations. Signed requests and storage tests check the production
+authorization, clock, lease, and collection inputs. Harness tests check
+delivery state across real context resets.

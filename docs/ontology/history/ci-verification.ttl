@@ -836,3 +836,26 @@ tx:reserveFullChecksForPhaseRelease a tx:Decision ;
     tx:supersedes tx:groupFirstReleaseChecksByPullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+
+tx:history tx:includes tx:agentKnowledgeInvariantsChange .
+
+tx:agentKnowledgeInvariantsChange a tx:PullRequest ;
+    tx:number 401 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/401> ;
+    rdfs:label "test(knowledge): verify delivery and lifetime invariants in Lean (AK14)" ;
+    tx:workItem "import-eaf72774f4bbb4731b288c3d9d4300bec6e2904e563319beba5941bc589dbab0" ;
+    tx:follows tx:verifiedBriefDeliveryChange ;
+    rdfs:comment "Add the Lean model, proof checks and shared vectors. Run signed invariants in both host conformance targets and let the brief verifier accept the fixture project. Document proof coverage, update both graphs and record the merge of PR 400. AK15 tracks actual delivery deduplication, reset and ranked pagination comparisons." ;
+    tx:affects tx:agentKnowledgeInvariants, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The agent_knowledge test passed in 36.67 seconds with Lean 4.36.0. Axiom checks and fresh kernel replay covered 23 invariant theorems and 30 named vector cases.",
+        "Signed qa/agent_knowledge_invariants.py runs passed in 13.436 seconds on SQLite and 12.822 seconds on local workerd, including reads in the exact deadline seconds. Cargo formatting, Clippy and split QA checks passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/401/files>,
+        commit:5d1b384a3b6ba5be5394a0e9d5e1ce194a4ebe05, commit:c99dea1d6efbc8fd6990c2fa9d8de2e6d0f0e4fa .
+
+tx:shareKnowledgeInvariantVectors a tx:Decision ;
+    rdfs:label "Use shared vectors to compare the Lean model with host observations" ;
+    rdfs:comment "The model takes authority and time as inputs. Signed requests exercise how hosts resolve those facts. Align relative deadlines with the host clock and reject observations that cross the selected second." ;
+    tx:recordedIn tx:agentKnowledgeInvariantsChange ;
+    tx:affects tx:agentKnowledgeInvariants, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5d1b384a3b6ba5be5394a0e9d5e1ce194a4ebe05/docs/agent-knowledge.md#verify-agent-knowledge-invariants-ak14>,
+        <https://github.com/Epiphytic/tixology/blob/5d1b384a3b6ba5be5394a0e9d5e1ce194a4ebe05/qa/agent_knowledge_invariants.py> .
