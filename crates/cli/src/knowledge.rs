@@ -97,9 +97,9 @@ pub(crate) struct List {
     /// Continuation from the previous list page
     #[arg(long)]
     cursor: Option<String>,
-    /// Maximum results, from 1 to 100
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=100))]
-    limit: u16,
+    /// Maximum results, from 1 to 100. Default 5, or 20 with --json or --legacy.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    limit: Option<u16>,
     #[command(flatten)]
     completion: CompletionFlags,
     #[command(flatten)]
@@ -137,9 +137,9 @@ pub(crate) struct Search {
     /// First result to return. Use the next offset from the preceding page.
     #[arg(long, default_value_t = 0)]
     offset: u32,
-    /// Maximum results, from 1 to 100
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=100))]
-    limit: u16,
+    /// Maximum results, from 1 to 100. Default 5, or 20 with --json or --legacy.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    limit: Option<u16>,
     #[command(flatten)]
     completion: CompletionFlags,
     #[command(flatten)]
@@ -178,9 +178,12 @@ pub(crate) struct PreviousWork {
     /// Graph traversal depth, from 0 to 4
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=4))]
     depth: Option<u8>,
-    /// Maximum results, from 1 to 100
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u16).range(1..=100))]
-    limit: u16,
+    /// First result to return. Use the next offset from the preceding page.
+    #[arg(long, default_value_t = 0)]
+    offset: u32,
+    /// Maximum results, from 1 to 100. Default 5, or 20 with --json or --legacy.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    limit: Option<u16>,
     #[command(flatten)]
     output: Display,
 }
@@ -188,7 +191,7 @@ pub(crate) struct PreviousWork {
 #[derive(Args, Default)]
 #[group(multiple = false)]
 struct Display {
-    /// Print each source and its first line
+    /// Print one bounded summary per source
     #[arg(long)]
     brief: bool,
     /// Include the applicability and other details returned for each source
@@ -200,6 +203,41 @@ struct Display {
     /// Print the complete JSON response
     #[arg(long)]
     json: bool,
+    /// Print the previous detailed text format
+    #[arg(long)]
+    legacy: bool,
+    /// Print one source ID per line
+    #[arg(long)]
+    ids_only: bool,
+    /// Print JSON with only these comma-separated row fields
+    #[arg(long, value_name = "FIELD,...", value_delimiter = ',', value_parser = field_name)]
+    fields: Vec<String>,
+}
+
+fn field_name(value: &str) -> Result<String, String> {
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        Ok(value.into())
+    } else {
+        Err("expected a comma-separated list of field names".into())
+    }
+}
+
+impl Display {
+    fn limit(&self, requested: Option<u16>) -> u16 {
+        requested.unwrap_or(if self.json || self.legacy { 20 } else { 5 })
+    }
+
+    fn validate(&self) -> Output<()> {
+        let mut fields = std::collections::BTreeSet::new();
+        if let Some(field) = self.fields.iter().find(|field| !fields.insert(*field)) {
+            return Err(input_error(format!("field {field} appears more than once")));
+        }
+        Ok(())
+    }
 }
 
 impl PreviousWork {
@@ -307,7 +345,7 @@ impl<'a> Connection<'a> {
             return self.search(Search {
                 query,
                 path: None,
-                offset: 0,
+                offset: work.offset,
                 limit: work.limit,
                 completion: CompletionFlags::default(),
                 output: work.output,
@@ -317,17 +355,18 @@ impl<'a> Connection<'a> {
     }
 
     pub(crate) fn list(&self, args: List) -> Output<()> {
+        args.output.validate()?;
         let body = json!({
             "type": args.kind, "status": args.status.map(|status| status.replace('-', "_")),
             "phase": args.phase, "priority": args.priority, "owner": args.owner, "file": args.file,
             "discovery": args.discovery, "blocker": args.blocker,
             "review": args.review.map(|review| review.replace('-', "_")),
             "older_than_seconds": args.older_than_seconds, "newer_than_seconds": args.newer_than_seconds,
-            "text": args.text, "path": args.path, "cursor": args.cursor, "limit": args.limit,
+            "text": args.text, "path": args.path, "cursor": args.cursor, "limit": args.output.limit(args.limit),
             "completion": args.completion.selection(),
         });
         let result = self.ticket_list_page(body)?;
-        args.output.results(&result, "items")
+        args.output.results(&result, "items", "list")
     }
 
     pub(crate) fn ticket_list_page(&self, body: Value) -> Output<Value> {
@@ -335,8 +374,10 @@ impl<'a> Connection<'a> {
     }
 
     pub(crate) fn search(&self, args: Search) -> Output<()> {
-        let mut body =
-            json!({"mode":"unified","query":args.query,"limit":args.limit,"offset":args.offset});
+        args.output.validate()?;
+        let mut body = json!({
+            "mode":"unified","query":args.query,"limit":args.output.limit(args.limit),"offset":args.offset,
+        });
         if let Some(path) = args.path {
             body["scope"] = json!({"path":path});
         }
@@ -344,11 +385,16 @@ impl<'a> Connection<'a> {
             body["completion"] = json!(completion);
         }
         let result = self.exchange(Request::post("/search", body), false)?;
-        args.output.results(&result, "hits")
+        args.output.results(&result, "hits", "search")
     }
 
     pub(crate) fn previous(&self, args: PreviousWork, view: &str) -> Output<()> {
-        let mut body = json!({"mode":"previous_work","view":view,"limit":args.limit});
+        args.output.validate()?;
+        let limit = args.output.limit(args.limit);
+        let mut body = json!({"mode":"previous_work","view":view,"limit":limit});
+        if args.offset != 0 {
+            body["offset"] = json!(args.offset);
+        }
         if let Some((kind, value)) = args.selector() {
             if (args.file.is_some() && !matches!(kind, "file" | "symbol"))
                 || args.current_phase
@@ -371,11 +417,21 @@ impl<'a> Connection<'a> {
         if let Some(depth) = args.depth {
             body["depth"] = json!(depth);
         }
-        let result = self.exchange(Request::post("/search", body), false)?;
-        args.output.results(&result, "items")
+        let result = self.exchange(Request::post("/search", body), false).map_err(|error| {
+            if args.offset != 0 && status(&error, StatusCode::BAD_REQUEST)
+                && error.1.to_string().contains("invalid previous work query fields")
+            {
+                failure(format!("{}. To read more results on a service without offset support, remove --offset and increase --limit (up to 100).", error.1))
+            } else {
+                error
+            }
+        })?;
+        let command = if view == "all" { "knowledge" } else { view };
+        args.output.results(&result, "items", command)
     }
 
     fn reread(&self, args: Read) -> Output<()> {
+        args.output.validate()?;
         let id = &args.id;
         let result = match args.kind {
             Source::Comment => self.comment(id)?,

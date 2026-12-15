@@ -67,7 +67,6 @@ impl Operation<'_> {
         if matches!(input.mode, Some(SearchMode::PreviousWork)) {
             if input.query.is_some()
                 || input.scope.is_some()
-                || input.offset.is_some()
                 || input.include_history
                 || input.completion.is_some()
             {
@@ -79,7 +78,13 @@ impl Operation<'_> {
                 _ => return Err(Failure::bad_request("previous work requires one selector")),
             };
             return self
-                .previous_work(selector, input.depth, limit, input.view.unwrap_or_default())
+                .previous_work(
+                    selector,
+                    input.depth,
+                    limit,
+                    input.offset.unwrap_or_default(),
+                    input.view.unwrap_or_default(),
+                )
                 .map(|result| json!(result));
         }
         if input.selector.is_some()

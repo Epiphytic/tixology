@@ -56,11 +56,17 @@ List and text search omit completed tix by default. Add
 only completed tix. For list, `--status completed` also selects completed
 tix. Search can also return records such as specifications and comments.
 
-Use `--json` to get the page and its total match count. List returns
-tix in path order. Use `--cursor` with the returned `next_cursor` and the
-same filters to read the next list page. Search returns `next_offset` for
-use with `--offset`. Each page uses the current project records and read
-grants.
+The default page has up to five results. Use `--full` for more details
+or `--legacy` for the previous text format. Use `--json` to get the
+complete page, exact times, and total match count. Both `--legacy`
+and `--json` keep the previous default limit of 20. Use `--limit`
+to set the page size explicitly. Use `--fields id,status` to select
+JSON row fields or `--ids-only` to print one ID per line.
+
+List returns tix in path order. Use `--cursor` with the returned
+`next_cursor` and the same filters to read the next list page. Search
+returns `next_offset` for use with `--offset`. Each page uses the
+current project records and read grants.
 
 ## Diagnose compatibility
 

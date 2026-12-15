@@ -116,19 +116,28 @@ struct Sequence {
 }
 
 #[derive(Args)]
+#[group(multiple = false)]
 struct WriteDisplay {
+    /// Print the complete signed receipt
+    #[arg(long)]
+    full: bool,
+    /// Print the previous receipt text format
+    #[arg(long)]
+    legacy: bool,
     /// Print the signed receipt in JSON
     #[arg(long)]
     json: bool,
 }
 
 impl WriteDisplay {
-    fn record(&self, record: &Value) -> Output<()> {
+    fn acknowledgement(&self, result: &Value, id: &str, outcome: &str) -> Output<()> {
         Display {
+            full: self.full,
+            legacy: self.legacy,
             json: self.json,
             ..Display::default()
         }
-        .record(record)
+        .acknowledgement(result, id, outcome)
     }
 }
 
@@ -145,7 +154,7 @@ pub(crate) struct Receipt {
 pub(crate) struct Review {
     id: String,
     #[command(flatten)]
-    output: Display,
+    output: WriteDisplay,
 }
 
 #[derive(Args)]
@@ -156,7 +165,7 @@ pub(crate) struct ActivateVersion {
     #[arg(long)]
     expected_version: Option<String>,
     #[command(flatten)]
-    output: Display,
+    output: WriteDisplay,
 }
 
 #[derive(Args)]
@@ -388,6 +397,12 @@ fn record_route(id: &str, suggestion: bool) -> Output<String> {
 
 impl Connection<'_> {
     pub(crate) fn learn(&self, command: Learn) -> Output<()> {
+        match &command {
+            Learn::Read(args) => args.output.validate()?,
+            Learn::Receipt(args) => args.output.validate()?,
+            Learn::Version(args) => args.output.validate()?,
+            _ => {}
+        }
         match command {
             Learn::Help(args) => self.learn_help(args),
             Learn::Record(args) => self.record(args),
@@ -536,7 +551,7 @@ impl Connection<'_> {
             }
             other => other?,
         };
-        args.output.record(&result)
+        args.output.acknowledgement(&result, &args.id, "recorded")
     }
 
     fn change(&self, args: Change, action: &str, lifetime: Option<Value>) -> Output<()> {
@@ -567,7 +582,7 @@ impl Connection<'_> {
             }
             other => other?,
         };
-        args.output.record(&result)
+        args.output.acknowledgement(&result, id, action)
     }
 
     fn recover_change(
@@ -629,7 +644,7 @@ impl Connection<'_> {
                 }
                 other => other?,
             };
-        args.output.record(&result)
+        args.output.acknowledgement(&result, &args.id, disposition)
     }
 
     fn activate_version(&self, args: ActivateVersion) -> Output<()> {
@@ -645,7 +660,8 @@ impl Connection<'_> {
             }
             other => other?,
         };
-        args.output.record(&result)
+        args.output
+            .acknowledgement(&result, &args.track, "activated")
     }
 }
 

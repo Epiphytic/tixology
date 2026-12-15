@@ -150,6 +150,8 @@ pub(crate) struct PreviousWork {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) incomplete_reason: Option<&'static str>,
     pub(crate) truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) next_offset: Option<u32>,
     pub(crate) items: Vec<WorkItem>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) candidates: Vec<SymbolCandidate>,
@@ -525,10 +527,14 @@ impl Operation<'_> {
         selector: Selector,
         depth: Option<u8>,
         limit: u16,
+        offset: u32,
         view: View,
     ) -> Result<PreviousWork, Failure> {
         selector.validate()?;
         super::validate_limit(limit)?;
+        if offset > MAX_ENTITIES as u32 {
+            return Err(Failure::bad_request("previous work offset exceeds 256"));
+        }
         let depth = depth.unwrap_or(DEFAULT_DEPTH);
         if depth > MAX_DEPTH {
             return Err(Failure::bad_request(
@@ -545,6 +551,7 @@ impl Operation<'_> {
                 complete: true,
                 incomplete_reason: None,
                 truncated: false,
+                next_offset: None,
                 items,
                 candidates: vec![],
             });
@@ -592,6 +599,7 @@ impl Operation<'_> {
                     complete: graph.complete,
                     incomplete_reason: graph.incomplete_reason,
                     truncated: false,
+                    next_offset: None,
                     items: vec![],
                     candidates,
                 });
@@ -609,6 +617,7 @@ impl Operation<'_> {
                     complete: graph.complete,
                     incomplete_reason: graph.incomplete_reason,
                     truncated: false,
+                    next_offset: None,
                     items: vec![],
                     candidates: vec![],
                 });
@@ -625,8 +634,13 @@ impl Operation<'_> {
         items.retain(|item| view.includes(item.kind));
         items
             .sort_unstable_by(|a, b| (a.distance, a.kind, &a.id).cmp(&(b.distance, b.kind, &b.id)));
-        let truncated = items.len() > usize::from(limit);
-        items.truncate(usize::from(limit));
+        let next = offset + u32::from(limit);
+        let next_offset = ((next as usize) < items.len()).then_some(next);
+        let items: Vec<_> = items
+            .into_iter()
+            .skip(offset as usize)
+            .take(usize::from(limit))
+            .collect();
         let resolution = if items.is_empty() {
             Resolution::NotFound
         } else {
@@ -636,7 +650,8 @@ impl Operation<'_> {
             resolution,
             complete: graph.complete,
             incomplete_reason: graph.incomplete_reason,
-            truncated,
+            truncated: next_offset.is_some(),
+            next_offset,
             items,
             candidates: vec![],
         })

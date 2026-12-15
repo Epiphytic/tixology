@@ -12,9 +12,11 @@ Find or reread readable sources
   List and search omit completed tix by default. Use --include-completed
   to include them. Use --completed-only for completed tix only.
   Use the current scoped identity. With no explicit knowledge selector,
-  a bound session uses the current tix. The default limit is 20. Search
-  starts at offset 0. Use the returned next_offset with the same query
-  and filters to continue. Use --json for the complete response.
+  a bound session uses the current tix. The default limit is five.
+  Use --limit to set the page size. Use --json for the complete response
+  or --legacy for the previous text format. Both default to 20 results.
+  Use the returned next_offset or next_cursor with the same filters
+  to continue.
   If there is no matching source, check the scope before you broaden
   the query. If a known source cannot be read, check the scope grant.
 
