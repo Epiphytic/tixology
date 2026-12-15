@@ -295,6 +295,7 @@ impl Operation<'_> {
             }
             previous
         } else {
+            self.require_task_not_deferred(id)?;
             if !ready["decision"].is_null() || !self.readiness_is_current(id, &ready)? {
                 return Err(Failure::new(409, "review readiness is no longer available"));
             }

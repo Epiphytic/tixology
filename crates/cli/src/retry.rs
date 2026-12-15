@@ -54,7 +54,11 @@ impl Replay {
                 Self::ReadOnly
             }
             // These endpoints compare a stored request digest for replay.
-            ["tasks", "add"] | ["tasks", _, "resolve"] if path == request.route => Self::Idempotent,
+            ["tasks", "add"] | ["tasks", _, "resolve" | "defer" | "undefer"]
+                if path == request.route =>
+            {
+                Self::Idempotent
+            }
             ["tasks", "handoff" | "provision"] | ["tasks", _, "turn"] => Self::Idempotent,
             // Begin rediscovers the manifest-bound upload. Advance continues
             // durable validation, and the part and commit routes replay receipts.

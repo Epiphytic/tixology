@@ -24,6 +24,7 @@ struct Task {
     opaque: i64,
     covering_task_id: Option<String>,
     defer_until: Option<String>,
+    scheduled_deferral: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -140,7 +141,9 @@ pub(super) fn load(
             ") OR EXISTS (SELECT 1 FROM workflow_task_coverage_latest
                              WHERE covered_task_id = n.id AND decision = 'approve')) AS opaque,
                 covering.covering_task_id,
-                CASE WHEN json_type(n.document, '$.defer_until') IS NULL THEN NULL
+                (SELECT deferred_until FROM task_deferrals WHERE task_id = n.id) AS scheduled_deferral,
+                CASE WHEN EXISTS (SELECT 1 FROM task_deferral_events WHERE task_id = n.id) THEN NULL
+                     WHEN json_type(n.document, '$.defer_until') IS NULL THEN NULL
                      WHEN json_type(n.document, '$.defer_until') = 'text'
                         AND length(json_extract(n.document, '$.defer_until')) <= 80
                      THEN json_extract(n.document, '$.defer_until') ELSE '' END AS defer_until
@@ -363,19 +366,22 @@ impl Snapshot {
                     true,
                 ));
             }
-            if let Some(raw) = &task.defer_until {
-                let wait = match defer_time(raw) {
-                    Some(timestamp) if timestamp <= now => None,
-                    Some(_) => Some(("deferred", true)),
-                    None => Some(("deferral_evidence", false)),
-                };
-                if let Some((kind, known)) = wait {
-                    requires.push(projection.assumption(
-                        format!("date/task/{}", task.id),
-                        kind,
-                        known,
-                    ));
-                }
+            let wait = if task
+                .scheduled_deferral
+                .is_some_and(|timestamp| timestamp > now)
+            {
+                Some(("deferred", true))
+            } else {
+                task.defer_until
+                    .as_deref()
+                    .and_then(|raw| match defer_time(raw) {
+                        Some(timestamp) if timestamp <= now => None,
+                        Some(_) => Some(("deferred", true)),
+                        None => Some(("deferral_evidence", false)),
+                    })
+            };
+            if let Some((kind, known)) = wait {
+                requires.push(projection.assumption(format!("date/task/{}", task.id), kind, known));
             }
             requires.sort_unstable();
             requires.dedup();
@@ -439,6 +445,7 @@ mod tests {
                     opaque: 1,
                     covering_task_id: Some("covering".into()),
                     defer_until: Some("2099-01-01".into()),
+                    scheduled_deferral: None,
                 },
             )]
             .into(),

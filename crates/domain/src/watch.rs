@@ -143,6 +143,7 @@ impl DispatchScope {
 enum Status {
     Open,
     Claimed,
+    Deferred,
     Completed,
     Resolved,
     AwaitingReview,
@@ -156,6 +157,7 @@ impl Status {
         match self {
             Self::Open => "open",
             Self::Claimed => "claimed",
+            Self::Deferred => "deferred",
             Self::Completed => "completed",
             Self::Resolved => "resolved",
             Self::AwaitingReview => "awaiting_review",
@@ -221,6 +223,7 @@ impl WatchFilter {
                     status = Some(match value {
                         "open" => Status::Open,
                         "claimed" => Status::Claimed,
+                        "deferred" => Status::Deferred,
                         "completed" => Status::Completed,
                         "resolved" => Status::Resolved,
                         "awaiting_review" => Status::AwaitingReview,
@@ -398,12 +401,21 @@ pub fn authorize_federated_watch_event(
             let eligible = db
                 .query(
                     concat!(
-                        "SELECT id FROM nodes n WHERE n.id = ?1 AND ",
+                        "SELECT id FROM nodes n WHERE n.id = ?1 AND n.task_open = 1
+                         AND NOT EXISTS (SELECT 1 FROM task_deferrals d WHERE d.task_id = n.id AND d.deferred_until > ?2)
+                         AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?2)
+                         AND NOT EXISTS (
+                             SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
+                             WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
+                         )
+                         AND ",
                         accepted_phase_gate!(),
                         " AND ",
-                        legacy_workflow_gate!()
+                        legacy_workflow_gate!(),
+                        " AND ",
+                        crate::tasks::detached_review_gate!()
                     ),
-                    &[json!(event.id)],
+                    &[json!(event.id), json!(now)],
                 )
                 .map_err(|_| Failure::internal())?;
             return Ok(!eligible.is_empty());
@@ -449,7 +461,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
     let queue_schema = db
         .query(
             "SELECT name FROM sqlite_schema
-         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty')",
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty', 'task_deferrals')",
             &[],
         )
         .map_err(|_| Failure::internal())?;
@@ -481,12 +493,20 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         } else {
             ""
         };
+        let deferral_gate = if queue_schema
+            .iter()
+            .any(|row| row["name"] == "task_deferrals")
+        {
+            " AND NOT EXISTS (SELECT 1 FROM task_deferrals d WHERE d.task_id = n.id)"
+        } else {
+            ""
+        };
         rows.extend(
             db.query(
                 &format!(
                     "SELECT n.id, n.path, 'ready' AS status
              FROM task_queue_dirty changed JOIN nodes n ON n.id = changed.task_id
-             WHERE n.task_open = 1 {gate}{workflow_gate}{detached_gate}
+             WHERE n.task_open = 1 {gate}{workflow_gate}{detached_gate}{deferral_gate}
                AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
@@ -605,8 +625,9 @@ impl Operation<'_> {
         let mut row = self
             .query(
                 "SELECT id, path,
-                    CASE WHEN status = 'claimed' AND expires_at <= ?2 THEN 'open'
-                         ELSE status END AS status
+                    CASE WHEN deferred_until > ?2 AND status = 'deferred' THEN 'deferred'
+                         WHEN ordinary_status = 'claimed' AND expires_at <= ?2 THEN 'open'
+                         ELSE ordinary_status END AS status
              FROM task_watch_state WHERE id = ?1",
                 &[json!(id), json!(self.req.now)],
             )?
@@ -633,6 +654,11 @@ impl Operation<'_> {
             row["claimant"] = json!(owner);
             row["generation"] = json!(generation);
             row["expires_at"] = json!(expiry);
+        }
+        if row["status"] == "deferred" {
+            let detail = self.read_task_deferral(id)?;
+            row["deferred_until"] = detail["deferred_until"].clone();
+            row["deferral_reason"] = detail["reason"].clone();
         }
         if include_latest {
             // A null entry is empty history. A null enrichment is unavailable.

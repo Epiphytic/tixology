@@ -1,3 +1,25 @@
+-- Remove operational deferral state and restore the previous watch projection.
+DROP TRIGGER IF EXISTS task_deferral_close;
+DROP TRIGGER IF EXISTS task_deferral_watch_start;
+DROP TRIGGER IF EXISTS task_deferral_watch_end;
+DROP TABLE IF EXISTS task_deferrals;
+DROP TABLE IF EXISTS task_deferral_events;
+
+DROP VIEW task_watch_state;
+CREATE VIEW task_watch_state AS
+SELECT n.id, n.path, l.expires_at,
+       CASE WHEN s.completed_at IS NOT NULL THEN 'completed'
+            WHEN resolution.task_id IS NOT NULL AND resolution.outcome <> 'fixed' THEN 'resolved'
+            WHEN l.task_id IS NOT NULL THEN 'claimed'
+            WHEN r.state IN ('awaiting_review', 'reviewing', 'held', 'accepted') THEN r.state
+            ELSE 'open' END AS status
+FROM nodes n
+LEFT JOIN task_state s ON s.task_id = n.id
+LEFT JOIN task_leases l ON l.task_id = n.id
+LEFT JOIN task_detached_review r ON r.task_id = n.id
+LEFT JOIN task_resolution_current resolution ON resolution.task_id = n.id
+WHERE substr(n.path, 1, 6) = '/task/';
+
 DROP TABLE IF EXISTS task_lifecycle_review_evidence;
 DROP TABLE IF EXISTS task_lifecycle_pins;
 DROP INDEX IF EXISTS knowledge_policy_lifecycle_effective;

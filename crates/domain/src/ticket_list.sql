@@ -116,6 +116,8 @@ WITH text_matches AS MATERIALIZED (
     SELECT n.*, CASE
         WHEN n.completed_at IS NOT NULL THEN 'completed'
         WHEN n.task_open = 0 THEN 'resolved'
+        WHEN EXISTS (SELECT 1 FROM task_deferrals d WHERE d.task_id = n.id AND d.deferred_until > ?3)
+            THEN 'deferred'
         WHEN n.review <> 'none' THEN n.review
         WHEN n.lease_expires_at IS NOT NULL THEN 'claimed'
         WHEN EXISTS (

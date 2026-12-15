@@ -50,8 +50,10 @@ or `phase/delivery/verified`. It shows its outcome and a witness.
 A cycle lists a path back to the first milestone.
 `unreachable` lists required milestones with no known producer.
 `assumptions` lists possible outstanding events and evidence for the
-modeled routes. A valid future `defer_until` date is a conditional wait.
-Calendar dates start at midnight UTC. An invalid value is unknown.
+modeled routes. An active [task deferral](../task-loop.md#defer-a-tix) is a
+conditional wait. For a task with no operational deferral history, the
+graph also checks its legacy `defer_until` field. Calendar dates start at
+midnight UTC. An invalid legacy value is unknown.
 Unmodeled managed workflow, budget, and coverage routes are also unknown.
 `repair_options` lists review actions only.
 

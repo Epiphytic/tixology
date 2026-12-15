@@ -25,6 +25,7 @@ enum Status {
     Open,
     Blocked,
     Claimed,
+    Deferred,
     AwaitingReview,
     Reviewing,
     Held,
