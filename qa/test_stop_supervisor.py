@@ -197,6 +197,7 @@ class StopSupervisorTest(unittest.TestCase):
                 patch.object(worker_loop.signal, "signal"), patch.object(worker_loop, "read_result", side_effect=read), \
                 patch.object(worker_loop, "claimed_context", return_value=({}, {})), \
                 patch.object(worker_loop, "supported", return_value=False), \
+                patch.object(worker_loop, "claim_protocols", return_value={"bound-claim-next-v1"}), \
                 patch.object(worker_loop, "supports_linked_intake", return_value=False), \
                 patch.object(stop_supervisor, "checkout", return_value={}):
             with self.assertRaisesRegex(ValueError, "retained generation"):
@@ -226,6 +227,7 @@ class StopSupervisorTest(unittest.TestCase):
 
         with patch.dict(os.environ, self.env, clear=False), patch.object(worker_loop.subprocess, "run"), \
                 patch.object(worker_loop.signal, "signal"), patch.object(worker_loop, "read_result", side_effect=wait), \
+                patch.object(worker_loop, "claim_protocols", return_value={"bound-claim-next-v1"}), \
                 patch.object(worker_loop, "supports_linked_intake", return_value=False):
             thread = threading.Thread(target=worker)
             thread.start()
