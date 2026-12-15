@@ -10,7 +10,7 @@ tx:macosNativeFileEventQualificationChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/424> ;
     rdfs:label "test(cli): qualify native file events on an independent Mac" ;
     tx:workItem "macos-file-events-timeout" ;
-    rdfs:comment "Add a manual main-only Apple Silicon qualification and document the local timeout. Update both graphs and record the merge of PR 422." ;
+    rdfs:comment "Add a manual main-only Apple Silicon qualification and document the local timeout. Update both graphs and record the merge of PR 423." ;
     tx:affects tx:macosNativeFileEventQualification, tx:boundFileActivity, tx:verification, tx:repositoryOntologies ;
     tx:verification "Twenty-five workflow tests passed. The file-activity suite passed 23 tests and ignored one opt-in test. On the local host, zero of five native qualification trials passed and the final standalone CoreServices matrix yielded zero matching callbacks in 12 trials. Independent Mac qualification is pending." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/424/files>,
