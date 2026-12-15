@@ -28,7 +28,7 @@ tx:closedAt a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:range xsd:dateTim
 tx:includes a rdf:Property ; rdfs:label "includes entry" .
 tx:committedAt a rdf:Property ; rdfs:domain tx:Commit ; rdfs:range xsd:dateTime ; rdfs:label "Git committer timestamp" .
 tx:state a rdf:Property ; rdfs:domain tx:PullRequest ; rdfs:label "pull request state at last reconciliation" .
-tx:workItem a rdf:Property ; rdfs:label "Beads issue tracking the delivery milestone" .
+tx:workItem a rdf:Property ; rdfs:label "native Tix ID or historical tracker ID for the work item" .
 
 code:documentation a rdf:Property ; rdfs:label "Extracted documentation text" .
 code:documentationChunks a rdf:Property ; rdfs:label "Documentation chunk series" .
