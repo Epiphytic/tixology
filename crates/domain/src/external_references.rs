@@ -102,13 +102,17 @@ pub(super) fn validate_document(document: &Value) -> Result<(), Failure> {
     let Some(references) = document.get(FIELD) else {
         return Ok(());
     };
-    let references = references
+    validate_references(references)
+}
+
+pub(super) fn validate_references(references: &Value) -> Result<(), Failure> {
+    let items = references
         .as_array()
         .ok_or_else(|| Failure::bad_request("externalReferences must be an array"))?;
-    if document[FIELD].to_string().len() > MAX_REFERENCE_BYTES {
+    if references.to_string().len() > MAX_REFERENCE_BYTES {
         return Err(Failure::bad_request("externalReferences exceeds 32 KiB"));
     }
-    for value in references {
+    for value in items {
         let reference: Reference = Reference::deserialize(value)
             .map_err(|_| Failure::bad_request("invalid external reference"))?;
         reference.validate()?;

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tixology::Node;
 
@@ -10,7 +10,7 @@ use crate::{
     authority::{APPROVE, READ, SUGGEST, WRITE, scoped_actions},
     forest::{DEFAULT_TASK_PRIORITY, StoredNode, UpdateNode, tree, validated},
     imports::{PreparedRdf, RdfEdit, validate_binding},
-    validate_id,
+    ticket_fields, validate_id,
 };
 
 #[cfg(feature = "workflow-role-preview")]
@@ -34,6 +34,12 @@ enum Change {
         title: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         description: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "ticket_fields::deserialize_patch",
+            skip_serializing_if = "Option::is_none"
+        )]
+        ticket_fields: Option<Map<String, Value>>,
     },
     FollowUp {
         parent_id: String,
@@ -42,6 +48,12 @@ enum Change {
         title: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         description: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "ticket_fields::deserialize_patch",
+            skip_serializing_if = "Option::is_none"
+        )]
+        ticket_fields: Option<Map<String, Value>>,
     },
     OntologyEdit {
         edits: Vec<RdfEdit>,
@@ -150,6 +162,24 @@ fn task_document(text: &str) -> Result<Value, Failure> {
             "task description requires an object document",
         )),
     }
+}
+
+fn patch_task_document(
+    mut document: Value,
+    description: Option<String>,
+    ticket_fields: Option<Map<String, Value>>,
+) -> Result<Value, Failure> {
+    if let Some(patch) = ticket_fields {
+        ticket_fields::validate_patch(&document, &patch)?;
+        document
+            .as_object_mut()
+            .ok_or_else(Failure::internal)?
+            .extend(patch);
+    }
+    if let Some(description) = description {
+        document["description"] = json!(description);
+    }
+    Ok(document)
 }
 
 fn check_description(description: &str) -> Result<(), Failure> {
@@ -442,14 +472,15 @@ impl Operation<'_> {
                 expected_version,
                 title,
                 description,
+                ticket_fields,
             } => {
                 let node = self.task_for_proposal(target_id)?;
                 let scopes = Scopes::task(&node);
                 self.require_suggestion(&scopes)?;
                 check_base(*expected_version, node.version)?;
-                if title.is_none() && description.is_none() {
+                if title.is_none() && description.is_none() && ticket_fields.is_none() {
                     return Err(Failure::bad_request(
-                        "ticket edit requires a title or description",
+                        "ticket edit requires a title, description or ticket fields",
                     ));
                 }
                 let mut before = json!({});
@@ -465,6 +496,19 @@ impl Operation<'_> {
                     check_description(description)?;
                     before["description"] = task_document(&node.document)?["description"].clone();
                 }
+                if let Some(patch) = ticket_fields {
+                    let document = task_document(&node.document)?;
+                    ticket_fields::validate_patch(&document, patch)?;
+                    let previous: Map<_, _> = patch
+                        .keys()
+                        .filter_map(|name| {
+                            document
+                                .get(name)
+                                .map(|value| (name.clone(), value.clone()))
+                        })
+                        .collect();
+                    before["ticket_fields"] = Value::Object(previous);
+                }
                 Ok((scopes, before))
             }
             Change::FollowUp {
@@ -473,6 +517,7 @@ impl Operation<'_> {
                 id,
                 title,
                 description,
+                ticket_fields,
             } => {
                 let parent = self.task_for_proposal(parent_id)?;
                 let scopes = Scopes::task(&parent);
@@ -481,6 +526,9 @@ impl Operation<'_> {
                 child_of(&parent, id, title)?;
                 if let Some(description) = description {
                     check_description(description)?;
+                }
+                if let Some(patch) = ticket_fields {
+                    ticket_fields::validate_patch(&Value::Null, patch)?;
                 }
                 Ok((scopes, Value::Null))
             }
@@ -642,16 +690,19 @@ impl Operation<'_> {
                 expected_version,
                 title,
                 description,
+                ticket_fields,
             } => {
                 let node = self.task_for_proposal(&target_id)?;
                 check_base(expected_version, node.version)?;
-                let document = description
-                    .map(|description| {
-                        let mut edited = task_document(&node.document)?;
-                        edited["description"] = json!(description);
-                        Ok(edited)
-                    })
-                    .transpose()?;
+                let document = if description.is_some() || ticket_fields.is_some() {
+                    Some(patch_task_document(
+                        task_document(&node.document)?,
+                        description,
+                        ticket_fields,
+                    )?)
+                } else {
+                    None
+                };
                 Ok(Approval::Edit(
                     node,
                     UpdateNode {
@@ -671,15 +722,17 @@ impl Operation<'_> {
                 id,
                 title,
                 description,
+                ticket_fields,
             } => {
                 let parent = self.task_for_proposal(&parent_id)?;
                 check_base(expected_version, parent.version)?;
                 let child = child_of(&parent, &id, &title)?;
                 self.check_vacant_child(&child)?;
-                let document = description.map_or(
-                    Value::Null,
-                    |description| json!({"description":description}),
-                );
+                let document = if description.is_some() || ticket_fields.is_some() {
+                    patch_task_document(json!({}), description, ticket_fields)?
+                } else {
+                    Value::Null
+                };
                 Ok(Approval::Create(child, document))
             }
             Change::OntologyEdit { edits } => {

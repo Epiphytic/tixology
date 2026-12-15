@@ -1829,3 +1829,75 @@ fn external_references_round_trip_from_sources_and_cannot_be_attached_to_native_
     );
     assert_eq!(sink.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 }
+
+#[test]
+fn typed_ticket_fields_round_trip_from_import_through_claimed_revision() {
+    let p = Project::new();
+    p.bootstrap();
+    let mut source = issue("roundtrip", "Imported", "2026-01-01T00:00:00Z");
+    let fields = json!({
+        "ticket_schema_version":1, "issue_type":"feature", "acceptance_criteria":"Save a record",
+        "reproduction":["Open the editor"], "expected_behavior":"Saved", "actual_behavior":null,
+        "design":{"legacy":true}, "required_skills":["sqlite"], "files":["src/lib.rs"],
+        "external_ref":"legacy#1", "discovery":["One observation"],
+        "defer_until":"2026-06-12T04:30:00-04:00", "due_date":"2026-06-30",
+        "duplicate_of":7, "supersedes":"old-record", "resolution":"pending",
+        "vendor":{"extra":[true,17]}
+    });
+    source
+        .as_object_mut()
+        .unwrap()
+        .extend(fields.as_object().unwrap().clone());
+    p.check(
+        1,
+        "POST",
+        "/imports",
+        Some(task_batch(source, None, false)),
+        200,
+    );
+    let id = imported_id(&p, "/task/import/", "board", "roundtrip");
+    let path = format!("/nodes/{id}");
+    let initial = p.check(1, "GET", &path, None, 200)["document"].clone();
+    for (key, value) in fields.as_object().unwrap() {
+        assert_eq!(initial.get(key), Some(value), "{key}");
+    }
+    assert!(initial.get("superseded_by").is_none());
+    let route = "/exports/turtle";
+    let body = json!({"mode":"forest","history_limit":0}).to_string();
+    let header = p.signed(1, "POST", route, body.as_bytes());
+    let (status, exported) = p.send("POST", route, body.as_bytes(), Some(&header));
+    assert_eq!(status, 200, "{exported}");
+    let graph = parse(exported.as_bytes()).unwrap();
+    assert!(graph.iter().any(|triple| {
+        triple.predicate.as_str() == "urn:tixology:vocab:document"
+            && matches!(&triple.object, oxrdf::Term::Literal(value)
+                if serde_json::from_str::<Value>(value.value()).ok().as_ref() == Some(&initial))
+    }));
+
+    let lease = p.check(
+        1,
+        "POST",
+        &format!("/tasks/{id}/claim"),
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    assert_eq!(lease["task"]["document"], initial);
+    let updated = p.check(
+        1,
+        "PATCH",
+        &path,
+        Some(json!({"revision":lease["revision"],"lease_token":lease["token"],"title":"Retitled"})),
+        200,
+    );
+    assert_eq!(updated["document"], initial);
+    for revision in [&lease["revision"], &updated["revision"]] {
+        let record = p.check(
+            1,
+            "GET",
+            &format!("/tasks/{id}/revision/{revision}"),
+            None,
+            200,
+        );
+        assert_eq!(record["task"]["document"], initial);
+    }
+}
