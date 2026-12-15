@@ -10,9 +10,9 @@ tx:compactKnowledgePagesChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/434> ;
     rdfs:label "feat(cli): default knowledge queries to compact pages" ;
     tx:workItem "au-25" ;
-    rdfs:comment "Add compact default pages, explicit fields and ID output, previous-work pagination, and short learning acknowledgements. Preserve explicit legacy and full receipt formats. Update both graphs and record the merge of PR 433." ;
+    rdfs:comment "Add compact default pages, explicit fields and ID output, previous-work pagination, and short learning acknowledgements. Preserve explicit legacy and full receipt formats. Update both graphs and record the merge of PR 436." ;
     tx:affects tx:knowledgeCli, tx:previousWorkSearch, tx:verification, tx:repositoryOntologies ;
-    tx:verification "The legacy learning flags and past-end matched resolution tests failed before the fixes. Signed agent_knowledge_cli.py and agent_knowledge_previous_work.py passed on native SQLite and local workerd, including pagination across 120 results and old-host fallback. Five identical matches used 920 bytes in compact output and 1625 bytes in legacy output. Nine baseline tests and CLI and domain Clippy passed." ;
+    tx:verification "The legacy learning flags and past-end matched resolution tests failed before the fixes. Signed agent_knowledge_cli.py and agent_knowledge_previous_work.py passed on native SQLite and local workerd, including pagination across 120 results, empty list and search pages with positive totals, and old-host fallback. Five identical matches used 920 bytes in compact output and 1625 bytes in legacy output. Nine baseline tests and CLI and domain Clippy passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/434/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
