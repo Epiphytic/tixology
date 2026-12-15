@@ -494,14 +494,14 @@ fn permission_bit(action: &str) -> Option<u8> {
         .find_map(|(name, bit)| (*name == action).then_some(*bit))
 }
 
-fn valid_label(value: &str) -> bool {
+pub(super) fn valid_label(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_PATH_BYTES
         && value.trim() == value
         && !value.chars().any(char::is_control)
 }
 
-fn valid_capability(value: &str) -> bool {
+pub(super) fn valid_capability(value: &str) -> bool {
     value.len() <= MAX_PATH_BYTES && NamedNode::new(value).is_ok()
 }
 
@@ -509,7 +509,7 @@ fn normalize_relative(path: &str) -> &str {
     path.strip_prefix("./").unwrap_or(path)
 }
 
-fn valid_repo_path(path: &str, pattern: bool) -> bool {
+pub(super) fn valid_repo_path(path: &str, pattern: bool) -> bool {
     valid_label(path)
         && !path.contains(['\\', ':', '#', '%', '<', '>', '"', '|'])
         && (pattern || !path.contains(['*', '?']))
