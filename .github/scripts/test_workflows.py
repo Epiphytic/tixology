@@ -482,3 +482,20 @@ class HistoricalReleaseCheckout(unittest.TestCase):
                     for step in preceding
                 )
                 self.assertTrue(trusted, "the release suite needs the exact workspace as a Git safe directory")
+
+
+class MacOSFileEventsWorkflow(unittest.TestCase):
+    def test_manual_qualification_uses_the_trusted_mac_runner(self):
+        probe = workflow("macos-file-events.yml")
+        self.assertEqual(probe["on"], {"workflow_dispatch": ""})
+        self.assertEqual(probe["permissions"], {"contents": "read"})
+        self.assertEqual(set(probe["jobs"]), {"qualify"})
+        job = probe["jobs"]["qualify"]
+        self.assertEqual(job["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": MAC})
+        self.assertLessEqual(int(job["timeout-minutes"]), 20)
+        checkout, run = job["steps"]
+        self.assertRegex(checkout["uses"], r"^actions/checkout@[0-9a-f]{40}$")
+        self.assertEqual(checkout["with"], {"ref": MAIN_SHA, "persist-credentials": "false"})
+        self.assertIn("source .github/scripts/runner-rust.sh", run["run"])
+        self.assertIn("python3 -B qa/macos_file_events.py", run["run"])

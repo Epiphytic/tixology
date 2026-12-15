@@ -1,0 +1,29 @@
+name: Qualify macOS file events
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/main'
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, macOS, ARM64, laptop-ci]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check native creation and flush ordering
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers -productVersion
+          uname -m
+          git rev-parse HEAD
+          source .github/scripts/runner-rust.sh
+          python3 -B qa/macos_file_events.py
