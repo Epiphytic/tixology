@@ -1,0 +1,72 @@
+# Agent knowledge phase
+
+AK01 fixes the contract before a change to a host. Use the examples in
+`qa/fixtures/execution-brief-v1.json`. They contain synthetic data only.
+
+## Current interfaces
+
+The claim and claim-next operations give a lease and a pinned context.
+The intake route can refresh the first page. Linked intake has a selection
+and a cursor. Keep live data separate from pinned rules. See
+`crates/cli/src/agent.rs` and `integrations/agent-turn/scripts/intake.py`.
+The supervised worker gets selectors. Other hosts can receive a snapshot.
+A Stop checkpoint describes a commit. A detached handoff identifies a role
+transition. A comment reports an observation. None of these changes a rule.
+The default search covers specifications and optional history. See
+`docs/search.md`. Keep that default.
+
+## Integration order and ownership
+
+Start each dependent task after the prerequisite merges and passes its checks.
+Reserve migration 0107 for AK02 progress, 0108 for AK04 policy selectors,
+0109 for AK08 memory, and 0110 for AK10 search. Integrate migrations in
+number order. Recheck the sequence on main before each merge. Test upgrades
+from the preceding version on SQLite and workerd. Keep old clients operational.
+
+1. AK02 saves a versioned handoff in the transition transaction. Use the
+   assignment generation and operation ID for replay. Reject a changed revision.
+   AK03 reconciles later agent reports and reviewer corrections by sequence.
+   Keep evidence and distinguish reported results from verified results.
+   Ignore heartbeats. Mark conflicting or stale state and unknown fields.
+2. AK04 resolves signed rules for the project, phase, task, capability,
+   component, file and path pattern before planning. Check named paths.
+   Combine equivalent obligations. Stop on conflict or missing permission.
+3. AK05 joins AK03 and AK04 in both claim paths. Hash only the authorized
+   payload. Use SHA-256 over compact UTF-8 JSON with keys in Unicode scalar
+   order. Use JSON escapes for controls, quotes and backslashes. Use lowercase
+   hex escapes and short escapes where available. Reject duplicate keys,
+   invalid Unicode and numbers outside the safe integer range. Preserve array
+   order. Exclude tokens and the digest. Check identity, revision and access
+   again on resume. A digest does not grant access.
+4. AK06 supplies the complete payload before planning. Verify the digest.
+   Transfer large payloads automatically or stop with a recoverable lease.
+   AK07 checks unexpected paths before access or mutation. Deliver mandatory
+   rules once per session, ID and revision. Restore required data after a
+   reset. Permit explicit rereads. Never inject optional memory.
+5. AK08 stores scoped evidence separately from policy. AK09 checks lifetime
+   before each read. Use 30 days by default. Require explicit authority for
+   permanent retention. Support session, ticket, phase, run, time, version
+   and revision limits. Prune expired content in bounded batches. Keep audit
+   evidence. Reads do not renew a record.
+6. AK10 filters access and expiry before ranking, counts and paging. AK11
+   follows bounded graph links. AK12 returns answers with evidence in one
+   CLI call. AK13 teaches discretionary retrieval in the knowledge skill.
+7. AK14 checks delivery and lifecycle invariants in Lean after AK05 and
+   AK09. AK15 tests both hosts and isolated agents after AK07, AK13 and
+   AK14. AK16 tests installation, upgrade and rollback before a dev trial.
+
+## Acceptance limits
+
+Run `python3 -B qa/test_execution_brief.py`. For token counts, install
+tiktoken and run `python3 -B qa/brief_baseline.py`. Use o200k_base.
+Count AGENTS.md separately. Compare the supervised prompt plus one combined
+local read with the inline snapshot and the proposed brief. Count visible
+input and tool results. Exclude provider overhead and reasoning from this
+fixture measurement. Preserve the baseline when host behavior changes.
+
+Require the correct first action for every case. Allow zero additional
+assignment reads, zero missed obligations and zero optional notifications.
+Allow up to 512 extra input tokens per fixture for provenance and policy
+compared with the supervised prompt and its required read. Never shorten
+required content to meet a limit. Investigate a regression before rollout.
+AK15 measures real calls, tokens, latency and cost per accepted change.
