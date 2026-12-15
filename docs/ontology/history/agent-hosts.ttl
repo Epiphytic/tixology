@@ -808,9 +808,9 @@ tx:localCommitNotificationsChange a tx:PullRequest ;
     rdfs:label "feat(agent-turn): notify collaborating sessions of relevant commits" ;
     tx:workItem "au-35" ;
     tx:follows tx:agentNotificationDeliveryLedgerChange ;
-    rdfs:comment "Add a scoped local cross-worktree commit feed and logical session proof. Update both graphs and record the merge of PR 442." ;
+    rdfs:comment "Add a scoped local cross-worktree commit feed and logical session proof. Update both graphs and record the merge of PR 443." ;
     tx:affects tx:localCommitNotifications, tx:agentNotificationDeliveryLedger, tx:boundGitActivity, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Six installed-plugin tests, 13 ledger tests and the typed proof test passed. Checks covered a second session rebasing the producer's work without an echo, selector resume, same and distinct account signers, renames, deletions and merge. A disposable Codex run confirmed ten hook completions. Inserting 1024 records with four paths each took 28.20 ms and the overlap query took 0.54 ms." ;
+    tx:verification "Eight installed-plugin tests passed, including explicit branch rebase and conflict continuation. The inventory check failed before synchronization and then passed 19 tests. Thirteen ledger tests, 42 integration tests and the typed proof test passed. Checks covered a second session rebasing the producer's work without an echo, selector resume, same and distinct account signers, renames, deletions and merge. A disposable Codex run confirmed ten hook completions. Inserting 1024 records with four paths each took 28.20 ms and the overlap query took 0.54 ms." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/444/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/notification-delivery.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_commit_notifications.py> .

@@ -206,7 +206,7 @@ tx:boundHostActivity a tx:Capability ;
 
 tx:localCommitNotifications a tx:Capability ;
     rdfs:label "Offer relevant commits to other assigned local sessions" ;
-    rdfs:comment "The assigned Git shim records successful commit, merge and rebase objects with an action marker. The logical session signs the exact commit and repository scope. The receiving hook verifies that proof and checks current signed path read access. The shared ledger suppresses session echoes across resume and deduplicates offers. An equivalent rebased patch with the same author and subject produces no second record.",
+    rdfs:comment "The assigned Git shim records successful commit, merge and rebase objects with an action marker. The logical session signs the exact commit and repository scope. The receiving hook verifies that proof and checks current signed path read access. The shared ledger suppresses session echoes across resume and deduplicates offers. An equivalent rebased patch with the same author and subject produces no second record. An explicit branch rebase uses the marked branch reflog to recover its prior tip. After a conflict, successful continuation can report the commits it creates when Git retains the original tip and base.",
         "The hook checks recent file access and edit paths after tools and user prompts. Match rename paths on either side and deletion paths from the commit diff against the first parent. A late overlapping path can make a retained commit relevant. The local feed retains up to 1024 records for 24 hours within 8 MiB. Each hook gives up to four notices with up to 12 paths each." ;
     tx:partOf tx:agentNotificationDeliveryLedger ;
     rdfs:seeAlso tx:boundGitActivity, tx:localCommitNotificationsChange,
