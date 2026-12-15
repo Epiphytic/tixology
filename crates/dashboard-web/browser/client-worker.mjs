@@ -86,6 +86,9 @@ function perform(project, operation) {
                 throw new Error("invalid dashboard limit");
             }
             return signer.tasks(project, operation.branch, operation.limit);
+        case "access": return signer.dashboard_access(project, operation.scope);
+        case "read": return signer.dashboard_read(project, operation.scope, operation.limit);
+        case "preview": return signer.invitation_preview(project, operation.invitation_id, operation.secret);
         case "pair": return signer.pair(project, operation.invitation_id, operation.secret);
         case "invitation_receipt": return signer.invitation_receipt(project, operation.invitation_id);
         default: throw new Error("unknown dashboard operation");
@@ -105,6 +108,9 @@ async function dispatch(data) {
             return removeDevice();
         case "operation": {
             await requireCurrentSigner();
+            if (data.expectedKey !== undefined && signer.public_key() !== data.expectedKey) {
+                throw new Error("dashboard identity changed");
+            }
             const reply = await perform(data.project, data.operation);
             if (!reply.ok) {
                 await reply.body?.cancel();

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Tixology dashboard</title>
+<link rel="stylesheet" href="./dashboard.css">
+<script type="module" src="./dashboard.mjs"></script>
+</head>
+<body>
+<main>
+<h1>Tixology dashboard</h1>
+<p id="status" role="status">Use an invitation or open a dashboard you previously paired.</p>
+<section id="access" aria-label="Browser access">
+<form id="invitation" autocomplete="off">
+<h2>Review an invitation</h2>
+<label>Project <input name="project" required maxlength="128" autocapitalize="none"></label>
+<label>Invitation ID <input name="invitation_id" required maxlength="32" autocapitalize="none"></label>
+<label>Code <input name="secret" type="password" required maxlength="64" autocomplete="off"></label>
+<button type="submit">Review invitation</button>
+</form>
+<section id="pairing" aria-label="Invitation details" hidden>
+<dl>
+<dt>Project</dt><dd id="target-project"></dd>
+<dt>Scope</dt><dd id="target-scope"></dd>
+<dt>Browser fingerprint</dt><dd><code id="fingerprint"></code></dd>
+</dl>
+<p>Check this fingerprint with the issuer before requesting access.</p>
+<button id="pair" type="button">Request access</button>
+</section>
+<button id="open" type="button" hidden>Open paired dashboard</button>
+</section>
+<section id="view" aria-label="Authorized dashboard" hidden>
+<h2 id="scope-title"></h2>
+<ul id="items"></ul>
+<p id="more" hidden>The list shows the first 25 readable records.</p>
+</section>
+<div>
+<button id="logout" type="button" hidden>Sign out</button>
+<button id="remove" type="button">Forget this browser</button>
+</div>
+</main>
+</body>
+</html>

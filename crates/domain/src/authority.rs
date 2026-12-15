@@ -316,7 +316,7 @@ impl Operation<'_> {
         self.check_permission_with_deadline(tree, path, action, audit_mutation, Some(deadline))
     }
 
-    fn check_permission_with_deadline(
+    pub(super) fn check_permission_with_deadline(
         &self,
         tree: &str,
         path: &str,

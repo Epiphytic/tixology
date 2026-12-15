@@ -100,7 +100,7 @@ fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
 #[event(fetch)]
 async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = request.url()?;
-    if !tixology_domain::is_dashboard_invitation_target(url.path()) {
+    if !tixology_domain::is_dashboard_web_target(url.path()) {
         return fetch_request(request, env).await;
     }
     let response = if request.method() != Method::Post || url.query().is_some() {
@@ -108,7 +108,7 @@ async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
     } else {
         match fetch_request(request, env).await {
             Ok(response) => response,
-            Err(_) => error_response("invitation service unavailable", 503)?,
+            Err(_) => error_response("dashboard service unavailable", 503)?,
         }
     };
     let headers = response.headers().clone();

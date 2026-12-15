@@ -103,6 +103,7 @@ data. The dashboard serves its public pairing shell separately.
 | Route | Signed JSON request | Success |
 | --- | --- | --- |
 | `issue` | Issuer sends `scope` and optional `grant_seconds`. | 201 with `version`, `invitation_id`, `secret`, `expires_at`, `scope` and `grant_seconds`. |
+| `preview` | Browser signs the same request as `pair`. | 200 with `version`, `invitation_id`, `project`, `scope`, `browser_key` and invitation `valid_for` seconds. Pairing state is untouched. |
 | `pair` | Browser sends `invitation_id` and `secret` in the body of a Nostr-signed request. | 200 with `version`, `invitation_id`, `browser_key` and invitation `expires_at`. |
 | `approve` | Issuer sends `invitation_id` and the exact paired `browser_key` after checking the displayed fingerprint and issued scope. | 200 with `version`, `invitation_id`, `browser_key`, `grant_id` and grant `expires_at`. |
 | `cancel` | Issuer sends `invitation_id` before approval and expiry. | 200 with `version`, `invitation_id` and `cancelled: true`. |
@@ -161,6 +162,94 @@ PYTHONPATH=qa:crates/native/scripts python3 -B qa/dashboard_invitation_hosts.py 
 PYTHONPATH=qa:crates/native/scripts python3 -B qa/dashboard_invitation_hosts.py --host workerd --profile 20
 python3 -B qa/test_workflow_working_role_schema.py
 ```
+
+## Serve the browser viewer
+
+Build the release assets with `qa/dashboard-web/build.sh`. Serve `index.html`
+at `/dashboard/` on the configured HTTPS dashboard origin. Serve
+`dashboard.css`, `dashboard.mjs`, `session.mjs`, `selection.mjs`,
+`client-worker.mjs`, `auth.js` and `auth_bg.wasm` as same-origin assets from
+that directory. Serve Wasm as `application/wasm` and modules as JavaScript.
+The portable graph module is optional for this view and loads only when
+requested by a graph caller. Keep the synthetic binding and fixtures out of
+the published directory.
+
+Set `Cache-Control: no-store` and `Referrer-Policy: no-referrer` on the shell
+and the signed API responses. Serve the shell's Content Security Policy as
+an HTTP header with `frame-ancestors 'none'` added. Restrict the same-origin
+browser API to exact, query-free POST routes under `/projects/PROJECT/dashboard/`
+for `invitations/preview`, `invitations/pair`, `access` and `read`. Forward the
+exact method, URI, authorization header and body to the native or Worker
+host. Configure that host to verify using the public HTTPS origin. Keep
+authorization headers and invitation request and response bodies out of
+gateway logs. The checked-in fixture gateway is for loopback tests.
+
+The issuer calls `invitations/issue` using the existing signed CLI profile.
+Send a direct link to the approved origin in this form, with percent-encoded
+fragment values.
+
+```text
+https://dash.example.org/dashboard/#origin=https%3A%2F%2Fdash.example.org&project=PROJECT&invitation_id=ID&secret=CODE
+```
+
+The viewer strips the fragment when it starts. If chat removes it, enter the
+project, invitation ID and code in the viewer form. Select **Review invitation**
+to verify the target project and exact scope and display this browser's full
+public-key fingerprint. Confirm those values with the issuer, then select
+**Request access**. The issuer sends `invitations/approve` with the same
+invitation ID and fingerprint. Select **Open paired dashboard** when the
+issuer confirms approval. Stored browser selection contains the project,
+scope and whether to reopen automatically. The browser keeps the pairing
+code only in memory until pairing succeeds, expires or is cleared.
+
+The signed `access` request takes `scope` and returns the bound project,
+scope, key and a validity interval capped at 15 seconds and the grant's
+remaining life. After that check the viewer requests `read` with the same
+scope and a limit of up to 25. That route independently checks current
+authorization and returns only record IDs, paths and titles within scope,
+plus whether additional rows exist. Both routes require a fresh event and
+consume it. The viewer checks authorization again before first render,
+rechecks while visible, and clears the view on sign-out, page hiding, failed
+renewal or deadline. There is no protected preload or persistent result
+cache. The viewer fetches no activity or ontology data for this list.
+
+Return through `/dashboard/` on the same origin and profile while the grant
+is live. **Sign out** clears the view and requires an explicit reopen.
+**Forget this browser** clears the local key and selector. The issuer can
+revoke the original grant and issue a new invitation if the profile or key
+is lost. The existing scoped `tix dashboard` loopback viewer and its
+delegated Nostr and dedicated OIDC profiles continue to work with their
+existing routes and settings. Browser invitations use the dedicated browser
+Nostr key. No CLI or OIDC credential is entered into the browser.
+
+## Verify browser access
+
+Build the same assets and both hosts with the pinned tools described in the
+[portable client guide](browser-dashboard-client.md#reproduce-the-checks).
+Run the state tests and Chrome loopback fixture with synthetic keys and one
+disposable host at a time.
+
+```sh
+node --test qa/dashboard-web/access.test.mjs
+for host in native workerd; do
+  PYTHONPATH=qa:crates/native/scripts python3 -B qa/dashboard-web/access_hosts.py \
+    --host "$host" --assets "$assets" --native "$native" --signer "$signer"
+done
+```
+
+Here `assets` is the output directory passed to the asset builder, `native`
+is the built `tixology-native` binary, and `signer` is the built
+`tixology-sign` binary. The fixture exercises the generic shell, wrong origin
+and project, expired and consumed links, key replacement after preview,
+explicit pairing, restart, logout, in-flight revocation, recovery and grant
+expiry. The Rust `dashboard_web_access` HTTP test checks server disclosures,
+scope, signature binding and replay independently of the browser.
+
+In a Chrome 159 loopback run with three task records, the 12 scenarios passed
+on each host. Pairing and returning visits took 726 ms and 468 ms on SQLite,
+and 712 ms and 365 ms on workerd. These single samples include browser launch
+and fixture control. The public shell was 4,902 Brotli bytes. Authorized startup
+added 6,693 bytes of JavaScript and 45,284 bytes of Wasm.
 
 ## Startup budgets
 

@@ -143,7 +143,7 @@ struct Server {
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
-    if !tixology_domain::is_dashboard_invitation_target(request.uri().path()) {
+    if !tixology_domain::is_dashboard_web_target(request.uri().path()) {
         return handle_request(server, request).await;
     }
     let mut response =
