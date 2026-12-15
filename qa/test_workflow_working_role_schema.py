@@ -83,10 +83,17 @@ class WorkingRoleSchema(unittest.TestCase):
     def test_shared_worker_rewind_recreates_working_ledger(self):
         fixture = Path(__file__).resolve().parent / "fixtures/restore_workflow_schema_25.sql"
         migrations = sorted(MIGRATIONS.glob("[0-9]*.sql"))
+        schema_25 = [migration for migration in migrations if migration.name < "0026"]
+        replay = [migration for migration in migrations if migration.name >= "0026"]
+        catalog = "SELECT type, name, tbl_name FROM sqlite_schema"
         with closing(sqlite3.connect(":memory:")) as db:
             db.execute("PRAGMA foreign_keys = ON")
-            for migration in migrations:
+            for migration in schema_25:
                 db.executescript(migration.read_text())
+            original_catalog = db.execute(catalog).fetchall()
+            for migration in replay:
+                db.executescript(migration.read_text())
+            latest_catalog = db.execute(catalog).fetchall()
             db.executescript("""
                 INSERT INTO nodes (id, path, title) VALUES ('retained', '/task/retained/', 'Retained');
                 INSERT INTO workflow_root_budgets VALUES ('retained', '{}', 1);
@@ -97,26 +104,43 @@ class WorkingRoleSchema(unittest.TestCase):
                 INSERT INTO registry_manifests VALUES
                     ('digest', 'https://fixture.invalid', 'publisher', 'fixtures', 'sample', '1', '{}', '{}', '{}', '{}');
                 INSERT INTO registry_revocations VALUES ('digest', '{}');
+                INSERT INTO task_progress_handoffs (task_id, sequence, generation, operation_id, actor, record)
+                    VALUES ('retained', 1, 'generation', 'operation', 'actor', '{}');
+                INSERT INTO knowledge_policy_revisions VALUES ('policy', 1, 1, NULL, '{}', 'actor', 'rule', 1);
+                INSERT INTO knowledge_memory
+                    (id, scope, body, confidence, evidence, lifetime, author, event_id, created_at, disposition)
+                    VALUES ('memory', '{}', 'Discarded', 'observation', '[]', '{"kind":"permanent"}',
+                            'actor', 'memory-event', 1, 'published');
+                INSERT INTO knowledge_memory_lifecycle
+                    (id, sequence, action, event_id, actor, recorded_at, evidence, previous_lifetime)
+                    VALUES ('memory', 1, 'challenge', 'challenge-event', 'actor', 2, '[]', '{"kind":"permanent"}');
             """)
             select = """
                 SELECT type, name, sql FROM sqlite_schema
                 WHERE name GLOB 'workflow_working_*' OR name GLOB 'workflow_budget_*'
                    OR name GLOB 'workflow_dispatch_*' OR name GLOB 'registry_*'
-                   OR name IN ('workflow_root_budgets', 'rdf_local_sources')
+                   OR name GLOB 'knowledge_*'
+                   OR name IN ('workflow_root_budgets', 'rdf_local_sources', 'task_progress_handoffs')
                 ORDER BY name
             """
             before = db.execute(select).fetchall()
             self.assertTrue(before)
             db.executescript(fixture.read_text())
+            self.assertCountEqual(db.execute(catalog).fetchall(), original_catalog)
             self.assertEqual(db.execute(select).fetchall(), [])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
-            for migration in migrations:
-                if migration.name >= "0026":
-                    db.executescript(migration.read_text())
+            for migration in replay:
+                db.executescript(migration.read_text())
+            self.assertCountEqual(db.execute(catalog).fetchall(), latest_catalog)
             self.assertEqual(db.execute(select).fetchall(), before)
             self.assertEqual(db.execute("SELECT id, title FROM nodes").fetchall(), [("retained", "Retained")])
-            for table in ("workflow_root_budgets", "workflow_budget_finding_evidence", "registry_revocations"):
+            for table in ("workflow_root_budgets", "workflow_budget_finding_evidence", "registry_revocations",
+                          "task_progress_handoffs", "knowledge_policy_revisions", "knowledge_memory",
+                          "knowledge_memory_lifecycle"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,))
+            self.assertEqual(db.execute("""
+                SELECT title FROM knowledge_search_fts WHERE knowledge_search_fts MATCH 'Retained OR Discarded'
+            """).fetchall(), [("Retained",)])
             self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_upgrade_preserves_previous_package_events_and_pin(self):
