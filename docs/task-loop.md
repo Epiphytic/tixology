@@ -113,6 +113,39 @@ command with the same key and values to read the original receipt.
 Use a different key for a new change. If another edit changed the
 sequence, read the current state before you submit a new change.
 
+## Explain dispatch eligibility
+
+Use `tix ready --explain` to read the ready queue with its eligibility
+details. Use `tix blocked` to read blockers for visible open tix. Use
+`tix why TICKET_ID` to read a current explanation for one tix.
+
+```sh
+tix ready --explain
+tix blocked
+tix why csv
+tix ready --stage review --phase release --explain
+tix blocked --stage build --phase release
+tix why csv --stage integration --phase release
+```
+
+Each explanation gives the role, node version, effective work revision,
+observed time, next action, and active lease deadline when available. The
+`eligible` field describes a fresh acquisition. The `resumable` field
+describes a live lease the caller can resume. Managed `ready --explain`
+includes these leases in its `live` field. A deferred tix can also
+have a policy blocker. When a deferral ends, read the explanation again
+to see the remaining blockers. Managed explanations use the scoped
+dispatch queue. An integration candidate can require a fresh provider
+observation before acquisition.
+
+The ordinary `blocked` result can return `next_cursor` even when the
+page has no blocked tix. Use `tix blocked --after PATH` with that cursor.
+A managed `blocked` result marks a bounded scan as `truncated`. Use
+`--task TICKET_ID` or `tix why` to check a known tix in that stage.
+Prerequisite information includes only task IDs the caller can read.
+The service verifies authority and eligibility again when it acquires a
+lease.
+
 ## Predetermined workflow
 
 Use a predetermined workflow when the lead already knows the deliverables and their dependencies. Create the tix and add `depends_on` edges before starting the workers. A dependent tix becomes eligible after its prerequisites finish. A worker can read a project without being allowed to claim every tix in it.

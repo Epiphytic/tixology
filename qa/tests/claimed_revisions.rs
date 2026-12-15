@@ -74,6 +74,9 @@ fn concurrent_claim_edit_and_completion_observe_committed_revisions() {
             "Before claim"
         }
     );
+    let initial = p.check(owner, "GET", "/tasks/race/why", None, 200);
+    assert_eq!(initial["work_revision"], lease["revision"]);
+    assert_eq!(initial["resumable"], true);
     let barrier = Barrier::new(2);
     let (completed, proposal) = thread::scope(|scope| {
         let completed = scope.spawn(|| {
@@ -104,6 +107,8 @@ fn concurrent_claim_edit_and_completion_observe_committed_revisions() {
     } else {
         assert_eq!((completed.0, proposal.0), (409, 200));
         let revision = &proposal.1["pending_revision"]["revision"];
+        let pending = p.check(owner, "GET", "/tasks/race/why", None, 200);
+        assert_eq!(pending["work_revision"], lease["revision"]);
         p.check(
             owner,
             "POST",
@@ -111,6 +116,8 @@ fn concurrent_claim_edit_and_completion_observe_committed_revisions() {
             Some(json!({"revision":revision,"token":lease["token"]})),
             200,
         );
+        let revised = p.check(owner, "GET", "/tasks/race/why", None, 200);
+        assert_eq!(revised["work_revision"], *revision);
         p.check(
             owner,
             "POST",

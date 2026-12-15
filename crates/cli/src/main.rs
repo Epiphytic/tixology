@@ -530,6 +530,23 @@ enum Command {
         /// Resume the legacy queue after this task path
         #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
+        /// Include dispatch eligibility and next action
+        #[arg(long)]
+        explain: bool,
+        #[command(flatten)]
+        selection: workflow_dispatch::Selection,
+    },
+    /// List readable tasks that cannot be dispatched
+    Blocked {
+        /// Resume the ordinary queue after this task path
+        #[arg(long, conflicts_with = "stage")]
+        after: Option<String>,
+        #[command(flatten)]
+        selection: workflow_dispatch::Selection,
+    },
+    /// Explain why a task can or cannot be dispatched
+    Why {
+        id: String,
         #[command(flatten)]
         selection: workflow_dispatch::Selection,
     },
@@ -1144,20 +1161,40 @@ impl Command {
             Self::Handoff { file } => {
                 Request::new(Method::POST, "/tasks/handoff", Some(read_json(&file)?))
             }
-            Self::Ready { after, selection } => {
+            Self::Ready {
+                after,
+                explain,
+                selection,
+            } => {
                 if selection.stage.is_some() {
-                    return selection.ready();
+                    return if explain {
+                        selection.explain("explain", None)
+                    } else {
+                        selection.ready()
+                    };
                 }
-                let route = match after {
-                    Some(path) => {
-                        if !path.starts_with("/task/") || validate_path(&path).is_err() {
-                            return Err("--after requires a canonical /task/ path".into());
-                        }
-                        format!("/tasks/ready?after={path}")
-                    }
-                    None => "/tasks/ready".into(),
-                };
-                Request::new(Method::GET, route, None)
+                Request::new(
+                    Method::GET,
+                    task_queue_route("ready", after, explain)?,
+                    None,
+                )
+            }
+            Self::Blocked { after, selection } => {
+                if selection.stage.is_some() {
+                    return selection.explain("blocked", None);
+                }
+                Request::new(
+                    Method::GET,
+                    task_queue_route("blocked", after, false)?,
+                    None,
+                )
+            }
+            Self::Why { id, selection } => {
+                validate_id(&id)?;
+                if selection.stage.is_some() {
+                    return selection.explain("why", Some(&id));
+                }
+                Request::new(Method::GET, format!("/tasks/{id}/why"), None)
             }
             Self::Status { id } => {
                 validate_id(&id)?;
@@ -1523,6 +1560,25 @@ fn http_exchange_inner(
         }
         Ok(response)
     })
+}
+
+fn task_queue_route(queue: &str, after: Option<String>, explain: bool) -> Result<String> {
+    let mut route = format!("/tasks/{queue}");
+    if let Some(path) = after {
+        if !path.starts_with("/task/") || validate_path(&path).is_err() {
+            return Err("--after requires a canonical /task/ path".into());
+        }
+        route.push_str("?after=");
+        route.push_str(&path);
+    }
+    if explain {
+        route.push_str(if route.contains('?') {
+            "&explain=1"
+        } else {
+            "?explain=1"
+        });
+    }
+    Ok(route)
 }
 
 fn response(

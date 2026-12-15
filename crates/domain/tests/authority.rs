@@ -3351,3 +3351,63 @@ fn unified_search_omits_completed_ticket_comments_and_exclusive_history() {
     assert_eq!(completed["total"], 1);
     assert_eq!(completed["hits"][0]["id"], "closed");
 }
+
+#[test]
+fn dispatch_explanation_keeps_policy_blocker_after_exact_deferral_expiry() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/rules/dispatch/promote",
+        json!({
+            "expected_revision":0, "selector":{"ticket":"target"},
+            "lifecycle":{"required_skills":["build"]}
+        }),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({
+            "id":"target","path":"/task/target/","title":"Target"
+        }),
+        201,
+    );
+    host.invoke(ROOT, "POST", "/tasks/target/defer", json!({
+        "until":15,"reason":"Wait for maintenance","operation_key":"target-defer","expected_sequence":0
+    }),200);
+    let why = "/tasks/target/why";
+    let before = host.invoke(ROOT, "GET", why, Value::Null, 200);
+    assert_eq!(before["eligible"], false);
+    let codes = |reply: Value| {
+        reply["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|blocker| blocker["code"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(codes(before), ["deferred", "lifecycle_policy"]);
+    host.now = 15;
+    assert_eq!(
+        codes(host.invoke(ROOT, "GET", why, Value::Null, 200)),
+        ["lifecycle_policy"]
+    );
+    assert!(
+        !host
+            .invoke(ROOT, "GET", "/tasks/ready", Value::Null, 200)
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == "target")
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/target/claim",
+        json!({"lease_seconds":60}),
+        409,
+    );
+}

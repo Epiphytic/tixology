@@ -100,6 +100,21 @@ impl Selection {
         ))
     }
 
+    pub(super) fn explain(&self, view: &str, task: Option<&str>) -> Result<Request> {
+        let mut scope = self.scope()?;
+        if let Some(task) = task {
+            if scope.task.is_some() {
+                return Err("use the positional task ID with why".into());
+            }
+            scope.task = Some(task);
+        }
+        Ok(Request::new(
+            Method::GET,
+            format!("/workflow/dispatch/{view}?{}", scope.query()?),
+            None,
+        ))
+    }
+
     fn scope(&self) -> Result<Scope<'_>> {
         Ok(Scope {
             stage: self.stage.ok_or("set --stage")?,

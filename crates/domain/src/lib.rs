@@ -20,6 +20,7 @@ pub use deployment::{
     deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
     require_legacy_authority,
 };
+mod dispatch_explanation;
 mod execution_brief;
 mod export;
 mod external_references;
@@ -540,6 +541,19 @@ fn dispatch_route(
                 "pair" | "approve" | "cancel" | "receipt",
             ],
         ) if req.route == path => false,
+        #[cfg(feature = "workflow-role-preview")]
+        (
+            "GET",
+            [
+                "workflow",
+                "dispatch",
+                view @ ("explain" | "blocked" | "why"),
+            ],
+        ) => {
+            return operation
+                .explain_workflow_dispatch(view)
+                .map(|body| Reply { status: 200, body });
+        }
         #[cfg(feature = "workflow-role-preview")]
         ("GET", ["workflow", "dispatch"]) => {
             return operation
@@ -1149,6 +1163,16 @@ fn dispatch_route(
         ("GET", ["tasks", "ready"]) => {
             return operation
                 .ready_tasks()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", "blocked"]) => {
+            return operation
+                .blocked_tasks()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "why"]) if req.route == path => {
+            return operation
+                .explain_ordinary_task(id)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", "queue-summary"]) if req.route == path => {

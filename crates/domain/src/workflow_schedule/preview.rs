@@ -39,7 +39,7 @@ struct Candidate {
 }
 
 impl ScheduleStage {
-    fn from_step(step: &Value) -> Option<Self> {
+    pub(crate) fn from_step(step: &Value) -> Option<Self> {
         match step["event"]
             .as_str()?
             .strip_prefix("https://tixology.dev/workflows/reviewed-build#")?
@@ -307,6 +307,7 @@ impl Operation<'_> {
                 if step["route"].is_null()
                     || !step["unavailable"].is_null()
                     || (require_capacity && !self.schedule_has_capacity(task, stage, false)?)
+                    || (stage == ScheduleStage::Build && !self.lifecycle_claim_eligible(task)?)
                 {
                     continue;
                 }

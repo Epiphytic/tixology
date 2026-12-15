@@ -39,7 +39,7 @@ impl AdaptiveBuildScan {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ScheduleStage {
     Build,
     #[cfg(feature = "workflow-role-preview")]
@@ -76,7 +76,7 @@ impl Operation<'_> {
         Ok(())
     }
 
-    fn schedule_has_capacity(
+    pub(super) fn schedule_has_capacity(
         &self,
         task: &str,
         stage: ScheduleStage,

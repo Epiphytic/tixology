@@ -1061,12 +1061,12 @@ impl Operation<'_> {
 
     pub(super) fn workflow_phase_ready(&self, id: &str) -> Result<bool, Failure> {
         let eligible = self.query(
-            concat!("SELECT n.id FROM nodes n WHERE n.id = ?1 AND ",
+            concat!(
+                "SELECT n.id FROM nodes n WHERE n.id = ?1 AND ",
                 accepted_phase_gate!(),
-                " AND NOT EXISTS (
-                    SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
-                    WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
-                 )"),
+                " AND ",
+                crate::tasks::task_dependency_gate!()
+            ),
             &[json!(id)],
         )?;
         Ok(!eligible.is_empty())

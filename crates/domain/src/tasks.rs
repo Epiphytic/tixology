@@ -43,6 +43,16 @@ macro_rules! detached_review_gate {
 }
 pub(super) use detached_review_gate;
 
+macro_rules! task_dependency_gate {
+    () => {
+        "NOT EXISTS (
+          SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
+          WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
+        )"
+    };
+}
+pub(super) use task_dependency_gate;
+
 const READY_TASKS: &str = concat!(
     "
 SELECT n.id, n.path, n.title, n.document, n.version, n.priority, s.assignee
@@ -72,11 +82,9 @@ WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
       GROUP BY policy.phase_id
       HAVING count(*) >= policy.parallelism OR sum(lease.stage = 'build') >= policy.build_limit
   )
-  AND NOT EXISTS (
-      SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
-      WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
-  )
-ORDER BY n.path LIMIT ?6"
+  AND ",
+    task_dependency_gate!(),
+    " ORDER BY n.path LIMIT ?6"
 );
 
 #[derive(Deserialize)]
@@ -541,25 +549,7 @@ impl Operation<'_> {
     }
 
     pub(super) fn ready_tasks(&self) -> Result<Value, Failure> {
-        let after = match self.req.route.split_once('?') {
-            None => "",
-            Some((_, query)) => {
-                let after = query
-                    .strip_prefix("after=")
-                    .ok_or_else(|| Failure::bad_request("ready accepts an after path cursor"))?;
-                tixology::Node {
-                    id: "cursor".into(),
-                    path: after.into(),
-                    title: "Cursor".into(),
-                }
-                .validate()
-                .map_err(|error| Failure::bad_request(error.to_string()))?;
-                if tree(after) != "task" {
-                    return Err(Failure::bad_request("cursor must be a task path"));
-                }
-                after
-            }
-        };
+        let (after, explain) = crate::dispatch_explanation::queue_arguments(&self.req.route, true)?;
         let tasks = self
             .ready_queue(after, READY_PAGE_SIZE)?
             .into_iter()
@@ -574,6 +564,14 @@ impl Operation<'_> {
                 ))
             })
             .collect::<Result<Vec<_>, Failure>>()?;
+        if explain {
+            let mut explained = Vec::with_capacity(tasks.len());
+            for task in tasks {
+                let id = task["id"].as_str().ok_or_else(Failure::internal)?;
+                explained.push(json!({"task":task,"explanation":self.explain_ordinary_task(id)?}));
+            }
+            return Ok(json!({"tasks":explained}));
+        }
         Ok(json!(tasks))
     }
 
@@ -608,12 +606,9 @@ impl Operation<'_> {
                 crate::workflow_packages::unbudgeted_workflow_gate!(),
                 " AND ",
                 detached_review_gate!(),
-                "
-               AND NOT EXISTS (
-                   SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
-                   WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
-               )
-             ORDER BY l.claimed_at, l.task_id"
+                " AND ",
+                task_dependency_gate!(),
+                " ORDER BY l.claimed_at, l.task_id"
             ),
             &[json!(self.req.principal), json!(self.req.now)],
         )? {
@@ -830,26 +825,8 @@ impl Operation<'_> {
         {
             return Err(not_ready());
         }
-        let blocked = self.query(
-            concat!(
-                "SELECT 1 AS blocked FROM nodes n WHERE n.id = ?1 AND (
-                     NOT (",
-                accepted_phase_gate!(),
-                " AND ",
-                legacy_workflow_gate!(),
-                " AND ",
-                crate::workflow_packages::unbudgeted_workflow_gate!(),
-                ") OR EXISTS (
-                         SELECT 1 FROM edges e
-                         LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
-                         WHERE e.from_id = n.id AND e.kind = 'depends_on'
-                           AND dependency.completed_at IS NULL
-                     )
-                 )",
-            ),
-            &[json!(id)],
-        )?;
-        if !blocked.is_empty() {
+        let gates = self.ordinary_claim_gates(id)?;
+        if gates["accepted_phase"] != 1 || gates["ordinary"] != 1 || gates["dependencies"] != 1 {
             return Err(not_ready());
         }
         let (grant, lineage) = self.claim_authority(&node.path)?;
