@@ -61,6 +61,18 @@ The publisher keeps the direct `history-<12-character-merge-sha>` binding when t
 
 After an interrupted publication, run the same command with the same reviewed revision. The publisher checks existing shard contents before it reuses them. If a statement or a connected group of blank nodes exceeds the limits for one shard, publication fails before any shard upload. Keep access to the reader for each published format when you change the publisher version.
 
+### Recover a pending history snapshot
+
+If main moved after an interrupted history publication, use the full commit SHA from the pending publication. Fetch main from origin into a complete clone. Run the recovery command in the signing session for that publication.
+
+```sh
+git fetch origin main
+tix session run --no-prompt -- uv run --script deploy/cloudflare/publish_ontology.py \
+  --origin "$DEV_ORIGIN" --project "$DEV_PROJECT" --backfill-history "$MERGE_SHA"
+```
+
+The commit must be earlier than the advertised `origin/main` tip on its first-parent history. The command reads only the history graph from the selected commit. It reuses the same immutable source and operation as the original publication. It checks the advertised tip before each upload and before it reports success. If main moves again, fetch main and repeat the recovery with the same SHA. Use `--revision` for a full publication at the current tip.
+
 ## Import Turtle and Beads files
 
 Configure the CLI origin, project and signing credentials for your repository. Choose a stable source name for each collection and reuse it when uploading revisions to the same destination.

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import hashlib
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -154,6 +155,234 @@ class Publication(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "main"):
                 publication.require_current_main(Path("."), "a" * 40)
 
+
+
+class HistoryBackfill(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.repo = self.root / "checkout"
+        self.repo.mkdir()
+        self.origin = self.root / "origin.git"
+        self.git("init", "-q", "-b", "main")
+        self.git("init", "-q", "--bare", self.origin)
+        self.git("remote", "add", "origin", self.origin)
+        self.ttl = self.repo / "docs/ontology/history.ttl"
+        self.ttl.parent.mkdir(parents=True)
+        self.ttl.write_bytes(GRAPH)
+        self.reviewed = self.commit("history")
+        self.pending = self.commit("pending")
+        self.git("checkout", "-qb", "side")
+        self.side = self.commit("side")
+        self.git("checkout", "-q", "main")
+        self.ttl.write_bytes(OTHER)
+        self.commit("new history")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "side")
+        self.tip = self.git("rev-parse", "HEAD")
+        self.git("push", "-q", "origin", "main")
+        self.records = {}
+        self.writes = []
+        self.reads = []
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", self.repo, "-c", "user.name=Fixture",
+             "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", *args],
+            text=True,
+        ).strip()
+
+    def commit(self, message):
+        self.git("add", ".")
+        self.git("commit", "-qm", message, "--allow-empty")
+        return self.git("rev-parse", "HEAD")
+
+    def move_main(self):
+        self.commit("advance")
+        self.git("push", "-q", "origin", "main")
+
+    @contextmanager
+    def transport(self, *, on_write=None, on_read=None, ceiling=8192):
+        original_run = subprocess.run
+
+        def request(method, route, body=None):
+            self.reads.append((method, route, body))
+            if on_read:
+                on_read()
+            if route == STAGE_ROUTE:
+                return {"source_checksum": dict(profile=PROFILE, scope="whole-project-read",
+                                                route=CHECKSUM_ROUTE, part_route=PART_ROUTE)}
+            self.assertEqual(route, CHECKSUM_ROUTE)
+            self.assertEqual(body["destination"], publication.HISTORY)
+            raw = self.records.get(body["source"])
+            if raw is None:
+                raise SourceNotFound(body["source"])
+            parts = [publication.digest(raw)]
+            return {**body, "profile": PROFILE, "state": "verified", "version": 1,
+                    "parts": parts, "sha256": committed_parts_sha(parts)}
+
+        def prepare(destination, source, raw):
+            self.assertEqual(destination, publication.HISTORY)
+            sha = publication.digest(raw)
+            return Preflight("", (), committed_parts_sha([sha]), sha)
+
+        def run(command, *args, **kwargs):
+            if command[0] == "git":
+                return original_run(command, *args, **kwargs)
+            self.assertEqual(command[:5], ["fake-tix", "--origin", "https://example.invalid",
+                                           "--project", "p"])
+            self.assertEqual(command[5:10], ["--profile", "test", "import", "turtle", publication.HISTORY])
+            source = command[10]
+            self.assertEqual(command[11:], ["-", "--policy", "conflict_on_change", "--operation",
+                                            self.pending, "--expected-version", "0"])
+            self.assertNotIn(source, self.records)
+            self.writes.append(source)
+            self.records[source] = kwargs["input"]
+            if on_write:
+                on_write()
+            return subprocess.CompletedProcess(command, 0, stderr=b"")
+
+        def fits(source, raw):
+            return len(publication.history_graph(raw)) <= ceiling
+
+        with (
+            patch.object(publication.SignedPublication, "request", side_effect=request),
+            patch.object(publication.SignedPublication, "prepare", side_effect=prepare),
+            patch.object(publication.SignedPublication, "fits", side_effect=fits),
+            patch.object(publication.subprocess, "run", side_effect=run),
+            patch("builtins.print") as output,
+        ):
+            yield output
+
+    def publish(self, target=None, **options):
+        args = SimpleNamespace(repo=self.repo, tix="fake-tix", project="p",
+                               origin="https://example.invalid", profile="test",
+                               revision=None, backfill_history=self.pending if target is None else target)
+        with self.transport(**options) as output:
+            self.output = output
+            publication.publish(args)
+        return json.loads(output.call_args.args[0])
+
+    def test_backfill_replays_reviewed_bytes_without_mutable_inputs_or_writes(self):
+        self.ttl.write_bytes(b"unreviewed worktree")
+        source = "history-" + self.reviewed[:12]
+        first = self.publish()
+        self.assertEqual(first["revision"], self.pending)
+        self.assertEqual(first["source"], source)
+        self.assertEqual(first["result"], "published")
+        self.assertEqual(self.publish()["result"], "verified")
+        self.assertEqual(self.writes, [source])
+        self.assertEqual(self.records[source], GRAPH)
+
+    def test_refuses_tip_side_parent_and_abbreviated_revision_before_transport(self):
+        for target in [self.tip, self.side, self.pending[:12], "f" * 40]:
+            with self.subTest(target=target), self.assertRaisesRegex(ValueError, "ancestor|full"):
+                self.publish(target)
+        self.assertEqual(self.reads, [])
+
+    def test_refuses_existing_source_collision(self):
+        source = "history-" + self.reviewed[:12]
+        self.records[source] = OTHER
+        with self.assertRaisesRegex(ValueError, "immutable history source.*different checksum"):
+            self.publish()
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.records[source], OTHER)
+
+    def test_refuses_ambiguous_git_source_prefix(self):
+        original_run = subprocess.run
+
+        def collision(command, *args, **kwargs):
+            if str(command[-1]).startswith("--disambiguate="):
+                same_prefix = self.reviewed[:12] + "0" * 28
+                return subprocess.CompletedProcess(command, 0, stdout=(
+                    self.reviewed + "\n" + same_prefix + "\n"
+                ).encode())
+            return original_run(command, *args, **kwargs)
+
+        with patch.object(subprocess, "run", side_effect=collision):
+            with self.assertRaisesRegex(ValueError, "ambiguous repository history source prefix"):
+                self.publish()
+        self.assertEqual(self.reads, [])
+
+    def test_refuses_ambiguous_main_advertisement(self):
+        original_run = subprocess.run
+
+        def ambiguous(command, *args, **kwargs):
+            if "ls-remote" in command:
+                return subprocess.CompletedProcess(
+                    command, 0, stdout=(self.tip + "\trefs/heads/main\n").encode() * 2,
+                )
+            return original_run(command, *args, **kwargs)
+
+        with patch.object(subprocess, "run", side_effect=ambiguous):
+            with self.assertRaisesRegex(ValueError, "origin/main advertisement is ambiguous"):
+                self.publish()
+        self.assertEqual(self.reads, [])
+
+    def test_main_move_before_write_prevents_all_writes(self):
+        def move_once():
+            if len(self.reads) == 1:
+                self.move_main()
+
+        with self.assertRaisesRegex(ValueError, "origin/main changed"):
+            self.publish(on_read=move_once)
+        self.assertEqual(self.writes, [])
+
+    def test_main_move_after_write_fails_final_guard(self):
+        with self.assertRaisesRegex(ValueError, "origin/main changed"):
+            self.publish(on_write=self.move_main)
+        self.assertEqual(len(self.writes), 1)
+        self.output.assert_not_called()
+
+    def test_main_move_between_shards_stops_before_next_write(self):
+        self.git("reset", "--hard", self.pending)
+        raw = b"<urn:s> <urn:p> <urn:a>, <urn:b>, <urn:c> ."
+        self.ttl.write_bytes(raw)
+        self.reviewed = self.commit("larger history")
+        self.pending = self.commit("pending large")
+        self.tip = self.commit("later main")
+        self.git("push", "-qf", "origin", "main")
+        with self.assertRaisesRegex(ValueError, "origin/main changed"):
+            self.publish(on_write=self.move_main, ceiling=2)
+        self.assertEqual(len(self.writes), 1)
+        self.assertTrue(self.writes[0].startswith("history-v1-shard-"))
+        self.output.assert_not_called()
+
+        self.assertEqual(self.publish(ceiling=2)["result"], "published")
+        writes = list(self.writes)
+        self.assertEqual(self.publish(ceiling=2)["result"], "verified")
+        self.assertEqual(self.writes, writes)
+        self.assertTrue(writes[-1].startswith("history-v1-manifest-"))
+        source = "history-" + self.reviewed[:12]
+        self.assertTrue(isomorphic(publication.history_graph(raw), publication.history_graph(
+            publication.read_history(source, self.records.get),
+        )))
+
+    def test_rejects_environment_that_can_override_ancestry_or_origin(self):
+        for name in ("GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG_COUNT", "GIT_GRAFT_FILE",
+                     "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE"):
+            with self.subTest(name=name), patch.dict(os.environ, {name: "1"}):
+                with self.assertRaisesRegex(ValueError, "Git environment overrides"):
+                    self.publish()
+        self.assertEqual(self.reads, [])
+
+    def test_rejects_modified_local_ancestry_before_transport(self):
+        for relative, content in (
+            ("shallow", self.tip),
+            ("info/grafts", self.tip + " " + self.pending),
+            ("objects/info/alternates", str(self.origin / "objects")),
+            ("refs/replace/" + self.tip, self.pending),
+        ):
+            with self.subTest(relative=relative):
+                path = self.repo / ".git" / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content + "\n")
+                try:
+                    with self.assertRaisesRegex(ValueError, "ancestry|shallow|graft|replace|alternate"):
+                        self.publish()
+                finally:
+                    path.unlink()
+        self.assertEqual(self.reads, [])
 
 
 class ValidationContinuation(unittest.TestCase):
