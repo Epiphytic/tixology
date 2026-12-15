@@ -58,7 +58,9 @@ tx:indexVerifiedRequirementsInPlace a tx:Decision ;
 tx:history tx:includes tx:memoryCriticalityAndSessionOriginChange .
 
 tx:memoryCriticalityAndSessionOriginChange a tx:PullRequest ;
-    tx:number 441 ; tx:state "open" ;
+    tx:number 441 ; tx:state "merged" ;
+    tx:mergeCommit commit:8098f01d9a0da8fa1c3d246ee1c81151821a3f00 ;
+    tx:mergedAt "2026-12-15T21:00:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/441> ;
     rdfs:label "feat(memory): track criticality and verified session origin" ;
     tx:workItem "au-32" ;

@@ -417,7 +417,21 @@ tx:taskResolutionHistory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/task_resolution.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
 
+tx:ticketDuplicateCandidates a tx:Capability ;
+    rdfs:label "Rank readable duplicate tix candidates with reasons" ;
+    rdfs:comment "The signed read to POST /tasks/duplicates accepts a visible existing tix or a proposed title and document. Results default to unfinished candidates. Include completed to consider successful and unsuccessful terminal outcomes. A version 1 result gives scores and reason weights with shared counts. Exact matched values and source documents stay outside the result.",
+        "Check current read grants before scoring. Exclude hidden tix and hidden specification references. Each matched reason contributes its fixed weight once. Sort ties by path and ID. Results require a score of at least 25. Bound exact keys, readable branches and candidate searches, score at most 384 candidates, and report truncation. The result limit is 1 through 50 and defaults to 10." ;
+    tx:partOf tx:tasks ;
+    rdfs:seeAlso tx:taskResolutionHistory, tx:ticketDuplicateCandidatesChange, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/ticket-duplicates.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_duplicates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge/duplicates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0119_ticket_duplicate_signals.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/ticket_duplicates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/ticket_duplicate_signals.rs> .
+
 tx:tasks a tx:Capability ;
+    rdfs:seeAlso tx:ticketDuplicateCandidates ;
     rdfs:seeAlso tx:taskResolutionHistory ;
     rdfs:seeAlso tx:scopedFindingCapture ;
     rdfs:seeAlso tx:scopedTicketList ;
