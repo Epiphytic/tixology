@@ -24,6 +24,7 @@ mod scope_config;
 mod secrets_runtime;
 mod session;
 mod setup;
+mod ticket_lint;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
@@ -354,6 +355,10 @@ enum Command {
     Search(knowledge::Search),
     /// List readable tickets with filters
     List(knowledge::List),
+    /// Check readable tickets against issue type rules
+    Lint(ticket_lint::Lint),
+    /// Print a draft document for an issue type
+    Template(ticket_lint::Template),
     /// Find the history of a ticket, phase, file, component, or symbol
     History(knowledge::PreviousWork),
     /// Find decisions for a ticket, phase, file, component, or symbol
@@ -863,6 +868,8 @@ impl Command {
             | Self::Knowledge(_)
             | Self::Search(_)
             | Self::List(_)
+            | Self::Lint(_)
+            | Self::Template(_)
             | Self::History(_)
             | Self::Decisions(_)
             | Self::Learn(_) => {
@@ -1868,6 +1875,9 @@ fn run(
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }
+    if let Command::Template(args) = &options.command {
+        return ticket_lint::template(args, options.project.as_deref());
+    }
     let import = prepare_import(&options.command).map_err(|error| {
         if matches!(error.downcast_ref::<PackError>(), Some(PackError::Sink(_))) {
             failure(error)
@@ -2275,6 +2285,10 @@ fn run(
         }
         Command::List(args) => {
             return knowledge::Connection::new(&origin, &project, &credentials).list(args);
+        }
+        Command::Lint(args) => {
+            let connection = knowledge::Connection::new(&origin, &project, &credentials);
+            return ticket_lint::run(&connection, &project, args);
         }
         Command::Search(args) => {
             return knowledge::Connection::new(&origin, &project, &credentials).search(args);
