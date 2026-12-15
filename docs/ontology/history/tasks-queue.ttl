@@ -3,6 +3,30 @@
 @prefix tx: <urn:tixology:repo:> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 
+tx:history tx:includes tx:graphSolvabilityOracleChange .
+
+tx:graphSolvabilityOracleChange a tx:PullRequest ;
+    tx:number 418 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/418> ;
+    rdfs:label "test(workflow): specify graph solvability with an exhaustive oracle" ;
+    tx:workItem "au-12" ;
+    rdfs:comment "Document the current task and phase mutation guards, specify the completion and wait categories, and add an independent offline oracle. Update both repository graphs." ;
+    tx:affects tx:graphSolvabilityOracle, tx:phaseAcceptanceGates, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Run PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s qa -p test_graph_solvability_oracle.py. Six tests passed, including 32768 three-task cases and 4096 cases with alternative actions." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/418/files>,
+        commit:c4a9c16595a5ddd070b0815450ffda15fe2fc782,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/graph_solvability_oracle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
+
+tx:classifyCompletionByAvailableFacts a tx:Decision ;
+    rdfs:label "Check each goal under ordered fact assumptions" ;
+    rdfs:comment "Keep each tix, revision and gate fact distinct. Find a route for each required goal with local actions first. Then test known external waits and missing evidence. A structural cycle can still have an alternative route, and one runnable tix gives no evidence about another goal." ;
+    tx:recordedIn tx:graphSolvabilityOracleChange ;
+    tx:affects tx:graphSolvabilityOracle, tx:phaseAcceptanceGates ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
@@ -578,7 +602,9 @@ tx:preserveUnsettledWorkflowCharges a tx:Decision ;
 tx:history tx:includes tx:productivePhaseScalingChange .
 
 tx:productivePhaseScalingChange a tx:PullRequest ;
-    tx:number 415 ; tx:state "open" ;
+    tx:number 415 ; tx:state "merged" ;
+    tx:mergeCommit commit:60a0e4604f7a19e59c76386870efbf7e75c25a62 ;
+    tx:mergedAt "2026-12-15T18:33:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/415> ;
     rdfs:label "feat(workflow): scale phase builders from evidence of productive work" ;
     tx:workItem "workflow-productive-scaling" ;
