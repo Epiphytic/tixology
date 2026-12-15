@@ -214,7 +214,11 @@ restores applicable obligations.
 Use a tool with explicit file paths when the hook cannot determine the
 paths of a shell command. The checked tool paths include file tools,
 supported shell forms and model tool calls that the host sends to
-`PreToolUse`. Keep the host sandbox enabled. The plugin checks actual
+`PreToolUse`. Common `git status`, `git diff`, `git log`, `ls` and `rg`
+commands check read permissions. `cargo build` and `cargo test` check
+read and write permissions. Use `git add -- FILE` to stage a named file.
+A regular commit with `-m` checks the staged files. Keep the host sandbox
+enabled. The plugin checks actual
 changes against current policy before it prepares a review handoff or
 completion. A required paired file must occur in the same change.
 

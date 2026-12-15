@@ -231,12 +231,108 @@ def patch_paths(text):
 def shell_words(command):
     # Only simple literal commands are recognized. Shell expansion, redirects,
     # comments, process substitution and compound programs have unknown effects.
-    if not isinstance(command, str) or any(char in command for char in "\n\r;|&<>`$(){}[]*?~!\\#"):
+    if not isinstance(command, str):
         return []
+    quote = None
+    for char in command:
+        if quote:
+            if char == quote:
+                quote = None
+            elif quote == '"' and char in '$`!\\':
+                return []
+        elif char in ("'", '"'):
+            quote = char
+        elif char in "\n\r;|&<>`$(){}[]*?~!\\#":
+            return []
     try:
         return shlex.split(command)
     except ValueError:
         return []
+
+
+GIT_READ_OPTIONS = {
+    "status": {"-s", "-b", "-sb", "-bs", "--short", "--branch", "--porcelain",
+               "--porcelain=v1", "--porcelain=v2", "-uno", "--untracked-files=no"},
+    "diff": {"--cached", "--staged", "--stat", "--shortstat", "--name-only", "--name-status",
+             "--check", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+             "--color=never", "-w", "--ignore-space-at-eol"},
+    "log": {"--oneline", "--stat", "--name-only", "--name-status", "--graph", "--all",
+            "--decorate", "--decorate=short", "--no-decorate", "--no-color", "--no-ext-diff",
+            "--no-textconv", "--color=never", "--no-walk", "-n", "-p", "--patch"},
+}
+
+
+def separate_paths(words):
+    index = words.index("--") if "--" in words else len(words)
+    return words[:index], words[index + 1:]
+
+
+def literal_pathspecs(paths):
+    # Git interprets even quoted glob patterns and pathspec magic.
+    return all(path and not path.startswith(":") and not any(char in path for char in "*?[]")
+               for path in paths)
+
+
+def commit_has_message(words):
+    message = False
+    arguments = iter(words)
+    for word in arguments:
+        if word in {"--quiet", "--no-gpg-sign", "--signoff", "--allow-empty", "--allow-empty-message"}:
+            continue
+        if re.fullmatch(r"-[qs]+", word):
+            continue
+        if word == "--message" or re.fullmatch(r"-[qs]*m", word):
+            value = next(arguments, None)
+            if value is None or value.startswith("-"):
+                return False
+            message = True
+        elif word.startswith("--message="):
+            message = True
+        else:
+            return False
+    return message
+
+
+def git_paths(words):
+    while words and words[0] in {"--no-pager", "--no-optional-locks"}:
+        words = words[1:]
+    if not words:
+        return None
+    operation, *arguments = words
+    flags, paths = separate_paths(arguments)
+    if not literal_pathspecs(paths):
+        return None
+    if operation == "add" and paths and all(flag in {"-v", "--verbose"} for flag in flags):
+        return "edit", paths, False
+    if operation == "commit" and commit_has_message(arguments):
+        return "commit", (), False
+    if operation in GIT_READ_OPTIONS and all(
+        not word.startswith("-") or word in GIT_READ_OPTIONS[operation]
+        or operation == "log" and re.fullmatch(r"-(?:n)?\d+|--(?:max-count=\d+|format=.*|pretty=.*)", word)
+        or operation == "diff" and re.fullmatch(r"-U\d+|--unified=\d+", word)
+        for word in flags
+    ):
+        return "read", paths, not paths
+    return None
+
+
+def search_paths(words):
+    command, *arguments = words
+    before, after = separate_paths(arguments)
+    if command == "ls":
+        if any(word.startswith("-") and not re.fullmatch(r"-[1aAdFhlrt]+", word) for word in before):
+            return None
+        paths = [word for word in before if not word.startswith("-")] + after
+    else:
+        options = [word for word in before if word.startswith("-")]
+        if any(word not in {"--files", "--hidden", "--line-number", "--no-heading", "--fixed-strings",
+                            "--ignore-case", "--case-sensitive", "-l", "-n", "-i", "-s", "-F", "-H"}
+               for word in options):
+            return None
+        paths = [word for word in before if not word.startswith("-")] + after
+        if "--files" not in options:
+            paths = paths[1:]
+    return "read", paths, not paths
 
 
 def shell_access(command):
@@ -249,8 +345,12 @@ def shell_access(command):
     words = shell_words(command)
     if words == ["pwd"] or (len(words) >= 1 and words[0] == "true"):
         return "read", (), False
-    if words[:2] == ["cargo", "test"]:
+    if len(words) >= 2 and words[0] == "cargo" and words[1] in {"build", "test"}:
         return "test", (), True
+    if words[:1] == ["git"] and (access := git_paths(words[1:])):
+        return access
+    if words and words[0] in {"ls", "rg"} and (access := search_paths(words)):
+        return access
     if len(words) >= 2 and words[0] == "cat":
         paths = words[2:] if words[1] == "--" else words[1:]
         if paths and all(not value.startswith("-") for value in paths):
@@ -322,6 +422,8 @@ def footprint(event, root):
             cwd = (root / workdir).resolve()
             if not cwd.is_relative_to(root):
                 return ToolAccess("edit", frozenset(), True)
+        if kind == "commit":
+            return staged_access(root, cwd)
     elif tool == "apply_patch":
         paths = patch_paths(arguments.get("command", arguments.get("patch", arguments.get("input"))))
         kind, unknown = "edit", not paths
@@ -375,6 +477,22 @@ def git(root, *args):
         ["git", "--no-optional-locks", "-C", str(root), *args], stdin=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, timeout=2,
     )
+
+
+def staged_access(root, cwd):
+    try:
+        # A nested repository can have a different index from the assigned
+        # worktree. Git reports index paths relative to its top level.
+        if Path(os.fsdecode(git(cwd, "rev-parse", "--show-toplevel").rstrip(b"\n"))).resolve() != root:
+            return ToolAccess("edit", frozenset(), True)
+        raw = git(root, "diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-renames",
+                  "--name-only", "-z", "--")
+        paths = frozenset(path.decode() for path in raw.split(b"\0") if path)
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return ToolAccess("edit", frozenset(), True)
+    # Index paths still identify deletes after their parent directories
+    # disappear. The commit uses these entries, independent of working files.
+    return ToolAccess("edit", paths)
 
 
 def changed_paths(root, base, head=None):

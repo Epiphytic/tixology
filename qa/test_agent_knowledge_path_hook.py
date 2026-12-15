@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
+import shlex
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 from unittest.mock import patch
@@ -44,6 +45,20 @@ class PathPolicyTests(TestCase):
     def check(self, access=ToolAccess("edit", frozenset({"source/output.txt"})), event="edit"):
         with Ledger(self.ledger, SESSION) as ledger:
             return check_tool(ledger, access, event, self.resolve)
+
+    def shell(self, command):
+        return footprint({"tool_name": "Bash", "tool_input": {"command": command}}, self.root)
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
+
+    def init_repository(self):
+        self.git("init", "-q")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "fixture@invalid")
+        (self.root / ".git/info/exclude").write_text("/delivery.lock\n/delivery.json\n")
+        self.git("add", "source/output.txt")
+        self.git("commit", "--no-gpg-sign", "-qm", "fixture")
 
     def test_ordinary_activity_is_silent_and_never_queries_memory(self):
         self.assertEqual(self.check(ToolAccess("read", frozenset({"source/output.txt"}))), {})
@@ -107,6 +122,80 @@ class PathPolicyTests(TestCase):
         self.policy = decision(unresolved=True)
         self.assertIn("deny", str(self.check(footprint(event, self.root))))
 
+    def test_shell_inspection_and_builds_use_hard_permission_checks(self):
+        for command, expected in (
+            ("git status --short", ToolAccess("read", frozenset(), True)),
+            ("git diff --cached --stat", ToolAccess("read", frozenset(), True)),
+            ("git log -5 --oneline", ToolAccess("read", frozenset(), True)),
+            ("git diff -- source/output.txt", ToolAccess("read", frozenset({"source/output.txt"}))),
+            ("ls -la", ToolAccess("read", frozenset(), True)),
+            ("rg -n fixture source", ToolAccess("read", frozenset({"source"}), True)),
+            ("rg -n 'fixture|output' -- source/output.txt", ToolAccess("read", frozenset({"source/output.txt"}))),
+            ("cargo build --locked", ToolAccess("test", frozenset(), True)),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.shell(command), expected)
+                self.policy = decision(unresolved=False)
+                self.assertEqual(self.check(self.shell(command)), {})
+                self.policy = decision(unresolved=True)
+                self.assertIn("deny", str(self.check(self.shell(command))))
+
+    def test_unknown_shell_options_cannot_act_as_known_paths(self):
+        for command in (
+            "git add -A", "git add -- :/source/output.txt", "git commit -am one",
+            "git commit -m one -- source/output.txt", "git diff --output=source/output.txt",
+            "git add -- 'source/*.txt'", "git commit -m \"$MESSAGE\"",
+            "rg --pre=helper pattern source/output.txt", "git status | tee source/output.txt",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.shell(command), ToolAccess("edit", frozenset(), True))
+
+    def test_git_stages_and_commits_with_unrelated_or_acknowledged_obligations(self):
+        self.init_repository()
+        protected_path = "source/output.txt"
+        ordinary_path = "source/ordinary.txt"
+        (self.root / ordinary_path).write_text("ordinary")
+        (self.root / protected_path).write_text("obligation")
+
+        def resolve(access, paths, unknown):
+            if access != "edit":
+                return decision()
+            if unknown:
+                return decision(unresolved=True)
+            return decision([RULE] if protected_path in paths else [])
+
+        def call(ledger, command):
+            access = self.shell(command)
+            self.assertEqual(check_tool(ledger, access, command, resolve), {})
+            self.git(*shlex.split(command)[1:])
+            return access
+
+        with Ledger(self.ledger, SESSION) as ledger:
+            for command in ("git status --short", "git diff --stat", "git log -1 --oneline"):
+                call(ledger, command)
+            call(ledger, f"git add -- {ordinary_path}")
+            self.assertEqual(call(ledger, "git commit --no-gpg-sign -qm ordinary").paths, {ordinary_path})
+            forbidden = check_tool(ledger, self.shell(f"git add -- {protected_path}"), "first-stage", resolve)
+            reason = forbidden["hookSpecificOutput"]["permissionDecisionReason"]
+            self.assertIn("check-output", reason)
+            self.assertEqual(acknowledge(ledger, reason.splitlines()[-1]), {})
+            call(ledger, f"git add -- {protected_path}")
+            commit = "git commit --no-gpg-sign -qm 'test(cli): acknowledge staging'"
+            self.assertEqual(call(ledger, commit).paths, {protected_path})
+        self.assertEqual(self.git("log", "-3", "--format=%s").splitlines(),
+                         ["test(cli): acknowledge staging", "ordinary", "fixture"])
+
+    def test_commit_checks_both_names_for_a_staged_rename(self):
+        self.init_repository()
+        source, destination = "source/output.txt", "renamed.txt"
+        self.git("mv", "--", source, destination)
+        (self.root / "source").rmdir()
+        access = self.shell("git commit --no-gpg-sign -m rename")
+        self.assertEqual(access, ToolAccess("edit", frozenset({source, destination})))
+        self.policy = decision([RULE | {"requirements": [DENY]}])
+        self.assertEqual(self.check(access)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "fixture")
+
     def test_concurrent_distinct_calls_cannot_pass_pending_delivery(self):
         self.policy = decision([RULE])
         with ThreadPoolExecutor(max_workers=8) as workers:
@@ -131,19 +220,12 @@ class PathPolicyTests(TestCase):
         self.assertNotIn("memory", str(self.requests))
 
     def test_handoff_uses_actual_changed_paths_and_requires_paired_file(self):
-        def git(*args):
-            return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
-
-        git("init", "-q")
-        (self.root / ".git/info/exclude").write_text("/delivery.lock\n/delivery.json\n")
-        git("add", "source/output.txt")
-        git("-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",
-            "commit", "--no-gpg-sign", "-qm", "fixture")
+        self.init_repository()
         (self.root / "source/output.txt").write_text("changed")
         requirement = {"kind": "paired_file_edit", "effect": "require", "file": "source/paired.txt"}
         self.policy = decision([RULE | {"requirements": [requirement]}])
         with Ledger(self.ledger, SESSION) as ledger:
-            ledger.data["base"] = git("rev-parse", "HEAD")
+            ledger.data["base"] = self.git("rev-parse", "HEAD")
             with self.assertRaisesRegex(ValueError, "review the current path obligations"):
                 verify_handoff(ledger, self.root, self.resolve)
             seed(ledger, self.policy)
