@@ -87,7 +87,11 @@ def exercise(host, options, state, signer):
         assert send("POST", primary_route, primary_body, actor=3, raw=True) == receipt
 
         observation = {"id": "primary", "kind": "test", "digest": "a" * 64}
-        send("POST", SCALING, {"events": [{**observation, "digest": "bad-digest"}]}, status=400)
+        send("POST", SCALING, {"events": [
+            {**observation, "digest": "b" * 64},
+            {**observation, "digest": "bad-digest"},
+        ]}, status=400)
+        assert decision(send)["productive"] == 0
         send("POST", SCALING, {"events": [{**observation, "kind": "accepted"}]}, status=400)
         sleep(max(0, window_open - monotonic()))
         expanded = decision(send, {"events": [observation]})
