@@ -316,6 +316,29 @@ tx:scoreOnlyVisibleDuplicateReasons a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_duplicates.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/ticket_duplicates.rs> .
 
+tx:history tx:includes tx:operationalTaskDeferralChange .
+
+tx:operationalTaskDeferralChange a tx:PullRequest ;
+    tx:number 447 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/447> ;
+    rdfs:label "feat(tasks): defer work without changing its deadline" ;
+    tx:workItem "au-26" ;
+    rdfs:comment "Add signed server-clock deferral, expiry wakeups and exact retry receipts. Add schema 121 and preserve deadline and revision fields. Update both graphs and record the merge of PR 446." ;
+    tx:affects tx:operationalTaskDeferral, tx:queue, tx:scopedTicketList, tx:graphSolvabilityReport, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The original signed route was missing. SQLite and local workerd then passed clock boundary, watch, retry, due-date preservation and signed CLI checks. On native, exact-base managed dispatch, active managed lease refusal, race, task and queue watch expiry and schema 120 rewind passed. Schema 25 catalog replay passed. Native median was 121.08 ms for 24 signed deferrals with 1024-byte reasons and 28.62 ms for 24 ready reads. The managed workerd rerun is pending." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/447/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#defer-a-tix>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_task_deferral_schema_120.sql> .
+
+tx:keepOperationalDeferralSeparateFromDueDate a tx:Decision ;
+    rdfs:label "Use server-clock deferral as an admission gate" ;
+    rdfs:comment "Preserve the due date, priority and revisions while new claims are paused. Use server time to resume eligibility and wake watchers. Keep exact receipts for recovery of interrupted client requests." ;
+    tx:recordedIn tx:operationalTaskDeferralChange ;
+    tx:affects tx:operationalTaskDeferral ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_deferrals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
