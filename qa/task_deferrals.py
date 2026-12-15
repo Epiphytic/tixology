@@ -24,6 +24,7 @@ from workflow_lifecycle_first_event import PROJECT as WORKFLOW_PROJECT, request
 from workflow_phased_coordinator import enroll
 from workflow_rework_profile import BUILDER, signed
 from workflow_schedule import policy, seed
+from workflow_staged_builder_claim import claim_new_package
 
 PROJECT = "/projects/au26"
 DUE = "2099-06-04"
@@ -116,7 +117,11 @@ def exercise(host, directory, signer, cli):
         assert second["sequence"] == 1
         change("dependent", command(int(time()) + 95, "extend", 1))
         stop = dict(expected_sequence=2, operation_key="manual", reason="Dependency remains")
-        current = call("POST", "/tasks/dependent/undefer", stop)
+        with watch.watch_socket(port, PROJECT + "/watch?queue=tasks", signer) as (_, queue):
+            current = call("POST", "/tasks/dependent/undefer", stop)
+            # Preserve the existing open wake, even when dependency checks
+            # keep a task out of the claim queue.
+            watch.check_watch_frame(queue, "dependent", "/task/dependent/", "open")
         assert current["deferred_until"] is None and current["sequence"] == 3
         assert call("POST", "/tasks/dependent/undefer", stop) == current
         assert ready() == ["low"]
@@ -210,6 +215,34 @@ def dispatch(host, directory, signer):
         signed(origin, signer, "POST", task + "/defer", command(int(time()) + 90, "busy", 2), expect=409)
 
 
+
+def legacy_staged_claim(host, directory, signer):
+    with host(directory) as origin:
+        api = request(origin, signer)
+        tested = False
+
+        def send(method, route, body=None, *, actor=1, status=200, raw=False):
+            nonlocal tested
+            if not tested and method == "POST" and route.endswith("/workflow/leases") and status == 200:
+                tested = True
+                task = route.removesuffix("/workflow/leases")
+                api("POST", task + "/defer", command(int(time()) + 90, "legacy-defer"))
+                denied = api(method, route, body, actor=actor, status=409)
+                assert denied["error"] == "task is deferred"
+                workflow = api("GET", task + "/workflow", actor=actor)
+                assert "builder_claim" not in workflow
+                assert any(step["unavailable"] == "deferred" for step in workflow["steps"])
+                api("POST", task + "/undefer", {
+                    "operation_key": "legacy-release", "expected_sequence": 1, "reason": "Resume"})
+                lease = api(method, route, body, actor=actor, status=status, raw=raw)
+                denied = api("POST", task + "/defer", command(int(time()) + 90, "legacy-busy", 2), status=409)
+                assert denied["error"] == "task has an active lease"
+                return lease
+            return api(method, route, body, actor=actor, status=status, raw=raw)
+
+        claim_new_package(send, directory)
+        assert tested
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     hosts = parser.add_mutually_exclusive_group(required=True)
@@ -229,11 +262,12 @@ def main():
             return worker(state, config=args.worker_config)
     with TemporaryDirectory(prefix="tix-task-deferrals-") as scratch:
         directory = Path(scratch).resolve()
-        state, staged = directory / "state", directory / "staged"
-        state.mkdir()
-        staged.mkdir()
+        state, staged, legacy = (directory / name for name in ("state", "staged", "legacy"))
+        for path in (state, staged, legacy):
+            path.mkdir()
         exercise(launch, state, args.signer, args.cli)
         dispatch(launch, staged, args.signer)
+        legacy_staged_claim(launch, legacy, args.signer)
 
 
 if __name__ == "__main__":

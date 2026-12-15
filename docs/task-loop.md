@@ -102,9 +102,9 @@ work revision, and priority.
 
 Use `tix status csv` to read an active deferral and its reason. Use
 `tix list --status deferred` to find deferred tix. A task watch reports
-the change to `deferred` and the status after the deferral ends. Queue
-watches wake when the task meets the queue gates. A graph check reports
-the active deferral as a temporary wait.
+the change to `deferred` and the status after the deferral ends. Read
+the queue again after a wake to check all eligibility gates. A graph
+check reports the active deferral as a temporary wait.
 
 When scripts must recover a request, give the command the recorded
 `--expected-sequence` and a stable `--operation-key`. Read the current

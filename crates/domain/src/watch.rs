@@ -401,19 +401,12 @@ pub fn authorize_federated_watch_event(
             let eligible = db
                 .query(
                     concat!(
-                        "SELECT id FROM nodes n WHERE n.id = ?1 AND n.task_open = 1
+                        "SELECT id FROM nodes n WHERE n.id = ?1
                          AND NOT EXISTS (SELECT 1 FROM task_deferrals d WHERE d.task_id = n.id AND d.deferred_until > ?2)
-                         AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id AND l.expires_at > ?2)
-                         AND NOT EXISTS (
-                             SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
-                             WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
-                         )
                          AND ",
                         accepted_phase_gate!(),
                         " AND ",
-                        legacy_workflow_gate!(),
-                        " AND ",
-                        crate::tasks::detached_review_gate!()
+                        legacy_workflow_gate!()
                     ),
                     &[json!(event.id), json!(now)],
                 )

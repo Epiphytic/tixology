@@ -180,6 +180,10 @@ impl Operation<'_> {
                        AND lease.attempt = (SELECT max(attempt) FROM workflow_attempts WHERE task_id = lease.task_id)
                        AND lease.generation = (SELECT max(generation) FROM workflow_role_lease_claims
                            WHERE task_id = lease.task_id AND attempt = lease.attempt AND role = lease.role))
+                 OR EXISTS (SELECT 1 FROM workflow_staged_builder_leases lease
+                     WHERE lease.task_id = ?1 AND lease.expires_at > ?3
+                       AND lease.generation = (SELECT max(generation) FROM workflow_staged_builder_leases
+                           WHERE task_id = lease.task_id))
                  OR EXISTS (SELECT 1 FROM workflow_current_review_lease WHERE task_id = ?1 AND expires_at > ?3)
                  OR EXISTS (SELECT 1 FROM workflow_current_integration_lease WHERE task_id = ?1 AND expires_at > ?3)
                  OR EXISTS (SELECT 1 FROM workflow_working_lease_fences lease
