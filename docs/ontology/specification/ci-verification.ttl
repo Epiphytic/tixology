@@ -344,7 +344,20 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:agentCliBaseline a tx:Capability ;
+    rdfs:label "Check agent CLI instructions and record a fresh-session baseline" ;
+    rdfs:comment "The agent CLI guide specifies scoped role instructions, capture evidence, recovery by receipt, paging, exit status, and separate checks for client and service claim capabilities.",
+        "The offline baseline includes native CLI syntax and capability probes, plus scripted synthetic discovery, capture, diagnosis and recovery. A repeat capture keeps one fixture receipt. The optional run gives a fresh ephemeral session to each synthetic case. It checks the scoped commands and expected JSON answer and stops at eight distinct tool attempts or the configured time limit. It reports counts, elapsed time and token usage when a complete report is available. Cached input is included in input tokens." ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:agentCliBaselineChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-cli-contract.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_cli_baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_cli_fixture.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_cli_baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
+
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:agentCliBaseline ;
     rdfs:comment "The domain authority fixture binds JSON false and true as SQLite integers zero and one when exercising policy queries." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs> ;

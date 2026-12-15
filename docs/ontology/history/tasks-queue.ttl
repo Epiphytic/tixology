@@ -6,7 +6,9 @@
 tx:history tx:includes tx:graphSolvabilityOracleChange .
 
 tx:graphSolvabilityOracleChange a tx:PullRequest ;
-    tx:number 418 ; tx:state "open" ;
+    tx:number 418 ; tx:state "merged" ;
+    tx:mergeCommit commit:c7a51655f213c0c60e5e5f7a5cf191047aed5479 ;
+    tx:mergedAt "2026-12-15T18:43:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/418> ;
     rdfs:label "test(workflow): specify graph solvability with an exhaustive oracle" ;
     tx:workItem "au-12" ;
