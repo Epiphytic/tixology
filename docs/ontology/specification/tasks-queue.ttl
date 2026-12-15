@@ -1,7 +1,7 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix tx: <urn:tixology:repo:> .
 
-tx:queue rdfs:seeAlso tx:recoverExactClaimBinding .
+tx:queue rdfs:seeAlso tx:recoverExactClaimBinding, tx:completionSuggestions .
 
 tx:recoverExactClaimBinding a tx:Capability ;
     rdfs:label "Create and recover a private binding for an exact claim" ;
@@ -19,7 +19,7 @@ tx:recoverExactClaimBinding a tx:Capability ;
 tx:leaseRecovery a tx:Capability ;
     rdfs:label "Lease expiry, fencing and completion" ;
     rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer." ;
-    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions,
+    rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:completionSuggestions,
         tx:deterministicClaimConformanceChange,
         tx:fenceSecretDeliveryAndCustody,
         tx:nativePoolSupervisorTimeoutIncidentChange,
@@ -630,3 +630,18 @@ tx:dispatchEligibilityExplanation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_dispatch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_budget.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> .
+
+
+tx:completionSuggestions a tx:Capability ;
+    rdfs:label "Suggest newly eligible direct dependents at ordinary completion" ;
+    rdfs:comment "Use tix complete TICKET_ID --suggest-next or send suggest_next true to the signed completion route. The first execution completes the exact claim and checks open direct dependents whose prerequisites are now satisfied. It uses current read and claim authority and the ordinary queue's acceptance, workload policy, deferral, review, phase and capacity gates. Examine up to 128 matching rows in descending priority and ascending path order. Return up to five suggestions with ID, path and priority and report whether the scan or result was truncated. Suggestions start no lease. Completion without opt-in retains its response.",
+        "Completion and its suggestion receipt commit together. A retry with the same signer, original token and exact requested revision returns the saved result filtered through current read access. A changed revision returns HTTP 409. A retry cannot add work that became eligible later. Hide the truncation indicator if the saved scope digest changes or any suggestion is withheld." ;
+    tx:partOf tx:queue ;
+    rdfs:seeAlso tx:leaseRecovery, tx:transactionalGraphSolvabilityGuard, tx:completionSuggestionsChange, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#suggest-work-after-completion> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/completion_suggestions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0123_completion_suggestions.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/complete_suggestions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .

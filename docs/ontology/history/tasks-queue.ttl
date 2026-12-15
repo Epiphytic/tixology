@@ -370,7 +370,9 @@ tx:recheckDuplicateSubmissionPolicyAtApproval a tx:Decision ;
 tx:history tx:includes tx:atomicPhasePlansChange .
 
 tx:atomicPhasePlansChange a tx:PullRequest ;
-    tx:number 456 ; tx:state "open" ;
+    tx:number 456 ; tx:state "merged" ;
+    tx:mergeCommit commit:99895698df236267a81e75233d6fa407c5c14f34 ;
+    tx:mergedAt "2026-12-15T22:50:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/456> ;
     rdfs:label "feat(phases): create a task graph atomically from a versioned plan" ;
     tx:workItem "au-17" ;
@@ -1018,3 +1020,28 @@ tx:explainCurrentDispatchEvidence a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/451/files>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dispatch_explanation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs> .
+
+
+tx:history tx:includes tx:completionSuggestionsChange .
+
+tx:completionSuggestionsChange a tx:PullRequest ;
+    tx:number 459 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/459> ;
+    rdfs:label "feat(tasks): suggest newly eligible work on completion" ;
+    tx:workItem "au-27" ;
+    tx:follows tx:transactionalGraphSolvabilityGuardChange ;
+    rdfs:comment "Add opt-in ordinary completion suggestions and exact replay, schema 123 and rewind updates. Move completion guard and event consumption to the first execution path to allow receipt replay without changing ordinary completion checks. Update both graphs and record the merge of PR 456." ;
+    tx:affects tx:completionSuggestions, tx:queue, tx:leaseRecovery, tx:transactionalGraphSolvabilityGuard, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "SQLite and local workerd each passed four signed completion-suggestion cases, CLI coverage and five graph write guard regressions. Fourteen schema rewind tests passed. Signed runs with 8 and 130 phase-gated dependents took 219 and 302 ms on SQLite and 169 and 110 ms on workerd. The receipts contained zero suggestions, used 83 and 84 encoded bytes respectively, and reported truncation at 130." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/459/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/complete_suggestions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_write_guard.rs> .
+
+tx:saveScopedCompletionSuggestions a tx:Decision ;
+    rdfs:label "Save scoped suggestions with the completed lease" ;
+    rdfs:comment "Use the ordinary queue's eligibility and order for direct dependents in the completion transaction. Persist the bounded result so concurrent completions cannot both report the same newly eligible task and an exact retry cannot add later arrivals. Recheck read access before returning saved suggestions and suppress the truncation indicator when scope has changed or rows were withheld." ;
+    tx:recordedIn tx:completionSuggestionsChange ;
+    tx:affects tx:completionSuggestions, tx:queue ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/completion_suggestions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/complete_suggestions.rs> .
