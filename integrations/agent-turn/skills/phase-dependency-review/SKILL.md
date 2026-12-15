@@ -7,6 +7,43 @@ Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, is
 
 Use [tix-knowledge](../tix-knowledge/SKILL.md) when earlier work or a decision can resolve an open dependency question. Verify the cited evidence.
 
+## Choose a queue read
+
+For a question about tix, show unfinished work by default. Run `tix list --json`.
+Include blocked, deferred, claimed, held and review work. Exclude completed and
+resolved tix. Follow each nonempty next cursor with `--cursor` and the same filters
+when the question needs all pages. Report any limits on read access.
+
+For new tix in a named batch, keep the request inside that batch. For example,
+use `tix list --phase delivery --json` for the delivery phase. For a named branch,
+use `tix list --path /task/delivery/ --json`. If the batch specifies exact IDs,
+use only those IDs. Do not replace a batch with all open tix.
+
+Use `tix ready` only for dispatch. An empty result can omit unfinished work.
+A queue question gives no permission to claim work. Avoid a forest export or
+a status sweep for routine questions. Include closed history only for an
+explicit history request, an audit or troubleshooting. For a completion audit,
+use `tix list --completed-only --json`.
+
+## Check one dependency
+
+Start with `tix graph dependencies --task demo-17` for a known tix.
+Use `tix graph check` to check the visible graph. A conditional result needs
+evidence for its waits. If the result is unknown, identify the missing evidence.
+For a cycle, find the incorrect prerequisite. Preview the proposed change with
+`tix graph check --proposed plan.json` before an authorized repair. Exit code 5 means
+the graph has an infeasible milestone. Read the report. The preview changes
+no edges. Repeat the check after the repair. Preserve valid alternative routes.
+
+If the installed CLI lacks a command, check its help and the installed version.
+Upgrade with the standard verified stable installer. Preserve the workspace
+binding and any intentional pin. Until the upgrade, use a scoped read of a
+known tix or report the missing capability. Never widen scope to bypass an
+error. For a signing failure, check `tix session check` in the assigned shell.
+For an uncertain write, check the signed receipt before any retry.
+
+## Review phase dependencies
+
 Run this review when a coordinator requests high parallelism, before increasing a phase worker limit, or when a handoff changes an assumption other workers rely on.
 
 1. Read the current phase plan, acceptance decisions, active claims and the queue in the coordinator's authorized scope. Use `tix ready` for ready candidates, `tix read ID` for context and `tix status ID` for known queued or active tix. The ready list omits blocked and leased work. Inspect the readable graph for those dependencies. Mark incomplete visibility.
@@ -15,7 +52,7 @@ Run this review when a coordinator requests high parallelism, before increasing 
 4. Return the independent tix, each proposed dependency with direction and release milestone, any unresolved question and a justified worker count. Include current claims when counting slots. A concurrency cap alone cannot express ordering.
 5. Submit proposed graph or scope changes through the project's authorized workflow. Leave scoped work awaiting acceptance. Re-read state before dispatch. If a proposed hard edge would form a cycle, surface the conflict to the coordinator before dispatching the affected work.
 
-If the dependency decision requires graph evidence outside the current tix and proposal, export the readable graph with `printf '%s' '{"mode":"forest","history_limit":0}' | tix export jsonld -`. Check integration against the merge commit on the target branch. Record unverifiable milestones as unknown. When a producer revision changes after review or a proposed edge is rejected, repeat the affected portion of the review.
+Only for an authorized graph audit that needs evidence outside the scoped reads, export the readable graph with `printf '%s' '{"mode":"forest","history_limit":0}' | tix export jsonld -`. Check integration against the merge commit on the target branch. Record unverifiable milestones as unknown. When a producer revision changes after review or a proposed edge is rejected, repeat the affected portion of the review.
 
 While a hard prerequisite is awaiting acceptance, coordinate a pause of generic claimers for the affected queue. Dispatch confirmed independent tix by ID with `tix claim ID`. This is a coordinator convention until the server enforces phase gates. Send supported tix and specification proposals with `tix suggest` for independent approval. Record unsupported changes with the authorized coordinator.
 

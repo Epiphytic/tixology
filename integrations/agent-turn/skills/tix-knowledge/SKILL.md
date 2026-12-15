@@ -7,6 +7,26 @@ Use the current project's authorized signer and workspace. In an unmanaged sessi
 
 Start with the task, its applicable rules, and the source. Skip project knowledge lookup for routine changes that those sources explain. Use one narrow lookup when an open question blocks a decision. Use the exact subject when you know it. Stop when the evidence answers the question.
 
+## Apply session guidance
+
+Read the mandatory rules in the execution brief once per session. Apply them
+on every affected operation. A new path can require another policy check.
+Optional memory never grants permission.
+
+In an assigned session with live delivery enabled, a relevant commit from
+another session can appear with the affected file. The hook checks applicable
+memory at startup and before a file read or edit. The model can receive it
+after the tool runs. The originating session gets no notice for its own
+commit or a memory it created or meaningfully edited. Another session with
+the same signer can still receive it. Resume the same logical session to
+avoid a second copy of a revision.
+
+Relevant, authorized critical and fresh memories bypass the score threshold.
+A high, medium or low score can fall with age. The launcher can configure
+`TIXOLOGY_MEMORY_DELIVERY_POLICY` with `threshold`, `decay_per_day` and
+`brand_new_seconds`. Read lower scores on demand only when needed. Do not
+fetch a second copy of advice already present.
+
 ## Find applicable work
 
 These examples use the display component, the tix `display`, and the repository path `src/output.rs`. Use the subjects from your task. Set a small result limit first. Use `tix knowledge --current-ticket` or `tix knowledge --current-phase` only with the current signed turn binding. Otherwise, use a known readable `--ticket` or `--phase` in authorized work.

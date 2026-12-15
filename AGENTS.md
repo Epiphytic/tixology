@@ -30,11 +30,29 @@ reason and the next action on the task.
 
 Use ASD-STE100 for all project documentation. Apply its writing rules and dictionary when you write or revise text. Use the same technical name for the same item. Give one instruction per sentence. Keep commands, identifiers, and quoted output exact. During review, check the approved meaning of each word and the use of project-specific technical names. Use the [official ASD-STE100 standard](https://www.asd-ste100.org/assets/files/ASD-STE100_ISSUE9.pdf).
 
+## Choose a queue read
+
+For a question about tix, show unfinished work by default. Run `tix list --json`.
+Include blocked, deferred, claimed, held and review work. Exclude completed and
+resolved tix. Follow each nonempty next cursor with `--cursor` and the same filters
+when the question needs all pages. Report any limits on read access.
+
+For new tix in a named batch, keep the request inside that batch. For example,
+use `tix list --phase delivery --json` for the delivery phase. For a named branch,
+use `tix list --path /task/delivery/ --json`. If the batch specifies exact IDs,
+use only those IDs. Do not replace a batch with all open tix.
+
+Use `tix ready` only for dispatch. An empty result can omit unfinished work.
+A queue question gives no permission to claim work. Avoid a forest export or
+a status sweep for routine questions. Include closed history only for an
+explicit history request, an audit or troubleshooting. For a completion audit,
+use `tix list --completed-only --json`.
+
 ## Work on the live dev project
 
-Use project `tixology` at `https://tix.dev.epiphytic.org` for this repository's tix, claims, comments and completion. Once the primary checkout is enrolled, run `tix ready` directly. The CLI selects the enrolled server, project and repository signer from any subdirectory.
+Use project `tixology` at `https://tix.dev.epiphytic.org` for this repository's tix, claims, comments and completion. Use the enrolled primary checkout for queue reads. The CLI selects the enrolled server, project and repository signer from any subdirectory.
 
-For a linked worktree, have the supervisor use the [worktree-setup skill](integrations/agent-turn/skills/worktree-setup/SKILL.md) before handing it to a worker. Use `tix init --worktree --task TASK_ID` for a tix, or `--phase PHASE_ID` for a delegable subtree. Use `--full` only when the supervisor explicitly assigns the repository's complete permission set. The worker can then run plain `tix ready` and `tix claim-next`. See the [CLI setup guide](crates/cli/README.md#git-worktrees) for first-time global and repository enrollment.
+For a linked worktree, have the supervisor use the [worktree-setup skill](integrations/agent-turn/skills/worktree-setup/SKILL.md) before handing it to a worker. Use `tix init --worktree --task TASK_ID` for a tix, or `--phase PHASE_ID` for a delegable subtree. Use `--full` only when the supervisor explicitly assigns the repository's complete permission set. The worker can then read the assignment. Claim work only on explicit dispatch. See the [CLI setup guide](crates/cli/README.md#git-worktrees) for first-time global and repository enrollment.
 
 Start interactive Tix coding sessions from the enrolled checkout with `tix codex` (or `tix session run -- codex` on earlier releases). Reuse a verified session for the life of the host. Keep one separate signing session per enrolled worker. Never copy a session between workers.
 
