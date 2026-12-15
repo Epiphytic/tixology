@@ -47,6 +47,7 @@ struct Decision {
     lease_event_id: String,
     enrollment_event_id: String,
     review: Review,
+    policy_evidence: Option<crate::knowledge_policy::ReviewEvidence>,
     idempotency_key: String,
 }
 
@@ -392,6 +393,17 @@ impl Operation<'_> {
             facts.rework_available = self.working_rework_available(&binding.task)?;
         }
         self.select_working(&binding, &event, Some(&lease), &[proof], facts)?;
+        if stage.technical() && disposition != "request-changes" {
+            self.record_lifecycle_review(
+                &binding.task,
+                json!(["working", self.req.event_id]),
+                input.policy_evidence.as_ref(),
+            )?;
+        } else if input.policy_evidence.is_some() {
+            return Err(Failure::bad_request(
+                "policy evidence requires technical approval",
+            ));
+        }
         self.query(
             "INSERT INTO workflow_working_reviews
              (task_id, event_id, artifact_event_id, ontology_event_id, work_revision, role, actor, grant_id,

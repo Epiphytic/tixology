@@ -695,3 +695,90 @@ fn rejected_head_replay_keeps_exact_lease_until_acknowledged_replacement() {
     assert_eq!(legacy["disposition"], recorded["disposition"]);
     assert_eq!(legacy["consumed_at"], Value::Null);
 }
+
+#[test]
+fn lifecycle_review_requires_current_evidence_for_each_criterion() {
+    let p = setup();
+    let route = "/rules/review-evidence/promote";
+    let mut policy = json!({"expected_revision":0, "selector":{"ticket":"reviewed"},
+        "lifecycle":{"review_criteria":["tests","behavior"]}});
+    p.check(1, "POST", route, Some(policy.clone()), 201);
+    let accepted = p.check(1, "POST", &format!("{TASK}/accept"), Some(json!({})), 200);
+    let lease = claim(&p, 2, "claim");
+    readiness(&p, &lease, "policy", HEAD, 200);
+    let path = review_path("policy");
+    let acquisition = acquire(
+        &p,
+        3,
+        &path,
+        acquire_input(&lease, HEAD, "policy-review", 900),
+        200,
+    );
+    let mut disposition = review(&lease, HEAD, "accepted");
+    disposition["review_generation"] = acquisition["review_generation"].clone();
+    disposition["merge_commit"] = json!(MERGE);
+    p.check(3, "POST", &path, Some(disposition.clone()), 409);
+    disposition["policy_evidence"] = json!({
+        "policy":accepted["admitted_policy"], "criteria":{"tests":"Run logs","behavior":"Verified behavior"}
+    });
+    let recorded = p.check(3, "POST", &path, Some(disposition.clone()), 200);
+    assert_eq!(
+        recorded["disposition"]["policy_evidence"],
+        disposition["policy_evidence"]
+    );
+    let mut changed = disposition.clone();
+    changed["policy_evidence"]["criteria"]["tests"] = json!("Different proof");
+    p.check(3, "POST", &path, Some(changed), 409);
+    assert_eq!(p.check(3, "POST", &path, Some(disposition), 200), recorded);
+    policy["expected_revision"] = json!(1);
+    p.check(1, "POST", route, Some(policy), 201);
+    let current = p.check(
+        1,
+        "POST",
+        &format!("{TASK}/accept"),
+        Some(json!({
+            "expected_policy":accepted["admitted_policy"]
+        })),
+        200,
+    );
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/complete"),
+        Some(json!({"token":lease["token"]})),
+        409,
+    );
+    p.check(
+        1,
+        "POST",
+        "/rules/review-evidence/revoke",
+        Some(json!({"expected_revision":2})),
+        201,
+    );
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/complete"),
+        Some(json!({"token":lease["token"]})),
+        409,
+    );
+    assert!(
+        p.check(
+            1,
+            "POST",
+            &format!("{TASK}/accept"),
+            Some(json!({
+                "expected_policy":current["admitted_policy"]
+            })),
+            200
+        )["admitted_policy"]
+            .is_null()
+    );
+    p.check(
+        2,
+        "POST",
+        &format!("{TASK}/complete"),
+        Some(json!({"token":lease["token"]})),
+        200,
+    );
+}

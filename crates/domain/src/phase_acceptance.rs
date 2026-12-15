@@ -494,13 +494,19 @@ impl Operation<'_> {
     }
 
     pub(super) fn accept_standalone_task(&self, id: &str) -> Result<(), Failure> {
-        self.query(
+        if !self.lifecycle_admission_findings(id)?.is_empty() {
+            return Ok(());
+        }
+        let accepted = self.query(
             "UPDATE nodes
              SET accepted_at = ?2, accepted_by = ?3, accepted_implicitly = 1
              WHERE id = ?1 AND task_open = 1 AND accepted_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM workflow_phase_members WHERE task_id = ?1)",
+               AND NOT EXISTS (SELECT 1 FROM workflow_phase_members WHERE task_id = ?1) RETURNING id",
             &[json!(id), json!(self.now_micros), json!(self.req.principal)],
         )?;
+        if !accepted.is_empty() {
+            self.pin_lifecycle_admission(id, None)?;
+        }
         Ok(())
     }
 
@@ -528,6 +534,7 @@ impl Operation<'_> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct AcceptTask {
+            expected_policy: Option<String>,
             workflow_digest: Option<String>,
             enrollment_issuer: Option<String>,
             #[serde(
@@ -542,6 +549,7 @@ impl Operation<'_> {
             owning_phase_id: Option<String>,
         }
         let AcceptTask {
+            expected_policy,
             workflow_digest,
             enrollment_issuer,
             integration_target,
@@ -552,6 +560,21 @@ impl Operation<'_> {
             return Err(not_found());
         }
         self.require_workflow_approval(&node.path)?;
+        let previous_policy = self.lifecycle_pin(id)?;
+        let policy = self.pin_lifecycle_admission(id, expected_policy.as_deref())?;
+        if workflow_digest.is_none()
+            && enrollment_issuer.is_none()
+            && integration_target.is_none()
+            && owning_phase_id.is_none()
+            && (previous_policy != policy || expected_policy.is_some())
+        {
+            let mut accepted = self.accept_task_node(id)?;
+            accepted["admitted_policy"] = json!(policy);
+            if let Some(pin) = self.workflow_pin(id)? {
+                accepted["workflow"] = pin;
+            }
+            return Ok(accepted);
+        }
         if let Some(digest) = workflow_digest {
             if let Some(issuer) = enrollment_issuer.as_deref() {
                 crate::authority::validate_principal(issuer)?;
@@ -568,13 +591,17 @@ impl Operation<'_> {
                 let target = integration_target.ok_or_else(|| {
                     Failure::bad_request("integration preview requires an integration target")
                 })?;
-                return self.accept_preview_integration(
+                let mut accepted = self.accept_preview_integration(
                     id,
                     &digest,
                     enrollment_issuer.as_deref(),
                     target,
                     owning_phase_id.as_deref(),
-                );
+                )?;
+                if let Some(policy) = policy {
+                    accepted["admitted_policy"] = json!(policy);
+                }
+                return Ok(accepted);
             }
             if integration_target.is_some() || owning_phase_id.is_some() {
                 return Err(Failure::bad_request(
@@ -613,6 +640,9 @@ impl Operation<'_> {
             ));
         }
         let mut accepted = self.accept_task_node(id)?;
+        if let Some(policy) = policy {
+            accepted["admitted_policy"] = json!(policy);
+        }
         if let Some(pin) = self.workflow_pin(id)? {
             accepted["workflow"] = pin;
         }
@@ -651,7 +681,12 @@ impl Operation<'_> {
             )?.is_empty() {
                 return Err(conflict("acceptance batch includes a task outside this phase"));
             }
-            accepted.push(self.accept_task_node(&task)?);
+            let policy = self.pin_lifecycle_admission(&task, None)?;
+            let mut admission = self.accept_task_node(&task)?;
+            if let Some(policy) = policy {
+                admission["admitted_policy"] = json!(policy);
+            }
+            accepted.push(admission);
         }
         let mut phase = self
             .query(

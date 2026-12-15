@@ -248,7 +248,15 @@ impl Operation<'_> {
             self.accept_standalone_task(&stored.id)?;
         }
         self.record_attribution(attribution, &stored.id, stored.version)?;
-        stored.response()
+        let mut response = stored.response()?;
+        if tree(&stored.path) == "task" {
+            let warnings = self.lifecycle_admission_findings(&stored.id)?;
+            if !warnings.is_empty() {
+                response["policy_warnings"] = json!(warnings);
+                response["policy_admission"] = json!("pending");
+            }
+        }
+        Ok(response)
     }
 
     pub(super) fn update_node(&self, id: &str) -> Result<Value, Failure> {

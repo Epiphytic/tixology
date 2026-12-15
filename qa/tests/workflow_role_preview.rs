@@ -1590,3 +1590,35 @@ fn ontology_can_request_changes_without_an_ontology_approval_or_technical_lease(
     );
     assert_eq!(p.check(3, "GET", "/tasks/ready", None, 200), json!([]));
 }
+
+#[test]
+#[ignore = "requires the opt-in workflow preview on a disposable signed host"]
+fn lifecycle_builder_qualification_precedes_managed_lease() {
+    let p = setup();
+    let digest = preview_digest();
+    post(&p, 1, ACTIVATIONS, activation(digest), 200);
+    let (grant, revision, _) = enroll(&p, digest, None);
+    let mut policy = json!({"expected_revision":0, "selector":{"ticket":"managed"},
+        "lifecycle":{"required_skills":["release"],"qualified_principals":{"release":[pubkey(1)]}}});
+    let route = "/rules/managed/promote";
+    post(&p, 1, route, policy.clone(), 201);
+    let lease = json!({
+        "workflow_digest":digest,"expected_revision":revision,"expected_state":ARTIFACT_READY,
+        "attempt":1,"role":BUILDER,"enrollment_grant_id":grant,
+        "expected_generation":0,"lease_seconds":30,"idempotency_key":"policy-claim"
+    });
+    post(&p, 3, LEASES, lease.clone(), 409);
+    let old = post(&p, 1, ACCEPT, json!({}), 200);
+    post(&p, 3, LEASES, lease.clone(), 409);
+    policy["expected_revision"] = json!(1);
+    policy["lifecycle"]["qualified_principals"]["release"] = json!([pubkey(3)]);
+    post(&p, 1, route, policy, 201);
+    post(
+        &p,
+        1,
+        ACCEPT,
+        json!({"expected_policy":old["admitted_policy"]}),
+        200,
+    );
+    post(&p, 3, LEASES, lease, 200);
+}

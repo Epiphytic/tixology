@@ -265,7 +265,7 @@ pub(super) fn load(
     }))
 }
 
-fn task_goal(id: &str) -> String {
+pub(super) fn task_goal(id: &str) -> String {
     format!("task/{id}/completed")
 }
 

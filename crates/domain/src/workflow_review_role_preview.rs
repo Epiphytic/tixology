@@ -216,6 +216,7 @@ struct ReviewDecision {
     lease_generation: i64,
     enrollment_event_id: String,
     review: Review,
+    policy_evidence: Option<crate::knowledge_policy::ReviewEvidence>,
     idempotency_key: String,
 }
 
@@ -722,25 +723,29 @@ impl Operation<'_> {
         let package = self.preview_review_package(id, &input.workflow_digest)?;
         let grant = self.require_review_grant(&node, stage, &input.review_grant_id)?;
         let attestation = input.review.attestation();
-        let request_digest = digest_json(
-            b"workflow-preview-review-approval/v1\0",
-            &json!([
-                self.project,
-                id,
-                self.req.principal,
-                input.idempotency_key,
-                grant.id,
-                input.workflow_digest,
-                attempt,
-                input.expected_revision,
-                input.expected_state,
-                input.role,
-                input.transition,
-                input.lease_generation,
-                input.enrollment_event_id,
-                attestation,
-            ]),
-        );
+        let mut exact = json!([
+            self.project,
+            id,
+            self.req.principal,
+            input.idempotency_key,
+            grant.id,
+            input.workflow_digest,
+            attempt,
+            input.expected_revision,
+            input.expected_state,
+            input.role,
+            input.transition,
+            input.lease_generation,
+            input.enrollment_event_id,
+            attestation,
+        ]);
+        if let Some(policy) = &input.policy_evidence {
+            exact
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(json!(policy));
+        }
+        let request_digest = digest_json(b"workflow-preview-review-approval/v1\0", &exact);
         let key = [
             json!(id),
             json!(self.req.principal),
@@ -784,6 +789,18 @@ impl Operation<'_> {
             return Err(conflict("workflow reviewer lease authority has changed"));
         }
         step.evaluate(&package, context.rework_available())?;
+
+        if stage.technical() && !step.requests_changes {
+            self.record_lifecycle_review(
+                id,
+                json!(["preview", self.req.event_id]),
+                input.policy_evidence.as_ref(),
+            )?;
+        } else if input.policy_evidence.is_some() {
+            return Err(Failure::bad_request(
+                "policy evidence requires technical approval",
+            ));
+        }
 
         let evidence_digest = digest_json(
             b"workflow-preview-review-evidence/v1\0",

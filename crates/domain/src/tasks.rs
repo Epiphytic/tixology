@@ -400,7 +400,7 @@ impl Operation<'_> {
         let ranges = eligible;
         let mut below = after_priority.unwrap_or(i64::from(u8::MAX)) + 1;
         let mut tasks = Vec::new();
-        let mut scan = AdaptiveBuildScan::default();
+        let mut scan = AdaptiveBuildScan::new(self.lifecycle_configured()?);
         // Only visit occupied priority levels. The same index then seeks directly
         // to the granted path range at each level.
         loop {
@@ -495,7 +495,9 @@ impl Operation<'_> {
             }
             for row in page {
                 let task = row["id"].as_str().ok_or_else(Failure::internal)?;
-                if scan.can_build(self, task)? {
+                if scan.can_build(self, task)?
+                    && (!scan.lifecycle_configured || self.lifecycle_claim_eligible(task)?)
+                {
                     ready.push(row);
                     if ready.len() == limit {
                         return Ok(ready);
@@ -591,7 +593,10 @@ impl Operation<'_> {
         )? {
             let id = lease["task_id"].as_str().ok_or_else(Failure::internal)?;
             let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
-            if self.permitted("task", path, READ)? && self.permitted("task", path, CLAIM)? {
+            if self.permitted("task", path, READ)?
+                && self.permitted("task", path, CLAIM)?
+                && self.lifecycle_claim_eligible(id)?
+            {
                 let node = self.load_node(id)?;
                 self.ensure_claim_work_revision(&node, input.linked_intake)?;
                 let task = self.task_response(id, &node, &self.task_state(id)?, "leased")?;
@@ -829,6 +834,7 @@ impl Operation<'_> {
                 return Err(not_ready());
             }
         }
+        self.enforce_lifecycle_claim(id)?;
         self.require_schedule_capacity(id, crate::workflow_schedule::ScheduleStage::Build, force)?;
         let lease = self
             .query(
@@ -1025,6 +1031,9 @@ impl Operation<'_> {
             ));
         }
         let review = self.accepted_claim_review(id)?;
+        if review.is_none() {
+            self.require_lifecycle_review(id, Value::Null)?;
+        }
         self.record_work_completion(node, revision)?;
         if let Some(review) = review {
             self.consume_claim_review(&review)?;
@@ -1037,6 +1046,7 @@ impl Operation<'_> {
         id: &str,
         node: &StoredNode,
     ) -> Result<Value, Failure> {
+        self.enforce_lifecycle_outcome(id, "fixed")?;
         self.query(
             "INSERT INTO task_state (task_id, completed_at) VALUES (?1, ?2)
              ON CONFLICT(task_id) DO UPDATE SET completed_at = excluded.completed_at",
@@ -1414,8 +1424,15 @@ impl Operation<'_> {
             ));
         }
 
+        let status = if task.get("policy_warnings").is_some()
+            || !self.lifecycle_claim_eligible_for(id, &input.assignee)?
+        {
+            "blocked"
+        } else {
+            "ready"
+        };
         let response = json!({
-            "task": with_state(task, json!(input.assignee), "ready"),
+            "task": with_state(task, json!(input.assignee), status),
             "grants": grants
         });
         self.query(

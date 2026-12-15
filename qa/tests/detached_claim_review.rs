@@ -894,3 +894,47 @@ fn attended_submit_refuses_changed_claim_or_pending_revision() {
         assert_eq!(p.check(1, "GET", REVIEW, None, 200)["state"], Value::Null);
     }
 }
+
+#[test]
+fn lifecycle_evidence_survives_detached_handoff_and_exact_closeout() {
+    let p = setup();
+    p.check(
+        1,
+        "POST",
+        "/rules/detached/promote",
+        Some(json!({
+            "expected_revision":0, "selector":{"ticket":"reviewed"},
+            "lifecycle":{"review_criteria":["artifact"]}
+        })),
+        201,
+    );
+    let accepted = p.check(1, "POST", &format!("{TASK}/accept"), Some(json!({})), 200);
+    let lease = claim(&p);
+    request(&p, 2, "submit", submit(&lease, "policy-submit"), 200);
+    let review = request(
+        &p,
+        3,
+        "acquire",
+        json!({
+            "handoff_operation_id":"policy-submit","operation_id":"policy-acquire","lease_seconds":900
+        }),
+        200,
+    );
+    let mut decision = json!({"handoff_operation_id":"policy-submit","operation_id":"policy-decision",
+        "review_generation":review["review_generation"],"decision":"accepted","evidence":"Verified artifact"});
+    request(&p, 3, "decision", decision.clone(), 409);
+    decision["policy_evidence"] = json!({
+        "policy":accepted["admitted_policy"], "criteria":{"artifact":"Verified exact patch"}
+    });
+    request(&p, 3, "decision", decision, 200);
+    request(
+        &p,
+        4,
+        "closeout",
+        json!({
+            "handoff_operation_id":"policy-submit","operation_id":"policy-close","artifact_head":HEAD,
+            "merge_commit":MERGE,"evidence":"Verified merge tree"
+        }),
+        200,
+    );
+}

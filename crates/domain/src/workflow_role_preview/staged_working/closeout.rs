@@ -91,8 +91,10 @@ impl Operation<'_> {
     ) -> Result<Option<Value>, Failure> {
         Ok(self
             .query(
-                "SELECT * FROM workflow_working_closeout_context
-                 WHERE task_id = ?1 AND work_revision = ?2 AND recorded_at <= ?3",
+                "SELECT context.*, authorization.technical_event_id FROM workflow_working_closeout_context context
+                 JOIN workflow_working_integration_authorizations authorization
+                   ON authorization.task_id = context.task_id AND authorization.event_id = context.authorization_event_id
+                 WHERE context.task_id = ?1 AND context.work_revision = ?2 AND context.recorded_at <= ?3",
                 &[
                     json!(binding.task),
                     json!(binding.revision),
@@ -171,6 +173,8 @@ impl Operation<'_> {
         {
             return Err(stale());
         }
+        self.enforce_lifecycle_outcome(&node.id, "fixed")?;
+        self.require_lifecycle_review(&node.id, json!(["working", context["technical_event_id"]]))?;
         let lineage = self.working_closeout_scope(node, &binding, &grant.id, &context)?;
         let event = WorkingEvent {
             name: NAME,
