@@ -12,6 +12,24 @@ const BLOB: &str = "https://github.com/Epiphytic/tixology/blob/main/";
 const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 #[test]
+fn mutable_repository_graphs_fit_single_stage_statement_limit() {
+    const MAX_STATEMENTS: usize = 8_192;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    for family in ["specification", "vocabulary"] {
+        let statements: HashSet<_> = reader::documents(root, family, parse)
+            .unwrap()
+            .into_iter()
+            .flat_map(|(_, triples)| triples)
+            .collect();
+        let count = statements.len();
+        assert!(
+            count <= MAX_STATEMENTS,
+            "{family} has {count} statements, exceeding the single-source limit of {MAX_STATEMENTS}"
+        );
+    }
+}
+
+#[test]
 fn repository_graphs_resolve_vocabulary_capabilities_and_evidence() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut quads = Vec::new();
