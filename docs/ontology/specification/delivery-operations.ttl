@@ -154,6 +154,12 @@ tx:secretDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
 
 tx:signingSession a tx:Capability ;
+    rdfs:comment "For interactive coding, tix codex starts one signing session for Codex and its descendants. An interactive host in the same foreground process group can handle a terminal Ctrl-C while the broker stays available. A complete inherited session must pass the signer and target checks before Codex starts. Missing session fields, a stale broker or a target mismatch stop launch without a second credential lookup. A managed ticket uses agent-launch.py so its binding, heartbeat and hooks stay together." ;
+    rdfs:seeAlso tx:workflowScopedRoleStandby, tx:sessionScopedCodingChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_productive_standby.py> ;
     rdfs:label "Preflight Nostr credentials for a command" ;
     rdfs:comment "Session run checks origin, project, Nostr signer and any bound lease. On macOS --no-prompt suppresses dialogs. Command exit ends signing access. Only a matching session can recover a valid saved managed lease. Other tokens stay in memory. Retry transient private Unix connections. Before HTTP dispatch a drop with no reply permits one Sign, Check or PublicKey retry on the same verified socket within the original deadline. Never retry partial frames, denials, timeouts, malformed replies, lease operations or HTTP requests this way. Zero budget disables retries." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/82/files>,
@@ -707,6 +713,9 @@ tx:codexHookUpgradeReview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_hook_upgrade.py> .
 
 tx:signingProfiles a tx:Capability ;
+    rdfs:comment "An interactive tix codex launch can request Keychain approval while opening a fresh session. A noninteractive launch fails if the signer needs approval." ;
+    rdfs:seeAlso tx:signingSession ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs> ;
     rdfs:label "OS-backed CLI signing profiles" ;
     rdfs:comment "The key generate and key import commands create a named Nostr signing identity and print its public key. Import reads a 32-byte hex key from redirected standard input. A profile name has 1 to 32 lowercase letters, digits, hyphens or underscores and starts with a letter or digit. Keys use Keychain or Secret Service. Managed signing sessions also store bound claim tokens when the profile, signer, origin and project agree with the managed inventory. Setup accepts a cold-profile keychain. Keychain prompts require explicit session preflight or interactive administration. Ordinary access fails if authorization is needed. Creation refuses an existing identity. An explicit --profile for pubkey or signed commands conflicts with configured Nostr or JWT environment credentials. Enrolled checkouts select a pinned signer and target. Outside enrollment, environment credentials or the configured user profile can supply the signer. Workflow callers can select a worker through --profile, TIXOLOGY_PROFILE or an explicitly selected identity pointer file. A selected pointer pins the public identity and conflicting profile names or key material fail closed. A managed profile supplies its recorded origin and project when the caller has not explicitly selected them and no named site applies." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/auth.rs>,
@@ -818,6 +827,10 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cli a tx:Capability ;
+    rdfs:comment "Tix selectors precede the codex subcommand. It forwards the remaining arguments to Codex, including flags shared with Tix, and returns the host exit status." ;
+    rdfs:seeAlso tx:signingSession ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#unattended-nostr-signing-sessions> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs> ;
     rdfs:seeAlso tx:knowledgeCli ;
     rdfs:comment "The knowledge, search, history, decisions and learn commands use the selected project and signing identity. Knowledge reads report unavailable results separately from writes with unknown outcomes." ;
     rdfs:comment "The registry sync command reads one pinned publication into a private cache without updating the workflow catalog." ;

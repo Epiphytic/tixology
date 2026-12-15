@@ -37,6 +37,14 @@ Check that `tix init --help` supports these options and use Git to confirm the c
 
 Run ordinary Tixology commands in the enrolled worktree so the CLI can select the bound identity. Keep operator profiles and signing credentials out of the worker session.
 
+## Start the coding session
+
+Use `tix codex` from the enrolled checkout for an interactive session
+without a ticket binding. Earlier CLI releases support `tix session run -- codex`.
+Use `agent-launch.py` for bound tickets and supervised loops. Keep the
+same signer for the host and its hooks. If a session fails verification,
+stop and report it. Never fall back to an operator profile in a worker.
+
 ## Check signing in the worker shell
 
 The operator's launcher check and the worker's shell have different permissions.

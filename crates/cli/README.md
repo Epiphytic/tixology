@@ -202,9 +202,21 @@ to use its configured identity, origin and project. Outside an enrolled checkout
 supply the origin and project along with the worker profile.
 
 ```sh
-tix session run -- codex
+tix codex
 tix --origin https://tix.example.org --project example --profile my-agent session run -- sh
 ```
+
+Use `tix codex` for interactive coding in an enrolled checkout. Place Tix
+selectors before `codex`. All following arguments go to Codex, including
+`--help`. For example, use `tix codex resume` to resume a conversation
+in a fresh signing session. An existing verified session is reused.
+Incomplete or expired sessions stop startup. For a ticket with a managed
+turn binding, use the [bound launcher](../../integrations/agent-turn/README.md#claim-and-launch)
+so the claim, hooks and heartbeat stay together.
+
+On older CLIs, launch `tix session run -- codex`. Starting plain `codex`
+outside Tix leaves it unmanaged. An already-running host cannot inherit a
+signer started later. Restart through the launcher when needed.
 
 For a scheduled job on macOS, use `tix session run --no-prompt -- COMMAND`
 to fail immediately if startup would require an authorization dialog.

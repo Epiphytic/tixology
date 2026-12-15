@@ -34,6 +34,7 @@ Setup keeps the verified CLI if the plugin fails its readiness check. Rerun the 
 
 - Run the Rust service locally with SQLite. For Cloudflare, use a SQLite-backed Durable Object. See the [local server guide](crates/native/README.md), [Cloudflare setup](deploy/cloudflare/credentials.md), and [operations guide](docs/operations.md).
 - Set up a repository identity. Delegate permissions to a separate identity for each worktree. See the [CLI guide](crates/cli/README.md#git-worktrees) and the [agent plugin](integrations/agent-turn/README.md).
+- Start an interactive coding session in the enrolled checkout with [`tix codex`](crates/cli/README.md#unattended-nostr-signing-sessions). Approve Keychain access at startup if prompted. The signer exits with the host.
 - Start with a fixed set of tix, or let agents propose new tix as they work. A reviewer can accept a proposal. A phase coordinator can send each tix to a new agent session. See the [workflow guide](docs/task-loop.md).
 - Control who can read, change, or delegate work. A designated provider can send an encrypted secret to an agent with permission to request it. See the [authority guide](docs/authority.md), [JWT guide](docs/jwt.md), [federated identities](docs/federated-auth.md), and [scoped secrets](docs/scoped-secrets.md).
 

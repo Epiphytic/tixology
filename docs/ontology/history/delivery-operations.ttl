@@ -2889,3 +2889,29 @@ tx:phaseRelease1380AfterInstaller a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49553626098>,
         <https://github.com/Epiphytic/tixology/blob/835cae1727fe4fc9c5a88304eec8f423eb923170/releases/v1.38.0.md>,
         commit:835cae1727fe4fc9c5a88304eec8f423eb923170 .
+
+tx:history tx:includes tx:sessionScopedCodingChange .
+
+tx:sessionScopedCodingChange a tx:PullRequest ;
+    tx:number 417 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/417> ;
+    rdfs:label "feat(cli): keep a scoped signer for each coding session" ;
+    tx:workItem "workflow-session-signing" ;
+    tx:follows tx:productivePhaseScalingChange ;
+    rdfs:comment "Add tix codex for interactive work in an enrolled checkout. Verify inherited sessions before launching the host and let Codex handle terminal interrupts. Have the agent-turn 0.27.0 multi-builder supervisor open or verify one operator session while each role runs with its own enrolled identity. Update the launch instructions, worktree setup skill, workflow inventory and both repository graphs." ;
+    tx:affects tx:cli, tx:signingProfiles, tx:signingSession, tx:agentWorkflows,
+        tx:workflowScopedRoleStandby, tx:workflowProcedureInventory, tx:repositoryOntologies ;
+    tx:verification "The supervisor tests exercise an attended launch through a pseudo-terminal, noninteractive startup, inheritance, rejection of incomplete and expired sessions, and isolation of role environments. The CLI tests cover stale sessions, managed launch routing, exact argument forwarding and the host exit code." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/417/files>,
+        commit:513b8856d1071f5b29872a32052bc1a4382ade94,
+        <https://github.com/Epiphytic/tixology/blob/513b8856d1071f5b29872a32052bc1a4382ade94/qa/test_role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs> .
+
+tx:keepCodingSignerScopedToHost a tx:Decision ;
+    rdfs:label "Keep one verified signing session for each coding host" ;
+    rdfs:comment "Use the existing command-scoped broker so interactive work and repeated scaling checks can share a single credential preflight. Keep managed turns on their bound launcher. Exclude the operator session from role environments so each worker can verify its own signer against its enrollment." ;
+    tx:recordedIn tx:sessionScopedCodingChange ;
+    tx:affects tx:signingSession, tx:workflowScopedRoleStandby, tx:agentWorkflows ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/417/files>,
+        <https://github.com/Epiphytic/tixology/blob/513b8856d1071f5b29872a32052bc1a4382ade94/integrations/agent-turn/scripts/role_standby.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs> .

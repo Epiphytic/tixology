@@ -82,7 +82,10 @@ Retire the scoped grants after the last verified handoff.
 ### Run a pool with multiple builders
 
 Add one independently enrolled build row per available worker. Run the parent
-in the project administrator's signing session from the selected project.
+from the project administrator's enrolled checkout. It opens a single
+operator signing session or verifies and reuses an inherited one. macOS
+can request approval at a terminal. Unattended starts fail if approval is
+needed. Each role opens its own session in its own enrolled worktree.
 The parent reads the phase schedule and records scaling decisions. Its
 signing session and profile stay out of the child environments. A failed
 initial decision delays startup with bounded backoff. A single pass exits

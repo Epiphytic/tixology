@@ -319,6 +319,12 @@ tx:composableWorkflowTrial a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/composable_trial.py> .
 
 tx:agentWorkflows a tx:Capability ;
+    rdfs:comment "Start unbound interactive work in an enrolled checkout with tix codex. Use the bound launcher for assigned turns and supervised loops. Each worker keeps its own signing session." ;
+    rdfs:seeAlso tx:signingSession, tx:workflowScopedRoleStandby ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md#start-the-coding-session> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_role_standby.py> ;
     rdfs:seeAlso tx:agentKnowledgeTrials ;
     rdfs:comment "Start from the signed brief, check the effective revision and rules and verify reported progress. A new lease generation alone leaves evidence for the same revision usable. Resolve pending revisions, conflicting handoffs and uncertain receipts before editing. Preserve unrelated changes. Reread the assignment only if missing, incomplete or stale." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#start-from-an-execution-brief> ;
@@ -387,6 +393,8 @@ tx:agentWorkflows a tx:Capability ;
 
 
 tx:workflowScopedRoleStandby a tx:Capability ;
+    rdfs:comment "From agent-turn 0.27.0, a multi-builder supervisor opens one operator session or verifies the inherited session before the first scaling request. A terminal permits interactive Keychain approval. Unattended macOS launches suppress prompts. An incomplete or expired session stops startup. Recovery-only runs skip the operator preflight. Role listeners start their own signers in their enrolled worktrees, with the operator capability and private broker directory excluded from their environments." ;
+    rdfs:seeAlso tx:signingSession, tx:sessionScopedCodingChange ;
     rdfs:comment "In agent-turn 0.26.0 a multi-builder supervisor waits for an administrator's signed scaling decision before dispatch. Recovery-only mode skips new admissions. The parent watches claim and milestone files, establishes a fresh baseline for declared workspace files and periodically reassesses capacity. A failed observation backs off. Each listener keeps its own enrolled signer." ;
     rdfs:seeAlso tx:productivePhaseScaling ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#run-a-pool-with-multiple-builders> ;

@@ -10,7 +10,7 @@ use std::{
     os::unix::{
         fs::{DirBuilderExt, MetadataExt, symlink},
         net::{UnixListener, UnixStream},
-        process::ExitStatusExt,
+        process::{CommandExt, ExitStatusExt},
     },
     path::PathBuf,
     process::{Child, Command as Process},
@@ -685,6 +685,18 @@ pub(crate) fn require_active() -> std::result::Result<(), CliError> {
     if active() { Ok(()) } else { Err(unavailable()) }
 }
 
+pub(crate) fn require_complete() -> std::result::Result<(), CliError> {
+    if env::var_os(SOCKET).is_some()
+        && env::var_os(CAPABILITY).is_some()
+        && env::var(INVENTORY)
+            .is_ok_and(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        Ok(())
+    } else {
+        Err(unavailable())
+    }
+}
+
 pub(crate) struct Target {
     origin: String,
     project: String,
@@ -797,24 +809,75 @@ pub(crate) struct Launch<'a> {
     pub(crate) attended_recovery: bool,
 }
 
+impl Launch<'_> {
+    fn configure(&self, process: &mut Process) {
+        process
+            .env("TIXOLOGY_ORIGIN", &self.target.origin)
+            .env("TIXOLOGY_PROJECT", &self.target.project)
+            .env_remove("TIXOLOGY_KEYCHAIN")
+            .env_remove("TIXOLOGY_SECRET_KEY")
+            .env_remove("TIXOLOGY_ACCESS_TOKEN")
+            .env_remove("TIXOLOGY_DPOP_SECRET_KEY");
+        if let Some(selected) = self.supplied_profile {
+            process.env("TIXOLOGY_PROFILE", selected);
+        }
+        if let Some(pointer) = self.identity_file {
+            process.env("TIXOLOGY_IDENTITY_FILE", pointer);
+        }
+        if let Some(site) = self.site {
+            process.env("TIXOLOGY_SITE", site);
+        }
+    }
+}
+
+pub(crate) fn exec_inherited(
+    command: &[OsString],
+    launch: Launch<'_>,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    check(&launch.target, credentials)?;
+    let mut process = Process::new(&command[0]);
+    process.args(&command[1..]);
+    launch.configure(&mut process);
+    Err(failure(process.exec()))
+}
+
 pub(crate) fn run(
     command: &[OsString],
     launch: Launch<'_>,
     credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    run_broker(command, launch, credentials, false)
+}
+
+pub(crate) fn run_interactive(
+    command: &[OsString],
+    launch: Launch<'_>,
+    credentials: &Credentials,
+) -> std::result::Result<(), CliError> {
+    run_broker(command, launch, credentials, true)
+}
+
+fn run_broker(
+    command: &[OsString],
+    launch: Launch<'_>,
+    credentials: &Credentials,
+    child_handles_terminal_interrupt: bool,
 ) -> std::result::Result<(), CliError> {
     if !matches!(credentials, Credentials::Nostr(_)) {
         return Err(input_error(
             "signing session requires a native Nostr profile",
         ));
     }
+    let mut process = Process::new(&command[0]);
+    process.args(&command[1..]);
+    launch.configure(&mut process);
     let Launch {
         profile,
-        supplied_profile,
         explicit_selection,
-        identity_file,
-        site,
         target,
         attended_recovery,
+        ..
     } = launch;
     let mut capability = Zeroizing::new(random()?);
     capability.replace_range(..1, if explicit_selection { "1" } else { "0" });
@@ -831,35 +894,22 @@ pub(crate) fn run(
     let search_path =
         env::join_paths(std::iter::once(directory.0.clone()).chain(env::split_paths(&search_path)))
             .map_err(failure)?;
-    let mut process = Process::new(&command[0]);
     process
-        .args(&command[1..])
         .env(SOCKET, &socket)
         .env(CAPABILITY, capability.as_str())
         .env(INVENTORY, lifecycle::inventory_namespace())
         .env("PATH", search_path)
-        .env("TIXOLOGY_TURN_BINARY", tix)
-        .env("TIXOLOGY_ORIGIN", &broker.target.origin)
-        .env("TIXOLOGY_PROJECT", &broker.target.project)
-        .env_remove("TIXOLOGY_KEYCHAIN")
-        .env_remove("TIXOLOGY_SECRET_KEY")
-        .env_remove("TIXOLOGY_ACCESS_TOKEN")
-        .env_remove("TIXOLOGY_DPOP_SECRET_KEY");
-    if let Some(selected) = supplied_profile {
-        process.env("TIXOLOGY_PROFILE", selected);
-    }
-    if let Some(pointer) = identity_file {
-        process.env("TIXOLOGY_IDENTITY_FILE", pointer);
-    }
-    if let Some(site) = site {
-        process.env("TIXOLOGY_SITE", site);
-    }
+        .env("TIXOLOGY_TURN_BINARY", tix);
     lifecycle::attach(Some(profile), std::process::id())?;
     let _signals = SignalHandler::install()?;
     let mut child = process.spawn().map_err(failure)?;
     let outcome = loop {
-        let signal = STOP_SIGNAL.load(Ordering::Relaxed);
-        if signal != 0 {
+        let signal = STOP_SIGNAL.swap(0, Ordering::Relaxed);
+        // The terminal signals the entire foreground process group. An
+        // interactive Codex can handle Ctrl-C while keeping the session open.
+        if signal != 0
+            && !(child_handles_terminal_interrupt && interactive_interrupt(signal, &child))
+        {
             drop(listener);
             drop(directory);
             return terminate(&mut child, signal);
@@ -961,15 +1011,32 @@ impl Drop for SignalHandler {
     }
 }
 
+fn interactive_interrupt(event: libc::c_int, child: &Child) -> bool {
+    if event == -libc::SIGINT {
+        return shares_process_group(child);
+    }
+    #[cfg(target_os = "macos")]
+    if event == libc::SIGINT && shares_process_group(child) {
+        // Darwin can report a terminal-generated SIGINT with the same sender
+        // metadata as an explicit SIGINT. Leave foreground interrupts to Codex.
+        // SAFETY: tcgetpgrp only reads the terminal state and rejects a non-TTY fd.
+        return unsafe { libc::tcgetpgrp(libc::STDIN_FILENO) == libc::getpgrp() };
+    }
+    false
+}
+
+fn shares_process_group(child: &Child) -> bool {
+    // SAFETY: The child has not been reaped and still owns its positive PID.
+    unsafe { libc::getpgid(child.id() as libc::pid_t) == libc::getpgrp() }
+}
+
 fn terminate(child: &mut Child, event: libc::c_int) -> std::result::Result<(), CliError> {
     let signal = event.abs();
     let pid = child.id() as libc::pid_t;
     // A terminal SIGINT already reached the child if it shares our process group.
-    // SAFETY: the unreaped child still owns this positive PID.
-    unsafe {
-        if event > 0 || libc::getpgid(pid) != libc::getpgrp() {
-            libc::kill(pid, signal);
-        }
+    if event > 0 || !shares_process_group(child) {
+        // SAFETY: the unreaped child still owns this positive PID.
+        unsafe { libc::kill(pid, signal) };
     }
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
