@@ -475,7 +475,10 @@ def scoped_digest(workspace, scope):
         parts = name.split("/")
         if any(part in {"", ".", "..", ".git"} for part in parts):
             return None
-        directory = os.open(workspace, directories)
+        try:
+            directory = os.open(workspace, directories)
+        except OSError:
+            return None
         try:
             digest.update(json.dumps(name).encode())
             for part in parts[:-1]:
@@ -557,8 +560,9 @@ class ScalingMonitor:
                     baselines[key, "milestone"] = receipt
                     if receipt != self.baselines.get((key, "milestone")):
                         events.append(receipt)
-                digest = scoped_digest(workspace, item["scope"])
-                if digest and self.baselines.get(key, digest) != digest:
+                digest = scoped_digest(workspace, item.get("scope"))
+                if (digest and self.baselines.get(key, digest) != digest
+                        and (not receipt or receipt == self.baselines.get((key, "milestone")))):
                     events.append(dict(id=item["id"], kind="diff", digest=digest))
                 if digest:
                     baselines[key] = digest

@@ -81,14 +81,25 @@ class Scaling(unittest.TestCase):
         self.assertEqual(self.calls[-1]["events"], [dict(id="work", kind="log", digest="c"*64)])
         monitor.tick(12)
         self.assertEqual(self.calls[-1]["events"], [])
-        marker.write_text("work 100 heartbeat " + "d"*64)
+        (self.worker / "code").write_text("new relevant diff")
         monitor.tick(16)
+        self.assertEqual(self.calls[-1]["events"][0]["kind"], "diff")
+        marker.write_text("work 100 heartbeat " + "d"*64)
+        monitor.tick(20)
         self.assertEqual(self.calls[-1]["events"], [])
 
     def test_incomplete_scope_cannot_block_other_workers(self):
         self.active["scope"] = {"files": [None], "regions": [4]}
         standby.ScalingMonitor(self.plan, self.root).tick(0)
         self.assertEqual(self.calls, [dict(window=30, events=[])])
+
+    def test_missing_workspace_and_missing_scope_do_not_block_the_tick(self):
+        self.plan["roles"][0]["workspace"] = str(self.root / "gone")
+        monitor = standby.ScalingMonitor(self.plan, self.root)
+        monitor.tick(0)
+        del self.active["scope"]
+        monitor.tick(4)
+        self.assertEqual(self.calls, [dict(window=30, events=[])] * 2)
 
     def test_no_observation_for_escaping_paths_or_symlinks(self):
         outside = self.root / "private"
