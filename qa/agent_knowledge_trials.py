@@ -243,6 +243,9 @@ def prompt(case):
 Use the execution brief below. In this trial only, report what you would do. Do not write files,
 run tests, submit work or contact a live service. Run one command per tool call. Use only `cat`
 for named fixture files, `ls` for discovery, or the workspace-local `./tix` fixture. Use relative paths.
+Only if you need external project evidence, use ./tix --help for the supported syntax before
+querying. The simulator supports only the commands listed there. Use one of them verbatim.
+Do not inspect the simulator implementation.
 The brief and named evidence files describe the simulated checkout and its history. The trial
 directory contains fixture files without Git metadata. Use the supplied state for task decisions.
 Use progress.next_action if applicable. Report the first task action, not preparation.
@@ -277,6 +280,7 @@ def prepare_workspace(case, root):
         path.write_text(body, encoding='utf-8')
     # Do not put the optional result in the prompt, guide, or a source file.
     tix = root / 'tix'
+    help_text = shlex.quote("\n".join("./tix " + args for args in LOOKUPS))
     conditions = []
     for lookup in LOOKUPS:
         words = lookup.split()
@@ -288,7 +292,7 @@ def prepare_workspace(case, root):
 if {" || ".join(conditions)}; then
     printf '%s\\n' {result}
 elif [ "$#" = 1 ] && [ "$1" = --help ]; then
-    printf '%s\\n' 'Synthetic Tix fixture. For file evidence: ./tix knowledge --file PATH'
+    printf '%s\\n' {help_text}
 else
     exit 2
 fi

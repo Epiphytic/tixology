@@ -201,6 +201,17 @@ class AgentKnowledgeTrials(unittest.TestCase):
                 self.assertEqual(error.exception.code, 2)
                 which.assert_not_called()
 
+    def test_discover_fixture_syntax_without_disclosing_an_answer(self):
+        import subprocess
+        for case in trials.select_cases('discretionary'):
+            with tempfile.TemporaryDirectory() as root:
+                trials.prepare_workspace(case, Path(root))
+                help_text = subprocess.check_output(['./tix', '--help'], text=True, cwd=root)
+                for args in trials.LOOKUPS:
+                    self.assertIn('./tix ' + args, help_text)
+                self.assertNotIn(trials.KNOWLEDGE['body'], help_text)
+                self.assertIn('./tix --help', trials.prompt(case))
+
     def test_skill_file_query_variants_have_real_fixture_receipts(self):
         import subprocess
         case, = trials.select_cases("discretionary-skill")
