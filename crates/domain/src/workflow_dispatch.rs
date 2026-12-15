@@ -446,7 +446,10 @@ impl Operation<'_> {
                 .as_str()
                 .ok_or_else(Failure::internal)?;
             let node = self.load_node(task)?;
-            if !self.dispatch_role_grant_live(stage, &node.path, grant)? {
+            if !self.dispatch_role_grant_live(stage, &node.path, grant)?
+                || (matches!(stage, DispatchStage::Build)
+                    && !self.lifecycle_claim_eligible(task)?)
+            {
                 continue;
             }
             if !self.dispatch_budget_available(

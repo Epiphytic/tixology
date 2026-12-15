@@ -49,6 +49,25 @@ def add_phase(api, phase, branch):
     policy(api, f"{base}/{phase}/schedule", parallelism=2, build=2)
 
 
+def ordinary_budget_queue(api, root_path):
+    for task, branch, priority in [
+        ("legacy-blocked", root_path, 255), ("legacy-unrelated", "/task/", 1),
+    ]:
+        api("POST", PROJECT + "/nodes", {
+            "id": task, "path": f"{branch}{task}/", "title": task, "priority": priority,
+        }, status=201)
+        api("POST", PROJECT + f"/tasks/{task}/accept", {})
+    ready = api("GET", PROJECT + "/tasks/ready")
+    assert [row["id"] for row in ready] == ["legacy-unrelated"], ready
+    explained = api("GET", PROJECT + "/tasks/ready?explain=1")
+    assert [row["task"]["id"] for row in explained["tasks"]] == ["legacy-unrelated"], explained
+    why = api("GET", PROJECT + "/tasks/legacy-blocked/why")
+    assert not why["eligible"] and "managed_workflow" in {row["code"] for row in why["blockers"]}, why
+    api("POST", PROJECT + "/tasks/legacy-blocked/claim", {"lease_seconds": 30}, status=409)
+    legacy = api("POST", PROJECT + "/tasks/claim-next", {"lease_seconds": 30})
+    assert legacy["task"]["id"] == "legacy-unrelated", legacy
+
+
 def exercise(host, path, signer):
     state = path / "project"
     root_path = BRANCH + "budget-root/"
@@ -66,14 +85,7 @@ def exercise(host, path, signer):
         api("POST", BUDGET, POLICY, actor=3, status=403)
         api("POST", BUDGET, POLICY)
         api("POST", BUDGET, {**POLICY, "depth": 4}, status=409)
-        for task, branch in [("legacy-blocked", root_path), ("legacy-unrelated", "/task/")]:
-            api("POST", PROJECT + "/nodes", {"id": task, "path": f"{branch}{task}/", "title": task}, status=201)
-            api("POST", PROJECT + f"/tasks/{task}/accept", {})
-        ready = api("GET", PROJECT + "/tasks/ready")
-        assert {row["id"] for row in ready} == {"legacy-unrelated"}, ready
-        api("POST", PROJECT + "/tasks/legacy-blocked/claim", {"lease_seconds": 30}, status=409)
-        legacy = api("POST", PROJECT + "/tasks/claim-next", {"lease_seconds": 30})
-        assert legacy["task"]["id"] == "legacy-unrelated", legacy
+        ordinary_budget_queue(api, root_path)
         contexts = {}
         for task, phase in phase_by_task.items():
             branch = (root_path if phase.startswith("budget") else BRANCH) + phase + "/"

@@ -307,7 +307,6 @@ impl Operation<'_> {
                 if step["route"].is_null()
                     || !step["unavailable"].is_null()
                     || (require_capacity && !self.schedule_has_capacity(task, stage, false)?)
-                    || (stage == ScheduleStage::Build && !self.lifecycle_claim_eligible(task)?)
                 {
                     continue;
                 }

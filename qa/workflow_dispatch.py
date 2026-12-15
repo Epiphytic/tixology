@@ -209,6 +209,8 @@ def timed_policy_parity(host, root, signer):
         assert api("POST", CLAIM, call_body("before-expiry", task="governed"), actor=3)["task_id"] is None
         sleep(max(0, until - time()) + 0.1)
         assert [row["code"] for row in api("GET", why, actor=3)["blockers"]] == ["lifecycle_policy"]
+        schedule = api("GET", PROJECT + "/phases/release/schedule", actor=3)
+        assert [row["task_id"] for row in schedule["ready"]] == ["governed"], schedule
         assert api("GET", queue, actor=3)["tasks"] == []
         assert api("POST", CLAIM, call_body("after-expiry", task="governed"), actor=3)["task_id"] is None
 
