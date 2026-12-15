@@ -80,29 +80,38 @@ Run the unit and installed-hook fixtures.
 python3 -B -m unittest qa.test_live_notification_delivery qa.test_memory_delivery qa.test_assignment_inventory
 ```
 
-Run the host fixture with an installed Codex CLI or Claude Code. Set `--host`
+Run the host fixture with an installed Codex CLI or Claude Code. Use
+`--revision 94aae122` to select the qualified plugin snapshot. Set `--host`
 to the host under test. Use `--variant` to select the case. Add `--tokenize`
 only when the local tokenizer cache contains the required vocabulary.
 
 ```sh
-PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant peer
-PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --variant peer --edit
-PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --variant resume
-PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant on-demand
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant peer --revision 94aae122
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --variant peer --edit --revision 94aae122
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --variant resume --revision 94aae122
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --variant on-demand --revision 94aae122
 ```
 
-Run the upgrade and rollback fixture. It verifies zero, four, and zero memory
-hook registrations across the three installs in a single disposable home.
-Both hosts restore the initial plugin file bytes and permission modes on
-rollback. Codex also verifies its installed cache against each archive.
-Claude uses its local plugin directory. No persisted host trust changes are
-necessary. Both hosts also ran the older archive with a mid-session memory
-publication. Each host completed the file read with zero eligibility calls
-and zero memory receipts.
+Run the upgrade and rollback fixture. It starts the host at each of the
+three steps in a single disposable home. Claude uses the same
+`--plugin-dir` path at all three steps. Each run receives a memory publication
+after the first model request. Both hosts read the file at all three steps.
+Only the middle step sends memory to the model. The eligibility call counts
+are zero, four, and zero, with one content read at the middle step.
+
+The fixture compares the restored files with the initial files. It checks
+byte equality and the permission modes observed on disk in the Codex
+cache and the Claude plugin directory. Codex also compares the installed
+bytes and executable bits with the extracted archive. The archive comparison
+does not qualify permissions removed or normalized during extraction.
+No persisted host trust changes are necessary. Use `--prior-plugin` to
+run either host with the older archive and confirm that it completes the file
+read without executing a memory hook.
 
 ```sh
-PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --upgrade-from 2eb30b9e
-PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --upgrade-from 2eb30b9e
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --upgrade-from 2eb30b9e --revision 94aae122
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --upgrade-from 2eb30b9e --revision 94aae122
+PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host codex --revision 2eb30b9e --prior-plugin
 PYTHONPATH=qa python3 -B qa/live_notification_delivery.py --host claude --revision 2eb30b9e --prior-plugin
 ```
 

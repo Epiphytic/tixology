@@ -1,7 +1,7 @@
 """Qualify live notification receipts without external model or project services."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from hashlib import sha1, sha256
 from hmac import digest as mac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -268,13 +268,13 @@ def stage_assignment(host, root, env, destination):
     return binding
 
 
-def plugin_inventory(path):
+def plugin_inventory(path, *, mode_mask=0o7777):
     inventory = {}
     for file in path.rglob("*"):
         if file.is_symlink():
             raise RuntimeError("unexpected symlink in plugin inventory")
         if file.is_file():
-            inventory[file.relative_to(path)] = (file.read_bytes(), stat.S_IMODE(file.stat().st_mode))
+            inventory[file.relative_to(path)] = (file.read_bytes(), stat.S_IMODE(file.stat().st_mode) & mode_mask)
     return inventory
 
 
@@ -300,9 +300,17 @@ def install_plugin(work, root, env, host, revision, *, registered=False):
         execute(["codex", "plugin", "marketplace", "add", str(market), "--json"], work, env)
     info = json.loads(execute(["codex", "plugin", "add", "agent-turn@tixology", "--json"], work, env).stdout)
     installed = Path(info["installedPath"])
-    if not installed.is_relative_to(Path(env["CODEX_HOME"])) or plugin_inventory(source) != plugin_inventory(installed):
+    if (not installed.is_relative_to(Path(env["CODEX_HOME"])) or
+            plugin_inventory(source, mode_mask=0o111) != plugin_inventory(installed, mode_mask=0o111)):
         raise RuntimeError("installed plugin differs from the local archive")
     return installed
+
+
+def validate_installation_cycle(manifests, restored, reports):
+    return (manifests == [0, 4, 0] and restored and len(reports) == 3
+            and all(report["qualified"] for report in reports)
+            and [bool(report["eligibility_calls"]) for report in reports] == [False, True, False]
+            and [report["content_reads"] for report in reports] == [0, 1, 0])
 
 
 def installation_cycle(host, old, new):
@@ -312,6 +320,8 @@ def installation_cycle(host, old, new):
         workspace = prepare_workspace(root, env)
         manifests = []
         inventories = []
+        reports = []
+        paths = []
         for index, revision in enumerate((old, new, old)):
             if host == "codex" and index:
                 execute(["codex", "plugin", "remove", "agent-turn@tixology", "--json"], workspace, env)
@@ -321,9 +331,15 @@ def installation_cycle(host, old, new):
                         for groups in manifest["hooks"].values() for group in groups for hook in group["hooks"])
             manifests.append(count)
             inventories.append(plugin_inventory(plugin))
+            paths.append(plugin)
+            report = scenario(host, "peer", revision, installed=(root, workspace, env, plugin, index))
+            reports.append({**report, "qualified": validate_report(report, prior_plugin=index != 1)})
         restored = inventories[0] == inventories[2] != inventories[1]
+        same_path = len(set(paths)) == 1
         return {"host": host, "memory_hook_counts": manifests, "restored_inventory": restored,
-                "qualified": manifests == [0, 4, 0] and restored}
+                "same_plugin_path": same_path, "reports": reports,
+                "qualified": (host != "claude" or same_path)
+                and validate_installation_cycle(manifests, restored, reports)}
 
 
 def run_host(model, command, work, env, binding, assigned_host):
@@ -338,28 +354,34 @@ def run_host(model, command, work, env, binding, assigned_host):
                                f"stderr_bytes={len(stderr)}, stdout_bytes={len(stdout)}")
 
 
-def scenario(host, variant, revision, encode=None, *, edit=False):
+def scenario(host, variant, revision, encode=None, *, edit=False, installed=None):
     original_import_path = list(sys.path)
     try:
-        return run_scenario(host, variant, revision, encode, edit=edit)
+        return run_scenario(host, variant, revision, encode, edit=edit, installed=installed)
     finally:
         sys.path[:] = original_import_path
 
 
-def run_scenario(host, variant, revision, encode=None, *, edit=False):
+def run_scenario(host, variant, revision, encode=None, *, edit=False, installed=None):
     from codex_startup_receipt import assigned_host
     plugin_modules = str(ROOT / "integrations/agent-turn/scripts")
     if plugin_modules not in sys.path:
         sys.path.insert(0, plugin_modules)
 
-    with TemporaryDirectory(prefix="tix-au37-notices-") as temporary:
-        root = Path(temporary).resolve()
-        env = isolated_environment(root)
-        work = prepare_workspace(root, env)
-        plugin = install_plugin(work, root, env, host, revision)
-        same = "d" * 64
+    scope = nullcontext() if installed else TemporaryDirectory(prefix="tix-au37-notices-")
+    with scope as temporary:
+        if installed:
+            root, work, launch_env, plugin, index = installed
+            env = dict(launch_env)
+        else:
+            root = Path(temporary).resolve()
+            env = isolated_environment(root)
+            work = prepare_workspace(root, env)
+            plugin = install_plugin(work, root, env, host, revision)
+            index = 0
+        same = f"{index + 1:064x}"
         other = "e" * 64
-        state = root / "assignment"
+        state = root / f"assignment-{index}"
         binding = stage_assignment(host, state, env, None if variant in {"control", "on-demand"} else same)
         item = dict(id="fixture-memory", project="fixture", file="target.txt", meaningful_revision=1,
                     criticality="critical", reason="critical", meaningful_at=1, body=MEMORY,
@@ -426,6 +448,7 @@ def run_scenario(host, variant, revision, encode=None, *, edit=False):
             run_host(model, command, work, env, binding, assigned_host)
             elapsed = round((perf_counter() - started) * 1000, 2)
             receipts = model.receipts
+        calls_before_resume = [json.loads(line) for line in (state / "counts.jsonl").read_text().splitlines()]
         resume_receipts = []
         if variant == "resume":
             from intake import session_receipt
@@ -440,11 +463,14 @@ def run_scenario(host, variant, revision, encode=None, *, edit=False):
                 run_host(model, command, work, env, binding, assigned_host)
                 resume_receipts = model.receipts
         calls = [json.loads(line) for line in (state / "counts.jsonl").read_text().splitlines()]
+        resume_calls = calls[len(calls_before_resume):]
         return {"host": host, "variant": variant, "publications": publications, "edit": edit, "edit_observed": (work / "target.txt").read_text() == EDIT + "\n",
                 "requests": len(receipts), "receipts": receipts, "resume_receipts": resume_receipts,
                 "elapsed_ms": elapsed, "eligibility_calls": calls.count(["learn", "eligible"]),
                 "content_reads": calls.count(["learn", "read"]),
                 "self_candidates": calls.count(["response", "self-candidate"]),
+                "resume_eligibility_calls": resume_calls.count(["learn", "eligible"]),
+                "resume_content_reads": resume_calls.count(["learn", "read"]),
                 "commit_lookups": calls.count(["learn", "commit-origin"]),
                 "extra_requests": max(0, len(receipts) - 2),
                 "provider_retries": max(0, len(receipts) - len(actions) - 1)}
@@ -492,8 +518,9 @@ def validate_report(result, *, prior_plugin=False):
             return False
         if variant == "resume":
             resumed = result["resume_receipts"]
-            return len(resumed) == 2 and all(sum(label == "memory" for _, label in row["markers"]) <= 1
-                                             for row in resumed)
+            return (len(resumed) == 2 and ["tool", "file"] in resumed[-1]["markers"]
+                    and result["resume_eligibility_calls"] > 0 and result["resume_content_reads"] == 0
+                    and all(sum(label == "memory" for _, label in row["markers"]) <= 1 for row in resumed))
         return True
     if variant == "commit-peer":
         expected = [["developer", "commit"]] + file if codex else file + [["tool", "commit"]]

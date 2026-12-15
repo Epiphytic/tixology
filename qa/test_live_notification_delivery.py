@@ -53,13 +53,18 @@ class ReceiptProjection(unittest.TestCase):
     def test_self_silence_requires_a_candidate_at_the_hook(self):
         from qa.live_notification_delivery import validate_report
 
-        report = dict(variant="self-fresh", host="codex", publications=["memory"], edit=False,
-                      eligibility_calls=3, content_reads=0, self_candidates=0, commit_lookups=3,
-                      provider_retries=0, requests=2, extra_requests=0,
-                      receipts=[{"markers": []}, {"markers": [["tool", "file"]]}])
-        self.assertFalse(validate_report(report))
-        self.assertTrue(validate_report(report | {"self_candidates": 1}))
-        self.assertFalse(validate_report(report | {"self_candidates": 1, "content_reads": 1}))
+        for host, role in (("codex", "developer"), ("claude", "user")):
+            for variant in ("self", "self-fresh", "self-edit", "self-edit-fresh"):
+                with self.subTest(host=host, variant=variant):
+                    report = dict(variant=variant, host=host, publications=["memory"], edit=False,
+                                  eligibility_calls=3, content_reads=0, self_candidates=1, commit_lookups=3,
+                                  provider_retries=0, requests=2, extra_requests=0,
+                                  receipts=[{"markers": []}, {"markers": [["tool", "file"]]}])
+                    self.assertTrue(validate_report(report))
+                    self.assertFalse(validate_report(report | {"self_candidates": 0}))
+                    self.assertFalse(validate_report(report | {"content_reads": 1}))
+                    leak = [{"markers": []}, {"markers": [["tool", "file"], [role, "memory"]]}]
+                    self.assertFalse(validate_report(report | {"receipts": leak}))
 
     def test_all_host_receipt_forms(self):
         from qa.live_notification_delivery import validate_report
@@ -97,3 +102,35 @@ class ReceiptProjection(unittest.TestCase):
                             self.assertFalse(validate_report(result | {field: 1}))
                     if result["edit"]:
                         self.assertFalse(validate_report(result | {"edit_observed": False}))
+
+    def test_installation_cycle_requires_all_three_host_receipts(self):
+        from qa.live_notification_delivery import validate_installation_cycle
+
+        observed = [{"qualified": True, "eligibility_calls": 0, "content_reads": 0},
+                    {"qualified": True, "eligibility_calls": 4, "content_reads": 1},
+                    {"qualified": True, "eligibility_calls": 0, "content_reads": 0}]
+        self.assertTrue(validate_installation_cycle([0, 4, 0], True, observed))
+        self.assertFalse(validate_installation_cycle([0, 4, 0], True, []))
+        self.assertFalse(validate_installation_cycle([0, 4, 0], False, observed))
+        self.assertFalse(validate_installation_cycle([0, 4, 0], True, [observed[0]] * 3))
+
+    def test_resume_rejects_duplicate_notices_and_requires_a_file_result(self):
+        from qa.live_notification_delivery import validate_report
+
+        file = [["tool", "file"]]
+        for host, role in (("codex", "developer"), ("claude", "user")):
+            with self.subTest(host=host):
+                memory = [[role, "memory"]]
+                context = memory + file if host == "codex" else file + memory
+                report = dict(variant="resume", host=host, publications=["memory"], edit=False,
+                              eligibility_calls=7, content_reads=1, provider_retries=0, requests=2,
+                              extra_requests=0, receipts=[{"markers": []}, {"markers": context}],
+                              resume_eligibility_calls=3, resume_content_reads=0,
+                              resume_receipts=[{"markers": context}, {"markers": context}])
+                self.assertTrue(validate_report(report))
+                for final in ([], memory, context + memory):
+                    receipts = [{"markers": context}, {"markers": final}]
+                    self.assertFalse(validate_report(report | {"resume_receipts": receipts}))
+                self.assertFalse(validate_report(report | {"resume_receipts": []}))
+                self.assertFalse(validate_report(report | {"resume_eligibility_calls": 0}))
+                self.assertFalse(validate_report(report | {"resume_content_reads": 1}))
