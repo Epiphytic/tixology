@@ -14,6 +14,8 @@ use crate::{
     validate_id,
 };
 
+mod requirements;
+
 pub(super) const FORMAT: &str = "execution-brief-v1";
 const MAX_BRIEF_BYTES: usize = 512 * 1024;
 const MAX_REFERENCES: usize = 256;
@@ -259,10 +261,11 @@ impl Operation<'_> {
 
         let references = self.brief_references(id, revision, &task, &branches, &mut budget)?;
         let dependencies = self.brief_dependencies(&task, &mut budget)?;
+        let requirements = requirements::project(&task, revision, references.len(), &policy);
 
         envelope(json!({
             "format":FORMAT, "project":self.project, "generation":claim.generation,
-            "revision":revision, "task":task, "progress":progress,
+            "revision":revision, "task":task, "progress":progress, "requirements":requirements,
             "rules":rules, "policy":{
                 "ready":policy["ready"], "requirements":policy["requirements"],
                 "conflicts":policy["conflicts"], "missing_permissions":policy["missing_permissions"],

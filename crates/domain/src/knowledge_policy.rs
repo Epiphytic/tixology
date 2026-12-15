@@ -8,6 +8,7 @@ use crate::{
     Failure, Operation,
     authority::{ACTIONS, READ},
     forest::{not_found, tree},
+    ticket_fields::{self, Field},
     validate_id,
 };
 
@@ -247,6 +248,14 @@ impl Affected {
                 let path = normalize_relative(value);
                 valid_repo_path(path, false).then_some(path)
             })?;
+        }
+        if let Some(Field::Items(files)) = ticket_fields::read(document, "files") {
+            for file in files {
+                let path = normalize_relative(file);
+                if valid_repo_path(path, false) {
+                    insert_affected(&mut affected.files, path)?;
+                }
+            }
         }
         collect_affected(
             declared.get("components"),
@@ -636,7 +645,7 @@ pub(super) fn valid_capability(value: &str) -> bool {
     value.len() <= MAX_PATH_BYTES && NamedNode::new(value).is_ok()
 }
 
-fn normalize_relative(path: &str) -> &str {
+pub(super) fn normalize_relative(path: &str) -> &str {
     path.strip_prefix("./").unwrap_or(path)
 }
 

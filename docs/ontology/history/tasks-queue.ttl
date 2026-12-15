@@ -112,7 +112,9 @@ tx:checkTaskReadBeforeGraphAssessment a tx:Decision ;
 tx:history tx:includes tx:unfinishedTicketDiscoveryChange .
 
 tx:unfinishedTicketDiscoveryChange a tx:PullRequest ;
-    tx:number 427 ; tx:state "open" ;
+    tx:number 427 ; tx:state "merged" ;
+    tx:mergeCommit commit:e892cb24e26ef95ecf7e028d35373979bb3f52a0 ;
+    tx:mergedAt "2026-12-15T19:45:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/427> ;
     rdfs:label "feat(cli): list and search unfinished tickets by default" ;
     tx:workItem "au-22" ;
