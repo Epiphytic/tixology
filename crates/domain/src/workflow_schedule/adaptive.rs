@@ -37,7 +37,7 @@ struct Observation {
 
 impl Observation {
     fn is_progress(&self) -> bool {
-        matches!(self.kind.as_str(), "diff" | "test" | "log" | "resolved")
+        self.kind != "accepted" && tixology::stale::scaling_progress(&self.kind)
     }
 
     fn valid(&self) -> bool {
@@ -45,10 +45,9 @@ impl Observation {
             && if self.is_progress() {
                 self.other.is_none()
             } else {
-                matches!(
-                    self.kind.as_str(),
-                    "overlap" | "invalidated" | "repair" | "review_retry" | "test_retry"
-                ) && self.other.as_ref().is_some_and(|other| other != &self.id)
+                (matches!(self.kind.as_str(), "overlap" | "invalidated" | "repair")
+                    || tixology::stale::retry(&self.kind))
+                    && self.other.as_ref().is_some_and(|other| other != &self.id)
             }
     }
 }

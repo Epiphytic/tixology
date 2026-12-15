@@ -24,6 +24,7 @@ mod scope_config;
 mod secrets_runtime;
 mod session;
 mod setup;
+mod stale;
 mod ticket_lint;
 mod trace_report;
 mod trace_store;
@@ -345,6 +346,8 @@ enum Command {
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
     Current(agent::AssignmentArgs),
+    /// Diagnose stale work, bounded waits, and missing worker visibility
+    Stale(stale::Options),
     /// Find applicable project knowledge or reread a source by ID
     #[command(
         subcommand_precedence_over_arg = true,
@@ -875,6 +878,7 @@ impl Command {
             | Self::Learn(_) => {
                 unreachable!("command has a signed dispatcher")
             }
+            Self::Stale(args) => args.request()?,
             Self::Actions(command) => command.request()?,
             Self::Approve { id } | Self::Reject { id } => {
                 unreachable!("review command {id} handled separately")
@@ -1859,6 +1863,11 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if let Command::Stale(args) = &options.command {
+        if let Some(path) = &args.replay {
+            return args.run_replay(path);
+        }
+    }
     if matches!(&options.command, Command::Current(args) if args.id.is_none())
         && env::var_os("TIXOLOGY_TURN_BINDING").is_none()
     {
@@ -2467,6 +2476,34 @@ mod tests {
 #[cfg(test)]
 mod agent_command_tests {
     use super::*;
+
+    #[test]
+    fn stale_requires_one_source_and_valid_thresholds() {
+        for arguments in [
+            vec!["tix", "stale", "--phase", "release"],
+            vec![
+                "tix",
+                "stale",
+                "--replay",
+                "-",
+                "--idle-seconds",
+                "1",
+                "--retry-limit",
+                "3",
+            ],
+        ] {
+            assert!(Options::try_parse_from(arguments).is_ok());
+        }
+        for arguments in [
+            vec!["tix", "stale"],
+            vec!["tix", "stale", "--phase", "release", "--replay", "-"],
+            vec!["tix", "stale", "--phase", "release", "--idle-seconds", "0"],
+            vec!["tix", "stale", "--phase", "release", "--retry-limit", "65"],
+        ] {
+            assert!(Options::try_parse_from(arguments).is_err());
+        }
+    }
+
     #[test]
     fn agent_commands_accept_documented_invocations() {
         for command in [

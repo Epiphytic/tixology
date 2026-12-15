@@ -47,6 +47,9 @@ alone cannot confirm that a write took effect. Use
 `tix trace recovery-report --run-id RUN` for the selected project. Use
 `--local` to read failures that have no resolved project in the current
 checkout or directory. Check `coverage` for known dropped or evicted events.
+A project administrator can use `tix stale --phase PHASE` to inspect lease
+expiry and verified progress before choosing a recovery action. Use a trusted
+[local evidence replay](stale.md) to evaluate worker visibility and bounded waits.
 
 For a lost lifecycle response, read `tix learn receipt ID SEQUENCE --json`.
 Compare the ID, sequence, actor, action and evidence with the attempted
