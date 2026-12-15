@@ -1041,6 +1041,7 @@ tx:attendedRecoveryReviewedTransformation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py> .
 
 tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
+    rdfs:comment "Builders can save progress without releasing a lease. Submit, hold and decision requests can include progress in the same transaction as the transition and receipt." ;
     rdfs:label "Release the ordinary builder after an acknowledged handoff" ;
     rdfs:comment "A current legacy readiness blocks detached release. An explicit hold is permitted after an independent reviewer records a changes-requested decision. The unconsumed readiness must match the current signer, claim, generation and work revision. A live reviewer acquisition blocks the hold. The named coordinator is distinct from the claimant and needs current scoped read and write authority. The signed release receipt records the original turn, rejected artifact head, review generation, reviewer, and decision time. The hold keeps the decision and its consumption state. After resume, both review submission paths require a different artifact head for that work revision.",
         "A private shared checkpoint directory lets the launcher make a Git bundle for the selected commit. The worktree must be clean. A linked worktree can use a read-only common Git directory. The default size limit is 256 MiB. A configured limit must be between 1 KiB and 1 GiB. The launcher verifies the exact single head in an empty repository. It adds the bundle location and SHA-256 to the signed evidence. Keep the directory available to the authorized reviewer and integrator.",
@@ -1060,6 +1061,7 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         tx:acceptedTurnOutboxSelectorRecovery,
         tx:attendedOriginalSignerRecovery,
         tx:claimantArtifactReviewReadiness,
+        tx:taskProgressHandoffs,
         tx:detachedReleaseReceiptByClaim,
         tx:detachedReviewFeedbackIntake,
         tx:detachedReviewRoleEnrollment,
@@ -1091,7 +1093,8 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0045_detached_claim_review.sql> ;
     tx:partOf tx:agentWorkflows ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/1a6bde2f0e7e3f989cb2b5357bd24d34f781017e/qa/agent_turn.py#L1075>,
         <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1680>,
         <https://github.com/Epiphytic/tixology/blob/c8e226685e99227d4ee051e4025d02ab5d690560/qa/agent_turn.py#L1691>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,

@@ -345,6 +345,7 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "The unit target checks the execution brief examples. Each host conformance target checks signed progress reports across restart and replay." ;
     rdfs:comment "The unit suite checks assignment baseline coverage against a synthetic cohort with missing reports." ;
     rdfs:comment "The unit suite runs the conditional merge tests. Preview QA builds the CLI with workflow-role-preview and interrupts a conditional merge after the simulated GitHub write on each selected host." ;
     rdfs:comment "Run make registry for both hosts. The conformance runner also exercises signed registry publication, reads, conflicts and withdrawal on each selected host." ;
@@ -408,7 +409,9 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_execution_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_mirror.py>,

@@ -13,7 +13,7 @@ use crate::{
 };
 
 const MAX_LEASE_SECONDS: i64 = 3600;
-const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+pub(super) const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const READY_PAGE_SIZE: u16 = 100;
 
 // Grant ancestry is bounded by the delegation depth limit.
@@ -790,7 +790,7 @@ impl Operation<'_> {
 
         self.audit_mutation("claim", &node.path, &grant)?;
         if exact.is_some() {
-            return Ok(exact_lease_response(&node, &lease, acquired_revision));
+            return self.exact_lease_response(&node, &lease, acquired_revision);
         }
         let task = self.task_response(id, &node, &state, "leased")?;
         Ok(lease_response(task, &lease))
@@ -856,12 +856,26 @@ impl Operation<'_> {
             let revision = lease["acquired_revision"]
                 .as_i64()
                 .ok_or_else(Failure::internal)?;
-            return Ok(Some(exact_lease_response(node, &lease, revision)));
+            return self.exact_lease_response(node, &lease, revision).map(Some);
         }
         if task["last_generation"].as_str() != exact.input.previous_generation.as_deref() {
             return Err(not_ready());
         }
         Ok(None)
+    }
+
+    fn exact_lease_response(
+        &self,
+        node: &StoredNode,
+        lease: &Value,
+        revision: i64,
+    ) -> Result<Value, Failure> {
+        let mut response = lease_response(json!({"id": node.id, "path": node.path}), lease);
+        response["revision"] = json!(revision);
+        let generation = lease["generation"].as_str().ok_or_else(Failure::internal)?;
+        // Preserve the acquired handoff on replay after this lease records a checkpoint.
+        self.attach_latest_handoff(&node.id, Some(generation), &mut response)?;
+        Ok(response)
     }
 
     pub(super) fn check_lease(&self, id: &str, token: &str) -> Result<StoredNode, Failure> {
@@ -1376,12 +1390,6 @@ fn with_state(mut node: Value, assignee: Value, status: &str) -> Value {
 fn lease_response(task: Value, lease: &Value) -> Value {
     let claim = lease["token"].as_str().map(claim_id);
     json!({"task": task, "token": lease["token"], "expires_at": lease["expires_at"], "claim_id": claim, "generation":lease["generation"], "claim_grant_id":lease["claim_grant_id"]})
-}
-
-fn exact_lease_response(node: &StoredNode, lease: &Value, revision: i64) -> Value {
-    let mut response = lease_response(json!({"id": node.id, "path": node.path}), lease);
-    response["revision"] = json!(revision);
-    response
 }
 
 pub(super) fn claim_id(token: &str) -> String {

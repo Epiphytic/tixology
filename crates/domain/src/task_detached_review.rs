@@ -7,6 +7,7 @@ use crate::{
     authority::{APPROVE, CLAIM, READ, WRITE, validate_principal},
     forest::{StoredNode, not_found, tree},
     phase_acceptance::validate_revision,
+    task_handoffs::Progress,
     tasks::claim_id,
     validate_id,
     workflow_artifacts::valid_sha256,
@@ -29,6 +30,18 @@ struct Release {
     evidence: String,
     next_owner: Option<String>,
     recovery_approval: Option<String>,
+    progress: Option<Progress>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Checkpoint {
+    token: Option<String>,
+    claim_id: String,
+    generation: String,
+    revision: i64,
+    operation_id: String,
+    progress: Progress,
 }
 
 const RECOVERY_APPROVAL: &str = "recovery-approval";
@@ -64,6 +77,7 @@ struct Decision {
     decision: String,
     evidence: String,
     builder_feedback: Option<String>,
+    progress: Option<Progress>,
 }
 
 #[derive(Deserialize)]
@@ -586,12 +600,7 @@ impl Operation<'_> {
         let node = self.detached_node(id, CLAIM)?;
         let input: Release = self.parse()?;
         evidence(&input.evidence)?;
-        if !valid_sha256(&input.claim_id) || !valid_sha256(&input.generation) || input.revision <= 0
-        {
-            return Err(Failure::bad_request(
-                "invalid detached review claim binding",
-            ));
-        }
+        check_handoff_binding(&input.claim_id, &input.generation, input.revision)?;
         let (action, state) = match (
             hold,
             input.artifact_head.as_deref(),
@@ -630,6 +639,12 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?
                 .push(json!(approval));
         }
+        if let Some(progress) = &input.progress {
+            exact
+                .as_array_mut()
+                .ok_or_else(Failure::internal)?
+                .push(json!(progress));
+        }
         if let Some(reply) = self.detached_replay(id, &input.operation_id, action, &exact)? {
             return Ok(reply);
         }
@@ -639,19 +654,13 @@ impl Operation<'_> {
         {
             return Err(conflict("hold owner lacks scoped read and write authority"));
         }
-        let token = input
-            .token
-            .as_deref()
-            .filter(|value| claim_id(value) == input.claim_id)
-            .ok_or_else(|| conflict("lease is no longer current"))?;
-        self.check_lease(id, token)?;
-        let lease = self
-            .active_work_lease(id)?
-            .ok_or_else(|| conflict("lease is no longer current"))?;
-        if lease["generation"] != input.generation
-            || self.workflow_pin(id)?.is_some()
-            || self.detached_review_blocks_claim(id)?
-        {
+        let token = self.check_handoff_lease(
+            id,
+            &input.claim_id,
+            &input.generation,
+            input.token.as_deref(),
+        )?;
+        if self.workflow_pin(id)?.is_some() || self.detached_review_blocks_claim(id)? {
             return Err(conflict(
                 "task cannot enter detached review from this lease",
             ));
@@ -711,7 +720,67 @@ impl Operation<'_> {
         if let Some(legacy) = legacy {
             reply["legacy_review"] = legacy;
         }
+        if let Some(progress) = &input.progress {
+            reply["handoff"] = self.append_handoff(
+                id,
+                input.revision,
+                &input.generation,
+                &input.operation_id,
+                progress,
+                None,
+            )?;
+        }
         self.save_detached_receipt(id, &input.operation_id, action, &exact, reply)
+    }
+
+    pub(super) fn checkpoint_handoff(&self, id: &str) -> Result<Value, Failure> {
+        self.detached_node(id, CLAIM)?;
+        let input: Checkpoint = self.parse()?;
+        operation_id(&input.operation_id)?;
+        check_handoff_binding(&input.claim_id, &input.generation, input.revision)?;
+        let digest = request_digest(&json!([input.claim_id, input.revision, input.progress]));
+        let handoff = if let Some(receipt) =
+            self.checkpoint_replay(id, &input.generation, &input.operation_id, &digest)?
+        {
+            receipt
+        } else {
+            self.check_handoff_lease(
+                id,
+                &input.claim_id,
+                &input.generation,
+                input.token.as_deref(),
+            )?;
+            self.check_detached_work_revision(id, input.revision)?;
+            self.append_handoff(
+                id,
+                input.revision,
+                &input.generation,
+                &input.operation_id,
+                &input.progress,
+                Some(&digest),
+            )?
+        };
+        Ok(json!({"handoff": handoff}))
+    }
+
+    fn check_handoff_lease<'a>(
+        &self,
+        id: &str,
+        claim: &str,
+        generation: &str,
+        token: Option<&'a str>,
+    ) -> Result<&'a str, Failure> {
+        let token = token
+            .filter(|value| claim_id(value) == claim)
+            .ok_or_else(|| conflict("lease is no longer current"))?;
+        self.check_lease(id, token)?;
+        if !self
+            .active_work_lease(id)?
+            .is_some_and(|lease| lease["generation"] == generation)
+        {
+            return Err(conflict("lease is no longer current"));
+        }
+        Ok(token)
     }
 
     pub(super) fn acquire_detached_review(&self, id: &str) -> Result<Value, Failure> {
@@ -754,13 +823,9 @@ impl Operation<'_> {
               review_generation=lower(hex(randomblob(32))), review_expires_at=?3 WHERE task_id=?1",
             &[json!(id), json!(self.req.principal), json!(expiry)],
         )?;
-        self.save_detached_receipt(
-            id,
-            &input.operation_id,
-            "acquire",
-            &exact,
-            self.detached_current(id)?,
-        )
+        let mut reply = self.detached_current(id)?;
+        self.attach_latest_handoff(id, None, &mut reply)?;
+        self.save_detached_receipt(id, &input.operation_id, "acquire", &exact, reply)
     }
 
     pub(super) fn decide_detached_review(&self, id: &str) -> Result<Value, Failure> {
@@ -787,7 +852,10 @@ impl Operation<'_> {
             evidence(feedback)?;
             exact.push(json!(feedback));
         }
-        // Keep the digest input for decisions without feedback unchanged.
+        if let Some(progress) = &input.progress {
+            exact.push(json!(progress));
+        }
+        // Keep the digest input for existing clients unchanged.
         let exact = Value::Array(exact);
         if let Some(reply) = self.detached_replay(id, &input.operation_id, "decision", &exact)? {
             return Ok(reply);
@@ -800,7 +868,8 @@ impl Operation<'_> {
         {
             return Err(conflict("detached review acquisition is no longer current"));
         }
-        self.check_detached_work_revision(id, integer(&row, "revision")?)?;
+        let revision = integer(&row, "revision")?;
+        self.check_detached_work_revision(id, revision)?;
         self.detached_watch(id)?;
         self.query(
             "UPDATE task_detached_review SET state=?2 WHERE task_id=?1",
@@ -814,6 +883,16 @@ impl Operation<'_> {
         reply["decision_evidence"] = json!(input.evidence);
         if let Some(feedback) = input.builder_feedback {
             reply["builder_feedback"] = json!(feedback);
+        }
+        if let Some(progress) = &input.progress {
+            reply["handoff"] = self.append_handoff(
+                id,
+                revision,
+                &input.review_generation,
+                &input.operation_id,
+                progress,
+                None,
+            )?;
         }
         self.save_detached_receipt(id, &input.operation_id, "decision", &exact, reply)
     }
@@ -852,6 +931,7 @@ impl Operation<'_> {
         reply["resume_actor"] = json!(self.req.principal);
         reply["resume_evidence"] = json!(input.evidence);
         reply["coordinator_recovery"] = json!(recovery);
+        self.attach_latest_handoff(id, None, &mut reply)?;
         self.save_detached_receipt(id, &input.operation_id, "resume", &exact, reply)
     }
 
@@ -916,6 +996,15 @@ impl Operation<'_> {
         }
         Ok(())
     }
+}
+
+fn check_handoff_binding(claim: &str, generation: &str, revision: i64) -> Result<(), Failure> {
+    if !valid_sha256(claim) || !valid_sha256(generation) || revision <= 0 {
+        return Err(Failure::bad_request(
+            "invalid detached review claim binding",
+        ));
+    }
+    Ok(())
 }
 
 fn integer(row: &Value, key: &str) -> Result<i64, Failure> {

@@ -1088,7 +1088,9 @@ tx:localAssertionPatchesChange a tx:PullRequest ;
 tx:history tx:includes tx:executionBriefBaselineChange .
 
 tx:executionBriefBaselineChange a tx:PullRequest ;
-    tx:number 392 ; tx:state "open" ;
+    tx:number 392 ; tx:state "merged" ;
+    tx:mergeCommit commit:28fa747ce299f9782bf1a7c158efe37a107cbe2f ;
+    tx:mergedAt "2026-12-15T07:56:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/392> ;
     rdfs:label "test: define execution brief contracts and baseline (AK01)" ;
     tx:workItem "import-44d013fab3d6ad0f7607fe5a4c0ee4dfea4ab6554864ac9537792f6fa9154118" ;
@@ -1109,3 +1111,30 @@ tx:separateRequiredBriefFromOptionalKnowledge a tx:Decision ;
     tx:affects tx:executionBriefBaseline, tx:claimContext ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c2ecaa334bc395587add6b21a7f3852e2cedbabd/docs/agent-knowledge.md>,
         <https://github.com/Epiphytic/tixology/blob/741f5c77f481e3fae75f385bca8209e3493f0c94/qa/fixtures/execution-brief-v1.json> .
+
+tx:history tx:includes tx:taskProgressHandoffsChange .
+
+tx:taskProgressHandoffsChange a tx:PullRequest ;
+    tx:number 394 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/394> ;
+    rdfs:label "feat(tasks): persist recoverable role handoffs and checkpoints (AK02)" ;
+    tx:workItem "import-b12b189971e834484ade50e2eaaa8baf000b59e85ffc43d5e21153c0ba555047" ;
+    tx:follows tx:executionBriefBaselineChange ;
+    rdfs:comment "Add schema 107, signed progress checkpoints and optional reports on detached transitions. Return the report to the next role. Add host conformance checks and run the brief examples in the unit suite. Update both graphs and record the merge of PR 392." ;
+    tx:affects tx:taskProgressHandoffs, tx:ordinaryDetachedWorkerHandoff, tx:claimContext, tx:currentOntologyIntake, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Run python3 -B qa/agent_knowledge_handoff.py with --host native and --previous-native, or --host workerd and --previous-worker-config. Each upgrade from schema 106 retained the old hold receipt and produced six reports with 20 rules. For a 679-byte checkpoint, the observed write and replay times were 57.24 ms and 71.12 ms on SQLite and 12.46 ms and 52.72 ms on local workerd. The checks covered restart after a lost response, rollback, competing holds, stale revisions, exact replay and revocation. Eleven detached review tests passed on each host. Seven split QA tests and four brief tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/394/files>, commit:0183154e9b146267b26c291335613a86529412e8,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_handoff.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_execution_brief.py> .
+
+tx:commitProgressWithRoleTransition a tx:Decision ;
+    rdfs:label "Commit the progress report and role transition together" ;
+    rdfs:comment "Use the expected sequence to prevent competing updates from replacing each other. Replay a committed checkpoint by actor, task, generation, operation and request digest. Preserve the report revision so the next role can check the work and its evidence before relying on it." ;
+    tx:recordedIn tx:taskProgressHandoffsChange ;
+    tx:affects tx:taskProgressHandoffs, tx:ordinaryDetachedWorkerHandoff ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0183154e9b146267b26c291335613a86529412e8/crates/domain/src/task_handoffs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0183154e9b146267b26c291335613a86529412e8/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0183154e9b146267b26c291335613a86529412e8/qa/agent_knowledge_handoff.py> .

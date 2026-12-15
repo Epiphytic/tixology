@@ -41,6 +41,7 @@ mod search;
 mod secrets;
 mod task_claim_review;
 mod task_detached_review;
+mod task_handoffs;
 mod task_revisions;
 pub use secrets::{SecretBinding, SecretTransport};
 mod tasks;
@@ -242,6 +243,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0104_manifest_registry.sql"),
     include_str!("../../../migrations/0105_manifest_registry_mirror.sql"),
     include_str!("../../../migrations/0106_manifest_registry_checkpoint.sql"),
+    include_str!("../../../migrations/0107_task_handoffs.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -933,7 +935,7 @@ fn dispatch_with_context(
                 _,
                 "detached-review",
                 "submit" | "hold" | "acquire" | "decision" | "resume" | "closeout"
-                | "recovery-approval",
+                | "recovery-approval" | "checkpoint",
             ],
         ) if req.route == path => false,
         ("GET", ["tasks", id, "status"]) => {
@@ -1505,6 +1507,7 @@ fn dispatch_with_context(
         ["tasks", id, "detached-review", "recovery-approval"] => {
             operation.approve_detached_recovery(id)
         }
+        ["tasks", id, "detached-review", "checkpoint"] => operation.checkpoint_handoff(id),
         ["tasks", id, "detached-review", "submit"] => {
             operation.release_for_detached_review(id, false)
         }
