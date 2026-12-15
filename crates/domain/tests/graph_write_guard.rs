@@ -281,3 +281,121 @@ fn verified_completion_can_reduce_a_legacy_graph_in_steps_while_over_limit() {
         "references"
     );
 }
+
+#[test]
+fn withdrawing_a_pending_revision_cannot_restore_an_impossible_coverage_edge() {
+    let mut conn = migrated();
+    request(
+        &mut conn,
+        "bootstrap",
+        "/bootstrap",
+        json!({"recipient":"a".repeat(64)}),
+    )
+    .unwrap();
+    for id in ["covered", "covering"] {
+        request(
+            &mut conn,
+            id,
+            "/nodes",
+            json!({"id":id,"path":format!("/task/{id}/"),"title":id}),
+        )
+        .unwrap();
+    }
+    request(
+        &mut conn,
+        "lease-covered",
+        "/tasks/covered/claim",
+        json!({"lease_seconds":60}),
+    )
+    .unwrap();
+
+    // Seed coverage-eligible legacy records without exercising the separate
+    // managed-workflow approval ceremony. The current and active coverage
+    // views and the withdrawal handler remain the production ones.
+    conn.execute_batch(
+        "INSERT INTO edges(from_id,to_id,kind) VALUES ('covering','covered','depends_on');
+         DROP VIEW workflow_task_coverage_scope;
+         CREATE VIEW workflow_task_coverage_scope AS
+             SELECT n.id AS task_id, n.task_open, 1 AS revision,
+                    work.pending_revision, 'fixture' AS phase_id, 'fixture' AS digest,
+                    1 AS coverage_ready, '[\"test\"]' AS requirements, 0 AS staged
+             FROM nodes n LEFT JOIN task_work_state work ON work.task_id = n.id;
+         DROP VIEW workflow_task_coverage_latest;
+         CREATE VIEW workflow_task_coverage_latest AS
+             SELECT 'covered' AS covered_task_id, 'covering' AS covering_task_id,
+                    1 AS covered_revision, 1 AS covering_revision, 'approve' AS decision,
+                    '[\"test\"]' AS requirements, NULL AS workflow_digest, NULL AS owning_phase_id;
+         INSERT INTO task_work_revisions
+              (task_id,revision,author,recorded_at,content,proposal_generation,proposal_write_grant_id)
+             SELECT l.task_id,2,l.owner,100,r.content,l.generation,'root-task'
+             FROM task_leases l JOIN task_work_revisions r ON r.task_id = l.task_id AND r.revision = 1
+             WHERE l.task_id = 'covered';
+         UPDATE task_work_state SET pending_revision = 2 WHERE task_id = 'covered';",
+    ).unwrap();
+    let active = |conn: &Connection| {
+        conn.query_row(
+            "SELECT count(*) FROM workflow_task_coverage_active",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(active(&conn), 0);
+    let before = request(&mut conn, "before", "/graph/check", json!({})).unwrap();
+    assert_eq!(before["current"]["outcome"], "unknown");
+    let withdraw = "/tasks/covered/withdraw";
+    let denied = request(&mut conn, "withdraw", withdraw, json!({"revision":2})).unwrap_err();
+    assert_eq!(denied.status, 409);
+    assert_eq!(
+        denied.body["error"],
+        "cannot establish graph solvability for this change"
+    );
+    assert_eq!(active(&conn), 0);
+    assert_eq!(
+        conn.query_row(
+            "SELECT pending_revision FROM task_work_state WHERE task_id='covered'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    conn.execute("DELETE FROM edges WHERE from_id='covering'", [])
+        .unwrap();
+    request(&mut conn, "withdraw", withdraw, json!({"revision":2})).unwrap();
+    assert_eq!(active(&conn), 1);
+}
+
+#[test]
+fn project_diagnosis_preserves_a_legacy_dangling_phase_prerequisite() {
+    let mut conn = migrated();
+    request(
+        &mut conn,
+        "bootstrap",
+        "/bootstrap",
+        json!({"recipient":"a".repeat(64)}),
+    )
+    .unwrap();
+    request(
+        &mut conn,
+        "phase",
+        "/phases",
+        json!({"id":"consumer","path":"/task/consumer/"}),
+    )
+    .unwrap();
+    request(
+        &mut conn,
+        "member",
+        "/nodes",
+        json!({"id":"member","path":"/task/consumer/member/","title":"member"}),
+    )
+    .unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys = OFF;
+         INSERT INTO workflow_phase_prerequisites(consumer_id,producer_id) VALUES ('consumer','missing');
+         PRAGMA foreign_keys = ON;",
+    ).unwrap();
+    let report = request(&mut conn, "check", "/graph/check", json!({})).unwrap();
+    assert_eq!(report["current"]["outcome"], "infeasible");
+    assert!(report.to_string().contains("phase/missing/verified"));
+}

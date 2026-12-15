@@ -208,7 +208,7 @@ pub(super) fn load(
         "SELECT edge.consumer_id AS consumer, edge.producer_id AS producer,
                 edge.override_revision AS revision
          FROM workflow_phase_prerequisites edge
-         JOIN workflow_phases producer ON producer.id = edge.producer_id
+         LEFT JOIN workflow_phases producer ON producer.id = edge.producer_id
          WHERE ?2 = 1 OR producer.stage IS NOT 'verified_integration' LIMIT ?1",
         limits.relationships,
         Some(&include_verified),
@@ -418,5 +418,82 @@ impl Snapshot {
             projection.rule(goal, requires);
         }
         Some(projection)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph_solvability::{Outcome, classify};
+
+    #[test]
+    fn opaque_route_retains_review_deferral_and_required_dependencies() {
+        let snapshot = Snapshot {
+            tasks: [(
+                "covered".into(),
+                Task {
+                    id: "covered".into(),
+                    open: 1,
+                    accepted_at: None,
+                    unsuccessful_resolution: 0,
+                    opaque: 1,
+                    covering_task_id: Some("covering".into()),
+                    defer_until: Some("2099-01-01".into()),
+                },
+            )]
+            .into(),
+            named_endpoints: BTreeMap::new(),
+            phases: BTreeMap::new(),
+            members: vec![Membership {
+                phase_id: "consumer".into(),
+                task_id: "covered".into(),
+            }],
+            edges: [
+                ((Kind::DependsOn, "covered".into(), "explicit".into()), None),
+                (
+                    (
+                        Kind::PhasePrerequisite,
+                        "consumer".into(),
+                        "producer".into(),
+                    ),
+                    None,
+                ),
+            ]
+            .into(),
+        };
+        let projection = snapshot.project(&snapshot.edges, 0, WRITE_LIMITS).unwrap();
+        assert_eq!(
+            projection.graph.rules[0].requires,
+            [
+                "date/task/covered",
+                "phase/producer/verified",
+                "review/task/covered",
+                "task/covering/completed",
+                "task/explicit/completed",
+                "workflow/covered"
+            ]
+        );
+        assert_eq!(
+            classify(&projection.graph)["task/covered/completed"],
+            Outcome::Infeasible
+        );
+        assert!(
+            projection
+                .graph
+                .external
+                .contains(&"review/task/covered".into())
+        );
+        assert!(
+            projection
+                .graph
+                .external
+                .contains(&"date/task/covered".into())
+        );
+        assert!(
+            projection
+                .graph
+                .unknown
+                .contains(&"workflow/covered".into())
+        );
     }
 }

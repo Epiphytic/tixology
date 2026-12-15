@@ -293,3 +293,51 @@ fn phase_creation_cannot_enroll_a_stranded_accepted_task() {
         200,
     );
 }
+
+#[test]
+fn withdrawing_an_ordinary_revision_preserves_the_effective_work_and_lease() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "withdraw", "/task/withdraw/");
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"worker", "parent_id":"root-task", "recipient":common::pubkey(2),
+            "branch":"/task/withdraw/", "actions":["read","claim"]
+        })),
+        201,
+    );
+    let lease = p.check(
+        2,
+        "POST",
+        "/tasks/withdraw/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    p.check(
+        1,
+        "PATCH",
+        "/nodes/withdraw",
+        Some(json!({"revision":lease["revision"],"title":"Pending proposal"})),
+        200,
+    );
+    let withdrawn = p.check(
+        1,
+        "POST",
+        "/tasks/withdraw/withdraw",
+        Some(json!({"revision":2})),
+        200,
+    );
+    assert_eq!(withdrawn["revision"], lease["revision"]);
+    assert!(withdrawn["pending_revision"].is_null());
+    let completed = p.check(
+        2,
+        "POST",
+        "/tasks/withdraw/complete",
+        Some(json!({"token":lease["token"],"revision":lease["revision"]})),
+        200,
+    );
+    assert_eq!(completed["title"], "withdraw");
+}

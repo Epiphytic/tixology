@@ -113,8 +113,8 @@ under the limits in more than one step. The diagnostic command has
 separate, smaller limits.
 
 The check runs after task creation, graph edits, and phase and workflow
-changes. It also checks applied revisions, proposal approvals, handoffs,
-Beads imports, and ticket resolutions. Read operations and operations that
+changes. It also checks revision application and withdrawal, proposal
+approvals, handoffs, Beads imports, and ticket resolutions. Read operations and operations that
 do not change the graph can continue without the write check.
 
 ## Inspect dependencies
