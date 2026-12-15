@@ -323,9 +323,9 @@ tx:operationalTaskDeferralChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/447> ;
     rdfs:label "feat(tasks): defer work without changing its deadline" ;
     tx:workItem "au-26" ;
-    rdfs:comment "Add signed server-clock deferral, expiry wakeups and exact retry receipts. Add schema 121 and preserve deadline and revision fields. Update both graphs and record the merge of PR 446." ;
+    rdfs:comment "Add signed server-clock deferral, expiry wakeups and exact retry receipts. Add schema 121 and preserve deadline and revision fields. Update both graphs and record the merge of PR 445." ;
     tx:affects tx:operationalTaskDeferral, tx:queue, tx:scopedTicketList, tx:graphSolvabilityReport, tx:migrations, tx:verification, tx:repositoryOntologies ;
-    tx:verification "The original signed route was missing. SQLite and local workerd then passed clock boundary, watch, retry, due-date preservation and signed CLI checks. On native, exact-base managed dispatch, active managed lease refusal, race, task and queue watch expiry and schema 120 rewind passed. Schema 25 catalog replay passed. Native median was 121.08 ms for 24 signed deferrals with 1024-byte reasons and 28.62 ms for 24 ready reads. The managed workerd rerun is pending." ;
+    tx:verification "The original signed route was missing. SQLite and local workerd then passed clock boundary, watch, retry, due-date preservation and signed CLI checks. The legacy staged claim regression failed before the fix and passed on both hosts. Exact-base managed dispatch, active managed and legacy lease refusal, concurrent requests, task and queue watch expiry and schema 120 rewind passed on SQLite and workerd. Expiry preserved the open status and the later dependency wake. Schema 25 catalog replay passed. For 24 signed deferrals with 1024-byte reasons and 24 ready reads, median write and read times were 116.79 and 26.51 ms on SQLite and 45.32 and 8.28 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/447/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#defer-a-tix>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py>,

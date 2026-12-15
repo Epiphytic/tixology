@@ -294,8 +294,8 @@ tx:proposeAcceptedPhaseGates a tx:Capability ;
 
 tx:operationalTaskDeferral a tx:Capability ;
     rdfs:label "Pause task admission to a server-clock deadline" ;
-    rdfs:comment "Signed defer and undefer require task read and write access and a reason of up to 1024 bytes. Deferral requires a future timestamp and refuses a task with a live lease. An active deferral prevents direct, forced and managed claims and keeps the task open with its due date, priority, ticket version and work revision. The server restores ordinary eligibility at the deadline.",
-        "Status and scoped list expose active deferrals. Task watches deliver status changes and queue watches wake when the task meets its gates. A matching sequence and operation key allow exact receipt recovery. Graph assessment treats an active deferral as a conditional wait. The legacy defer_until field is consulted only when operational history is absent." ;
+    rdfs:comment "Signed defer and undefer require task read and write access and a reason of up to 1024 bytes. Deferral requires a future timestamp and refuses a task with a live lease. An active deferral prevents direct, forced, managed and legacy staged claims and keeps the task open with its due date, priority, ticket version and work revision. At the deadline the server removes the deferral gate. Existing dependency and other queue gates still apply.",
+        "Status and scoped list expose active deferrals. Task watches deliver status changes and queue watches wake when the task meets its gates. A blocked task becomes open at expiry and can wake the queue later when its dependency completes. A matching sequence and operation key allow exact receipt recovery. Graph assessment treats an active deferral as a conditional wait. The legacy defer_until field is consulted only when operational history is absent." ;
     tx:partOf tx:queue ;
     rdfs:seeAlso tx:operationalTaskDeferralChange, tx:scopedTicketList, tx:graphSolvabilityReport, tx:migrations,
         <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#defer-a-tix> ;
