@@ -204,7 +204,18 @@ tx:boundHostActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_activity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
 
+tx:agentNotificationDeliveryLedger a tx:Capability ;
+    rdfs:label "Deduplicate verified notification offers by session" ;
+    rdfs:comment "A shared local ledger takes authenticated attribution from adapters. Screen commit origins and meaningful memory creator and editor sessions before ranking or rendering. Suppress missing or conflicting attribution and changes originating from the destination session. Use a stable session handle across claimed work and reconnects.",
+        "Allow an offer only after an exact current access check. Reserve checks for five seconds and allow at most three attempts for each change and session. Record each offer durably before returning its receipt. Confirmation is idempotent. An uncertain adapter handoff remains suppressed. Feeds advance their own bounded cursors by compare-and-set. The shared SQLite ledger has a 16 MiB limit." ;
+    tx:partOf tx:hostTurnHooks ;
+    rdfs:seeAlso tx:agentNotificationDeliveryLedgerChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/notification-delivery.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/notification_delivery.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_notification_delivery.py> .
+
 tx:hostTurnHooks a tx:Capability ;
+    rdfs:seeAlso tx:agentNotificationDeliveryLedger ;
     rdfs:seeAlso tx:signedPathPolicy ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py> ;
     rdfs:comment "The record-findings skill guides the operator before handoff. Installing it grants no new authority and triggers no automatic writes." ;
