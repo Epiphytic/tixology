@@ -300,6 +300,7 @@ class Recovery(unittest.TestCase):
             opened = subprocess.run([
                 sys.executable, "-IB", "-c", """
 from pathlib import Path
+import json
 import os
 import stat
 import sys
@@ -315,13 +316,20 @@ def read_result(command, *, timeout):
     assert command[1:6] == ['claim-next', '--wait', '--lease-seconds', '900', '--turn-binding']
     assert timeout is None
     assert command[6].parent.parent == directory
+    assert command[7:] == ['--execution-brief']
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert directory.stat().st_uid == os.getuid()
     raise WaitingForClaim
 
+calls = []
+
 def run(command, **kwargs):
-    if command[1:] == ['claim-next', '--help']:
-        return type('Result', (), {'stdout': ''})()
+    assert command[0] == 'fixture-tix'
+    calls.append(command[1:])
+    if command[1:] == ['claim-next', '--capabilities']:
+        return type('Result', (), {'stdout': json.dumps({
+            'protocols': ['bound-claim-next-v1', 'execution-brief-v1'],
+        })})()
     assert command[1:] == ['credentials', 'attach', '--pid', str(os.getpid())]
 
 directory = Path(sys.argv[2])
@@ -329,6 +337,8 @@ with patch.object(worker_loop.subprocess, 'run', run), patch.object(worker_loop,
     try:
         worker_loop.serve('fixture-tix', directory, 1, lambda: None, None)
     except WaitingForClaim:
+        assert calls == [['credentials', 'attach', '--pid', str(os.getpid())],
+                         ['claim-next', '--capabilities']]
         assert not list(directory.glob('claim-*'))
     else:
         raise AssertionError('worker did not reach claim-next --wait')
