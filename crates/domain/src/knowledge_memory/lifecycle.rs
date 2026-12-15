@@ -287,6 +287,7 @@ impl Operation<'_> {
                 if draft.scope != scope {
                     return Err(Failure::bad_request("replacement memory scope must match"));
                 }
+                draft.criticality.get_or_insert(row.criticality);
                 self.insert_memory(replacement_id, &mut draft, false, session.as_deref())?;
                 replacement = Some(replacement_id);
                 ended_at = Some(now);

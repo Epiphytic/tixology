@@ -25,7 +25,7 @@ pub(crate) enum Learn {
     Confirm(Confirm),
     /// Mark a record as disputed
     Challenge(Change),
-    /// Publish a successor with the existing scope and retire the old record
+    /// Publish a successor with the existing scope and criticality, then retire the old record
     Replace(Replace),
     /// Retire a record
     Retire(Change),
@@ -212,7 +212,7 @@ struct Draft {
     /// Evidence reference. Repeat to supply more references.
     #[arg(long)]
     evidence: Vec<String>,
-    /// Memory criticality. The server defaults to medium.
+    /// Memory criticality. Records default to medium and replacements inherit.
     #[arg(long, value_enum)]
     criticality: Option<Criticality>,
     /// Mark this memory new for 1 to 86400 seconds from publication
@@ -526,6 +526,7 @@ impl Connection<'_> {
                     "tix learn confirm ID --expected-sequence N --criticality high",
                     "tix learn challenge ID --expected-sequence N",
                     "tix learn replace ID SUCCESSOR TEXT --expected-sequence N",
+                    "tix learn replace ID SUCCESSOR TEXT --expected-sequence N --criticality low --new-for 3600",
                     "tix learn retire ID --expected-sequence N",
                     "tix learn receipt ID SEQUENCE",
                 ]
@@ -653,8 +654,14 @@ impl Connection<'_> {
     fn replace(&self, args: Replace) -> Output<()> {
         validate_id(&args.replacement_id).map_err(input_error)?;
         let current = self.get(record_route(&args.id, false)?)?;
+        let mut replacement = args.draft.payload(current["scope"].clone())?;
+        if replacement.get("criticality").is_none()
+            && let Some(criticality) = current.get("criticality")
+        {
+            replacement["criticality"] = criticality.clone();
+        }
         let body = json!({"expected_sequence":args.sequence.expected_sequence,"evidence":redact_evidence(&args.change_evidence),
-            "replacement_id":args.replacement_id,"replacement":args.draft.payload(current["scope"].clone())?});
+            "replacement_id":args.replacement_id,"replacement":replacement});
         self.change_request(&args.id, "replace", body, args.sequence)
     }
 
@@ -784,6 +791,27 @@ fn same_record(record: &Value, id: &str, draft: &Value, actor: &str) -> bool {
 #[cfg(test)]
 mod criticality_tests {
     use clap::Parser;
+
+    #[test]
+    fn replacement_accepts_explicit_criticality_and_new_window() {
+        assert!(
+            crate::Options::try_parse_from([
+                "tix",
+                "learn",
+                "replace",
+                "old",
+                "successor",
+                "Updated",
+                "--expected-sequence",
+                "0",
+                "--criticality",
+                "low",
+                "--new-for",
+                "3600",
+            ])
+            .is_ok()
+        );
+    }
 
     #[test]
     fn accepts_memory_criticality_new_window_and_session_commands() {

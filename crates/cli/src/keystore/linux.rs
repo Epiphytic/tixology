@@ -16,13 +16,32 @@ const UNAVAILABLE: &str = "could not connect to Secret Service. For headless use
 const CREATION_NAME: &str = "org.tixology.CliSigningKeyCreate";
 const LOCKED: &str = "Secret Service collection locked or access denied";
 
-fn attributes(name: &str) -> HashMap<&str, &str> {
-    HashMap::from([
-        ("application", "org.tixology.cli"),
-        ("purpose", "nostr-signing"),
-        ("version", "1"),
-        ("profile", name),
-    ])
+#[derive(Clone, Copy)]
+enum KeyPurpose {
+    Account,
+    MemoryOrigin,
+}
+
+impl KeyPurpose {
+    fn attributes(self, name: &str) -> HashMap<&str, &str> {
+        let purpose = match self {
+            Self::Account => "nostr-signing",
+            Self::MemoryOrigin => "memory-origin",
+        };
+        HashMap::from([
+            ("application", "org.tixology.cli"),
+            ("purpose", purpose),
+            ("version", "1"),
+            ("profile", name),
+        ])
+    }
+
+    fn label(self, name: &str) -> String {
+        match self {
+            Self::Account => format!("Tixology Nostr signing key ({name})"),
+            Self::MemoryOrigin => format!("Tixology memory origin key ({name})"),
+        }
+    }
 }
 
 fn native_error(error: Error) -> &'static str {
@@ -32,9 +51,13 @@ fn native_error(error: Error) -> &'static str {
     }
 }
 
-fn find<'a>(service: &'a SecretService<'a>, name: &str) -> Result<Option<Item<'a>>, &'static str> {
+fn find<'a>(
+    service: &'a SecretService<'a>,
+    purpose: KeyPurpose,
+    name: &str,
+) -> Result<Option<Item<'a>>, &'static str> {
     let mut found = service
-        .search_items(attributes(name))
+        .search_items(purpose.attributes(name))
         .map_err(native_error)?;
     match (found.unlocked.len(), found.locked.len()) {
         (0, 0) => Ok(None),
@@ -45,8 +68,16 @@ fn find<'a>(service: &'a SecretService<'a>, name: &str) -> Result<Option<Item<'a
 }
 
 pub(super) fn load(name: &str) -> Result<Option<Secret>, &'static str> {
+    load_key(KeyPurpose::Account, name)
+}
+
+pub(super) fn load_memory_origin(name: &str) -> Result<Option<Secret>, &'static str> {
+    load_key(KeyPurpose::MemoryOrigin, name)
+}
+
+fn load_key(purpose: KeyPurpose, name: &str) -> Result<Option<Secret>, &'static str> {
     let service = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
-    let Some(item) = find(&service, name)? else {
+    let Some(item) = find(&service, purpose, name)? else {
         return Ok(None);
     };
     let data = Zeroizing::new(item.get_secret().map_err(native_error)?);
@@ -71,11 +102,19 @@ fn reserve_creation(connection: &Connection) -> Result<(), &'static str> {
 }
 
 pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
+    create_key(KeyPurpose::Account, name, secret)
+}
+
+pub(super) fn create_memory_origin(name: &str, secret: &Secret) -> Result<(), &'static str> {
+    create_key(KeyPurpose::MemoryOrigin, name, secret)
+}
+
+fn create_key(purpose: KeyPurpose, name: &str, secret: &Secret) -> Result<(), &'static str> {
     let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
     reserve_creation(&connection)?;
     let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
         .map_err(|_| UNAVAILABLE)?;
-    if find(&service, name)?.is_some() {
+    if find(&service, purpose, name)?.is_some() {
         return Err("already exists");
     }
     let collection = service
@@ -89,15 +128,16 @@ pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
     }
     let created = collection
         .create_item(
-            &format!("Tixology Nostr signing key ({name})"),
-            attributes(name),
+            &purpose.label(name),
+            purpose.attributes(name),
             secret.as_ref(),
             false,
             "application/octet-stream",
         )
         .map_err(native_error)?;
     let checked = (|| {
-        let item = find(&service, name)?.ok_or("created signing key could not be found")?;
+        let item =
+            find(&service, purpose, name)?.ok_or("created signing key could not be found")?;
         if item.item_path != created.item_path {
             return Err("created signing key did not match its lookup");
         }
@@ -115,14 +155,22 @@ pub(super) fn create(name: &str, secret: &Secret) -> Result<(), &'static str> {
 }
 
 pub(super) fn delete(name: &str) -> Result<(), &'static str> {
+    delete_key(KeyPurpose::Account, name)
+}
+
+pub(super) fn delete_memory_origin(name: &str) -> Result<(), &'static str> {
+    delete_key(KeyPurpose::MemoryOrigin, name)
+}
+
+fn delete_key(purpose: KeyPurpose, name: &str) -> Result<(), &'static str> {
     let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
     reserve_creation(&connection)?;
     let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
         .map_err(|_| UNAVAILABLE)?;
-    if let Some(item) = find(&service, name)? {
+    if let Some(item) = find(&service, purpose, name)? {
         item.delete().map_err(native_error)?;
     }
-    if find(&service, name)?.is_some() {
+    if find(&service, purpose, name)?.is_some() {
         return Err("Secret Service item was not deleted");
     }
     Ok(())
@@ -186,6 +234,17 @@ pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_origin_and_account_lookups_are_disjoint() {
+        let name = "same-key-selector";
+        let account = KeyPurpose::Account.attributes(name);
+        let memory = KeyPurpose::MemoryOrigin.attributes(name);
+        assert_eq!(account["purpose"], "nostr-signing");
+        assert_eq!(memory["purpose"], "memory-origin");
+        assert_ne!(account, memory);
+        assert_ne!(session_attrs(name)["purpose"], memory["purpose"]);
+    }
 
     #[test]
     #[ignore = "requires an isolated session bus. Run under dbus-run-session"]

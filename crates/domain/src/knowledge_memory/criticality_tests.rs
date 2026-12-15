@@ -7,6 +7,18 @@ const ACCOUNT: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b1
 const PROJECT: &str = "fixture";
 
 fn memory_request(db: &Sqlite, now: i64, method: &str, path: &str, body: Value) -> Value {
+    try_memory_request(db, now, method, path, body)
+        .unwrap()
+        .body
+}
+
+fn try_memory_request(
+    db: &Sqlite,
+    now: i64,
+    method: &str,
+    path: &str,
+    body: Value,
+) -> Result<crate::Reply, Failure> {
     let req = Request {
         method: method.into(),
         route: path.into(),
@@ -18,8 +30,6 @@ fn memory_request(db: &Sqlite, now: i64, method: &str, path: &str, body: Value) 
         operator: ACCOUNT.into(),
     };
     crate::dispatch_bound_project(db, &req, PROJECT, now * 1_000_000, None)
-        .unwrap()
-        .body
 }
 
 #[test]
@@ -104,4 +114,89 @@ fn schema_117_memory_backfills_existing_publication_without_attributing_a_sessio
     assert!(read["revision_session"].is_null());
     assert!(read["review"]["origin_session"].is_null());
     assert_eq!(read["expires_at"], 200);
+}
+
+#[test]
+fn replacement_inherits_criticality_and_only_opens_an_explicit_new_window() {
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    for migration in MIGRATIONS {
+        db.0.execute_batch(migration).unwrap();
+    }
+    memory_request(&db, 90, "POST", "/bootstrap", json!({"recipient": ACCOUNT}));
+    memory_request(
+        &db,
+        100,
+        "POST",
+        "/memory/example",
+        json!({"body":"fixture","confidence":"observation","criticality":"critical","new_for":10}),
+    );
+    memory_request(
+        &db,
+        103,
+        "POST",
+        "/memory/example/replace",
+        json!({"expected_sequence":0,"replacement_id":"successor",
+               "replacement":{"body":"replacement","confidence":"observation"}}),
+    );
+    let inherited = memory_request(&db, 104, "GET", "/memory/successor", Value::Null);
+    assert_eq!(inherited["criticality"], "critical");
+    assert_eq!(inherited["published_at"], 103);
+    assert_eq!(inherited["new"], false);
+    assert!(inherited["new_until"].is_null());
+    memory_request(
+        &db,
+        105,
+        "POST",
+        "/memory/successor/replace",
+        json!({"expected_sequence":0,"replacement_id":"override",
+               "replacement":{"body":"replacement","confidence":"observation",
+                              "criticality":"low","new_for":5}}),
+    );
+    let overridden = memory_request(&db, 106, "GET", "/memory/override", Value::Null);
+    assert_eq!(overridden["criticality"], "low");
+    assert_eq!(overridden["new_until"], 110);
+    assert_eq!(overridden["new"], true);
+}
+
+#[test]
+fn stale_session_proof_fails_closed_and_fresh_retry_cannot_republish() {
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    for migration in MIGRATIONS {
+        db.0.execute_batch(migration).unwrap();
+    }
+    memory_request(&db, 90, "POST", "/bootstrap", json!({"recipient": ACCOUNT}));
+    let route = "/memory/expiry";
+    let body = json!({"body":"fixture","confidence":"observation","criticality":"critical"});
+    let (audience, bytes) =
+        tixology_identity::memory_session::statement(PROJECT, route, ACCOUNT, &body);
+    let fixture_key = format!("{:064x}", 21);
+    let signed = |at| {
+        let mut body = body.clone();
+        body["origin_proof"] = json!(
+            tixology_identity::sign(&fixture_key, &audience, "POST", &bytes, at, "fixture")
+                .unwrap()
+        );
+        body
+    };
+    let rejected = try_memory_request(&db, 161, "POST", route, signed(100)).unwrap_err();
+    assert_eq!(rejected.status, 400);
+    assert_eq!(
+        try_memory_request(&db, 161, "GET", route, Value::Null)
+            .unwrap_err()
+            .status,
+        404
+    );
+
+    let published = memory_request(&db, 162, "POST", route, signed(102));
+    assert_eq!(published["published_at"], 162);
+    assert_eq!(
+        published["origin_session"],
+        tixology_identity::public_key(&fixture_key).unwrap()
+    );
+    let duplicate = try_memory_request(&db, 164, "POST", route, signed(164)).unwrap_err();
+    assert_eq!(duplicate.status, 409);
+    assert_eq!(
+        memory_request(&db, 165, "GET", route, Value::Null),
+        published
+    );
 }

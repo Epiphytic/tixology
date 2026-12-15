@@ -353,6 +353,7 @@ fn memory_origin_capability() -> Result<Option<Zeroizing<String>>, CliError> {
 }
 
 pub(crate) fn create_memory_origin() -> Result<Zeroizing<String>, CliError> {
+    require_native()?;
     let mut capability = Secret::default();
     getrandom::fill(capability.as_mut())
         .map_err(|_| failure("could not generate a memory session capability"))?;
@@ -363,9 +364,9 @@ pub(crate) fn create_memory_origin() -> Result<Zeroizing<String>, CliError> {
         getrandom::fill(secret.as_mut())
             .map_err(|_| failure("could not generate a memory session key"))?;
         if public_key(&Zeroizing::new(hex::encode(secret.as_ref()))).is_ok() {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             native::create_memory_origin(&entry, &secret).map_err(input_error)?;
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
             native::create(&entry, &secret).map_err(input_error)?;
             return Ok(capability);
         }
@@ -373,12 +374,13 @@ pub(crate) fn create_memory_origin() -> Result<Zeroizing<String>, CliError> {
 }
 
 pub(crate) fn retire_memory_origin() -> Result<(), CliError> {
+    require_native()?;
     let capability =
         memory_origin_capability()?.ok_or_else(|| input_error("no current memory session"))?;
     let entry = memory_origin_entry(&capability)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     return native::delete_memory_origin(&entry).map_err(input_error);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     native::delete(&entry).map_err(input_error)
 }
 
@@ -392,9 +394,9 @@ pub(crate) fn memory_origin_proof(
         return Ok(None);
     };
     let entry = memory_origin_entry(&capability)?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let stored = native::load_memory_origin(&entry);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let stored = native::load(&entry);
     let secret = stored.map_err(input_error)?.ok_or_else(|| {
         input_error("memory session key unavailable in native credential storage")

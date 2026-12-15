@@ -34,14 +34,15 @@ explicit permanent lifetime continue to use the memory lifecycle rules.
 
 A read, failed retry, repeated evidence reference, or lifetime-only edit
 does not change meaningful age. A criticality change updates meaningful
-revision and time. It does not renew the new period. Scope, author and
-evidence rules for a replacement still apply. Historical lifecycle receipts
+revision and time. It does not renew the new period. A replacement inherits its predecessor's
+criticality unless you supply `--criticality`. Use `--new-for` to request a
+new period for the successor. Scope, author and evidence rules still apply. Historical lifecycle receipts
 include the criticality and session stored at each recorded change.
 
 ## Logical session setup
 
-A supervisor creates one key for each logical session with
-`tix learn session`. Capture its standard output privately as
+Outside the managed signing broker, a supervisor creates one key for each
+logical session with `tix learn session`. Capture its standard output privately as
 `TIXOLOGY_MEMORY_SESSION` in the environment for that session only. The
 output is a scoped capability. Do not print it in logs, put it in command
 arguments, or share it with other sessions. The account signing key remains
@@ -53,8 +54,8 @@ signing key. Tix derives the storage lookup from the capability. The
 public session key cannot select the stored signing key. Give each new
 session its own capability, even when several sessions share a signing
 broker, worker, account, ticket, or turn. Reuse the same capability on
-resume. Use `tix learn session --retire` from that session to remove the
-stored key. Retirement does not edit historical origin evidence.
+resume. After the managed session ends, use `tix learn session --retire` with its
+capability to remove the stored key. Retirement does not edit historical origin evidence.
 
 An ordinary read does not load this key or prompt for it. If the
 capability is unset, writes retain their normal authorization and record
@@ -74,7 +75,10 @@ server verifies possession of the session key and applies the normal
 60-second authentication time window. The proof is separate from the
 account signature and does not grant access. The server rejects arbitrary
 author or session IDs in mutation input. It does not return the proof in a
-record or receipt.
+record or receipt. An expired proof fails before any write. Check the
+record or immutable receipt after an uncertain outcome. A later CLI
+invocation creates a fresh proof for the same session. Retry with the
+same record ID or lifecycle sequence after reconciliation.
 
 Only a verified session comparison can identify a self-originated record
 for delivery. Compare the immutable origin and the latest meaningful

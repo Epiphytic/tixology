@@ -215,8 +215,7 @@ struct Draft {
     scope: MemoryScope,
     body: String,
     confidence: Confidence,
-    #[serde(default)]
-    criticality: Criticality,
+    criticality: Option<Criticality>,
     new_for: Option<i64>,
     #[serde(default)]
     evidence: Vec<String>,
@@ -442,7 +441,7 @@ impl Operation<'_> {
                 json!(id), json!(json!(input.scope).to_string()), json!(input.body), json!(input.confidence),
                 json!(json!(input.evidence).to_string()), json!(json!(input.lifetime).to_string()),
                 json!(self.req.principal), json!(self.req.event_id), json!(self.req.now), json!(expires_at),
-                json!(disposition), json!(binding_epoch), json!(input.criticality), json!(input.new_for), json!(session),
+                json!(disposition), json!(binding_epoch), json!(input.criticality.unwrap_or_default()), json!(input.new_for), json!(session),
             ],
         )?;
         if inserted.is_empty() {

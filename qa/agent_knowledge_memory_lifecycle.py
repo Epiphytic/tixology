@@ -87,6 +87,18 @@ def criticality(host, state, signer):
         legacy = call("POST", "/memory/unattributed", DRAFT, expect=201)
         assert legacy["criticality"] == "medium" and not legacy["new"]
         assert legacy["origin_session"] is None and legacy["last_change_session"] is None
+        replace_route = route + "/replace"
+        replacement = {"expected_sequence": 3, "replacement_id": "inherited", "replacement": DRAFT}
+        call("POST", replace_route, proof(replace_route, replacement, 21))
+        successor = call("GET", "/memory/inherited")
+        assert successor["criticality"] == "high" and not successor["new"]
+        replace_route = "/memory/inherited/replace"
+        replacement = {"expected_sequence": 0, "replacement_id": "override",
+                       "replacement": DRAFT | {"criticality": "low", "new_for": 20}}
+        call("POST", replace_route, proof(replace_route, replacement, 22))
+        overridden = call("GET", "/memory/override")
+        assert overridden["criticality"] == "low" and overridden["new"]
+        assert overridden["new_until"] == overridden["published_at"] + 20
         print(json.dumps({"criticality_schema": latest_schema_version(), "priority_transitions": 2,
                           "sessions": 2, "resumed": True, "new_expired": True}))
 
