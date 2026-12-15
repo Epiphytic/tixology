@@ -287,14 +287,18 @@ tx:nativeHostContinuation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/native_other_host_lifecycle.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> .
 
 tx:recordFindingsGuidance a tx:Capability ;
+    rdfs:seeAlso tx:scopedKnowledgeGuidance ;
+    rdfs:comment "Use scoped memory for a reusable fact or workaround. Record required action on a ticket or submit a proposal for review." ;
     rdfs:label "Record findings and new work in Tix" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:seeAlso tx:reviewedProposals, tx:gitScopedIdentities, tx:repositoryCodeSearchGuidance, tx:phasedCoordinatorGuidance, tx:hostTurnHooks ;
     rdfs:comment "Before handoff, use the bound workspace and signer. Preserve the current assignment. Check ticket status, the task tree and pending proposals for duplicates. Reuse active work or a pending proposal for a recurrence. Keep completed work as history. Ask an authorized coordinator to resolve incomplete visibility." ;
     rdfs:comment "Record concise, redacted evidence on the relevant ticket and mark unverified observations. Route comments through the coordinator when the worker can only suggest. Request independent approval for versioned ticket edits and follow-ups with stable child IDs. Only an authorized coordinator can create work directly." ;
     rdfs:comment "Read back the comment sequence and text, proposal outcome and ticket state. Reconcile a lost response before retrying. Check versions and duplicates again after a stale request. Unbound sessions gain no write authority from discovery or installation." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verifiedBriefDelivery a tx:Capability ;
     rdfs:seeAlso tx:signedPathPolicy ;
@@ -318,3 +322,17 @@ tx:verifiedBriefDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/slot2_exact_binding.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_claim_refusal.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py> .
+
+tx:scopedKnowledgeGuidance a tx:Capability ;
+    rdfs:label "Guide on-demand knowledge lookup and scoped learning" ;
+    tx:partOf tx:agentWorkflows ;
+    rdfs:seeAlso tx:knowledgeCli, tx:recordFindingsGuidance, tx:scopedAgentMemory ;
+    rdfs:comment "Agent-turn 0.25.0 includes the tix-knowledge skill. Start with the task, rules and source. If a question remains, query one exact subject with a small limit. Check the cited evidence and its applicability and stop when the question is answered. In unmanaged workspaces leave Tix unchanged.",
+        "Before recording a fact, check for an existing record and inspect learning permissions for the ticket or phase. Remove sensitive details, cite evidence and choose the shortest useful finite lifetime. Use independent review for suggestions. Verify the saved scope, evidence, lifetime and disposition before handoff. Reconcile uncertain writes using the original ID." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .

@@ -722,3 +722,29 @@ tx:verifyBriefBeforeFirstInput a tx:Decision ;
     tx:affects tx:verifiedBriefDelivery, tx:boundHostIntake, tx:workflowScopedRoleStandby ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/55e926ae584f15e406f51db363701f99fec17ac3/docs/agent-knowledge.md#start-work-with-a-verified-brief-ak06>,
         commit:85f2df2456fbd07f4854481f2af838e6783d94bd .
+
+tx:history tx:includes tx:scopedKnowledgeGuidanceChange .
+
+tx:scopedKnowledgeGuidanceChange a tx:PullRequest ;
+    tx:number 405 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/405> ;
+    rdfs:label "feat(agent-turn): teach scoped knowledge lookup and recording (AK13)" ;
+    tx:workItem "import-0e71f1cb473d1d910aacc3f0d6013e7e8417dac06887f170be45310708500f0b" ;
+    tx:follows tx:knowledgeCliChange, tx:recordAgentFindingsChange ;
+    rdfs:comment "Ship tix-knowledge with agent-turn 0.25.0 and link it from the four existing skills. Update the workflow inventory and correct the README to describe temporary installation and discovery in a fresh Codex process. Exercise the Markdown examples in both host suites, update both graphs and record the merge of PR 404." ;
+    tx:affects tx:scopedKnowledgeGuidance, tx:recordFindingsGuidance, tx:agentWorkflows, tx:workflowProcedureInventory, tx:verification, tx:repositoryOntologies ;
+    tx:verification "After the initial discovery failure, qa/plugin_discovery.py installed the reviewed plugin in an isolated home. Fresh Codex 0.177.1 listed all five enabled skills. All eight unmanaged hook commands returned empty objects without Tix calls or Tix state.",
+        "Signed qa/agent_knowledge_guidance.py examples passed. Seven reads took 216.16 ms total on SQLite and 122.52 ms on local workerd. Checks covered restricted results, duplicate suggestions, independent approval, direct publication, expiry preservation and unchanged prior records.",
+        "Seven assignment upgrade tests passed in 39.262 seconds with TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1. Fresh discovery checks, 19 inventory checks, seven telemetry tests, workflow_inventory and seven split QA tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/405/files>,
+        commit:6aa857df75be5ab42da9b6a9bc0a9488f36a9ab9, commit:9771c96f9c2d3b1ec906ac2635c1a3fbdc53a132,
+        commit:bfd2610cc2a9ea0ba99daa25d6e6bf0c3d7d7281 .
+
+tx:lookUpKnowledgeForOpenQuestions a tx:Decision ;
+    rdfs:label "Use a narrow lookup when the assignment and source leave a question open" ;
+    rdfs:comment "Keep optional retrieval discretionary. Verify a finding at its applicable revision before reusing it. A scoped memory can preserve a fact while the ticket tracks any action it requires." ;
+    tx:follows tx:separateRequiredBriefFromOptionalKnowledge, tx:reconcileRecurringFindingsBeforeCreation ;
+    tx:recordedIn tx:scopedKnowledgeGuidanceChange ;
+    tx:affects tx:scopedKnowledgeGuidance, tx:recordFindingsGuidance ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6aa857df75be5ab42da9b6a9bc0a9488f36a9ab9/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/6aa857df75be5ab42da9b6a9bc0a9488f36a9ab9/docs/agent-knowledge.md#use-project-knowledge-during-an-assignment-ak13> .
