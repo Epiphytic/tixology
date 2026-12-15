@@ -10,6 +10,10 @@ Check existing work and pending proposals before you propose new work.
 A turn update does not create a follow-up tix.
 Verify the saved record and include its ID and state in the handoff.
 
+Use [`agent-turn:tix-knowledge`](skills/tix-knowledge/SKILL.md) when an open question needs project history or reusable evidence.
+Choose one narrow query and stop when its evidence answers the question.
+Use the same skill to record a scoped fact with a finite lifetime.
+
 The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
 ## Phased build pool
@@ -868,7 +872,14 @@ The `tix turn-update --stdin` exit status is 0 for acknowledgement, 1 for an app
 
 ## Verification
 
-Run `python3 qa/agent_turn.py` from the repository root for the adapter tests. Run `python3 qa/plugin_discovery.py` with Codex on PATH to check that the marketplace exposes the skill. The discovery test uses a temporary Codex configuration and reads metadata without installing the plugin or running a model turn. To smoke-test the phase review skill, install the current checkout in an isolated Codex home and use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project. Use the [tix loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes. The live test uses the installed host binaries and disposable native service and keystore.
+Run `python3 qa/agent_turn.py` from the repository root for the adapter tests.
+Run `python3 -B qa/plugin_discovery.py` with Codex on PATH to check skill discovery.
+The test installs the checkout in a temporary Codex home and reads the enabled skills from a fresh Codex process.
+It also runs the installed hook commands in an unmanaged workspace and checks for Tix calls and state.
+To smoke-test the phase review skill, install the current checkout in an isolated Codex home.
+Use a fresh session to rehearse a scoped ontology proposal, reviewer reconnect and stale replacement in a disposable project.
+Use the [tix loop](../../docs/task-loop.md#continuous-ontology-review) to verify the independent signers and recorded outcomes.
+The live test uses the installed host binaries and disposable native service and keystore.
 
 ```sh
 TIX_QA_MACOS_VM=1 python3 qa/live_agent_turn.py /absolute/path/to/tixology /absolute/path/to/tixology-native

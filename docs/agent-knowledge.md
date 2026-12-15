@@ -624,3 +624,31 @@ Run the signed CLI check against SQLite or local workerd.
 python3 -B qa/agent_knowledge_cli.py --host native --profile 120
 python3 -B qa/agent_knowledge_cli.py --host workerd
 ```
+
+## Use project knowledge during an assignment (AK13)
+
+Agent-turn 0.25.0 includes [`agent-turn:tix-knowledge`](../integrations/agent-turn/skills/tix-knowledge/SKILL.md).
+Use it when the task and source leave a question about unfamiliar behavior,
+a recurring failure, an earlier attempt, a decision, or a file's history.
+Start with one exact subject in the authorized scope.
+Check the cited evidence and its current applicability.
+Stop when the evidence answers the question.
+Skip knowledge lookup when the task and source give the answer.
+
+Use [record-findings](../integrations/agent-turn/skills/record-findings/SKILL.md)
+to record evidence on the tix or to propose new work.
+Use memory for a fact another worker can verify and reuse.
+Select a finite lifetime and check the signed learning permissions before a write.
+Remove sensitive data from the body and evidence references.
+If the project requires review, give the memory suggestion to a different
+authorized signer.
+Read the saved record before handoff.
+Leave unmanaged workspaces unchanged.
+
+Run the examples against signed local projects.
+
+```sh
+python3 -B qa/agent_knowledge_guidance.py --host native
+python3 -B qa/agent_knowledge_guidance.py --host workerd
+python3 -B qa/plugin_discovery.py
+```

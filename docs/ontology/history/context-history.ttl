@@ -1380,7 +1380,9 @@ tx:separatePolicyReceiptFromPermission a tx:Decision ;
 tx:history tx:includes tx:knowledgeCliChange .
 
 tx:knowledgeCliChange a tx:PullRequest ;
-    tx:number 404 ; tx:state "open" ;
+    tx:number 404 ; tx:state "merged" ;
+    tx:mergeCommit commit:b5ff58d2ba9af3728c3604b616aed9e3be5d8a73 ;
+    tx:mergedAt "2026-12-15T10:50:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/404> ;
     rdfs:label "feat(cli): query project knowledge and record scoped learning (AK12)" ;
     tx:workItem "import-69a389a53a0eaaa315e55ebcfd17682de85e60447f9edcb8178e5070c1935c87" ;

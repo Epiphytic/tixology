@@ -35,7 +35,8 @@ applicable transition. The package supplies the selection rules.
 | --- | --- | --- |
 | `skill/code-search` | Adapter | Use Semble by default. Only use local code search on explicit request in a trusted, bound checkout with opt-in edit hooks and passing search receipts. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
-| `skill/record-findings` | Adapter | Record verified findings on the authorized tix or send a proposal for independent review. Read the saved record before handoff. |
+| `skill/record-findings` | Adapter | Record evidence on the authorized tix or send a proposal for independent review. Use scoped memory for a reusable fact. Read the saved record before handoff. |
+| `skill/tix-knowledge` | Adapter | Use a narrow signed lookup to answer an open question. Check the source. Record a reusable fact with evidence and a finite lifetime when the scope permits it. |
 | `skill/worktree-setup` | Adapter | Use the authorized enrollment command to configure the worktree for `enrollWorktree`. |
 
 ## Hooks
@@ -44,7 +45,7 @@ applicable transition. The package supplies the selection rules.
 same eight command declarations. The `hook/claude/` inventory keys apply to both
 hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the three
 `hook/native/` declarations. Its event payload and context output have different
-fields. These manifests ship in agent-turn 0.24.0.
+fields. These manifests ship in agent-turn 0.25.0.
 
 | Key | Type | Procedure |
 | --- | --- | --- |

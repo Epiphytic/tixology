@@ -345,6 +345,8 @@ tx:parallelPhaseChecks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:scopedKnowledgeGuidance ;
+    rdfs:comment "Both host suites extract and execute the shell examples from the tix-knowledge skill. Discovery installs the plugin into an isolated Codex home, checks the enabled skills in a fresh process and exercises unmanaged hook commands." ;
     rdfs:seeAlso tx:knowledgeCli ;
     rdfs:comment "Both host conformance targets run signed knowledge and learning commands through a local relay that can drop a committed response to test recovery." ;
     rdfs:seeAlso tx:signedPathPolicy ;
@@ -427,7 +429,8 @@ tx:verification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py> ;
     tx:partOf tx:release ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_path_policy.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_previous_work.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_invariants.py>,

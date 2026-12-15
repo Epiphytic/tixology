@@ -4,12 +4,12 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-MARKETPLACE = ROOT / ".agents/plugins/marketplace.json"
 PLUGIN = ROOT / "integrations/agent-turn"
 RECORD_FINDINGS = "skills/record-findings/SKILL.md"
 
@@ -78,7 +78,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertTrue(all(label.startswith("Tix: ") and label[5:].strip() for label in labels), labels)
         self.assertEqual(len(labels), len(set(labels)))
 
-    def test_codex_marketplace_can_read_shipped_skills(self):
+    def test_fresh_codex_discovers_installed_skills(self):
         requests = [
             {
                 "id": 0,
@@ -88,14 +88,14 @@ class PluginDiscovery(unittest.TestCase):
             {"method": "initialized"},
             {
                 "id": 1,
-                "method": "plugin/read",
-                "params": {"marketplacePath": str(MARKETPLACE), "pluginName": "agent-turn"},
+                "method": "skills/list",
+                "params": {},
             },
         ]
-        async def read_plugin(directory):
+        async def read_skills(directory, env):
             process = await asyncio.create_subprocess_exec(
                 "codex", "app-server", cwd=directory,
-                env={**os.environ, "CODEX_HOME": directory},
+                env=env,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             )
             try:
@@ -111,16 +111,50 @@ class PluginDiscovery(unittest.TestCase):
                 await process.wait()
 
         with tempfile.TemporaryDirectory(prefix="tix-plugin-discovery-") as directory:
-            detail = asyncio.run(asyncio.wait_for(read_plugin(directory), timeout=30))
-        self.assertIsNotNone(detail, "Codex exited without responding to plugin/read")
+            root = Path(directory)
+            calls = root / "tix-calls"
+            state = root / "state"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            tix = bin_dir / "tix"
+            tix.write_text('#!/bin/sh\nprintf "called\\n" >> "$TIX_TEST_CALLS"\nexit 91\n')
+            tix.chmod(0o700)
+            env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": directory,
+                   "CODEX_HOME": directory, "XDG_STATE_HOME": str(state), "TIX_TEST_CALLS": str(calls),
+                   "TIXOLOGY_TURN_BINARY": str(tix), "TIXOLOGY_PROJECT": "legacy-fixture",
+                   "TIXOLOGY_ORIGIN": "http://127.0.0.1:1",
+                   "TIXOLOGY_TURN_BINDING": str(root / "not-an-activated-binding.json"),
+                   "PYTHONDONTWRITEBYTECODE": "1"}
+            subprocess.run(["codex", "plugin", "marketplace", "add", ROOT],
+                           cwd=directory, env=env, check=True, capture_output=True, timeout=30)
+            installation = subprocess.run(["codex", "plugin", "add", "agent-turn@tixology", "--json"],
+                                          cwd=directory, env=env, check=True, capture_output=True, timeout=30)
+            installed = Path(json.loads(installation.stdout)["installedPath"])
+            subprocess.run(["diff", "-qr", "-x", "__pycache__", PLUGIN, installed], check=True)
+            detail = asyncio.run(asyncio.wait_for(read_skills(directory, env), timeout=30))
+
+            hooks = json.loads((installed / "hooks/hooks.json").read_text())["hooks"]
+            for event, groups in hooks.items():
+                payload = json.dumps({"hook_event_name": event, "source": "startup", "cwd": directory})
+                for group in groups:
+                    for hook in group["hooks"]:
+                        command = [word.replace("${CLAUDE_PLUGIN_ROOT}", str(installed))
+                                   for word in shlex.split(hook["command"])]
+                        with self.subTest(unmanaged_hook=command[1:], event=event):
+                            result = subprocess.run(command, cwd=directory, env=env, input=payload, text=True,
+                                                    capture_output=True, check=True, timeout=10)
+                            self.assertEqual(json.loads(result.stdout), {})
+            self.assertFalse(calls.exists(), "ordinary hooks invoked Tix")
+            self.assertFalse((state / "tixology").exists(), "ordinary hooks created Tix state")
+
+        self.assertIsNotNone(detail, "Codex exited without responding to skills/list")
         self.assertIn("result", detail, detail)
-        plugin = detail["result"]["plugin"]
-        self.assertEqual(plugin["marketplaceName"], "tixology")
-        skills = {s["name"] for s in plugin["skills"]}
+        skills = {s["name"] for entry in detail["result"]["data"] for s in entry["skills"] if s["enabled"]}
         self.assertIn("agent-turn:worktree-setup", skills)
         self.assertIn("agent-turn:code-search", skills)
         self.assertIn("agent-turn:phase-dependency-review", skills)
         self.assertIn("agent-turn:record-findings", skills)
+        self.assertIn("agent-turn:tix-knowledge", skills)
 
 
 if __name__ == "__main__":
