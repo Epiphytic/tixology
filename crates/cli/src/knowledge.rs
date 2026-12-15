@@ -190,12 +190,21 @@ impl<'a> Connection<'a> {
             .map_err(input_error)
     }
 
-    fn current_binding(&self, phase: bool) -> Output<Value> {
+    fn current_binding(&self, phase: bool, scope_flags: &str) -> Output<Value> {
         let path = env::var_os("TIXOLOGY_TURN_BINDING")
-            .filter(|path| !path.is_empty() && path != "-")
-            .ok_or_else(|| {
-                input_error("no current turn binding; supply --ticket ID or --phase ID")
-            })?;
+            .ok_or_else(|| input_error(format!("no current turn binding. Supply {scope_flags}")))?;
+        let invalid_value = if path.is_empty() {
+            Some("an empty value")
+        } else if path == "-" {
+            Some("'-'")
+        } else {
+            None
+        };
+        if let Some(value) = invalid_value {
+            return Err(input_error(format!(
+                "invalid TIXOLOGY_TURN_BINDING ({value}). Set a turn binding file path or supply {scope_flags}"
+            )));
+        }
         let bound: Value =
             serde_json::from_slice(&read_json(Path::new(&path)).map_err(input_error)?)
                 .map_err(input_error)?;
@@ -257,7 +266,8 @@ impl<'a> Connection<'a> {
                 body["selector"]["file"] = json!(file);
             }
         } else {
-            body["current"] = self.current_binding(args.current_phase)?;
+            body["current"] =
+                self.current_binding(args.current_phase, "--ticket ID or --phase ID")?;
         }
         if let Some(depth) = args.depth {
             body["depth"] = json!(depth);

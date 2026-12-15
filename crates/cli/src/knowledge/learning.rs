@@ -413,10 +413,8 @@ impl Connection<'_> {
     }
 
     fn bound_scope(&self, phase: bool) -> Output<String> {
-        let current = self.exchange(
-            Request::post("/knowledge/current", self.current_binding(phase)?),
-            false,
-        )?;
+        let binding = self.current_binding(phase, "--ticket ID, --phase ID, or --project-wide")?;
+        let current = self.exchange(Request::post("/knowledge/current", binding), false)?;
         current["id"]
             .as_str()
             .map(str::to_owned)

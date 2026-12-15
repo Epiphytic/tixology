@@ -186,7 +186,39 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     assert read("learn", "help", "--current-phase", actor=2, extra_env=bound_env)["scope"]["phases"] == ["delivery"]
     path.write_text(json.dumps(bound | {"generation": "f" * 64}))
     assert "409" in invoke("knowledge", "--current-phase", actor=2, extra_env=bound_env, code=1)
-    assert "no current turn binding" in invoke("knowledge", code=2)
+    for flags in ((), ("--current-ticket",), ("--current-phase",)):
+        error = invoke("knowledge", *flags, code=2)
+        assert "no current turn binding" in error and "--project-wide" not in error
+    for label, value, detail in (("empty", "", "empty value"), ("stdin", "-", "'-'")):
+        invalid_env = {"TIXOLOGY_TURN_BINDING": value}
+        record_id = f"invalid-binding-{label}"
+        for flags in ((), ("--current-ticket",), ("--current-phase",)):
+            proxy.routes.clear()
+            for args, project_wide in (
+                (("learn", "help"), True), (("knowledge",), False),
+                (("learn", "record", record_id, "A binding is required.", "--publish"), True),
+            ):
+                error = invoke(*args, *flags, extra_env=invalid_env, code=2)
+                assert "invalid TIXOLOGY_TURN_BINDING" in error and detail in error, error
+                assert ("--project-wide" in error) == project_wide
+            assert not proxy.routes, proxy.routes
+        assert "404" in invoke("learn", "read", record_id, code=1)
+        ticket = read("learn", "record", record_id, "Ticket evidence.", "--ticket", "ticket", extra_env=invalid_env)
+        assert ticket["scope"]["tickets"] == ["ticket"]
+        phase = read("learn", "help", "--phase", "delivery", extra_env=invalid_env)
+        assert phase["scope"]["phases"] == ["delivery"]
+        project = read("learn", "record", f"project-{label}", "Project evidence.", "--project-wide", extra_env=invalid_env)
+        assert project["scope"] == {"project": PROJECT}
+        assert read("learn", "help", "--project-wide", extra_env=invalid_env)["scope"] == {"project": PROJECT}
+    for flag in ("--current-ticket", "--current-phase"):
+        proxy.routes.clear()
+        error = invoke("learn", "help", flag, code=2)
+        assert "no current turn binding" in error and "--project-wide" in error
+        error = invoke("learn", "record", "missing-current", "A binding is required.", flag, code=2)
+        assert "no current turn binding" in error and "--project-wide" in error
+        assert not proxy.routes, proxy.routes
+    assert read("learn", "help")["scope"] == {"project": PROJECT}
+    assert read("learn", "record", "unbound", "Project evidence.")["scope"] == {"project": PROJECT}
 
     assert read("learn", "activate-version", "cli", "v1")["version"] == "v1"
     assert "409" in invoke("learn", "activate-version", "cli", "v2", "--expected-version", "v0", code=1)

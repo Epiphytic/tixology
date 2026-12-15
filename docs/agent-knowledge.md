@@ -541,6 +541,9 @@ Use each command with the selected project and signing identity.
 
 Use `--current-ticket` to select the bound ticket explicitly. Current
 selectors check that the signer still holds the binding's claim generation.
+Set `TIXOLOGY_TURN_BINDING` to the path of the binding file. If the variable
+is empty or set to `-`, use `--ticket ID` or `--phase ID` to select an
+explicit scope.
 If the bound ticket has no readable phase, use `--ticket ID` to read the
 ticket's work. Use `--phase ID` when you know a different readable phase.
 
@@ -564,7 +567,11 @@ Run `tix learn help --ticket ID` or `tix learn help --phase ID` to get
 commands for the signed permissions in that scope. Add `--json` to get
 the permissions and command list. You can repeat `--ticket` and `--phase`.
 All linked paths must allow the operation. In a bound turn, `tix learn help`
-uses the current ticket. Use `--project-wide` to use project-wide task grants.
+and `tix learn record` use the current ticket by default. If
+`TIXOLOGY_TURN_BINDING` is unset, they use project-wide task grants by
+default. An empty value or `-` stops implicit scope selection. Supply
+`--ticket ID` or `--phase ID` to choose a named scope. Supply
+`--project-wide` to select project-wide task grants explicitly.
 
 ```sh
 tix learn record display-check 'The repaired display passed its test.' \
