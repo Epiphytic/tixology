@@ -151,6 +151,8 @@ tx:claimantArtifactReviewReadiness a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_receipt_incident.rs> .
 
 tx:boundHostIntake a tx:Capability ;
+    rdfs:comment "Agent-turn 0.23.0 prefers a verified execution brief when both peers support it. A private snapshot allows 512 KiB for the payload and 64 KiB for local metadata and checkpoint context. Manual resume refreshes the brief for the same session, generation and revision. Reassignment requires a fresh session." ;
+    rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:label "Supply current authorized context at bound host startup" ;
     rdfs:comment "Bound launches with legacy intake assemble the effective assignment, readable pinned execution rules and current authorized ontology, source versions, specifications and relevant decisions before starting the host. The launcher uses the claim signer and checks the project, tix, live claim, revision and read scope across the signed reads. It stops before host launch on failed or inconsistent reads or a serialized payload over 192 KiB. The private payload excludes the lease token, secret catalog and historical graph snapshots. For custom Codex prompts, SessionStart supplies the full payload as additional context. Generic supervised Codex startup uses the role intake guidance. Antigravity SessionStart supplies it as an ephemeral message. Claude Code receives it through a private appended system prompt file. Startup instructions direct the model to verify tix status, treat the current ontology as project data and follow pinned execution rules until the acknowledged revision changes. A manual resume requires an exact host session or conversation ID from a private startup receipt matching the same host and live project, tix and claim binding. The launcher refreshes intake and compares the digest of current ontology and pinned rules with the receipt before resuming. A changed snapshot requires a fresh host session. Managed workers start fresh host sessions. The OpenCode adapter verifies its process identity, signed assignment, intake digest and session workspace before providing intake with the first prompt.",
         "The agent-turn 0.13.9 supervisor checks local CLI support for --linked-intake. The CLI checks signed host support before it claims work and stores the selected format in the private binding. A CLI without the option uses legacy intake. The CLI also uses legacy intake if the host returns HTTP 404 with route not found or gives a valid capability response without rdf-neighborhood-v1. An authorization or service failure during negotiation stops the request. With linked intake, the supervisor checks the complete pinned context and the claim identifiers. The private snapshot gives the first neighborhood page or its recognized availability status. The startup guidance gives a signed continuation command when the page has a cursor. It also gives selectors for available pinned specifications and related decisions. If the linked page would make the snapshot exceed 192 KiB, the snapshot keeps the assignment and gives status 413 and a smaller on-demand query. Startup stops if the reduced snapshot still exceeds 192 KiB.",
@@ -164,7 +166,8 @@ tx:boundHostIntake a tx:Capability ;
         tx:resumableRdfPublication,
         tx:supervisedWorkerLoop,
         tx:workflowRoleStartupIntake ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/opencode_adapter.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/execution_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/opencode_adapter.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
@@ -290,3 +293,22 @@ tx:recordFindingsGuidance a tx:Capability ;
     rdfs:comment "Read back the comment sequence and text, proposal outcome and ticket state. Reconcile a lost response before retrying. Check versions and duplicates again after a stale request. Unbound sessions gain no write authority from discovery or installation." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md>, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
+tx:verifiedBriefDelivery a tx:Capability ;
+    rdfs:label "Deliver verified execution briefs before planning" ;
+    tx:partOf tx:boundHostIntake ;
+    rdfs:seeAlso tx:claimExecutionBrief, tx:workflowRoleStartupIntake, tx:workflowScopedRoleStandby, tx:claimResume ;
+    rdfs:comment "The CLI advertises execution-brief-v1 through claim-next --capabilities. Older peers retain linked or legacy intake. The CLI and launcher check the project, task, generation, revision, required fields and canonical SHA-256 digest. Duplicate JSON keys and unsafe integers fail verification.",
+        "Codex receives the full brief once through SessionStart. A missing or altered snapshot blocks startup. Antigravity receives ephemeral context, Claude Code reads a private prompt file and OpenCode receives the brief with the first prompt. The worker reads the task and applicable rules and resolves policy blockers before planning. Optional memory remains available on demand.",
+        "A refused acquisition stops after one request. If verification fails after acquisition, keep the binding and recover the same assignment after correcting the problem." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/exact_claim.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/execution_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/role_standby.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_other_host_lifecycle.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/slot2_exact_binding.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_claim_refusal.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py> .

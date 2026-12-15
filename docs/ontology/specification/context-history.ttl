@@ -443,21 +443,25 @@ tx:scopedAgentMemory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> .
 
 tx:claimExecutionBrief a tx:Capability ;
+    rdfs:comment "On qualified workflow preview hosts, a signed brief read without an ordinary claim requires a unique live managed role lease matching the current grant, workflow pin, state and effective revision. It returns steps for that role and available artifact routing, digest and metadata. Receipts stay outside the brief." ;
+    rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:label "Assemble an authorized execution brief for a task claim" ;
     tx:partOf tx:claimContext ;
     rdfs:seeAlso tx:claimResume, tx:executionBriefBaseline, tx:effectiveTicketPolicy, tx:reconciledTaskProgress, tx:scopedAgentMemory ;
-    rdfs:comment "GET /tasks/intake-capabilities advertises execution-brief-v1. Signed POST requests to /tasks/claim-next and /tasks/{id}/claim can select it with execution_brief. Direct claims include exact acquisitions. The format excludes linked_intake. Managed workflows retain their own interfaces.",
+    rdfs:comment "GET /tasks/intake-capabilities advertises execution-brief-v1. Signed POST requests to /tasks/claim-next and /tasks/{id}/claim can select it with execution_brief. Direct claims include exact acquisitions. The format excludes linked_intake. Managed roles acquire work through scoped dispatch.",
         "The brief contains the acknowledged task, live status, generation, input revisions, pending changes, reconciled work, blockers, checkout state, reported checks and review. It identifies the next action and its source. Ticket workflow steps retain ticket authority. The response separates pinned rules from current signed policy by source. Resolve pending changes, conflicts and missing permissions before planning.",
         "The brief gives readable references, live dependency outcomes and explicit required references. A pinned node includes its live version when available. Only required, published, unexpired and readable memory enters the brief. Unavailable required references return HTTP 409.",
         "The holder can read GET /tasks/{id}/execution-brief during the lease. Exact replay checks access again and excludes handoffs from its own generation. A new read can include those checkpoints. The lease token stays outside the brief.",
         "The SHA-256 input is the compact UTF-8 JSON payload with sorted object keys, original array order and safe integers. A payload above 512 KiB or more than 256 items in any of the pinned rule, reference or dependency groups returns HTTP 413. Failure to assemble a fresh brief rolls back acquisition." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/context.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#get-an-execution-brief-ak05> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py> .
 

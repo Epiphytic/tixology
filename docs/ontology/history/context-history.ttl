@@ -1292,7 +1292,9 @@ tx:separateMemoryExpiryFromCollection a tx:Decision ;
 tx:history tx:includes tx:unifiedKnowledgeSearchChange .
 
 tx:unifiedKnowledgeSearchChange a tx:PullRequest ;
-    tx:number 399 ; tx:state "open" ;
+    tx:number 399 ; tx:state "merged" ;
+    tx:mergeCommit commit:891e1446f76fa2984c8559ab0c79300277fb62e7 ;
+    tx:mergedAt "2026-12-15T09:44:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/399> ;
     rdfs:label "feat(search): query authorized project knowledge together (AK10)" ;
     tx:workItem "import-3cdd0e15aab6a238a3d6452d3639a1e219bb927eec51e438341f8e5741b4f2b6" ;
