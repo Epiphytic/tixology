@@ -567,12 +567,18 @@ impl Operation<'_> {
                 .take(PAGE_SIZE + 1)
                 .collect()
         };
-        let mut bytes = 0;
+        if cursor.is_none() {
+            self.attach_latest_handoff(id, None, &mut response)?;
+        }
         if let Some(feedback) = feedback {
-            bytes = feedback.to_string().len();
             response["detached_review_feedback"] = feedback;
         }
-        let has_feedback = bytes != 0;
+        let mut bytes = ["handoff", "detached_review_feedback"]
+            .into_iter()
+            .filter_map(|key| response.get(key))
+            .map(|value| value.to_string().len())
+            .sum::<usize>();
+        let has_first_page_data = bytes != 0;
         for (index, row) in rows.into_iter().enumerate() {
             let item_id = row["id"].as_str().ok_or_else(Failure::internal)?;
             let kind = row["kind"].as_str().ok_or_else(Failure::internal)?;
@@ -598,7 +604,7 @@ impl Operation<'_> {
             }
             };
             bytes += item.to_string().len();
-            if index == PAGE_SIZE || ((index != 0 || has_feedback) && bytes > PAGE_BYTES) {
+            if index == PAGE_SIZE || ((index != 0 || has_first_page_data) && bytes > PAGE_BYTES) {
                 response["next_cursor"] = json!(cursor_for(offset + index));
                 break;
             }
