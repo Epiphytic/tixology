@@ -20,6 +20,7 @@ mod execution_brief;
 mod export;
 mod external_references;
 mod forest;
+pub mod graph_solvability;
 mod history;
 mod imports;
 mod knowledge_memory;

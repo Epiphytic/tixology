@@ -102,3 +102,49 @@ all 256 sets of action alternatives over two tasks, with 16 assignments of
 external and unknown facts per set. Other tests check a runnable island beside a mixed
 deadlock, conjunctive prerequisites, an alternative that escapes a cycle,
 a legitimate wait, an unresolved gate and exclusion of soft links.
+
+## Domain solver
+
+Use [`graph_solvability::classify`](../../crates/domain/src/graph_solvability.rs)
+with a graph of normalized facts and rules. The solver returns one result per
+distinct goal in goal-name order. If a consumer needs several facts at the
+same time, give the solver a goal with those facts as its prerequisites.
+
+Build the graph from the same records that the existing guards read. Use
+`edges` with kind `depends_on` and `task_state.completed_at` for direct
+task prerequisites and their satisfaction. Use `workflow_phase_members`
+and `workflow_phase_prerequisites` for enclosing phases and producer gates.
+Use the producer stage, producer revision, and edge override revision for the
+release alternatives. Use the existing integration and coverage conditions
+for member work and evidence. Use the effective pinned workflow and current
+attempt for role actions. Keep the structural reachability checks in
+[phase acceptance](../../crates/domain/src/phase_acceptance.rs) for their
+existing write paths. The solver takes the normalized snapshot as input.
+
+Use an opaque rule for a route whose exclusive choices or non-monotone
+effects cannot be represented. Include only prerequisites that the route
+always requires. If the known prerequisites are incomplete, use an opaque
+rule with fewer prerequisites. The opaque rule supplies an upper bound.
+It cannot establish a feasible or conditional result. A known alternative
+can still establish either result. When the snapshot omits a possible route,
+supply an unknown fact or opaque rule for that route before using the
+infeasible result.
+
+For each assumption level, the solver counts unmet prerequisites. It adds
+each attainable fact to the worklist once. It visits the rules that require
+that fact and adds the results of newly enabled rules. An isolated cycle
+therefore cannot start itself. A valid alternative or a satisfied prerequisite
+can release a cycle. The fixed-point search visits each fact and each
+prerequisite occurrence at most once per level.
+
+Regenerate the independent oracle digests and run the Rust conformance tests.
+
+```sh
+python3 -B qa/graph_solvability_oracle_digest.py
+cargo test --locked --manifest-path crates/domain/Cargo.toml --test graph_solvability
+```
+
+The Rust tests compare all 32,768 direct graph cases and all 4,096 sets of
+alternative rules and assumptions with the Python oracle. Each case also
+runs with the input lists reversed. The committed digests let the Rust tests
+run on hosts without Python.

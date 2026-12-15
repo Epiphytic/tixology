@@ -29,6 +29,31 @@ tx:classifyCompletionByAvailableFacts a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_graph_solvability_oracle.py> .
 
+tx:history tx:includes tx:graphSolvabilityFixedPointChange .
+
+tx:graphSolvabilityFixedPointChange a tx:PullRequest ;
+    tx:number 420 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/420> ;
+    rdfs:label "feat(workflow): compute graph solvability to a fixed point" ;
+    tx:workItem "au-13" ;
+    tx:follows tx:graphSolvabilityOracleChange ;
+    rdfs:comment "Implement the domain solver for normalized facts and rules. Compare it with the Python oracle. Document opaque routes, update both graphs, and record the merge of PR 419." ;
+    tx:affects tx:graphSolvabilitySolver, tx:phaseAcceptanceGates, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Three behavior tests and two parity tests failed before implementation. The five Rust tests passed in each of the default and preview configurations. Parity covered 36864 cases in forward and reversed input order. Six Python tests and the WebAssembly check passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/420/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_solvability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/graph_solvability_oracle_digest.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/graph-solvability.md#domain-solver> .
+
+tx:restrictOpaqueRulesToUnknownSearch a tx:Decision ;
+    rdfs:label "Use opaque rules only for the unknown search" ;
+    rdfs:comment "An opaque rule gives the upper bound for an unsupported route. Keep the prerequisites that the route always needs. Include the rule only in the search that permits unknown facts." ;
+    tx:recordedIn tx:graphSolvabilityFixedPointChange ;
+    tx:affects tx:graphSolvabilitySolver ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_solvability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs> .
+
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 
 tx:exactReservedClaimAcquisitionChange a tx:PullRequest ;
