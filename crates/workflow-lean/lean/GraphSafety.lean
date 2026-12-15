@@ -115,6 +115,13 @@ theorem infeasible_excludes_upper (rules : List Rule) (i e u : Facts) (g : Strin
   rw [List.append_assoc] at justified
   exact absent.1 (complete_at_fixpoint _ _ _ _ absent.2 justified)
 
+theorem infeasible_excludes_subset (rules : List Rule) (i e u assumptions : Facts) (g : String)
+    (h : classify rules i e u g = "infeasible")
+    (sub : assumptions ⊆ i ++ e ++ u) : ¬ Entails rules true assumptions g := by
+  intro justified
+  exact infeasible_excludes_upper rules i e u g h
+    (entails_monotone rules true assumptions (i ++ e ++ u) g sub justified)
+
 def facts (s : String) : Facts :=
   if s == "-" then [] else s.splitOn ","
 

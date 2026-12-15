@@ -15,3 +15,4 @@ a	a	a	a	!a:-	feasible
 a	-	-	-	-	infeasible
 a	x	-	-	a:x,x	feasible
 a	x	-	-	a:b;b:c;c:d;d:x	feasible
+a	-	b	-	!a:b	unknown
