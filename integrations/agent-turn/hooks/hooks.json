@@ -22,6 +22,16 @@
             "statusMessage": "Tix: Check for new tix comments"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/commit-notification-hook.py\"",
+            "timeout": 8,
+            "statusMessage": "Tix: Check related Git commits"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -54,6 +64,17 @@
             "statusMessage": "Tix: Restore signed path policy"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/commit-notification-hook.py\"",
+            "timeout": 8,
+            "statusMessage": "Tix: Check related Git commits"
+          }
+        ],
+        "matcher": "startup|resume"
       }
     ],
     "UserPromptSubmit": [
@@ -64,6 +85,16 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/trace-hook.py\" --assigned-hook",
             "timeout": 8,
             "statusMessage": "Tix: Record prompt activity"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/commit-notification-hook.py\"",
+            "timeout": 8,
+            "statusMessage": "Tix: Check related Git commits"
           }
         ]
       }

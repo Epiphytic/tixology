@@ -1851,10 +1851,12 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
-    if let Command::Learn(command) = &options.command
-        && let knowledge::Learn::Session(args) = command.as_ref()
-    {
-        return args.run();
+    if let Command::Learn(command) = &options.command {
+        match command.as_ref() {
+            knowledge::Learn::Session(args) => return args.run(),
+            knowledge::Learn::CommitOrigin(args) => return args.run(),
+            _ => {}
+        }
     }
     if let Command::Stale(args) = &options.command
         && let Some(path) = &args.replay

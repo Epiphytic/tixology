@@ -384,12 +384,7 @@ pub(crate) fn retire_memory_origin() -> Result<(), CliError> {
     native::delete(&entry).map_err(input_error)
 }
 
-pub(crate) fn memory_origin_proof(
-    project: &str,
-    route: &str,
-    principal: &str,
-    mutation: &serde_json::Value,
-) -> Result<Option<(String, String)>, CliError> {
+pub(crate) fn memory_origin_key() -> Result<Option<Zeroizing<String>>, CliError> {
     let Some(capability) = memory_origin_capability()? else {
         return Ok(None);
     };
@@ -401,7 +396,18 @@ pub(crate) fn memory_origin_proof(
     let secret = stored.map_err(input_error)?.ok_or_else(|| {
         input_error("memory session key unavailable in native credential storage")
     })?;
-    let secret = Zeroizing::new(hex::encode(secret.as_ref()));
+    Ok(Some(Zeroizing::new(hex::encode(secret.as_ref()))))
+}
+
+pub(crate) fn memory_origin_proof(
+    project: &str,
+    route: &str,
+    principal: &str,
+    mutation: &serde_json::Value,
+) -> Result<Option<(String, String)>, CliError> {
+    let Some(secret) = memory_origin_key()? else {
+        return Ok(None);
+    };
     let handle = public_key(&secret).map_err(input_error)?;
     let (url, body) =
         tixology_identity::memory_session::statement(project, route, principal, mutation);

@@ -18,6 +18,7 @@ from turn_binding import read_binding
 
 
 ACTIVATION = "TIXOLOGY_HOOK_ACTIVATION"
+SESSION_CAPABILITY = "TIXOLOGY_MEMORY_SESSION"
 ATTEMPT = "TIXOLOGY_AUTHORIZED_ATTEMPT"
 FLAG = "--assigned-hook"
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -52,6 +53,13 @@ def require_generation(binding):
         raise ValueError("managed hook activation requires a generation-bound claim. Upgrade the CLI and start a new launch")
 
 
+def logical_session_selector(env):
+    supplied = env.get(SESSION_CAPABILITY, "")
+    if HEX.fullmatch(supplied):
+        return sha256(bytes.fromhex(supplied)).hexdigest()
+    return None
+
+
 def prepare(env, binding):
     """Pin the already verified intake before the host can execute."""
     require_generation(binding)
@@ -82,6 +90,8 @@ def prepare(env, binding):
             if env[HOST] not in {"claude", "codex"}:
                 raise ValueError("this assigned host cannot enforce signed path policy; use Codex or Claude Code")
             receipt["path_policy"] = True
+    if env[HOST] in {"codex", "claude"} and (selector := logical_session_selector(env)):
+        receipt["notification_selector"] = selector
     return path.with_name(f"activation-{attempt}.json"), receipt
 
 
@@ -144,7 +154,7 @@ def under_host(pid, identity):
     return False
 
 
-def load(env, *, current_host=False):
+def load(env, *, current_host=False, workspace=None):
     path = env.get(ACTIVATION)
     if not path:
         return None
@@ -152,7 +162,7 @@ def load(env, *, current_host=False):
     selected = {
         "binding_path": env.get("TIXOLOGY_TURN_BINDING"), "context": env.get(CONTEXT),
         "host": env.get(HOST), "intake_snapshot": env.get(DIGEST),
-        "resume": env.get(RESUME) or "", "workspace": str(Path.cwd().resolve()),
+        "resume": env.get(RESUME) or "", "workspace": str((workspace or Path.cwd()).resolve()),
         "binary": tix_binary(env), "signer_selectors": {key: env.get(key) for key in SIGNER_SELECTORS},
     }
     if any(activation.get(key) != value for key, value in selected.items()):
