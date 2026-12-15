@@ -242,7 +242,9 @@ tx:classifyStaleEvidenceWithinLeaseWindows a tx:Decision ;
 tx:history tx:includes tx:taskResolutionHistoryChange .
 
 tx:taskResolutionHistoryChange a tx:PullRequest ;
-    tx:number 435 ; tx:state "open" ;
+    tx:number 435 ; tx:state "merged" ;
+    tx:mergeCommit commit:f98ab14f1cc9fdf852b0249c4898e35917cb972d ;
+    tx:mergedAt "2026-12-15T20:22:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/435> ;
     rdfs:label "feat(tasks): record explicit ticket resolutions and replacements" ;
     tx:workItem "au-08" ;

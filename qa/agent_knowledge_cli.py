@@ -31,11 +31,24 @@ def relay():
     class Forward(BaseHTTPRequestHandler):
         def forward(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            request = (json.loads(body) if self.server.legacy_previous_work
+                       and self.path.endswith("/search") and body else {})
+            previous_work = request.get("mode") == "previous_work"
+            if previous_work and "offset" in request:
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b'{"error":"invalid previous work query fields"}')
+                return
             upstream = urlsplit(self.server.upstream)
             with closing(HTTPConnection(upstream.hostname, upstream.port, timeout=15)) as client:
                 client.request(self.command, self.path, body, dict(self.headers))
                 reply = client.getresponse()
                 payload = reply.read()
+            if previous_work and reply.status == 200:
+                legacy_page = json.loads(payload)
+                legacy_page.pop("next_offset", None)
+                payload = json.dumps(legacy_page).encode()
             key = (self.command, self.path)
             self.server.routes.append((key, reply.status))
             if self.server.observe:
@@ -49,7 +62,7 @@ def relay():
                 return
             self.wfile.write(payload)
 
-        do_GET = do_POST = forward
+        do_GET = do_POST = do_PUT = forward
 
         def log_message(self, *_args):
             pass
@@ -57,6 +70,7 @@ def relay():
     with ThreadingHTTPServer(("127.0.0.1", 0), Forward) as server:
         server.routes = []
         server.observe = False
+        server.legacy_previous_work = False
         server.responses = []
         server.drop = set()
         thread = Thread(target=server.serve_forever, args=(0.05,))
@@ -125,6 +139,9 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     assert read("learn", "read", "output") == receipt
     assert read("knowledge", "read", "output") == receipt
     assert read(*direct) == receipt
+    ack = invoke(*direct)
+    assert ack.splitlines() == ["output · published"], ack
+    assert BODY in invoke(*direct, "--legacy")
     different = (*direct[:3], "Different evidence.", *direct[4:])
     assert "409" in invoke(*different, code=1)
     assert "409" in invoke(*direct, actor=2, code=1)
@@ -143,7 +160,7 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     comment, = [item for item in history["items"] if item["kind"] == "comment"]
     assert read("knowledge", "read", comment["id"])["comment"] == "Quartz attempt had a cold cache."
     assert BODY in invoke("knowledge", "--file", FILE)
-    assert EVIDENCE in invoke("knowledge", "--file", FILE)
+    assert EVIDENCE in invoke("knowledge", "--file", FILE, "--legacy")
     assert EVIDENCE not in invoke("knowledge", "--file", FILE, "--brief")
     assert BODY not in invoke("knowledge", "--file", FILE, "--evidence")
     assert "applicability" in invoke("knowledge", "--file", FILE, "--full")
@@ -152,6 +169,10 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     page = read("search", "quartz", "--path", "/task/public/", "--limit", "1")
     assert page["next_offset"] == 1 and page["hits"][0] not in read("search", "quartz", "--path", "/task/public/", "--offset", "1")["hits"]
     assert "No readable results matched" in invoke("search", "inapplicableword")
+    past_end_search = ("search", "quartz", "--path", "/task/public/", "--offset", "100")
+    past_end = read(*past_end_search)
+    assert past_end["total"] > 0 and not past_end["hits"] and past_end["next_offset"] is None
+    assert invoke(*past_end_search) == "No results on this page.\n"
 
     rights = read("learn", "help", "--ticket", "ticket", actor=2)
     assert rights["permissions"] == {"read": True, "write": False, "approve": False,
@@ -163,7 +184,8 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     assert denied == missing and "404" in denied
     denied = invoke("learn", "help", "--ticket", "ticket", "--phase", "delivery", actor=4, code=1)
     assert denied == missing
-    suggestion = ("learn", "record", "idea", "Quartz needs a warm cache.", "--ticket", "ticket")
+    suggestion = ("learn", "record", "idea", "Quartz needs a warm cache.", "--ticket", "ticket",
+                  "--evidence", EVIDENCE)
     suggested = read(*suggestion, actor=2)
     assert suggested["disposition"] == "suggested" and suggested == read(*suggestion, actor=2)
     assert "idea" not in {item["id"] for item in read("search", "quartz", actor=2)["hits"]}
@@ -172,6 +194,8 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     approved = read("learn", "approve", "idea", actor=3)
     assert approved["disposition"] == "published" and approved == read("learn", "approve", "idea", actor=3)
     assert read("learn", "read", "idea", actor=2) == approved
+    assert invoke("learn", "approve", "idea", "--brief", actor=3) == "idea\n  Quartz needs a warm cache.\n"
+    assert invoke("learn", "approve", "idea", "--evidence", actor=3) == f"idea\n  Evidence {EVIDENCE}\n"
 
     # Use a signed lease for the CLI's read-only selector without native credential storage.
     claim = send("POST", "/tasks/ticket/claim", {"lease_seconds": 300}, actor=2)
@@ -245,6 +269,9 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
     assert read("learn", "record", "unbound", "Project evidence.")["scope"] == {"project": PROJECT}
 
     assert read("learn", "activate-version", "cli", "v1")["version"] == "v1"
+    for track, flag in (("brief-track", "--brief"), ("evidence-track", "--evidence")):
+        assert invoke("learn", "activate-version", track, "v1", flag) == ""
+        assert read("learn", "version", track)["version"] == "v1"
     assert "409" in invoke("learn", "activate-version", "cli", "v2", "--expected-version", "v0", code=1)
     assert read("learn", "version", "cli")["version"] == "v1"
     proxy.drop.add(("POST", f"/projects/{PROJECT}/memory-versions/cli"))
@@ -293,7 +320,53 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
             assert len(results["items"]) == min(100, profile + 2), results
         print(f"memory_records={profile} results={len(results['items'])} reads=5 mean_ms={(perf_counter() - started) * 200:.2f}")
     ticket_listing(invoke, read, send, proxy, profile)
+    compact_output(invoke, read, proxy)
     print("Signed knowledge query and lifecycle checks passed")
+
+
+def compact_output(invoke, read, proxy):
+    scope = ("--file", "src/compact.rs")
+    body = "Compact fixture observation. " + "First-line overflow. " * 8 + "\nSECOND LINE"
+    for i in range(8):
+        read("learn", "record", f"compact-{i}", body, "--ticket", "ticket", *scope,
+             "--evidence", "test:compact-evidence")
+    command = ("knowledge", *scope)
+    first = json.loads(invoke(*command, "--fields", "id,kind"))
+    assert set(first) == {"items", "resolution", "complete", "truncated", "next_offset"}, first
+    assert first["next_offset"] == 5 and first["truncated"]
+    ids = [row["id"] for row in first["items"]]
+    assert len(ids) == 5 and all(set(row) == {"id", "kind"} for row in first["items"])
+    assert invoke(*command, "--ids-only").splitlines() == ids
+    second = read(*command, "--offset", str(first["next_offset"]), "--limit", "5")
+    assert len(second["items"]) == 3 and not second["truncated"]
+    assert ids + [row["id"] for row in second["items"]] == [row["id"] for row in read(*command)["items"]]
+    brief = invoke(*command)
+    legacy = invoke(*command, "--legacy")
+    legacy_same_limit = invoke(*command, "--legacy", "--limit", "5")
+    assert "--offset 5" in brief and "SECOND LINE" not in brief and "test:compact-evidence" not in brief
+    assert "SECOND LINE" in legacy and "test:compact-evidence" in legacy and len(brief) < len(legacy) / 2
+    assert "SECOND LINE" in invoke(*command, "--full", "--limit", "1")
+    assert not invoke(*command, "--offset", "8", "--ids-only")
+    for offset in ("8", "9"):
+        empty_page = read(*command, "--offset", offset)
+        assert empty_page["resolution"] == "matched" and not empty_page["items"], empty_page
+        assert "No results on this page." in invoke(*command, "--offset", offset)
+    assert "field" in invoke(*command, "--fields", "id,id", code=2)
+    assert "accepted_at" in invoke("list", "--fields", "id,accepted_at", "--limit", "1")
+    assert " ago" in invoke("list", "--limit", "1")
+    assert "recorded_at" in invoke("search", "quartz", "--fields", "id,recorded_at", "--limit", "1")
+    proxy.legacy_previous_work = True
+    try:
+        legacy_host = invoke(*command)
+        assert "Increase --limit" in legacy_host and "--offset" not in legacy_host
+        error = invoke(*command, "--offset", "5", code=1)
+        assert "remove --offset and increase --limit" in error, error
+        assert len(read(*command, "--limit", "8")["items"]) == 8
+    finally:
+        proxy.legacy_previous_work = False
+    print(f"compact_results=5 brief_bytes={len(brief.encode())} "
+          f"legacy_same_limit_bytes={len(legacy_same_limit.encode())} "
+          f"legacy_default_results=8 legacy_default_bytes={len(legacy.encode())}")
 
 
 def ticket_listing(invoke, read, send, proxy, profile):
@@ -388,6 +461,21 @@ def ticket_listing(invoke, read, send, proxy, profile):
                 assert page["total"] == profile + 5
                 assert len(page["items"]) == min(limit, profile + 5)
             print(f"list rows={profile + 5} limit={limit} reads=5 mean_ms={(perf_counter() - start) * 200:.2f}")
+
+    # A live list cursor can outlast the last matching row on its next page.
+    cursor_tasks = ("page-first", "page-last")
+    for ticket in cursor_tasks:
+        send("POST", "/nodes", {"id": ticket, "path": branch + ticket + "/",
+                                "title": "Cursorfixture " + ticket, "document": document})
+    command = ("list", "--text", "Cursorfixture", "--limit", "1", "--status", "open")
+    page = read(*command, actor=2)
+    assert page["total"] == 2 and ids(page) == list(cursor_tasks[:1])
+    send("PUT", f"/nodes/{cursor_tasks[1]}", {"expected_version": 1, "title": "Other fixture"})
+    continuation = (*command, "--cursor", page["next_cursor"])
+    tail = read(*continuation, actor=2)
+    assert tail == {"total": 1, "items": [], "next_cursor": None}
+    assert invoke(*continuation, actor=2) == "No results on this page.\n"
+    assert invoke("list", "--text", "NoSuchCursorfixture", actor=2) == "No readable results matched.\n"
 
 
 def main():

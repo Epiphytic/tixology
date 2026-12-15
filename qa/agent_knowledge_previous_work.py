@@ -212,8 +212,14 @@ def exercise(origin, signer, profile):
     assert find("file", FILE) == result
     fanout("wide", 120)
     wide = find("capability", "urn:tixology:repo:wide", limit=100)
-    assert len(wide["items"]) == 100 and wide["truncated"], wide
+    assert len(wide["items"]) == 100 and wide["truncated"] and wide["next_offset"] == 100, wide
     assert wide == find("capability", "urn:tixology:repo:wide", limit=100)
+    tail = find("capability", "urn:tixology:repo:wide", limit=100, offset=100)
+    assert not tail["truncated"] and "next_offset" not in tail
+    assert ids(wide) + ids(tail) == [f"urn:tixology:repo:wide-{i:03}" for i in range(120)]
+    past_end = find("capability", "urn:tixology:repo:wide", offset=121)
+    assert past_end["resolution"] == "matched" and not past_end["items"] and not past_end["truncated"]
+    assert "offset" in find("capability", "urn:tixology:repo:wide", offset=257, expect=400)["error"]
     fanout("limit", 300)
     assert "limit" in find("capability", "urn:tixology:repo:limit", expect=429)["error"]
     assert find("file", FILE) == result

@@ -595,14 +595,26 @@ explicit scope.
 If the bound ticket has no readable phase, use `--ticket ID` to read the
 ticket's work. Use `--phase ID` when you know a different readable phase.
 
-The default text result gives the available answer text, source ID,
-verification state, and evidence. Use `--brief` for the source and first
-line. Use `--full` for applicability and other source details. Use
-`--evidence` for source IDs and evidence links. Use `--json` for the
-complete response fields. Use `--limit` to increase the result limit.
-If a result shows a pending or unavailable graph index, the result can be
-incomplete. Use a narrower selector if the graph work limit is reached.
-For text search, use `tix search QUERY --offset N` for the next page.
+The default text page shows up to five results. It includes each source
+ID, a short summary, and the relative age when the source has a time.
+Use `--brief` to select this format explicitly. Use `--full` for
+applicability, verification and other source details. Use `--evidence`
+for source IDs and evidence links. Use `--legacy` for the previous
+detailed text format and its default limit of 20 results.
+
+Use `--json` for complete response fields and exact times. Its default
+limit is 20 for compatibility with scripts. Use `--fields id,kind` to
+get a JSON page with only those fields in each row and a default limit
+of five. Page information stays in the response. Use `--ids-only` for one ID per line on standard
+output. Page instructions go to standard error in this mode.
+
+Use `--limit` to set the page size from 1 to 100. Repeat the query with
+the same selectors and the reported `--offset` to read the next page.
+Use `--cursor` for `tix list`. Each page uses the current records and
+read grants. With a service that cannot page previous work, remove
+`--offset` and increase `--limit`. If a graph index is pending or
+unavailable, the result can be incomplete. Use a narrower selector if
+the graph work limit is reached.
 
 Use `tix knowledge read ID --kind TYPE` if different source types have the
 same ID. The kinds are `memory`, `suggestion`, `node`, `history`, `comment`,
@@ -610,6 +622,11 @@ same ID. The kinds are `memory`, `suggestion`, `node`, `history`, `comment`,
 RDF resource. Use `--full` or `--json` to read the available source record.
 
 ### Learn in a scope
+
+Successful learning writes print a short acknowledgement with the
+record ID and outcome. Use `--full` for the complete receipt in readable
+JSON. Use `--json` for the receipt in compact JSON. Use `--legacy` for
+the previous receipt text.
 
 Run `tix learn help --ticket ID` or `tix learn help --phase ID` to get
 commands for the signed permissions in that scope. Add `--json` to get
