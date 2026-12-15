@@ -36,6 +36,8 @@ class SplitQA(unittest.TestCase):
             self.assertIn("qa/agent_knowledge_memory_lifecycle.py --host " + host, plan)
             self.assertEqual(plan.count("qa/agent_knowledge_search.py"), 1)
             self.assertIn("qa/agent_knowledge_search.py --host " + host, plan)
+            self.assertEqual(plan.count("qa/agent_knowledge_managed_brief.py"), 1)
+            self.assertIn("qa/agent_knowledge_managed_brief.py --host " + host, plan)
 
 
     def test_ordinary_targets_cover_all_independent_checks_once(self):
