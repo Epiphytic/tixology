@@ -695,7 +695,9 @@ tx:reconcileRecurringFindingsBeforeCreation a tx:Decision ;
 tx:history tx:includes tx:verifiedBriefDeliveryChange .
 
 tx:verifiedBriefDeliveryChange a tx:PullRequest ;
-    tx:number 400 ; tx:state "open" ;
+    tx:number 400 ; tx:state "merged" ;
+    tx:mergeCommit commit:b44c4b2d7dc7ddaa347eb64b4ad04b2b1aaa9464 ;
+    tx:mergedAt "2026-12-15T09:59:44Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/400> ;
     rdfs:label "feat(agent-turn): deliver verified execution briefs before planning (AK06)" ;
     tx:workItem "import-7f70c92d9283b2a2fa295131e9f100563384906af8f400699bf25b358e78b567" ;
