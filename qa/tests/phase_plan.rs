@@ -407,3 +407,18 @@ fn profile_phase_plan() {
     excess["tasks"] = json!(vec![json!({"local_id":"t","title":"Work"}); 65]);
     p.check(1, "POST", "/phases/plan/preview", Some(excess), 413);
 }
+
+#[test]
+fn preview_and_apply_reject_unknown_top_level_fields() {
+    let p = Project::new();
+    p.bootstrap();
+    let mut body = plan("unknown-field");
+    let preview = p.check(1, "POST", "/phases/plan/preview", Some(body.clone()), 200);
+    body["milestone"] = json!([{"local_id":"gate","producer_phase":"external"}]);
+    p.check(1, "POST", "/phases/plan/preview", Some(body.clone()), 400);
+    body["expected_digest"] = preview["digest"].clone();
+    p.check(1, "POST", "/phases/plan", Some(body.clone()), 400);
+    p.check(1, "GET", "/phases/unknown-field", None, 404);
+    body.as_object_mut().unwrap().remove("milestone");
+    assert_eq!(p.check(1, "POST", "/phases/plan", Some(body), 201), preview);
+}
