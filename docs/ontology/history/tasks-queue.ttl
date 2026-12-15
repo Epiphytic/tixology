@@ -319,7 +319,9 @@ tx:scoreOnlyVisibleDuplicateReasons a tx:Decision ;
 tx:history tx:includes tx:operationalTaskDeferralChange .
 
 tx:operationalTaskDeferralChange a tx:PullRequest ;
-    tx:number 447 ; tx:state "open" ;
+    tx:number 447 ; tx:state "merged" ;
+    tx:mergeCommit commit:b5d08604b83fbeff348bda0a48590b404a86f461 ;
+    tx:mergedAt "2026-12-15T21:41:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/447> ;
     rdfs:label "feat(tasks): defer work without changing its deadline" ;
     tx:workItem "au-26" ;
@@ -338,6 +340,30 @@ tx:keepOperationalDeferralSeparateFromDueDate a tx:Decision ;
     tx:affects tx:operationalTaskDeferral ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_deferrals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py> .
+
+tx:history tx:includes tx:duplicateAwareFindingSubmissionChange .
+
+tx:duplicateAwareFindingSubmissionChange a tx:PullRequest ;
+    tx:number 448 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/448> ;
+    rdfs:label "feat(tasks): check duplicates during capture and review" ;
+    tx:workItem "au-24" ;
+    tx:follows tx:scopedFindingCaptureChange, tx:ticketDuplicateCandidatesChange ;
+    rdfs:comment "Report duplicate candidates during capture, lint and follow-up review. Add signed submission policy and explicit evidence attachment. Update both graphs and record the merge of PR 447." ;
+    tx:affects tx:duplicateAwareFindingSubmission, tx:scopedFindingCapture, tx:ticketDuplicateCandidates, tx:signedTaskLifecyclePolicy, tx:verification, tx:repositoryOntologies ;
+    tx:verification "On native SQLite and local workerd, 12 signed capture cases, four matcher cases, the 37-ticket CLI fixture and authorized moved-parent checks passed. Three domain tests passed. Coverage included concurrency, proposal replay, revoked scope and the 16 KiB attachment limit. Seven previews at 0, 16 and 129 candidates gave medians of 28.64, 29.13 and 30.80 ms on native and 13.01, 11.29 and 14.77 ms on workerd. A byte-matched isolated Codex install discovered both changed skills. Model-turn qualification remains pending." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/448/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-policy.md#check-duplicates-at-submission>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_lint_hosts.py> .
+
+tx:recheckDuplicateSubmissionPolicyAtApproval a tx:Decision ;
+    rdfs:label "Apply current duplicate policy when approval creates work" ;
+    rdfs:comment "Show bounded readable matches during capture. Recheck current policy in the approval transaction because pending proposals and read grants can change. Require explicit writable attachment when evidence belongs on existing work." ;
+    tx:recordedIn tx:duplicateAwareFindingSubmissionChange ;
+    tx:affects tx:duplicateAwareFindingSubmission ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs> .
 
 tx:history tx:includes tx:exactReservedClaimAcquisitionChange .
 

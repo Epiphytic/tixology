@@ -401,7 +401,22 @@ tx:scopedTicketList a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> .
 
+tx:duplicateAwareFindingSubmission a tx:Capability ;
+    rdfs:label "Check readable duplicate candidates during finding submission and review" ;
+    rdfs:comment "Capture previews, task creation and follow-up submission and review can give readable unfinished matches. Ticket lint reports duplicate warnings by ticket while retaining its field-check exit codes. A signed lifecycle rule can block submission when likely duplicates exist or the bounded check is incomplete. Check the current rule inside the write transaction and again for approval.",
+        "Explicit attachment writes evidence to a selected readable and writable tix with a 16 KiB combined limit. Exact capture replay preserves the write result. It omits a saved match report when task read scope changes. Proposal review uses current authorized parent scope." ;
+    tx:partOf tx:scopedFindingCapture ;
+    rdfs:seeAlso tx:ticketDuplicateCandidates, tx:ticketTemplatesAndLint, tx:signedTaskLifecyclePolicy, tx:duplicateAwareFindingSubmissionChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-policy.md#check-duplicates-at-submission> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_duplicates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ticket_lint.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_lint_hosts.py> .
+
 tx:scopedFindingCapture a tx:Capability ;
+    rdfs:seeAlso tx:duplicateAwareFindingSubmission ;
     rdfs:label "Capture a scoped finding as a tix or proposal" ;
     rdfs:comment "The signed capture uses the bound task or an explicit parent. It checks access to both the parent and the source. A bound capture records discovered_from as provenance. The service selects direct creation when the actor can write the parent and new path, or a follow-up proposal when the actor can suggest. Use dry-run to inspect the planned ID, parent version, priority and mode.",
         "Schema 115 records a durable result for the signed actor and key. An exact repeat checks current read authority and returns that result. The input includes the exact source task, claim and generation of a bound turn. Reusing the key with changed input or a replacement binding gives HTTP 409. Preview leaves the key available. An expected parent version can detect a changed parent before capture." ;
