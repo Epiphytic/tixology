@@ -1,3 +1,5 @@
+DROP TABLE IF EXISTS phase_plan_receipts;
+
 -- Remove operational deferral state and restore the previous watch projection.
 DROP TRIGGER IF EXISTS task_deferral_close;
 DROP TRIGGER IF EXISTS task_deferral_watch_start;

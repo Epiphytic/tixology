@@ -16,7 +16,7 @@ from threading import Barrier
 from time import perf_counter, time
 from urllib.parse import urlsplit
 
-from rdf_revision_index import project_db, schema_version
+from rdf_revision_index import latest_schema_version, project_db, schema_version
 from run import ROOT, native, suite_worker
 from signing import OPERATOR
 from workflow_dispatch import CLAIM, QUEUE, call_body
@@ -175,7 +175,7 @@ def exercise(host, directory, signer, cli):
               f"24 signed ready reads: median {median(queue_samples):.2f} ms.")
 
     with closing(sqlite3.connect(project_db(directory))) as db, db:
-        assert schema_version(db) == 121
+        assert schema_version(db) == latest_schema_version()
         db.executescript((ROOT / "qa/fixtures/restore_task_deferral_schema_120.sql").read_text())
         if db.execute("SELECT 1 FROM sqlite_schema WHERE name='tixology_schema'").fetchone():
             db.execute("UPDATE tixology_schema SET version=120")
@@ -189,7 +189,7 @@ def exercise(host, directory, signer, cli):
             "task_id": "dependent", "sequence": 0, "deferred_until": None, "reason": None}
         assert "dependent" in ready()
     with closing(sqlite3.connect(project_db(directory))) as db:
-        assert schema_version(db) == 121
+        assert schema_version(db) == latest_schema_version()
 
 
 def dispatch(host, directory, signer):

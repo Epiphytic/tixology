@@ -304,6 +304,23 @@ enum MirrorCommand {
 }
 
 #[derive(Subcommand)]
+enum PhaseCommand {
+    /// Validate a versioned plan and print its proposed changes and digest
+    Preview {
+        /// Read the JSON plan from this file or standard input (-)
+        file: std::path::PathBuf,
+    },
+    /// Create the reviewed phase and all its work in one transaction
+    Apply {
+        /// Read the JSON plan from this file or standard input (-)
+        file: std::path::PathBuf,
+        /// Require the exact digest returned by preview
+        #[arg(long)]
+        digest: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum Command {
     /// Diagnose CLI, plugin, signing session, and service compatibility
     Doctor(doctor::OptionsDoctor),
@@ -365,6 +382,9 @@ enum Command {
     Lint(ticket_lint::Lint),
     /// Print a draft document for an issue type
     Template(ticket_lint::Template),
+    /// Preview or apply a structured phase plan
+    #[command(subcommand)]
+    Phase(PhaseCommand),
     /// Find the history of a ticket, phase, file, component, or symbol
     History(knowledge::PreviousWork),
     /// Find decisions for a ticket, phase, file, component, or symbol
@@ -882,6 +902,18 @@ impl Command {
             | Self::Decisions(_)
             | Self::Learn(_) => {
                 unreachable!("command has a signed dispatcher")
+            }
+            Self::Phase(PhaseCommand::Preview { file }) => Request::new(
+                Method::POST,
+                "/phases/plan/preview",
+                Some(read_json(&file)?),
+            ),
+            Self::Phase(PhaseCommand::Apply { file, digest }) => {
+                let mut body: Value = serde_json::from_slice(&read_json(&file)?)?;
+                body.as_object_mut()
+                    .ok_or("phase plan must be a JSON object")?
+                    .insert("expected_digest".into(), json!(digest));
+                Request::post("/phases/plan", body)
             }
             Self::Stale(args) => args.request()?,
             Self::Actions(command) => command.request()?,

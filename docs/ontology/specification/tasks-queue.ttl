@@ -229,7 +229,21 @@ tx:graphSolvabilitySolver a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_solvability.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/graph_solvability_oracle_digest.py> .
 
+tx:atomicPhasePlans a tx:Capability ;
+    rdfs:label "Preview and apply a versioned phase plan atomically" ;
+    rdfs:comment "Signed phase preview and apply use a version 1 plan with deterministic task IDs, local relationships and milestone prerequisites. Check destination approval and task write authority, existing references and exact external versions. Version 1 supports up to 64 tasks, 256 relationships and 32 milestones. Plans exclude workflow packages that require frozen integration targets.",
+        "Preview validates the same final graph and policy writes as apply and rolls back. Apply requires the matching digest and commits the phase, tasks, relationship edges, pins and receipt in one transaction. Built-in ticket lint and signed admission rules apply. A matching replay under the same principal and key can recover the receipt while references remain readable. Changed content under the same key gives HTTP 409. An unknown top-level field returns HTTP 400 on either route and leaves the destination unchanged." ;
+    tx:partOf tx:phaseAcceptanceGates ;
+    rdfs:seeAlso tx:transactionalGraphSolvabilityGuard, tx:signedTaskLifecyclePolicy, tx:atomicPhasePlansChange, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/phase-plans.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0122_phase_plan_receipts.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
+
 tx:phaseAcceptanceGates a tx:Capability ;
+    rdfs:seeAlso tx:atomicPhasePlans ;
     rdfs:seeAlso tx:graphSolvabilityOracle, tx:graphSolvabilitySolver ;
     rdfs:label "Recorded tix acceptance and inherited phase prerequisites" ;
     rdfs:comment "Existing open tix gain a common acceptance timestamp at upgrade. Standalone work is accepted at creation using the host operation clock. Work created inside a phase requires explicit acceptance. Registering a phase also scopes implicitly accepted open tix under its path when they have no live lease. Migrated acceptance and active leases are preserved. An approver at the root of the task tree or a live, designated, path-scoped tix approver can accept a tix or explicitly accept up to 100 phase members in one request. Repeated acceptance preserves the original actor and time. New leases and claim-queue wakeups respect recorded acceptance and prerequisites inherited from enclosing phases. Cycle checks include tix dependencies, phase prerequisites and nested phase containment. A phase prerequisite requires verified integration by default. An authorized per-edge exception permits an exact review-approved producer revision, with a recorded reason. A changed or suspended producer revision clears its exceptions, blocks affected new leases and records revalidation notices for affected live claims. Public progress requests cannot mark a phase integrated. The domain adapter requires the current review-approved revision, completed accepted phase work and an exact merge SHA. Its caller must authenticate the operation and verify the merge against the target branch. Host wiring for that verification remains pending.\n\nPhase registration returns 409 for an existing phase ID or path. Phase progress records a new epoch even if the revision stays the same. A coverage receipt records evidence only. Prerequisites still use the existing phase verification and exception rules." ;
