@@ -49,6 +49,8 @@ class SplitQA(unittest.TestCase):
             self.assertIn("qa/agent_knowledge_path_policy.py --host " + host, plan)
             self.assertEqual(plan.count("qa/agent_knowledge_cli.py"), 1)
             self.assertIn("qa/agent_knowledge_cli.py --host " + host, plan)
+            self.assertEqual(plan.count("qa/agent_knowledge_guidance.py"), 1)
+            self.assertIn("qa/agent_knowledge_guidance.py --host " + host, plan)
 
 
     def test_ordinary_targets_cover_all_independent_checks_once(self):
