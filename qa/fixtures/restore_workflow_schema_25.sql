@@ -1,3 +1,34 @@
+-- Remove the search index, views and triggers before their source tables.
+DROP TRIGGER IF EXISTS knowledge_search_document_insert;
+DROP TRIGGER IF EXISTS knowledge_search_document_delete;
+DROP TRIGGER IF EXISTS knowledge_search_node_insert;
+DROP TRIGGER IF EXISTS knowledge_search_node_update;
+DROP TRIGGER IF EXISTS knowledge_search_node_delete;
+DROP TRIGGER IF EXISTS knowledge_search_comment_insert;
+DROP TRIGGER IF EXISTS knowledge_search_comment_update;
+DROP TRIGGER IF EXISTS knowledge_search_comment_delete;
+DROP TRIGGER IF EXISTS knowledge_search_memory_insert;
+DROP TRIGGER IF EXISTS knowledge_search_memory_update;
+DROP VIEW IF EXISTS knowledge_search_sources;
+DROP VIEW IF EXISTS knowledge_search_memory;
+DROP VIEW IF EXISTS knowledge_search_comments;
+DROP VIEW IF EXISTS knowledge_search_nodes;
+DROP TABLE IF EXISTS knowledge_search_fts;
+DROP TABLE IF EXISTS knowledge_search_documents;
+
+-- Remove memory lifecycle records and triggers before their dependencies.
+DROP TRIGGER IF EXISTS knowledge_memory_ticket_close;
+DROP TRIGGER IF EXISTS knowledge_memory_ticket_delete;
+DROP TRIGGER IF EXISTS knowledge_memory_phase_finish;
+DROP TRIGGER IF EXISTS knowledge_memory_phase_delete;
+DROP TABLE IF EXISTS knowledge_memory_anchor_epochs;
+DROP TABLE IF EXISTS knowledge_memory_versions;
+DROP TABLE IF EXISTS knowledge_memory_retention;
+DROP TABLE IF EXISTS knowledge_memory_lifecycle;
+DROP TABLE IF EXISTS knowledge_memory;
+DROP TABLE IF EXISTS knowledge_policy_revisions;
+DROP TABLE IF EXISTS task_progress_handoffs;
+
 -- Remove registry state before rewinding its grant and manifest dependencies.
 DROP TABLE IF EXISTS registry_mirror_checkpoints;
 DROP TABLE IF EXISTS registry_mirrored_manifests;
