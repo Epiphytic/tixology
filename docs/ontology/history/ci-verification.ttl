@@ -895,7 +895,9 @@ tx:measureOptionalLookupSeparately a tx:Decision ;
 tx:history tx:includes tx:assignmentUpgradeQualificationChange .
 
 tx:assignmentUpgradeQualificationChange a tx:PullRequest ;
-    tx:number 407 ; tx:state "open" ;
+    tx:number 407 ; tx:state "merged" ;
+    tx:mergeCommit commit:99c638099d72b33450f01da067f0d7f8d726c397 ;
+    tx:mergedAt "2026-12-15T12:01:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/407> ;
     rdfs:label "test(agents): qualify live plugin upgrades and CLI rollback (AK16)" ;
     tx:workItem "import-011591484a54ed8291e854ee6a0d3c9ca19a54adca43dfe9b0de74bcb642d1ae" ;
