@@ -86,6 +86,12 @@ def exercise(host, state, signer, predecessor=None):
             assert fallback["handoff"] is None and fallback["source"] == f"comment:{earlier['sequence']}"
             assert fallback["confidence"] == "reported" and fallback["remaining"] == [report_text]
             assert fallback["latest_comment"]["comment"] == report_text
+            for text in ("Completed: added the failure fixture", "Next: run the failure fixture"):
+                send("POST", TASK + "/comment", {"comment": text})
+                data = send("GET", TASK + "/context", actor=2)["progress"]
+                assert data["latest_comment"]["comment"] == text
+                assert data["completed"] == ["added the failure fixture"] and data["remaining"] is None
+            assert data["suggested_next_actions"][0]["text"] == "run the failure fixture"
         if predecessor:
             legacy = release(initial, "legacy-hold", next_owner=SPLIT)
             legacy_receipt = send("POST", DETACHED + "/hold", legacy, actor=2, raw=True)

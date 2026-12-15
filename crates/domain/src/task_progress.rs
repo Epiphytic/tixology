@@ -100,14 +100,16 @@ impl Operation<'_> {
             unknowns.push("next_action");
         }
         let mut work = ReportedWork::from_handoff(current, &mut conflicts);
+        let mut latest_has_work_labels = false;
         for comment in comments
             .iter()
             .filter(|comment| comment["order"] == "known")
         {
-            work.apply_comment(comment, &mut conflicts);
+            latest_has_work_labels = work.apply_comment(comment, &mut conflicts);
         }
         if current.is_none()
             && work.remaining.is_empty()
+            && !latest_has_work_labels
             && let Some(comment) = latest
             && let Some(text) = comment["comment"].as_str()
         {
@@ -242,11 +244,12 @@ impl ReportedWork {
         work
     }
 
-    fn apply_comment(&mut self, comment: &Value, conflicts: &mut Vec<Value>) {
+    fn apply_comment(&mut self, comment: &Value, conflicts: &mut Vec<Value>) -> bool {
         let Some(text) = comment["comment"].as_str() else {
-            return;
+            return false;
         };
         let source = comment_source(comment);
+        let mut has_work_labels = false;
         for (label, item) in text.lines().filter_map(|line| line.split_once(':')) {
             let item = item.trim();
             if item.is_empty() {
@@ -258,9 +261,11 @@ impl ReportedWork {
                 "next" => self
                     .next_actions
                     .push(json!({"source":source, "text":item, "confidence":"reported"})),
-                _ => (),
+                _ => continue,
             }
+            has_work_labels = true;
         }
+        has_work_labels
     }
 
     fn add(&mut self, field: &'static str, item: &str, source: &str, conflicts: &mut Vec<Value>) {
