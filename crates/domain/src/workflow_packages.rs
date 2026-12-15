@@ -258,6 +258,15 @@ fn conflict(message: &str) -> Failure {
 
 impl Operation<'_> {
     pub(super) fn read_workflow(&self, id: &str) -> Result<Value, Failure> {
+        self.workflow_readback(id, true)
+    }
+
+    #[cfg(feature = "workflow-role-preview")]
+    pub(super) fn read_workflow_assignment(&self, id: &str) -> Result<Value, Failure> {
+        self.workflow_readback(id, false)
+    }
+
+    fn workflow_readback(&self, id: &str, include_history: bool) -> Result<Value, Failure> {
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
@@ -283,6 +292,9 @@ impl Operation<'_> {
                             "required_host_feature": "workflow-role-preview",
                         })
                     }).collect::<Vec<_>>());
+                    if !include_history {
+                        return Ok(result);
+                    }
                     result["receipts"] = json!(self.workflow_receipts(id)?);
                     self.add_preview_readback(id, &mut result)?;
                     if let Some(target) = self.integration_target(id)? {
@@ -582,6 +594,9 @@ impl Operation<'_> {
                     state,
                     &mut result["steps"],
                 )?;
+            }
+            if !include_history {
+                return Ok(result);
             }
             result["receipts"] = json!(self.workflow_receipts(id)?);
             #[cfg(feature = "workflow-role-preview")]
