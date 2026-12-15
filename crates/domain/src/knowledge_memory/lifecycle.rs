@@ -12,7 +12,6 @@ use super::{
 pub const MEMORY_LIFECYCLE_SCHEMA_VERSION: u32 = 111;
 const BATCH: i64 = 64;
 const SWEEP_INTERVAL: i64 = 30;
-const MAX_UNIX_TIMESTAMP: i64 = 253_402_300_799;
 
 impl MemoryLifetime {
     pub(super) fn prepare(
@@ -49,8 +48,9 @@ impl MemoryLifetime {
                 return Ok((None, epoch));
             }
         };
+        let latest = now.saturating_add(MAX_TTL).min(MAX_SAFE_INTEGER);
         expires_at
-            .filter(|expires| *expires > now && *expires <= MAX_UNIX_TIMESTAMP)
+            .filter(|expires| *expires > now && *expires <= latest)
             .map(|expires| (Some(expires), 0))
             .ok_or_else(|| Failure::bad_request("invalid memory expiry"))
     }

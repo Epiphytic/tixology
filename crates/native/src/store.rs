@@ -2720,6 +2720,44 @@ mod scheduler_tests {
         assert_eq!(maintain_project(&path, &watches, 151).unwrap(), Some(161));
         assert_eq!(maintain_project(&path, &watches, 161).unwrap(), Some(181));
         assert!(call("GET", "/memory/phase-reopened", Value::Null, 161, 13).is_ok());
+
+        let now = 200;
+        let limit = now + 365 * 86_400;
+        let absolute = |expires_at| json!({"kind": "absolute", "expires_at": expires_at});
+        let draft = |expires_at| json!({"body": "bounded", "confidence": "observation", "lifetime": absolute(expires_at)});
+        let confirmation =
+            |expires_at| json!({"expected_sequence": 0, "lifetime": absolute(expires_at)});
+
+        let accepted = call("POST", "/memory/bounded", draft(limit), now, 14).unwrap();
+        assert_eq!(accepted["expires_at"], limit);
+        let over_limit = call("POST", "/memory/over-limit", draft(limit + 1), now, 15);
+        let invalid_extension = call(
+            "POST",
+            "/memory/bounded/confirm",
+            confirmation(limit + 2),
+            now + 1,
+            16,
+        );
+        assert_eq!(
+            (
+                over_limit.err().map(|error| error.status),
+                invalid_extension.err().map(|error| error.status)
+            ),
+            (Some(400), Some(400)),
+        );
+        assert_eq!(
+            call("GET", "/memory/bounded", Value::Null, now + 1, 17).unwrap(),
+            accepted,
+        );
+        let renewed = call(
+            "POST",
+            "/memory/bounded/confirm",
+            confirmation(limit + 1),
+            now + 1,
+            18,
+        )
+        .unwrap();
+        assert_eq!(renewed["expires_at"], limit + 1);
     }
 
     #[test]

@@ -274,6 +274,9 @@ project TTL of 30 days. Use these values on the existing memory routes.
 | Revision | `{"kind":"revision","ticket":"out","revision":2}` | When the effective ticket revision changes |
 | Permanent | `{"kind":"permanent"}` | When an administrator retires or replaces it |
 
+Set an absolute expiry from one second to 365 days after the request time.
+This limit applies when you create or renew a record.
+
 Include the ticket or phase in the matching scope array. Use the current
 claim generation for a session. Keep the lease token private. Use the
 enrollment event ID from the signed workflow record for a workflow run.
