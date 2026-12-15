@@ -65,6 +65,7 @@ conformance-native:
 	python3 -B qa/agent_knowledge_handoff.py --host native
 	python3 -B qa/agent_knowledge_memory.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native
+	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_memory_lifecycle.py --host native
 
 conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
@@ -74,6 +75,7 @@ conformance-worker:
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
 	python3 -B qa/agent_knowledge_memory.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_memory_lifecycle.py --host workerd
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview
