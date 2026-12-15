@@ -81,6 +81,32 @@ When editing a specification or appending history on behalf of a tix, include `t
 
 An authorized parent can reassign a tix with `tixology reassign csv "$NEW_ASSIGNEE_PUBKEY"`. Reassignment cancels its lease and revokes every grant issued by that tix’s handoff, including spec and history grants and their descendants. Independent grants stay valid. Give the new assignee claim access before they claim the tix. Completion ends the lease and preserves the handoff grants.
 
+## Suggest work after completion
+
+Use `tix complete TICKET_ID --suggest-next` to complete an ordinary tix and
+see work that became eligible when its last direct dependency finished.
+The receipt lists up to five suggestions for the completing signer. Each
+suggestion gives its ID, path, and priority in ordinary dispatch order. The
+command starts no new lease.
+
+The server checks current read and claim scope, signed policy, deferral,
+phase and review gates, and capacity. It examines up to 128 matching
+dependents and sets `suggestions_truncated` if its scan or result reaches
+the limit with more entries. The scan filters by accessible branches before
+applying the bound. Individual permission and readiness checks can exclude
+the entire page. When truncated, use `tix ready` for a separate queue view.
+Unrelated ready work and managed stages use
+their own queues. A completion without `--suggest-next` has its usual
+response.
+
+For a signed API retry, send the same lease token, optional revision and
+`"suggest_next": true` to `POST /tasks/TICKET_ID/complete`. The original
+suggestions are saved with the completion. A retry applies current read
+scope and adds no new suggestions. The first write consumes the signed
+event. A matching receipt lookup is read-only and can be repeated while
+the request remains valid. To retry from the CLI after local lease
+retirement, supply the original token with `--token-file`.
+
 ## Defer a tix
 
 Use `tix defer` to pause new claims for an open tix until a specified time.

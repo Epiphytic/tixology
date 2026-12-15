@@ -39,6 +39,7 @@ pub mod mirror_github;
 pub mod mirror_host;
 
 pub use imports::{RDF_STAGE_EXPIRY_SCHEMA_VERSION, next_rdf_stage_deadline, reap_rdf_stages};
+mod completion_suggestions;
 mod phase_acceptance;
 #[cfg(feature = "workflow-role-preview")]
 mod phase_coverage_preview;
@@ -283,6 +284,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0120_task_lifecycle_policy.sql"),
     include_str!("../../../migrations/0121_task_deferrals.sql"),
     include_str!("../../../migrations/0122_phase_plan_receipts.sql"),
+    include_str!("../../../migrations/0123_completion_suggestions.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1484,6 +1486,7 @@ fn dispatch_route(
             | ["registry", "publish" | "revoke"]
             | ["registry", "mirror", "import"]
             | ["registry", "mirror", "checkpoint", "register" | "import"]
+            | ["tasks", _, "complete"]
     ) {
         operation.consume_event()?;
     }

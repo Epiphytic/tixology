@@ -216,6 +216,8 @@ struct HeartbeatRequest {
 struct CompleteRequest {
     token: String,
     revision: Option<i64>,
+    #[serde(default)]
+    suggest_next: bool,
 }
 
 #[derive(Deserialize)]
@@ -476,20 +478,26 @@ impl Operation<'_> {
     }
 
     pub(super) fn exact_ready_task(&self, node: &StoredNode) -> Result<bool, Failure> {
-        if !self.permitted("task", &node.path, CLAIM)? {
+        self.exact_ready_task_with_scan(
+            &node.path,
+            i64::from(node.priority),
+            &mut AdaptiveBuildScan::new(self.lifecycle_configured()?),
+        )
+    }
+
+    pub(super) fn exact_ready_task_with_scan(
+        &self,
+        path: &str,
+        priority: i64,
+        scan: &mut AdaptiveBuildScan,
+    ) -> Result<bool, Failure> {
+        if !self.permitted("task", path, CLAIM)? {
             return Ok(false);
         }
         // This exclusive bound admits only the exact task path.
-        let upper = format!("{}\u{1}", node.path);
+        let upper = format!("{path}\u{1}");
         Ok(!self
-            .ready_range(
-                &node.path,
-                &upper,
-                "",
-                i64::from(node.priority),
-                1,
-                &mut AdaptiveBuildScan::new(self.lifecycle_configured()?),
-            )?
+            .ready_range(path, &upper, "", priority, 1, scan)?
             .is_empty())
     }
 
@@ -1018,8 +1026,14 @@ impl Operation<'_> {
 
     pub(super) fn complete_task(&self, id: &str) -> Result<Value, Failure> {
         let input: CompleteRequest = self.parse()?;
-        let node = self.check_lease(id, &input.token)?;
-        self.finish_task(id, &node, input.revision)
+        if input.suggest_next {
+            return self.complete_with_suggestions(id, &input.token, input.revision);
+        }
+        crate::graph_check::guard::guard_request(self, &["tasks", id, "complete"], || {
+            self.consume_event()?;
+            let node = self.check_lease(id, &input.token)?;
+            self.finish_task(id, &node, input.revision)
+        })
     }
 
     pub(super) fn finish_task(

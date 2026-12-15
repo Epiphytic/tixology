@@ -338,6 +338,7 @@ impl Client<'_> {
         token_file: Option<&Path>,
         seconds: Option<u64>,
         revision: Option<u64>,
+        suggest_next: bool,
     ) -> Output<()> {
         use sha2::{Digest, Sha256};
         validate_id(id).map_err(input_error)?;
@@ -366,7 +367,12 @@ impl Client<'_> {
             "complete"
         };
         let route = format!("/tasks/{id}/{action}");
-        let req = if let Some(revision) = revision {
+        let req = if suggest_next {
+            Request::post(
+                route,
+                json!({"token":token,"revision":revision,"suggest_next":true}),
+            )
+        } else if let Some(revision) = revision {
             Request::post(route, json!({ "token": token, "revision": revision }))
         } else {
             Request::lease(route, Some(token), seconds).map_err(input_error)?
@@ -680,12 +686,13 @@ pub(crate) fn dispatch(
             id,
             token_file,
             lease_seconds,
-        } => c.update_lease(&id, token_file.as_deref(), Some(lease_seconds), None)?,
+        } => c.update_lease(&id, token_file.as_deref(), Some(lease_seconds), None, false)?,
         Command::Complete {
             id,
             token_file,
             revision,
-        } => c.update_lease(&id, token_file.as_deref(), None, revision)?,
+            suggest_next,
+        } => c.update_lease(&id, token_file.as_deref(), None, revision, suggest_next)?,
         Command::Approvals { command, wait } => c.approvals(command, wait)?,
         Command::Approve { id } => print_json(&c.decision(&id, "approve")?)?,
         Command::Reject { id } => print_json(&c.decision(&id, "reject")?)?,

@@ -671,6 +671,9 @@ enum Command {
         /// Effective work revision the worker completed
         #[arg(long)]
         revision: Option<u64>,
+        /// Include newly eligible dependent tasks in the completion receipt
+        #[arg(long)]
+        suggest_next: bool,
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
         #[arg(long, value_name = "FILE")]
         token_file: Option<std::path::PathBuf>,
