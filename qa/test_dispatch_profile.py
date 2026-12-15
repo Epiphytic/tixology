@@ -35,7 +35,7 @@ class DispatchProfile(unittest.TestCase):
         import sqlite3
         from contextlib import closing
         with closing(sqlite3.connect(":memory:")) as db:
-            statement = "SELECT ?1 WHERE ?2 > 0 AND ?3 IS NULL"
+            statement = "SELECT ?1 WHERE ?2 > 0 AND ?3 IS NULL AND ?4 = 0"
             self.assertGreater(query_steps(db, statement, "sample", 1), 0)
             with self.assertRaisesRegex(ValueError, "candidate"):
                 query_steps(db, statement, "sample", 2)
