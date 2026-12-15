@@ -8,13 +8,16 @@ The browser appends the validated operation path to the browser-provided
 origin. The native CLI normalizes its configured public origin before
 appending the same path. The parity fixtures compare the signed bytes.
 
-The worker implements four named operations. It cannot sign an arbitrary
+The worker accepts only named operations. It cannot sign an arbitrary
 request or disclose an authorization header to its caller.
 
 | Operation | Method and route under `/projects/{project}` |
 | --- | --- |
 | Read a task | `GET /nodes/{id}` |
 | List readable tasks under a branch | `POST /tasks/list` |
+| Review an invitation | `POST /dashboard/invitations/preview` |
+| Verify current access | `POST /dashboard/access` |
+| Read bounded dashboard rows | `POST /dashboard/read` |
 | Pair an invitation | `POST /dashboard/invitations/pair` |
 | Read a pairing receipt | `POST /dashboard/invitations/receipt` |
 
@@ -42,10 +45,9 @@ The browser controls the lifetime of copies used internally by Web Crypto.
 The module never transfers a key, encrypted storage record, or signature in
 a message to the page.
 
-The pairing operations are typed for the proposed server contract. Local
-qualification uses the task and list reads on the existing native host.
-The invitation server, lifecycle, and deployed HTTPS checks have separate
-qualification.
+The pairing operations use the signed invitation contract. The viewer uses
+the separate dashboard access and scoped row routes. The portable signer
+fixtures also exercise the original task and list routes.
 
 ## Browser identity lifecycle
 
@@ -153,8 +155,9 @@ Wasm. These are below the 75 KiB JavaScript and 50 KiB Wasm allowances for
 authorized startup. The graph module adds 23,906 bytes when requested.
 The asset build enforces the two startup budgets. It reports the deferred
 graph size separately. There is no hard limit on deferred code size. The
-64 KiB graph response limit applies to data. The production public shell
-and its 25 KiB gate remain separate from this client module.
+64 KiB graph response limit applies to data. The public shell has a separate 25 KiB gate. See the
+[browser access deployment](browser-dashboard-design.md#serve-the-browser-viewer)
+for the shell, scoped read contract, and signed browser fixture.
 
 On Apple M5 Max with macOS 26.6, Chrome 159.0.8154.59 opened the stored key
 and finished its first signed task read in 41 and 43 ms in two runs.

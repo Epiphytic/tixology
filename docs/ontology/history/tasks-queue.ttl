@@ -1025,7 +1025,9 @@ tx:explainCurrentDispatchEvidence a tx:Decision ;
 tx:history tx:includes tx:graphSolvabilityBoundsQualificationChange .
 
 tx:graphSolvabilityBoundsQualificationChange a tx:PullRequest ;
-    tx:number 461 ; tx:state "open" ;
+    tx:number 461 ; tx:state "merged" ;
+    tx:mergeCommit commit:d182ca0e5d98198486a36ea633b77c829771802e ;
+    tx:mergedAt "2026-12-15T23:44:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/461> ;
     rdfs:label "fix(graph): exclude opaque witnesses and qualify solvability bounds" ;
     tx:workItem "au-16" ;

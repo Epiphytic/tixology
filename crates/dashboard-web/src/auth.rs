@@ -211,6 +211,43 @@ impl BrowserSigner {
             .await
     }
 
+    pub async fn dashboard_access(
+        &self,
+        project: &str,
+        scope: String,
+    ) -> Result<Response, JsValue> {
+        self.perform(project, Operation::DashboardAccess { scope })
+            .await
+    }
+
+    pub async fn dashboard_read(
+        &self,
+        project: &str,
+        scope: String,
+        limit: u32,
+    ) -> Result<Response, JsValue> {
+        let limit =
+            u8::try_from(limit).map_err(|_| JsValue::from_str("invalid dashboard limit"))?;
+        self.perform(project, Operation::DashboardRead { scope, limit })
+            .await
+    }
+
+    pub async fn invitation_preview(
+        &self,
+        project: &str,
+        invitation_id: String,
+        secret: String,
+    ) -> Result<Response, JsValue> {
+        self.perform(
+            project,
+            Operation::InvitationPreview {
+                invitation_id,
+                secret,
+            },
+        )
+        .await
+    }
+
     pub async fn pair(
         &self,
         project: &str,

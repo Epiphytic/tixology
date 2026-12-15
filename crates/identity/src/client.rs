@@ -69,6 +69,13 @@ fn task_branch(value: &str) -> bool {
                 })
 }
 
+fn dashboard_branch(value: &str) -> bool {
+    task_branch(value)
+        || value
+            .strip_prefix("/spec/")
+            .is_some_and(|tail| task_branch(&format!("/task/{tail}")))
+}
+
 fn lower_hex(value: &str, size: usize) -> bool {
     value.len() == size
         && value
@@ -84,6 +91,17 @@ pub enum Operation {
     Tasks {
         branch: String,
         limit: u8,
+    },
+    DashboardAccess {
+        scope: String,
+    },
+    DashboardRead {
+        scope: String,
+        limit: u8,
+    },
+    InvitationPreview {
+        invitation_id: String,
+        secret: String,
     },
     Pair {
         invitation_id: String,
@@ -119,6 +137,32 @@ impl Operation {
                         .into_bytes(),
                 )
             }
+            Self::DashboardAccess { scope } if dashboard_branch(&scope) => (
+                "POST",
+                "/dashboard/access".into(),
+                json!({"scope":scope}).to_string().into_bytes(),
+            ),
+            Self::DashboardRead { scope, limit }
+                if dashboard_branch(&scope) && (1..=25).contains(&limit) =>
+            {
+                (
+                    "POST",
+                    "/dashboard/read".into(),
+                    json!({"scope":scope,"limit":limit})
+                        .to_string()
+                        .into_bytes(),
+                )
+            }
+            Self::InvitationPreview {
+                invitation_id,
+                secret,
+            } if lower_hex(&invitation_id, 32) && lower_hex(&secret, 64) => (
+                "POST",
+                "/dashboard/invitations/preview".into(),
+                json!({"invitation_id":invitation_id,"secret":secret})
+                    .to_string()
+                    .into_bytes(),
+            ),
             Self::Pair {
                 invitation_id,
                 secret,

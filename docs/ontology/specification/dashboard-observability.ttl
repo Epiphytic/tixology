@@ -133,15 +133,16 @@ tx:dashboardCommandHistoryDisplay a tx:Capability ;
 
 tx:dashboardReaderInvitations a tx:Capability ;
     rdfs:label "Pair a browser reader with a scoped project invitation" ;
-    rdfs:comment "Project-scoped signed POST routes issue, pair, approve, cancel and read invitation receipts. The issuer needs live delegable read authority over one existing branch. First pairing binds the verified browser key. Approval checks the exact key and current parent authority, then atomically creates a nondelegable read grant and consumes the invitation. Pairing and first approval require time strictly before the 600-second invitation deadline.",
+    rdfs:comment "Project-scoped signed POST routes issue, preview, pair, approve, cancel and read invitation receipts. Preview checks the invitation proof and current authority and returns the project, scope and requesting key without occupying the pairing slot. The issuer needs live delegable read authority over one existing branch. First pairing binds the verified browser key. Approval checks the exact key and current parent authority, then atomically creates a nondelegable read grant and consumes the invitation. Pairing and first approval require time strictly before the 600-second invitation deadline.",
         "Fresh signed receipt reads can recover a grant during the 600-second receipt window while the grant is live. Exact event replay returns HTTP 409. Maintenance removes expired invitation state in batches of up to 64 and preserves audit records. Successful issue, first pair, approval and cancellation each produce one audit entry without secret material." ;
     tx:partOf tx:localAgentActivityDashboard ;
-    rdfs:seeAlso tx:dashboardBrowserAccessProof, tx:dashboardReaderInvitationsChange, tx:migrations,
+    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardBrowserAccessProof, tx:dashboardReaderInvitationsChange, tx:migrations,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_invitations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0117_dashboard_invitations.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_invitations.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invitation_hosts.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invitation_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_web_access.rs> .
 
 tx:dashboardBrowserIdentityLifecycle a tx:Capability ;
     rdfs:label "Manage an enrolled browser identity in its origin and profile" ;
@@ -158,10 +159,10 @@ tx:dashboardBrowserIdentityLifecycle a tx:Capability ;
 tx:portableDashboardBrowserClient a tx:Capability ;
     rdfs:seeAlso tx:dashboardBrowserIdentityLifecycle ;
     rdfs:label "Share dashboard request signing and graph navigation across Rust targets" ;
-    rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation pair and receipt operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.",
+    rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation preview, pair and receipt, dashboard access and scoped dashboard read operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.",
         "The deferred graph module uses shared Rust projection on an already authorized page. It loads on demand and checks the pinned root, duplicate identities and size limits of 64 KiB, 100 visible nodes and 200 visible edges. The browser qualification uses synthetic native task and list reads and a supplied graph page." ;
     tx:partOf tx:dashboardBrowserAccessProof ;
-    rdfs:seeAlso tx:portableDashboardBrowserClientChange,
+    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:portableDashboardBrowserClientChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
@@ -185,7 +186,7 @@ tx:dashboardBrowserAccessProof a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs> .
 
 tx:localAgentActivityDashboard a tx:Capability ;
-    rdfs:seeAlso tx:dashboardReaderInvitations ;
+    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardReaderInvitations ;
     rdfs:seeAlso tx:dashboardBrowserAccessProof ;
     rdfs:label "Local agent activity dashboard" ;
     rdfs:comment "A watch signals status changes. The dashboard also polls while the page is visible. It bounds refresh work and the number of retained rows. When the service requires action cursor resync, the dashboard clears the cached actions and starts again with a fresh cursor. When the service cannot confirm access, the dashboard clears the view. It shows when accepted activity instrumentation is unavailable.\n\nRun tix dashboard with a readable phase or tix ID and a separate viewer. Use a provisioned viewer identity with a read grant for the task subtree or a dedicated OIDC bearer profile. The CLI rejects the enrolled working identity and limits service requests to dashboard reads. The CLI listens on 127.0.0.1 and opens the browser with a single-use launch link. The local server exchanges the launch secret for an HttpOnly session cookie and redirects to a clean URL. It checks the Host header and rejects foreign origins.\n\nThe phase view shows up to 128 readable tix. It counts the displayed tix by status. It shows a prerequisite only when both tix are visible and marks incomplete prerequisites. The tix view shows status and last activity. It shows the latest accepted comment with its author and time. The timeline has filters for comments, Git activity and file changes. The run view shows accepted histories with host, task, worktree, branch, HEAD, paths and commits when the evidence supplies them. It marks detached HEAD. The viewer shows current claimant, claim generation and lease expiry when the service confirms them. The optional local reader shows a pending report count for an accepted run only when the current claim, project, tix, run and enrolled worktree match. When the worktree is absent or the claim changes, the count becomes unavailable. Accepted history remains visible while the service permits the tix read." ;
@@ -260,3 +261,22 @@ tx:taskCommandExecutionHistory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_revision_index.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/command_executions.rs> .
+
+tx:authenticatedBrowserDashboard a tx:Capability ;
+    rdfs:label "Open a browser dashboard with a current scoped read grant" ;
+    rdfs:comment "Serve a generic same-origin shell at the configured dashboard origin. Keep the invitation proof in a URL fragment or manual code entry and strip the fragment at startup. A signed preview verifies the project, exact task or specification scope and browser fingerprint. Require an explicit access request with that same key and separate issuer approval before a signed scoped read.",
+        "Reopen a saved scope with the enrolled identity in the same origin and profile while its grant is live. Automatic signed access waits for a visible, activated page at startup and after history restoration. Access and data routes require fresh signed events and check current authority. The read returns up to 25 record IDs, paths and titles and whether further rows exist. The shell preloads no protected records, activity or ontology data. Signed responses use no-store and no-referrer.",
+        "Recheck scope access after the data response and before rendering. While visible, renew authority using intervals capped at 15 seconds and the remaining grant life. Drop pending results and clear the view on sign-out, page hiding, denial or expiry. Persist only the public selection and reopen choice alongside the existing protected browser key record. Forgetting the browser clears local pairing state. The issuer can revoke the server grant. The scoped local CLI viewer retains its Nostr and OIDC profiles." ;
+    tx:partOf tx:agentWorkflows ;
+    rdfs:seeAlso tx:authenticatedBrowserDashboardChange, tx:dashboardBrowserIdentityLifecycle,
+        tx:dashboardReaderInvitations, tx:localAgentActivityDashboard, tx:portableDashboardBrowserClient,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md#serve-the-browser-viewer> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/session.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_invitations.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/build.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_web_access.rs> .

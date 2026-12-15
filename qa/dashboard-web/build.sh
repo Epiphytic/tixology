@@ -18,19 +18,21 @@ build() {
 
 build auth auth
 build graph graph
-cp "$root/crates/dashboard-web/browser/client-worker.mjs" "$out/client-worker.mjs"
+cp "$root/crates/dashboard-web/browser/"{index.html,dashboard.css,dashboard.mjs,session.mjs,selection.mjs,client-worker.mjs} "$out/"
 if [[ ${TIX_DASHBOARD_SYNTHETIC_VECTOR:-0} == 1 ]]; then
     build fixture fixture
 fi
 
 # Count compressed code by startup stage. The fixture shim is not shipped.
 compressed() { brotli -q 11 -c "$1" | wc -c | tr -d " "; }
+shell=$(( $(compressed "$out/index.html") + $(compressed "$out/dashboard.css") + $(compressed "$out/dashboard.mjs") + $(compressed "$out/session.mjs") + $(compressed "$out/selection.mjs") ))
 worker=$(compressed "$out/client-worker.mjs")
 auth_js=$(compressed "$out/auth.js")
 auth_wasm=$(compressed "$out/auth_bg.wasm")
 graph_js=$(compressed "$out/graph.js")
 graph_wasm=$(compressed "$out/graph_bg.wasm")
-printf 'Brotli bytes: worker=%s auth-js=%s auth-wasm=%s graph-js=%s graph-wasm=%s\n' \
-    "$worker" "$auth_js" "$auth_wasm" "$graph_js" "$graph_wasm"
-test "$((worker + auth_js))" -le "$((75 * 1024))"
+printf 'Brotli bytes: shell=%s worker=%s auth-js=%s auth-wasm=%s graph-js=%s graph-wasm=%s\n' \
+    "$shell" "$worker" "$auth_js" "$auth_wasm" "$graph_js" "$graph_wasm"
+test "$shell" -le "$((25 * 1024))"
+test "$((shell + worker + auth_js))" -le "$((75 * 1024))"
 test "$auth_wasm" -le "$((50 * 1024))"

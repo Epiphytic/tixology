@@ -15,6 +15,12 @@ pub fn is_dashboard_invitation_target(path: &str) -> bool {
         .is_some_and(|(_, route)| route.starts_with("dashboard/invitations/"))
 }
 
+pub fn is_dashboard_web_target(path: &str) -> bool {
+    path.strip_prefix("/projects/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, route)| route.starts_with("dashboard/"))
+}
+
 pub fn next_dashboard_invitation_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
     Ok(db
         .query(
@@ -191,6 +197,38 @@ impl Operation<'_> {
             "version":1, "invitation_id":id, "secret":secret, "expires_at":expires_at,
             "scope":input.scope, "grant_seconds":grant_seconds
         }))
+    }
+
+    pub(super) fn dashboard_invitation_preview(&self) -> Result<Value, Failure> {
+        self.invitation_browser()?;
+        let input: Pair = self.parse_invitation()?;
+        if !lower_hex(&input.secret, 64) {
+            return Err(Failure::forbidden());
+        }
+        let invite = self.invitation(&input.invitation_id)?;
+        self.invitation_parent(&invite)?;
+        if self
+            .query(
+                "SELECT 1 AS valid FROM dashboard_invitations
+             WHERE id = ?1 AND ?2 >= issued_at AND ?2 < expires_at AND secret_digest = ?3
+               AND grant_id IS NULL AND cancelled_at IS NULL
+               AND (browser_key IS NULL OR browser_key = ?4)",
+                &[
+                    json!(invite.id),
+                    json!(self.req.now),
+                    json!(digest(&invite.id, &input.secret)),
+                    json!(self.req.principal),
+                ],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        Ok(
+            json!({"version":1,"project":self.project,"scope":invite.scope,
+                  "invitation_id":invite.id,"browser_key":self.req.principal,
+                  "valid_for":invite.expires_at - self.req.now}),
+        )
     }
 
     pub(super) fn dashboard_invitation_pair(&self) -> Result<Value, Failure> {

@@ -7,9 +7,11 @@ mod actions;
 pub use actions::{next_action_deadline, reap_action_evidence};
 mod authority;
 pub use authority::{is_nostr_principal, parse_root_recipient};
+mod dashboard_access;
 mod dashboard_invitations;
 pub use dashboard_invitations::{
-    is_dashboard_invitation_target, next_dashboard_invitation_deadline, reap_dashboard_invitations,
+    is_dashboard_invitation_target, is_dashboard_web_target, next_dashboard_invitation_deadline,
+    reap_dashboard_invitations,
 };
 mod context;
 mod deployment;
@@ -356,7 +358,7 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
-    if route.starts_with("dashboard/invitations/") {
+    if route.starts_with("dashboard/") {
         return 2048;
     }
     if method == "POST" && route.starts_with("memory/") {
@@ -550,9 +552,10 @@ fn dispatch_route(
             [
                 "dashboard",
                 "invitations",
-                "pair" | "approve" | "cancel" | "receipt",
+                "preview" | "pair" | "approve" | "cancel" | "receipt",
             ],
         ) if req.route == path => false,
+        ("POST", ["dashboard", "access" | "read"]) if req.route == path => false,
         #[cfg(feature = "workflow-role-preview")]
         (
             "GET",
@@ -1506,6 +1509,9 @@ fn dispatch_route(
         ["roots", "recover"] => operation.issue_roots(true),
         ["grants"] => operation.delegate(),
         ["dashboard", "invitations", "issue"] => operation.dashboard_invitation_issue(),
+        ["dashboard", "access"] => operation.dashboard_access(),
+        ["dashboard", "read"] => operation.dashboard_read(),
+        ["dashboard", "invitations", "preview"] => operation.dashboard_invitation_preview(),
         ["dashboard", "invitations", "pair"] => operation.dashboard_invitation_pair(),
         ["dashboard", "invitations", "approve"] => operation.dashboard_invitation_approve(),
         ["dashboard", "invitations", "cancel"] => operation.dashboard_invitation_cancel(),
