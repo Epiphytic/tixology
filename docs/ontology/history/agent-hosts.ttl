@@ -835,7 +835,7 @@ tx:liveAgentMemoryDeliveryChange a tx:PullRequest ;
     tx:follows tx:authenticatedMemoryEligibilityChange, tx:localCommitNotificationsChange ;
     rdfs:comment "Add bounded memory delivery to assigned agent hooks and recheck exact revisions before offering them. Update both graphs and record the merge of PR 444." ;
     tx:affects tx:liveAgentMemoryDelivery, tx:agentNotificationDeliveryLedger, tx:hostTurnHooks, tx:verification, tx:repositoryOntologies ;
-    tx:verification "Twenty-five memory and assignment tests, 13 ledger tests, eight commit tests and eight SQLite memory tests passed. On macOS five isolated runs of each ten-hook fixture using a fake CLI took median 2.52 seconds for Codex and 2.30 seconds for Claude Code, including installation and fixture setup." ;
+    tx:verification "Twenty-six memory and assignment tests, 13 ledger tests, eight commit tests and eight SQLite memory tests passed. The deadline regression preserved the cursor and offer attempts through three exhausted hooks and delivered the pending result when time was available. On macOS five isolated runs of each ten-hook fixture using a fake CLI took median 2.52 seconds for Codex and 2.30 seconds for Claude Code, including installation and fixture setup." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/445/files>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/live-memory-delivery.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_memory_delivery.py>,
