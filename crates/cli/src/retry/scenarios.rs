@@ -611,3 +611,47 @@ fn rdf_quota_does_not_replace_a_prior_ambiguity_or_survive_a_later_status() {
         assert!(!diagnostic.contains("rdf_staging_quota"), "{diagnostic}");
     }
 }
+
+#[test]
+fn rdf_quota_accepts_only_known_subtypes_with_the_legacy_error() {
+    let request = Request::post("/imports/rdf-stage", json!({}));
+    for (message, code, accepted) in [
+        (
+            "RDF staging quota exhausted",
+            "rdf_staging_receipt_capacity",
+            true,
+        ),
+        (
+            "RDF staging quota exhausted",
+            "rdf_staging_project_open_capacity",
+            true,
+        ),
+        (
+            "RDF staging quota exhausted",
+            "rdf_staging_principal_open_capacity",
+            true,
+        ),
+        (
+            "RDF staging quota exhausted",
+            "rdf_staging_reserved_byte_capacity",
+            true,
+        ),
+        (
+            "RDF revision storage quota exhausted",
+            "rdf_staging_receipt_capacity",
+            false,
+        ),
+        ("RDF staging quota exhausted", "fixture-secret", false),
+    ] {
+        let mut reply = response(429, json!({"error":message,"code":code}).to_string());
+        reply.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            "application/json".parse().unwrap(),
+        );
+        let diagnostic = rdf_quota_diagnostic(&request, &mut reply);
+        assert_eq!(diagnostic.is_some(), accepted, "{code}");
+        if let Some((_, error)) = diagnostic {
+            assert!(error.to_string().contains(code));
+        }
+    }
+}

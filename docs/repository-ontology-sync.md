@@ -37,3 +37,31 @@ An unverified older Tix revision can be attested through the signed
 `/imports/rdf-stage/checksum/backfill` endpoint. Use the exact destination,
 source, and version. Each request advances at most one part. Retry the
 metadata check after the service returns a verified commitment.
+
+## Staging quota
+
+A project administrator can read the staging counters for the selected
+project through a signed request.
+
+```sh
+tix request GET /imports/rdf-stage/quota
+```
+
+The response gives the server's evaluation time, usage, and limits.
+`retained_rows` includes expired rows that maintenance has yet to remove.
+`oldest_receipt_expiry` is the earliest expiry of an unexpired commit receipt.
+The value is null when no unexpired commit receipt exists. The response
+contains aggregate counts and byte totals. It does not include transfer
+identifiers or publication content.
+
+An HTTP 429 response for a staged upload keeps the existing error message.
+For project administrators, the service also identifies the first staging
+limit reached. The cause can be the project open transfer limit, the
+principal open transfer limit, the retained row limit, or the project
+reserved byte limit. If the limit is still reached after bounded retries,
+the CLI can show the fixed category. The request outcome remains unknown.
+
+When the retained row limit is reached, check the signed publication.
+Let normal maintenance remove expired transfers. Check the counters again
+before retrying the exact destination, source, options, and input bytes.
+Publication history and transfer receipts have separate retention rules.

@@ -5,13 +5,15 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
+from statistics import median
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
 
-from rdf_revision_index import project_db
+from rdf_revision_index import manifest, project_db
 from run import native, suite_worker
+from workflow_rework_profile import signed
 
 
 DESTINATION = "/history/repository/"
@@ -19,14 +21,14 @@ RDF = b"<urn:fixture:s> <urn:fixture:p> <urn:fixture:o> .\n"
 CAPACITY = 1024
 
 
-def exercise(host, cli, database_root, configuration):
+def exercise(host, cli, signer, database_root, configuration):
     env = {name: value for name, value in os.environ.items() if not name.startswith("TIXOLOGY_")}
     env.update(HOME=str(configuration), XDG_CONFIG_HOME=str(configuration / "config"),
                XDG_STATE_HOME=str(configuration / "state"),
                TIXOLOGY_PROJECT="rdf-quota-fixture", TIXOLOGY_SECRET_KEY=f"{1:064x}")
 
-    def command(origin, *args, data=None, expected=0, budget=None):
-        call_env = {**env, "TIXOLOGY_ORIGIN": origin}
+    def command(origin, *args, data=None, expected=0, budget=None, actor=1):
+        call_env = {**env, "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_SECRET_KEY": f"{actor:064x}"}
         if budget is not None:
             call_env["TIXOLOGY_RECOVERY_BUDGET_MS"] = str(budget)
         result = subprocess.run([cli, *args], input=data, env=call_env, cwd=configuration,
@@ -48,11 +50,24 @@ def exercise(host, cli, database_root, configuration):
         return json.loads(command(origin, "request", "POST", "/imports/rdf-stage/version", "--json", "-",
                                   data=selector))["version"]
 
+    def quota(origin):
+        return json.loads(command(origin, "request", "GET", "/imports/rdf-stage/quota"))
+
     def status(origin):
         return json.loads(command(origin, "status", "fixture-claim"))
 
     with host(database_root) as origin:
         command(origin, "bootstrap")
+        empty = quota(origin)
+        assert empty["protocol"] == "rdf-stage-quota-v1"
+        assert empty["usage"]["retained_rows"] == 0
+        publisher = command(origin, "pubkey", actor=2).decode().strip()
+        grant = dict(id="fixture-publication", parent_id="root-history", recipient=publisher,
+                     branch=DESTINATION, actions=["read", "append"], delegable=False)
+        command(origin, "request", "POST", "/grants", "--json", "-", data=json.dumps(grant).encode())
+        for actor in (2, 3):
+            error = command(origin, "request", "GET", "/imports/rdf-stage/quota", actor=actor, expected=1)
+            assert b"HTTP 403" in error and b"retained_rows" not in error
         node = json.dumps({"id": "fixture-claim", "path": "/task/fixture-claim/", "title": "Fixture"}).encode()
         command(origin, "request", "POST", "/nodes", "--json", "-", data=node)
         command(origin, "claim", "fixture-claim", "--lease-seconds", "900")
@@ -84,7 +99,30 @@ def exercise(host, cli, database_root, configuration):
         started = monotonic()
         diagnostic = publish(origin, "blocked", expected=3, budget=1400)
         elapsed = round((monotonic() - started) * 1000, 2)
-        assert b"request outcome unknown: HTTP 429 Too Many Requests (rdf_staging_quota)" in diagnostic, diagnostic
+        assert b"request outcome unknown: HTTP 429 Too Many Requests (rdf_staging_receipt_capacity)" in diagnostic, diagnostic
+        full = quota(origin)
+        assert full["usage"]["retained_rows"] == CAPACITY
+        assert full["usage"]["unexpired_receipts"] == CAPACITY
+        assert full["usage"]["expired_rows"] == 0
+        assert full["usage"]["open_transfers"] == 0
+        assert full["usage"]["oldest_receipt_expiry"] == expires
+        assert full["limits"]["retained_rows"] == CAPACITY
+        assert full["usage"]["reserved_bytes"] == 0
+        assert set(full) == {"protocol", "evaluated_at", "usage", "limits"}
+        begin = dict(destination=DESTINATION, source="blocked", expected_version=0, manifest=manifest([RDF]))
+        route = "/projects/rdf-quota-fixture/imports/rdf-stage"
+        assert signed(origin, signer, "POST", route, begin, actor=2, expect=429) == {
+            "error": "RDF staging quota exhausted",
+        }
+        assert signed(origin, signer, "POST", route, begin, expect=429) == {
+            "error": "RDF staging quota exhausted", "code": "rdf_staging_receipt_capacity",
+        }
+        samples = []
+        for _ in range(12):
+            started = monotonic()
+            observed = signed(origin, signer, "GET", route + "/quota")
+            samples.append((monotonic() - started) * 1000)
+            assert observed["usage"] == full["usage"]
         assert publish(origin, "retained") == committed
         assert version(origin, "retained") == 1
         assert export(origin, "retained") == RDF
@@ -113,7 +151,8 @@ def exercise(host, cli, database_root, configuration):
         assert all(live[key] == bound[key] for key in ("status", "claimant", "generation"))
     print(json.dumps(dict(receipts_at_capacity=CAPACITY, blocked_elapsed_ms=elapsed,
                           exact_replay=True, expiry_recovery=True, claim_preserved=True,
-                          published_graph_preserved=True)))
+                          published_graph_preserved=True, quota_readback_samples=len(samples),
+                          median_signed_quota_ms=round(median(samples), 2))))
 
 
 def main():
@@ -122,6 +161,7 @@ def main():
     host.add_argument("--native", type=Path)
     host.add_argument("--worker-config", type=Path)
     parser.add_argument("--cli", required=True, type=Path)
+    parser.add_argument("--signer", required=True, type=Path)
     args = parser.parse_args()
     worker = suite_worker()
     with TemporaryDirectory(prefix="rdf-429-quota-") as scratch:
@@ -130,9 +170,9 @@ def main():
         database.mkdir()
         configuration.mkdir(mode=0o700)
         if args.native:
-            exercise(lambda state: native(state, executable=args.native), args.cli, database, configuration)
+            exercise(lambda state: native(state, executable=args.native), args.cli, args.signer, database, configuration)
         else:
-            exercise(lambda state: worker(state, config=args.worker_config), args.cli, database, configuration)
+            exercise(lambda state: worker(state, config=args.worker_config), args.cli, args.signer, database, configuration)
 
 
 if __name__ == "__main__":

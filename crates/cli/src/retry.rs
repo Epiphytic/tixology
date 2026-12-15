@@ -337,6 +337,7 @@ fn rdf_quota_diagnostic(request: &Request, response: &mut HttpResponse) -> Optio
     #[serde(deny_unknown_fields)]
     struct Quota<'a> {
         error: &'a str,
+        code: Option<&'a str>,
     }
     let bytes = Zeroizing::new(
         response
@@ -346,14 +347,27 @@ fn rdf_quota_diagnostic(request: &Request, response: &mut HttpResponse) -> Optio
             .read_to_vec()
             .ok()?,
     );
-    let message = serde_json::from_slice::<Quota>(&bytes).ok()?.error;
-    let code = match message {
-        "RDF staging quota exhausted" => "rdf_staging_quota",
-        "RDF revision storage quota exhausted" => "rdf_revision_storage_quota",
-        "RDF proposal quota exhausted" => "rdf_proposal_quota",
-        "RDF proposal requires index capacity" | "schema validation requires index capacity" => {
-            "rdf_index_capacity"
+    let quota = serde_json::from_slice::<Quota>(&bytes).ok()?;
+    let code = match (quota.error, quota.code) {
+        ("RDF staging quota exhausted", None) => "rdf_staging_quota",
+        ("RDF staging quota exhausted", Some("rdf_staging_receipt_capacity")) => {
+            "rdf_staging_receipt_capacity"
         }
+        ("RDF staging quota exhausted", Some("rdf_staging_project_open_capacity")) => {
+            "rdf_staging_project_open_capacity"
+        }
+        ("RDF staging quota exhausted", Some("rdf_staging_principal_open_capacity")) => {
+            "rdf_staging_principal_open_capacity"
+        }
+        ("RDF staging quota exhausted", Some("rdf_staging_reserved_byte_capacity")) => {
+            "rdf_staging_reserved_byte_capacity"
+        }
+        ("RDF revision storage quota exhausted", None) => "rdf_revision_storage_quota",
+        ("RDF proposal quota exhausted", None) => "rdf_proposal_quota",
+        (
+            "RDF proposal requires index capacity" | "schema validation requires index capacity",
+            None,
+        ) => "rdf_index_capacity",
         _ => return None,
     };
     Some(unknown_outcome(format!(
