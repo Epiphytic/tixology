@@ -1030,7 +1030,7 @@ tx:graphSolvabilityBoundsQualificationChange a tx:PullRequest ;
     rdfs:label "fix(graph): exclude opaque witnesses and qualify solvability bounds" ;
     tx:workItem "au-16" ;
     tx:follows tx:graphSolvabilityOracleChange, tx:graphSolvabilityFixedPointChange, tx:graphSolvabilityReportChange ;
-    rdfs:comment "Keep opaque alternatives out of feasible and conditional witnesses. Add a finite-rule Lean proof and replay shared vectors and independent outcome digests. Update both graphs and confirm the merge of PR 456." ;
+    rdfs:comment "Keep opaque alternatives out of feasible and conditional witnesses. Add a finite-rule Lean proof and replay shared vectors and independent outcome digests. Update both graphs and confirm the merges of PR 458 and PR 459." ;
     tx:affects tx:graphSolvabilityModelQualification, tx:graphSolvabilityReport, tx:graphSolvabilitySolver, tx:graphSolvabilityOracle, tx:verification, tx:repositoryOntologies ;
     tx:verification "The first vector failed against the stub. Lean v4.36.0 then checked theorem dependencies, replayed the proof object and passed all 17 shared vectors and both verifier CLI tests. Seven Rust solver tests, five diagnostic tests, nine Python tests, digest verification and targeted Clippy passed. Parity covered 32768 directed cases, 4096 alternative-rule cases and 512 mixed seeded graphs with 100 shuffles each. Diagnostic tests repeated 100 rule and prerequisite shuffles. The ignored profile records median and maximum over eleven runs each for a 4096-task chain and a 4096-task graph with 32768 relationships. Median projection and classification times were 15.159 ms and 31.581 ms respectively. Signed SQLite and workerd tests covered cycle rejection and same-key correction, expiry without a graph rewrite, competing edits, phase rollback, resolution chains and recovery from 4099 open tasks with 513 verified phases." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/461/files>,
@@ -1049,7 +1049,9 @@ tx:qualifySupportedGraphWitnesses a tx:Decision ;
 tx:history tx:includes tx:completionSuggestionsChange .
 
 tx:completionSuggestionsChange a tx:PullRequest ;
-    tx:number 459 ; tx:state "open" ;
+    tx:number 459 ; tx:state "merged" ;
+    tx:mergeCommit commit:100ea199f2a7fcc5d2a567620724e2672b2fc792 ;
+    tx:mergedAt "2026-12-15T23:20:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/459> ;
     rdfs:label "feat(tasks): suggest newly eligible work on completion" ;
     tx:workItem "au-27" ;
