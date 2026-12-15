@@ -590,7 +590,7 @@ tx:assignmentUpgradeQualification a tx:Capability ;
     tx:partOf tx:verification ;
     rdfs:seeAlso tx:workflowHandoffsConcurrency, tx:nativePoolPhasedPluginCutover, tx:claimResume, tx:verifiedBriefDelivery ;
     rdfs:comment "With TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1, a clean installation from HEAD must match the plugin files and show the expected hook source, identity and trust transition. Separate loopback trials start with agent-turn 0.16.0 and 0.24.0. Stage the candidate while the old host runs, activate after it exits, run the alias and restore the original. Each turn must produce one accepted update. Preserve the prior plugin, configuration and fixture enrollment without creating auth.json.",
-        "With --previous-cli, compare a released bound-claim client that predates execution briefs with the candidate and then the same released client. The three signed binding reads use only GET and omit the lease token. Check legacy context, the candidate brief revision, stable claim identity and unchanged binding bytes. Verify the published memory remains readable." ;
+        "With --previous-cli, compare a released bound-claim client that predates execution briefs with the candidate and then the same released client. Each of the three binding reads must reach the signed host at least once, use only GET and omit the lease token. Check legacy context, the candidate brief revision, stable claim identity and unchanged binding bytes. Verify the published memory remains readable." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> ;

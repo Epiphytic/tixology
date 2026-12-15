@@ -184,7 +184,9 @@ tx:output a tx:Capability ; tx:component "output" ; code:implementedBySymbol tx:
         binding = path.read_bytes()
         proxy.routes.clear()
         for binary, flags in ((previous, ()), (cli, ("--execution-brief",)), (previous, ())):
+            start = len(proxy.routes)
             current = json.loads(invoke("claim-next", *flags, binary=binary, actor=2, extra_env=bound_env))
+            assert len(proxy.routes) > start, "bound read did not reach the signed host"
             assert current["generation"] == claim["generation"] and current["claim_id"] == claim["claim_id"]
             assert current["task"]["id"] == "ticket" and "token" not in current
             if flags:
