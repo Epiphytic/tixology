@@ -362,7 +362,6 @@ pub(crate) fn decide(input: &Value) -> Value {
     } else if now < state.backoff_until {
         reason = "backoff";
     } else if now >= state.since.saturating_add(window) {
-        let extra = !admissions(&ready, &active, 1).is_empty();
         // A completed assignment can occupy the slot during the measured window
         // even when the next decision sees that slot empty.
         let saturated = count <= limit && mature_productive + completed >= limit;
@@ -376,7 +375,10 @@ pub(crate) fn decide(input: &Value) -> Value {
                 reason = "plateau";
                 back_off(&mut state, now, window);
             }
-        } else if limit < maximum && saturated && extra {
+        } else if limit < maximum
+            && saturated
+            && admissions(&ready, &active, limit + 1 - count).len() as u64 == limit + 1 - count
+        {
             limit += 1;
             reason = "grow";
             state.baseline = (accepted > 0).then_some(accepted);
@@ -685,6 +687,22 @@ mod tests {
             vec![event("a", 10, "test", "pass")],
         ));
         assert_eq!(result["admit"], json!(["disjoint"]));
+    }
+
+    #[test]
+    fn completion_does_not_grow_capacity_without_marginal_ready_work() {
+        let a = task("a", "a.rs");
+        let b = task("b", "b.rs");
+        let start = decide(&input(0, Value::Null, vec![a], vec![b.clone()], vec![]));
+        let completed = decide(&input(
+            10,
+            start,
+            vec![],
+            vec![b],
+            vec![event("a", 10, "accepted", "receipt-a")],
+        ));
+        assert_eq!(completed["limit"], 1);
+        assert_eq!(completed["admit"], json!(["b"]));
     }
 
     #[test]
