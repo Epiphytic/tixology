@@ -726,7 +726,9 @@ tx:verifyBriefBeforeFirstInput a tx:Decision ;
 tx:history tx:includes tx:scopedKnowledgeGuidanceChange .
 
 tx:scopedKnowledgeGuidanceChange a tx:PullRequest ;
-    tx:number 405 ; tx:state "open" ;
+    tx:number 405 ; tx:state "merged" ;
+    tx:mergeCommit commit:46eb8fd72e83c2de442a25b2ac6eafeb02a10c0d ;
+    tx:mergedAt "2026-12-15T11:04:44Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/405> ;
     rdfs:label "feat(agent-turn): teach scoped knowledge lookup and recording (AK13)" ;
     tx:workItem "import-0e71f1cb473d1d910aacc3f0d6013e7e8417dac06887f170be45310708500f0b" ;
