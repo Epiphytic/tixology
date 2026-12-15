@@ -6,7 +6,9 @@
 tx:history tx:includes tx:compactKnowledgePagesChange .
 
 tx:compactKnowledgePagesChange a tx:PullRequest ;
-    tx:number 434 ; tx:state "open" ;
+    tx:number 434 ; tx:state "merged" ;
+    tx:mergeCommit commit:7d674ecba72d550ed6fb018f0737b391700e7cc9 ;
+    tx:mergedAt "2026-12-15T20:27:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/434> ;
     rdfs:label "feat(cli): default knowledge queries to compact pages" ;
     tx:workItem "au-25" ;
