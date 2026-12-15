@@ -400,11 +400,25 @@ if not home.is_dir():
     print("hold:Codex home is unavailable" if sys.argv[1] == "yes" else "skip")
     raise SystemExit
 try:
-    import tomllib
     home = home.resolve(strict=True)
     state = home / "tixology-releases"
     config = home / "config.toml"
-    data = tomllib.loads(config.read_text()) if config.exists() else {}
+    text = config.read_text(encoding="utf-8") if config.exists() else ""
+    try:
+        import tomllib
+    except ImportError:
+        # Without a TOML parser, only establish absence. Never infer consent
+        # or disregard a possible pin from an unparsed configuration.
+        text = text.casefold()
+        possible_enrollment = (
+            sys.argv[1] == "yes" or os.path.lexists(state)
+            or os.path.lexists(home / "plugins/cache/tixology/agent-turn")
+            or "tixology" in text or "\\u" in text
+        )
+        print("hold:use Python 3.11+ on PATH to verify Codex enrollment and marketplace"
+              if possible_enrollment else "skip")
+        raise SystemExit
+    data = tomllib.loads(text)
     enabled = data.get("plugins", {}).get("agent-turn@tixology", {}).get("enabled") is True
     if not (enabled or state.exists() or sys.argv[1] == "yes"):
         print("skip")
@@ -418,8 +432,8 @@ try:
         print("hold:invalid Codex home path")
     else:
         print("stage:" + str(state))
-except (ImportError, OSError, ValueError, AttributeError):
-    print("hold:cannot read the Codex enrollment or marketplace (requires Python 3.11+)")
+except (OSError, ValueError, AttributeError):
+    print("hold:cannot read the Codex enrollment or marketplace")
 PYTHON
 }
 

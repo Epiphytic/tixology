@@ -116,7 +116,11 @@ Standard `bash setup.sh` recognizes an enabled `agent-turn@tixology` in
 the selected Codex home's configuration. To opt in before enabling that
 plugin, run `bash setup.sh --enroll-codex-updates` with an existing Codex
 home and Python 3.11 or newer. A CLI-only install without either enrollment
-leaves plugin release state absent. Setup reports a hold if the canonical
+leaves plugin release state absent and retains the existing hook readiness
+check. If macOS supplies an older Python, put Python 3.11 or newer on
+`PATH` before rerunning setup for an enrolled home. Until then, setup
+holds staging when the configuration or cache suggests possible enrollment
+and skips discovery to preserve that home. Setup reports a hold if the canonical
 marketplace has a ref pin or a customized source, the release has no bundle,
 the bundle fails attestation or inventory checks, or the installed Codex
 version is outside the bundle's qualified versions. A plugin hold preserves

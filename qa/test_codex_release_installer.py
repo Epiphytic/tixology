@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from zipfile import ZipFile
@@ -116,6 +117,56 @@ class InstallerStage(unittest.TestCase):
         result = self.install("--enroll-codex-updates")
         self.assertIn("Pending review", result)
         self.assertTrue((self.state / "pending.json").is_file())
+
+    def simulate_python_without_tomllib(self):
+        wrapper = self.root / "python3"
+        wrapper.write_text("#!" + sys.executable + "\n" + """
+import builtins
+import os
+import sys
+
+if sys.argv[1:3] != ["-I", "-"]:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+
+real_import = builtins.__import__
+def legacy_import(name, *args, **kwargs):
+    if name == "tomllib":
+        raise ModuleNotFoundError("simulated Python 3.10")
+    return real_import(name, *args, **kwargs)
+
+builtins.__import__ = legacy_import
+sys.argv = ["-", *sys.argv[3:]]
+exec(compile(sys.stdin.read(), "<stdin>", "exec"), {"__name__": "__main__"})
+""")
+        wrapper.chmod(0o755)
+
+    def test_old_python_preserves_cli_only_readiness(self):
+        self.simulate_python_without_tomllib()
+        self.config.write_text('model = "fixture"\n')
+        result = self.install()
+        self.assertNotIn("Hold v1.2.3 plugin", result)
+        self.assertFalse(self.state.exists())
+        self.assertIn("app-server", self.codex_calls.read_text())
+
+    def test_old_python_holds_enrolled_home_without_discovery(self):
+        self.simulate_python_without_tomllib()
+        self.enable()
+        result = self.install()
+        self.assertIn("Python 3.11+", result)
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.codex_calls.exists())
+
+    def test_old_python_holds_ambiguous_or_explicit_enrollment(self):
+        self.simulate_python_without_tomllib()
+        self.config.write_text(r'[plugins."agent-turn@\u0074ixology"]' + "\nenabled = true\n")
+        self.assertIn("Python 3.11+", self.install())
+        self.config.write_text('model = "fixture"\n')
+        self.assertIn("Python 3.11+", self.install("--enroll-codex-updates"))
+        cache = self.codex / "plugins/cache/tixology/agent-turn"
+        cache.mkdir(parents=True)
+        self.assertIn("Python 3.11+", self.install())
+        self.assertFalse(self.state.exists())
+        self.assertFalse(self.codex_calls.exists())
 
     def test_download_failure_or_rejected_provenance_keeps_pending(self):
         self.enable()
