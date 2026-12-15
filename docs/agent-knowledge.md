@@ -121,6 +121,8 @@ confirms the review record and the artifact it covers. Check the evidence
 for each reported test result. Read `unknowns` for missing data. Read
 `conflicts` for a stale revision, a different commit, or conflicting reports.
 Check `pending_revision` for an assignment change.
+If a turn supplies a revision, the service uses it to check for stale work.
+Other new comments record the active assignment revision at receipt.
 
 New handoffs record the identity of the last turn. The service uses this
 identity to order later comments in the same second. For older handoffs,

@@ -1176,10 +1176,11 @@ impl Operation<'_> {
             return Ok(response);
         }
         self.check_lease(id, token)?;
+        params.push(json!(input.revision));
         self.query(
             "INSERT INTO task_turn_updates (task_id, owner, claim_id, turn_id, request_digest, comment, state, recorded_at, revision)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
-                     (SELECT effective_revision FROM task_work_state WHERE task_id = ?1))",
+                     coalesce(?9, (SELECT effective_revision FROM task_work_state WHERE task_id = ?1)))",
             &params,
         )?;
         if input.state.as_deref() == Some("completed") {

@@ -121,6 +121,10 @@ def exercise(host, state, signer, predecessor=None):
         send("POST", TASK + "/comment", {"comment": "Heartbeat."})
 
     with closing(sqlite3.connect(project_db(state))) as db, db:
+        db.execute("""UPDATE task_turn_updates
+                      SET recorded_at = (SELECT json_extract(record, '$.time') FROM task_progress_handoffs
+                                         WHERE task_id = 'out' AND sequence = 1)
+                      WHERE rowid IN (?, ?)""", (old_comment["sequence"], comment["sequence"]))
         db.execute("""CREATE TRIGGER fixture_fail_receipt BEFORE INSERT ON task_detached_review_receipts
                       WHEN NEW.operation_id = 'fail-receipt'
                       BEGIN SELECT RAISE(ABORT, 'fixture failed the receipt write'); END""")
@@ -150,6 +154,7 @@ def exercise(host, state, signer, predecessor=None):
         assert progress["handoff"] == record and progress["confidence"] == "reported"
         assert progress["latest_comment"]["sequence"] == comment["sequence"]
         assert progress["latest_comment"]["owner"] == OPERATOR and progress["latest_comment"]["comment"] == comment["comment"]
+        assert progress["latest_comment"]["recorded_at"] == record["time"] and progress["latest_comment"]["order"] == "known"
         assert old_comment["sequence"] not in [report["sequence"] for report in progress["comments"]]
         assert progress["source"] == "handoff:1" and "Ignore signed" not in progress["next_action"]
         assert progress["verification"] == {"confidence": "reported", "results": [{"result": "LF test failed", "evidence": ["run-8"]}]}
@@ -250,6 +255,15 @@ def exercise(host, state, signer, predecessor=None):
                 "reported_revision": initial["revision"], "current_revision": revised} in stale_progress["conflicts"]
         assert stale_progress["latest_comment"] is None
         assert reviewed["next_action"] != stale_progress["next_action"]
+        send("POST", TASK + "/turn", {"claim": newer["claim_id"], "token": newer["token"],
+                                       "turn_id": "stale-agent-report", "revision": initial["revision"],
+                                       "comment": "Remaining: follow the previous revision"}, actor=4)
+        delayed = send("GET", TASK + "/context", actor=4)["progress"]
+        assert delayed["latest_comment"] is None and delayed["remaining"] is None
+        updates = send("GET", TASK + "/turns", actor=4)["updates"]
+        stale_turn = next(row for row in updates if row["turn_id"] == "stale-agent-report")
+        assert {"code": "stale_revision", "source": f"comment:{stale_turn['sequence']}",
+                "reported_revision": initial["revision"], "current_revision": revised} in delayed["conflicts"]
         send("GET", TASK + "/context", actor=2, expect=404)
         next_checkpoint = release(newer, "checkpoint", progress=report(5))
         del next_checkpoint["evidence"]
