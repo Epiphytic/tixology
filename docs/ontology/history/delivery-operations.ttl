@@ -2810,8 +2810,9 @@ tx:phaseRelease1380 a tx:PullRequest ;
     rdfs:comment "Prepare the labeled agent knowledge release candidate for v1.38.0. Clarify the comparison link and candidate status in the specification and reconcile the merge and authority review of PR 409." ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     tx:verification "Preparation run 49538954409 succeeded at 4d7cb856 and generated v1.38.0 notes. All 20 entries matched first-parent commit IDs and subjects in order from v1.37.0 through PR 409. The 3594-byte file had SHA-256 642594d686738734133a0a30581393a8b6b71cf103fad394c18f2968be7d01fb." ;
-    tx:verification "Release run 49540041570 reported failures in unit-tests and conformance-worker before tag creation." ;
+    tx:verification "Release run 49540041570 reported failures in unit-tests, conformance-worker and the installer job before tag creation." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/410/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49540041570/job/152527193067>,
         <https://github.com/Epiphytic/tixology/actions/runs/49540041570/job/152527192131>,
         <https://github.com/Epiphytic/tixology/actions/runs/49540041570/job/152527192089>,
         <https://github.com/Epiphytic/tixology/actions/runs/49538954409>,
@@ -2821,7 +2822,9 @@ tx:phaseRelease1380 a tx:PullRequest ;
 tx:history tx:includes tx:rewindKnowledgeSchemaChange .
 
 tx:rewindKnowledgeSchemaChange a tx:PullRequest ;
-    tx:number 411 ; tx:state "open" ;
+    tx:number 411 ; tx:state "merged" ;
+    tx:mergeCommit commit:6669734b03d51d0e7c5c1dcb9a2f78f6f4a408bc ;
+    tx:mergedAt "2026-12-15T12:48:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/411> ;
     rdfs:label "test(migrations): rewind knowledge schema before workflow replay" ;
     tx:workItem "ak16-release-rewind" ;
@@ -2829,5 +2832,38 @@ tx:rewindKnowledgeSchemaChange a tx:PullRequest ;
     rdfs:comment "Remove knowledge search, memory, policy and handoff objects in dependency order in the schema 25 fixture. Compare catalog entries before and after replay. Keep runtime migrations unchanged, update both graphs and reconcile PR 410." ;
     tx:affects tx:migrations, tx:verification, tx:repositoryOntologies ;
     tx:verification "After reproducing the failure, all 14 working role schema tests passed. Replay through schema 112 retained a searchable node, excluded discarded memory and passed foreign key checks." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/411/files>, commit:545e84dccaf228abbd409eb9a940dc9aa2b55902,
+    tx:verification "The local Worker suite local.py passed in 346.3 seconds with SQLite 3.54.1. Claude approved revision 4dbc81df." ;
+    tx:evidence commit:4dbc81df6b4c720c3f0ea07e9fb364bcca590e0c, <https://github.com/Epiphytic/tixology/pull/411/files>, commit:545e84dccaf228abbd409eb9a940dc9aa2b55902,
         <https://github.com/Epiphytic/tixology/blob/545e84dccaf228abbd409eb9a940dc9aa2b55902/qa/test_workflow_working_role_schema.py> .
+
+tx:history tx:includes tx:phaseRelease1380AfterRewind .
+
+tx:phaseRelease1380AfterRewind a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.38.0" ;
+    tx:number 412 ; tx:state "closed" ;
+    tx:closedAt "2026-12-15T13:35:07Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/412> ;
+    tx:workItem "agent-knowledge" ;
+    tx:follows tx:rewindKnowledgeSchemaChange ;
+    rdfs:comment "Prepare a replacement v1.38.0 candidate including PRs 410 and 411. Close it without merging after the installer job also failed in the original release run." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    tx:verification "Preparation run 49544443185 succeeded at 6669734b. All 22 entries matched the first-parent commit IDs and subjects in order since v1.37.0. The 3912-byte file had SHA-256 de78cef0b07a4563b17debcb00fa1c83245909b062e9fa2619968db3cb16ade5." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/412/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49544443185>,
+        <https://github.com/Epiphytic/tixology/blob/0ff80d2ca981d8a8af71322d4200eda42b38976a/releases/v1.38.0.md>,
+        commit:0ff80d2ca981d8a8af71322d4200eda42b38976a .
+
+tx:history tx:includes tx:installerHookInventoryChange .
+
+tx:installerHookInventoryChange a tx:PullRequest ;
+    tx:number 413 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/413> ;
+    rdfs:label "test(installer): exercise the complete agent-turn hook inventory" ;
+    tx:workItem "ak16-release-installer" ;
+    tx:follows tx:phaseRelease1380AfterRewind, tx:signedPathPolicyChange ;
+    rdfs:comment "Generate the installer fixture hook listing from the installed manifest. Cover the path policy hooks and an incomplete trusted listing. Keep runtime behavior unchanged, update both graphs and record the merge of PR 411 and closure of PR 412." ;
+    tx:affects tx:codexHookUpgradeReview, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The full qa/installer.sh fixture reproduced the failure and then passed under Bash 3.2 and 5.3. The supervised run with umask 002 passed in 29.783 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/413/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49540041570/job/152527193067>,
+        commit:67c7577f4c2f074abdadeaf3cf8783f205e26c59 .

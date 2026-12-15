@@ -286,9 +286,16 @@ for line in sys.stdin:
             dict(hook, enabled=False, trustStatus="modified"),
         ]
         if status != "absent":
-            hooks.extend(dict(hook, eventName=event) for event in (
-                "postToolUse", "sessionStart", "sessionStart", "userPromptSubmit", "subagentStart", "stop"
-            ))
+            definitions = json.loads(Path(hook["sourcePath"]).read_text())["hooks"]
+            enabled = [
+                dict(hook, eventName=event[:1].lower() + event[1:])
+                for event, groups in definitions.items()
+                for group in groups
+                for _ in group["hooks"]
+            ]
+            if os.environ.get("TEST_CODEX_INCOMPLETE") == "yes":
+                enabled.pop()
+            hooks.extend(enabled)
         errors = [{"path": "/hooks.json", "message": "fixture load error"}] if status == "load-error" else []
         result = {"data": [{"cwd": cwd, "hooks": hooks, "errors": errors, "warnings": []}]}
     print(json.dumps({"id": message["id"], "result": result}), flush=True)
@@ -379,6 +386,9 @@ fi
 [[ $("$TIX_INSTALL_DIR/tix") == verified ]] || fail 'Pending review lost the verified CLI'
 grep -q -- '--check-codex-hooks' "$sandbox/output" || fail 'Installer omitted the status retry command'
 grep -q 'postToolUse (untrusted)' "$sandbox/output" || fail 'Plugin installation omitted the new hook'
+grep -qF 'preToolUse (untrusted)' "$sandbox/output" || fail 'Plugin installation omitted the path policy hook'
+[[ $(grep -cF 'sessionStart (untrusted)' "$sandbox/output") == 3 ]] ||
+    fail 'Plugin installation did not report all three session start hooks'
 grep -q 'plugin.*marketplace.*add' "$TEST_CODEX_LOG" || fail 'Explicit installation omitted marketplace registration'
 grep -q 'plugin.*add.*agent-turn@tixology' "$TEST_CODEX_LOG" || fail 'Explicit installation omitted the Tixology plugin'
 if install_script --check-codex-hooks; then
@@ -437,6 +447,9 @@ cp "$TEST_CODEX_CHECKOUT/integrations/agent-turn/plugin.json" "$TEST_CODEX_PLUGI
 review_in_terminal || fail 'Opt-in Codex review did not recheck trust'
 [[ -f "$TEST_CODEX_LOG.reviewed" ]] || fail 'Explicit review did not open Codex'
 install_script --check-codex-hooks || fail 'Trusted plugin hooks did not pass the check'
+if TEST_CODEX_INCOMPLETE=yes install_script --check-codex-hooks; then
+    fail 'Explicit check reported an incomplete trusted hook list ready'
+fi
 cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer trusted new hooks'
 
 (
