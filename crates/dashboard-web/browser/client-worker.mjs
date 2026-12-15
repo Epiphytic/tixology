@@ -5,15 +5,54 @@ let graph;
 let pending = Promise.resolve();
 const RESPONSE_LIMIT = 64 * 1024;
 
+const MISSING = { state: "missing", existing: false,
+    guidance: "Enroll this browser with a new invitation." };
+const UNAVAILABLE = { state: "unavailable", existing: false,
+    guidance: "Check browser storage. If the key cannot be recovered, revoke the old grant and enroll again." };
+
+function forget() {
+    signer?.free();
+    signer = undefined;
+}
+
 async function open(create) {
-    auth ??= import("./auth.js").then(async module => {
-        await module.default();
-        return module;
-    });
-    const { BrowserSigner } = await auth;
-    signer ??= await BrowserSigner.load(create);
-    if (!signer) return { existing: false };
-    return { existing: signer.existing(), publicKey: signer.public_key() };
+    forget();
+    try {
+        auth ??= import("./auth.js").then(async module => {
+            await module.default();
+            return module;
+        });
+        const { BrowserSigner } = await auth;
+        signer = await BrowserSigner.load(create);
+        if (!signer) return MISSING;
+        return { state: "ready", existing: signer.existing(), publicKey: signer.public_key() };
+    } catch {
+        return UNAVAILABLE;
+    }
+}
+
+async function removeDevice() {
+    if (!signer) return MISSING;
+    const publicKey = signer.public_key();
+    try {
+        if (!await signer.remove()) return MISSING;
+        return { state: "removed", publicKey,
+            guidance: "Revoke the old grant with your issuer and enroll again with a new invitation." };
+    } catch {
+        return UNAVAILABLE;
+    } finally {
+        forget();
+    }
+}
+
+async function requireCurrentSigner() {
+    try {
+        if (signer && await signer.is_current()) return;
+    } catch {
+        // Treat unavailable storage as unavailable signing authority.
+    }
+    forget();
+    throw new Error("dashboard key unavailable");
 }
 
 async function boundedText(response) {
@@ -56,9 +95,16 @@ function perform(project, operation) {
 async function dispatch(data) {
     switch (data.action) {
         case "open":
-            return open(data.create === true);
+            return open(false);
+        case "enroll":
+            return open(true);
+        case "logout":
+            forget();
+            return { state: "logged-out" };
+        case "removeDevice":
+            return removeDevice();
         case "operation": {
-            if (!signer) throw new Error("dashboard key unavailable");
+            await requireCurrentSigner();
             const reply = await perform(data.project, data.operation);
             if (!reply.ok) {
                 await reply.body?.cancel();
