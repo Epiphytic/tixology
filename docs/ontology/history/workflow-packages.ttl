@@ -4880,3 +4880,20 @@ tx:isolateWorkflowRehearsalState a tx:Decision ;
     tx:affects tx:workflowCompositionRehearsal, tx:cliWorkflowCatalog ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_catalog/rehearsal.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/workflow_catalog.rs> .
+
+tx:history tx:includes tx:workflowDispatchInventoryChange .
+
+tx:workflowDispatchInventoryChange a tx:PullRequest ;
+    rdfs:label "docs(workflow): inventory dispatch commands and dashboard invitations" ;
+    tx:number 484 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/484> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390AfterAdoptionFixtureFix, tx:workflowProcedureInventoryChange ;
+    tx:affects tx:workflowProcedureInventory, tx:agentWorkflows, tx:repositoryOntologies ;
+    rdfs:comment "Add the dashboard invitation skill and four task loop procedures to the operating inventory. Classify these procedures as adapters. Link them to the existing capabilities and record the merge of PR 483." ;
+    tx:verification "Native conformance and native preview failed the workflow_inventory check. The local run reproduced all five missing entries. The same test passed after the inventory update with the default features and with --features workflow-role-preview." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/484/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49733220979/job/153204463201>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49733220979/job/153204463208>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
+        commit:dfc2d42960bfdfce258572d620584c2d8db1f24a .

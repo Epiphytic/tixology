@@ -2,6 +2,9 @@
 @prefix tx: <urn:tixology:repo:> .
 
 tx:workflowProcedureInventory a tx:Capability ;
+    rdfs:comment "Classify private dashboard invitations, suggestions after completion, task deferral, dispatch explanations and phase status as adapter procedures. A suggestion does not claim a tix. Check eligibility again at claim time." ;
+    rdfs:seeAlso tx:privateDashboardInvitationDelivery, tx:completionSuggestions, tx:operationalTaskDeferral,
+        tx:dispatchEligibilityExplanation, tx:phaseStatusSnapshot, tx:workflowDispatchInventoryChange ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> ;
     rdfs:seeAlso tx:scopedKnowledgeGuidance ;
     rdfs:comment "The tix-knowledge adapter covers signed lookup, evidence checks and recording a reusable fact within the allowed scope." ;
