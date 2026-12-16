@@ -85,7 +85,7 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/commit-notification-hook.py\"",
             "timeout": 8,
-            "statusMessage": "Tix: Check related Git commits"
+            "statusMessage": "Tix: Check related commits at session start"
           }
         ],
         "matcher": "startup|resume"
@@ -105,7 +105,7 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/memory_hook.py\"",
             "timeout": 5,
             "additionalContextLimit": 0,
-            "statusMessage": "Tix: Check for new project memory"
+            "statusMessage": "Tix: Check project memory before responding"
           }
         ]
       },
@@ -115,7 +115,7 @@
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/commit-notification-hook.py\"",
             "timeout": 8,
-            "statusMessage": "Tix: Check related Git commits"
+            "statusMessage": "Tix: Check related commits before responding"
           }
         ]
       }

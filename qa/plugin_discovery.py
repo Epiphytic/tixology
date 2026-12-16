@@ -33,12 +33,12 @@ class FindingGuidance(unittest.TestCase):
     def test_findings_guidance_covers_suggest_only_recurrence(self):
         guidance = self.record_findings()
         for text in (
-            "tix ready", "tix status TICKET_ID", "tix read TICKET_ID",
-            "tix approvals show PROPOSAL_ID", "tix approvals list --after CURSOR",
-            "excludes the caller's own pending proposals", "completed item",
-            "reuse the pending proposal", "suggest-only", "tix suggest -",
-            "tix comment TICKET_ID", "tix comments TICKET_ID",
-            "tix request POST /nodes --json -", "next_cursor",
+            "--dry-run", "duplicates", "tix status TICKET_ID", "tix read TICKET_ID",
+            "tix approvals show PROPOSAL_ID", "pending follow-up review procedure",
+            "Never approve your own proposal", "older tix is completed",
+            "pending proposal ID", "suggest-only", "tix suggest -",
+            "--attach TICKET_ID", "tix comments TICKET_ID",
+            "tix add", "--parent PARENT_ID", "--idempotency-key FINDING_KEY", "next_cursor",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, guidance)
@@ -51,17 +51,13 @@ class FindingGuidance(unittest.TestCase):
             if line.startswith("{")
             for payload in [json.loads(line)]
         }
-        for kind, fields in {
-            "follow_up": {"kind", "parent_id", "expected_version", "id", "title", "description"},
-            "ticket_edit": {"kind", "target_id", "expected_version", "description"},
-            "node": {"id", "path", "title", "document"},
-        }.items():
-            with self.subTest(kind=kind):
-                self.assertEqual(set(bodies[kind]), fields)
-        self.assertEqual(set(bodies["node"]["document"]), {"description"})
-        self.assertTrue(bodies["node"]["path"].endswith("/" + bodies["node"]["id"] + "/"))
-        for kind in ("follow_up", "ticket_edit"):
-            self.assertIs(type(bodies[kind]["expected_version"]), int)
+        self.assertEqual(set(bodies), {"ticket_edit"})
+        self.assertEqual(set(bodies["ticket_edit"]),
+                         {"kind", "target_id", "expected_version", "description"})
+        self.assertIs(type(bodies["ticket_edit"]["expected_version"]), int)
+        for destination in ("--parent PARENT_ID", "--attach TICKET_ID"):
+            command = f'tix add "FINDING TITLE" {destination} --description "$finding" --idempotency-key FINDING_KEY'
+            self.assertIn(command, guidance)
 
     def record_findings(self):
         skill = PLUGIN / RECORD_FINDINGS
@@ -155,6 +151,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:phase-dependency-review", skills)
         self.assertIn("agent-turn:record-findings", skills)
         self.assertIn("agent-turn:tix-knowledge", skills)
+        self.assertIn("agent-turn:dashboard-invite", skills)
 
 
 if __name__ == "__main__":

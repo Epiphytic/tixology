@@ -7,6 +7,7 @@ mod bounded_process;
 mod claim_commands;
 mod codex_release;
 mod dashboard;
+mod dashboard_invite;
 mod doctor;
 mod execution_trace;
 mod federation;
@@ -406,6 +407,9 @@ enum Command {
     Registry(registry_sync::Command),
     /// View a task subtree in a local browser
     Dashboard(dashboard::Args),
+    /// Issue or cancel a read-only browser dashboard invitation
+    #[command(subcommand)]
+    DashboardInvite(dashboard_invite::Command),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -1077,6 +1081,7 @@ impl Command {
                 | WorkflowCommand::Review(_),
             )
             | Self::Dashboard(_)
+            | Self::DashboardInvite(_)
             | Self::Doctor(_)
             | Self::Preflight(_)
             | Self::ActivityWatchFiles { .. }
@@ -1846,6 +1851,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         };
     }
+    if let Command::DashboardInvite(command) = &options.command {
+        let report_error = command.can_report_error();
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(false);
+        return match run(options, explicit_signer, explicit_site) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if report_error {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
     execution_trace::begin_recovery(command.clone(), options.debug);
     let is_trace_control = matches!(options.command, Command::Trace(_));
     let can_update_catalog = !matches!(
@@ -1965,6 +1984,11 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    let invitation_delivery = if let Command::DashboardInvite(command) = &options.command {
+        command.prepare(options.debug)?
+    } else {
+        None
+    };
     if let Command::Learn(command) = &options.command {
         match command.as_ref() {
             knowledge::Learn::Session(args) => return args.run(),
@@ -2339,6 +2363,9 @@ fn run(
             &credentials,
             options.profile.as_deref().or(site_profile.as_deref()),
         );
+    }
+    if let Command::DashboardInvite(command) = options.command {
+        return command.run(invitation_delivery, &origin, &project, &credentials);
     }
     if let Command::Registry(registry_sync::Command::Sync(args)) = options.command {
         return registry_sync::run(args, &origin, &project, &credentials);

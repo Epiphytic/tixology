@@ -319,3 +319,37 @@ rules](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Same-origi
 [storage and eviction](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria),
 [Web Crypto](https://developer.mozilla.org/en-US/docs/Web/API/Web_Crypto_API),
 [Nostr HTTP authentication](https://github.com/nostr-protocol/nips/blob/master/98.md).
+
+## Private invitation delivery
+
+An authorized issuer can use `tix --project PROJECT dashboard-invite issue
+--scope /task/example/ --delivery terminal` in a private interactive terminal.
+The invitation appears in terminal scrollback. Use a terminal without session
+recording. The scope must identify an existing task or specification branch
+that the issuer can delegate. The browser still needs separate approval.
+
+For **chat**, the approved host must bind its private response action to the
+requester and selected project before starting the CLI. Pass the issuer's
+configured origin and project. Give the process one end of a connected Unix
+stream socket as descriptor 3. Keep the receiving end outside the agent.
+Use `--delivery chat` and consume the private message through EOF. Deliver the
+complete Markdown once, only on success, directly in this user's private
+conversation. Discard partial messages. Never include socket bytes in model
+context, stdout, stderr, telemetry, retries, logs or preview requests.
+The CLI checks the socket transport. Only the host can authenticate the
+recipient. Ordinary shell tools do not provide this integration.
+
+The JSON receipt contains the invitation ID and expiry. To cancel a pending
+invitation, run `tix --project PROJECT dashboard-invite cancel --invitation-id ID`.
+For replacement use `reissue --invitation-id ID --scope /task/example/ --delivery chat`
+in the same private action. A failed cancellation stops replacement. If
+issuance is uncertain and there is no receipt, reconcile it before retrying.
+An approved browser grant needs separate revocation.
+
+Run `python3 -B qa/plugin_discovery.py` for fresh Codex discovery. With
+`PYTHONPATH=qa:crates/native/scripts`, run `python3 -B qa/dashboard_invite_delivery.py
+--cli "$CLI" --native "$NATIVE" --worker-config "$PREBUILT_CONFIG" --signer "$SIGNER"`
+to exercise the skill examples against both loopback hosts. The optional
+`--fresh-agent` check asks a fresh Sol agent to select a synthetic command.
+The fixture validates the exact arguments before executing them. No invitation
+or test identity is supplied to the model.
