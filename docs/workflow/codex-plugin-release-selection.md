@@ -233,11 +233,15 @@ that includes the anchor. The probe opens no thread and
 submits no prompt. Interactive adoption uses a new direct Codex process.
 
 A native trust hold keeps the existing selection. To review the candidate,
-start a new native Codex process with its printed release-specific marketplace
-alias, open `/hooks`, and review the candidate's hooks. Use a local marketplace
-source pointing to the alias runtime directory under the release state.
-After review, close that process and start through the enrolled launcher.
-The launcher does not approve hashes or write the user configuration.
+start a new native Codex process with `--no-daemon` and the printed
+release-specific marketplace alias. Use a local marketplace source that
+points to the alias runtime directory under the release state. For this
+process, set the canonical `tixology` marketplace source type to local
+and its source to `$CODEX_HOME/.tmp/marketplaces/tixology`. Disable
+`agent-turn@tixology` for this process. Use process options for these
+settings to prevent native refresh of the canonical cache. Open
+`/hooks` and review the candidate's hooks. After review, close that
+process and start through the enrolled launcher.
 
 For supported invocations, the launcher presents the existing canonical Git
 checkout as a local marketplace within the process. This prevents native
@@ -272,6 +276,45 @@ becomes pending. In one run the native checks for waiting and reviewed trust
 took 103.26 and 58.80 ms, respectively.
 
 ## Installer and release qualification
+
+### Verify adoption after stable publication
+
+Run the release adoption command on the enrolled machine. Use an enrolled
+checkout at the published release commit. Use Python 3.11 or later.
+Set `release_run` to the Release CLI workflow run ID for that commit.
+Start the command from a terminal outside a managed Codex session.
+
+```sh
+gh run watch "$release_run" --repo Epiphytic/tixology --exit-status &&
+  tix session run --no-prompt -- python3 -I -B .github/scripts/post_release_codex_adoption.py "$release_run"
+```
+
+On Linux, omit `--no-prompt`. Use an existing verified signing session.
+The adoption command checks that the publication job succeeded and that its
+commit matches the latest stable tag. It uses standard setup to verify the
+release attestations, install the CLI aliases, and stage the agent-turn bundle.
+It opens one fresh managed Codex session with the current Codex configuration
+and model provider.
+The probe checks skill discovery, including `agent-turn:record-findings`. It
+uses a read-only command tool turn and checks native hook completion from
+the selected bundle. The command closes the temporary session and saves a private receipt at
+`$CODEX_HOME/tixology-releases/adoption-COMMIT.json`.
+
+If the selector reports a native trust hold, follow the
+[native review procedure](#select-a-release-from-the-enrolled-launcher).
+Run the same adoption command after review. The command can reuse a verified
+installation and staged bundle. It reports an operator pin or version
+mismatch as a hold. If the fresh turn fails after SessionStart, the startup
+selection can be active. Run adoption again to check the new session and
+save the receipt.
+
+Run the offline adoption checks with this command.
+
+```sh
+python3 -B -m unittest discover -s .github/scripts -p test_post_release_codex_adoption.py
+```
+
+### Test setup in disposable homes
 
 The standard installer shell check runs the deterministic bundled-plugin
 fixture. It checks a CLI-only installation, opt-in, a hold when the bundle

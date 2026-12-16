@@ -246,6 +246,11 @@ tag and published asset bytes. For a code failure before tag creation,
 merge the fix and prepare a new PR from main. Delete the old release
 branch first. Resolve the failure before the next phase.
 
+After successful stable publication, run the
+[release adoption command](docs/workflow/codex-plugin-release-selection.md#verify-adoption-after-stable-publication)
+on the enrolled machine. Check the receipt. If Codex reports a native trust
+hold, complete native review and run the command again.
+
 Run release and installer checks on the Epiphytic self-hosted fleet defined in [Epiphytic/.github](https://github.com/Epiphytic/.github/blob/main/.github/workflows/test-self-hosted-runners.yml). Use the `epiphytic-ci` runner group with the appropriate platform labels. The release workflow builds both macOS architectures on Apple Silicon. Keep the installer's signed provenance checks aligned with the release workflow and runner policy.
 
 The maintainer authorizes agents to diagnose, fix, and test the Epiphytic private runners whenever needed. Use the local runner configuration in `~/repos/Epiphytic/.github`. You can apply verified runner repairs without asking the maintainer again. Check that the fleet can admit and finish jobs after the repair. Record the cause, tests, and recovery result on the affected tix.
