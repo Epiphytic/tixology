@@ -3078,7 +3078,9 @@ tx:publishVerifiedCodexCandidateBeforeSelection a tx:Decision ;
 tx:history tx:includes tx:codexManagedReleaseRetentionChange .
 
 tx:codexManagedReleaseRetentionChange a tx:PullRequest ;
-    tx:number 465 ; tx:state "open" ;
+    tx:number 465 ; tx:state "merged" ;
+    tx:mergeCommit commit:df959490e06aad7c4ddfa0486bf35a21952f3f73 ;
+    tx:mergedAt "2026-12-16T00:08:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/465> ;
     rdfs:label "feat(codex): track release use and recover retained selections" ;
     tx:workItem "codex-upgrade-04" ;
@@ -3099,3 +3101,31 @@ tx:keepCodexReleaseReferencesThroughExactResume a tx:Decision ;
     tx:affects tx:codexManagedReleaseRetention, tx:codexStablePluginStaging ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/integrations/agent-turn/scripts/codex_release_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/.github/scripts/stage_codex_release.py> .
+
+
+tx:history tx:includes tx:codexManagedReleaseLaunchChange .
+
+tx:codexManagedReleaseLaunchChange a tx:PullRequest ;
+    tx:number 466 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/466> ;
+    rdfs:label "feat(codex): select retained plugin releases for fresh and resumed sessions" ;
+    tx:workItem "codex-upgrade-03" ;
+    tx:follows tx:codexManagedReleaseRetentionChange, tx:codexPluginReleaseSelectionQualificationChange ;
+    rdfs:comment "Use the managed release registry before eligible local Codex and installed agent-turn launches. Check native trust before startup and save the selected release on the exact native session receipt. Keep the installed canonical checkout local to protected invocations so native startup cannot refresh its Git source. Update both graphs and record the merge of PR 465." ;
+    tx:affects tx:codexManagedReleaseLaunch, tx:codexManagedReleaseRetention, tx:codexStablePluginStaging, tx:verification, tx:repositoryOntologies ;
+    tx:verification "Six initial launcher tests failed before the implementation. The rebased feature passed 32 release Python tests and nine Rust session tests, including preservation of unsupported native arguments, non-UTF-8 bytes and exit status. The earlier agent-turn suite passed 124 regression tests.",
+        "On the rebased implementation, real disposable Codex 0.177.4 held the untrusted candidate and selected the reviewed alias. Fresh and exact cold-resumed sessions each completed the expected PostToolUse and Stop hooks. A synthetic stable successor was pending at resume. The original canonical cache bytes, executable modes and configuration stayed unchanged after the fixture Git source advanced. The native hold and reviewed checks took 80.02 and 69.31 ms in this run. The model used loopback and no live profile was changed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/466/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#select-a-release-from-the-enrolled-launcher> .
+
+tx:checkNativeCodexTrustBeforeManagedReleaseLaunch a tx:Decision ;
+    rdfs:label "Check the reviewed release before launching a native Codex conversation" ;
+    rdfs:comment "Ask the native app server for hook inventory without opening a thread. Require the expected alias, source and trusted hooks. Protect the canonical cache with invocation-local marketplace options. Bind the actual host before it starts and record its exact session release on startup. Hold a registered resume when its original selection cannot be verified." ;
+    tx:recordedIn tx:codexManagedReleaseLaunchChange ;
+    tx:affects tx:codexManagedReleaseLaunch, tx:codexManagedReleaseRetention ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py> .
