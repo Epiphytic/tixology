@@ -353,6 +353,8 @@ tx:verifiedBriefDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py> .
 
 tx:scopedKnowledgeGuidance a tx:Capability ;
+    rdfs:seeAlso tx:liveAgentMemoryDelivery, tx:localCommitNotifications, tx:scopedAgentQueueGuidanceChange ;
+    rdfs:comment "Read the execution brief's mandatory rules once per session and apply them on affected operations. Check new paths when policy requires it. Optional assigned-session notices can arrive after a tool runs. Originating-session commits and self-authored or meaningfully edited memory are suppressed. A distinct session under the same signer can receive matching advice. Resuming the same logical session preserves deduplication. Authorized critical and fresh memory bypass the configurable score threshold. Use on-demand reads when lower-scored evidence is required." ;
     rdfs:label "Guide on-demand knowledge lookup and scoped learning" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:seeAlso tx:knowledgeCli, tx:recordFindingsGuidance, tx:scopedAgentMemory ;
