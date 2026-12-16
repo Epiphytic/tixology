@@ -367,7 +367,7 @@ def get_reference(value, reference):
     return value["refs"][reference]
 
 
-def reserve(codex_home, *, scope, codex_version, resume=None):
+def reserve(codex_home, *, scope, codex_version, resume=None, follow=False):
     """Reverify the release and publish a durable reference before native startup."""
     check_scope(scope)
     if not matches(VERSION, codex_version):
@@ -384,6 +384,9 @@ def reserve(codex_home, *, scope, codex_version, resume=None):
                 raise ValueError("managed release receipt scope does not match this launch")
             if get_reference(value, resume["reference"])["receipt"] != resume:
                 raise ValueError("managed release receipt does not match its reference")
+            if resume["manifest_sha256"] != anchor(state, resume["commit"])["manifest_sha256"]:
+                raise ValueError("managed release receipt pin differs from its digest anchor")
+        if resume is not None and not follow:
             sha = resume["commit"]
         else:
             sha = staged["commit"] if staged and staged["commit"] not in value["rejected"] else value["active"]
@@ -394,8 +397,6 @@ def reserve(codex_home, *, scope, codex_version, resume=None):
         row = anchor(state, sha)
         if staged and staged["commit"] == sha and any(row[key] != staged[key] for key in RELEASE_RECORD):
             raise ValueError("pending release differs from its digest anchor")
-        if resume is not None and resume["manifest_sha256"] != row["manifest_sha256"]:
-            raise ValueError("managed release receipt pin differs from its digest anchor")
         root, files = verify(state, row, codex_version)
         reference = uuid.uuid4().hex
         receipt = {"format": 1, "reference": reference, "home": str(state.parent), "scope": dict(scope),
@@ -437,7 +438,7 @@ def bind(codex_home, reference, pid, *, retained=False):
         write_registry(state, value)
 
 
-def remember_session(codex_home, reference, session):
+def remember_session(codex_home, reference, session, *, previous=None):
     """Record a native session ID after confirmed startup and retain its release."""
     if not matches(SESSION, session):
         raise ValueError("invalid Codex session ID")
@@ -447,9 +448,12 @@ def remember_session(codex_home, reference, session):
         value = registry(state)
         row = get_reference(value, reference)
         prior = value["sessions"].get(session)
+        if previous and prior not in (previous, reference):
+            raise ValueError("Codex session changed during release selection")
         if prior is not None:
             before, after = value["refs"][prior]["receipt"], row["receipt"]
-            if any(before[key] != after[key] for key in SELECTION_RECORD - {"reference"}):
+            keys = {"home", "scope"} if previous == prior else SELECTION_RECORD - {"reference"}
+            if any(before[key] != after[key] for key in keys):
                 raise ValueError("Codex session is already pinned to a different managed release")
             if prior == reference:
                 return
@@ -590,7 +594,12 @@ def collect_locked(state, value):
             continue
         try:
             row = anchor(state, sha)
-            removed.append(retire(state, row))
+            # A live hook can outlast replacement of the pending selection.
+            with (path / "manifest.json").open("rb") as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                removed.append(retire(state, row))
+        except BlockingIOError:
+            retained[path.name] = ["live hook"]
         except (OSError, ValueError):
             retained[path.name] = ["ownership or release inventory could not be verified"]
     debris = [(path, True) for path in state.glob(".stage-*")]

@@ -213,7 +213,8 @@ def exercise(root):
     assert saved == selected.selection.receipt
     successor = advance_fixture_pending(fixture)
     assert json.loads((fixture.home / "tixology-releases/pending.json").read_bytes())["commit"] == successor
-    resumed = launcher.select_launch(["codex", "resume", session], fixture.env, scope)
+    resumed = launcher.select_launch(["codex", "resume", session],
+                                     {**fixture.env, "TIXOLOGY_CODEX_PIN": "1"}, scope)
     assert "--no-daemon" in resumed.flags
     assert resumed.selection.receipt["commit"] == revision
     assert resumed.selection.hook_path == selected.selection.hook_path
