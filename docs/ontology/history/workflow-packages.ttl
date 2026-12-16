@@ -4904,7 +4904,9 @@ tx:history tx:includes tx:schema23AcceptanceReplayChange .
 
 tx:schema23AcceptanceReplayChange a tx:PullRequest ;
     rdfs:label "test(native): seed historical schema 23 pins before migration" ;
-    tx:number 485 ; tx:state "open" ;
+    tx:number 485 ; tx:state "merged" ;
+    tx:mergeCommit commit:1dc9559ef0d88d4a46e85bc9127b70df8845e6f0 ;
+    tx:mergedAt "2026-12-16T06:53:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/485> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:workflowDispatchInventoryChange, tx:phaseRelease1390AfterAdoptionFixtureFix ;
