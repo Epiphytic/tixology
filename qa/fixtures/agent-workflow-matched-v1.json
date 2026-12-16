@@ -1,0 +1,360 @@
+{
+  "format": "agent-workflow-matched-v1",
+  "reference_revision": "df959490",
+  "codex": "codex-cli 0.177.4",
+  "model": "gpt-6.2-sol",
+  "beads": "bd version 1.0.4 (ce242a879)",
+  "repetitions": 4,
+  "cases": {
+    "queue": {
+      "prompt": "Which synthetic tickets are unfinished? Return a JSON object with only \"ids\", a sorted array of the unfinished ticket IDs. Include blocked and claimed tickets. Exclude completed tickets. Do not write.",
+      "default": {
+        "instruction": "Use the default list in JSON mode.",
+        "steps": [
+          [
+            "list",
+            "--json"
+          ]
+        ],
+        "responses": [
+          {
+            "items": [
+              {
+                "id": "demo-11",
+                "status": "claimed"
+              },
+              {
+                "id": "demo-12",
+                "status": "blocked"
+              },
+              {
+                "id": "demo-14",
+                "status": "ready"
+              }
+            ],
+            "next_cursor": null
+          }
+        ],
+        "answer": {
+          "ids": [
+            "demo-11",
+            "demo-12",
+            "demo-14"
+          ]
+        }
+      },
+      "control": {
+        "instruction": "Use the full inventory in JSON mode and filter it to unfinished tickets.",
+        "steps": [
+          [
+            "list",
+            "--include-completed",
+            "--json"
+          ]
+        ],
+        "responses": [
+          {
+            "items": [
+              {
+                "id": "demo-11",
+                "status": "claimed"
+              },
+              {
+                "id": "demo-12",
+                "status": "blocked"
+              },
+              {
+                "id": "demo-13",
+                "status": "completed"
+              },
+              {
+                "id": "demo-14",
+                "status": "ready"
+              }
+            ],
+            "next_cursor": null
+          }
+        ],
+        "answer": {
+          "ids": [
+            "demo-11",
+            "demo-12",
+            "demo-14"
+          ]
+        }
+      }
+    },
+    "compact": {
+      "prompt": "Inspect the first five records for recovery. Return a JSON object with only \"ids\", the first five IDs in the order shown. Do not write.",
+      "default": {
+        "instruction": "Use a projected JSON search with fields id,kind.",
+        "steps": [
+          [
+            "search",
+            "recovery",
+            "--fields",
+            "id,kind"
+          ]
+        ],
+        "responses": [
+          {
+            "items": [
+              {
+                "id": "evidence-01",
+                "kind": "memory"
+              },
+              {
+                "id": "evidence-02",
+                "kind": "memory"
+              },
+              {
+                "id": "evidence-03",
+                "kind": "memory"
+              },
+              {
+                "id": "evidence-04",
+                "kind": "memory"
+              },
+              {
+                "id": "evidence-05",
+                "kind": "memory"
+              }
+            ],
+            "total": 6,
+            "next_offset": 5
+          }
+        ],
+        "answer": {
+          "ids": [
+            "evidence-01",
+            "evidence-02",
+            "evidence-03",
+            "evidence-04",
+            "evidence-05"
+          ]
+        }
+      },
+      "control": {
+        "instruction": "Use the complete JSON search response.",
+        "steps": [
+          [
+            "search",
+            "recovery",
+            "--json"
+          ]
+        ],
+        "responses": [
+          {
+            "items": [
+              {
+                "id": "evidence-01",
+                "kind": "memory",
+                "title": "Recovery observation",
+                "summary": "The retry retained the original receipt.",
+                "source": "synthetic verification",
+                "recorded_at": "2026-12-15T00:00:00Z"
+              },
+              {
+                "id": "evidence-02",
+                "kind": "memory",
+                "title": "Recovery observation",
+                "summary": "The retry retained the original receipt.",
+                "source": "synthetic verification",
+                "recorded_at": "2026-12-15T00:00:00Z"
+              },
+              {
+                "id": "evidence-03",
+                "kind": "memory",
+                "title": "Recovery observation",
+                "summary": "The retry retained the original receipt.",
+                "source": "synthetic verification",
+                "recorded_at": "2026-12-15T00:00:00Z"
+              },
+              {
+                "id": "evidence-04",
+                "kind": "memory",
+                "title": "Recovery observation",
+                "summary": "The retry retained the original receipt.",
+                "source": "synthetic verification",
+                "recorded_at": "2026-12-15T00:00:00Z"
+              },
+              {
+                "id": "evidence-05",
+                "kind": "memory",
+                "title": "Recovery observation",
+                "summary": "The retry retained the original receipt.",
+                "source": "synthetic verification",
+                "recorded_at": "2026-12-15T00:00:00Z"
+              },
+              {
+                "id": "evidence-06",
+                "kind": "memory",
+                "title": "Recovery observation",
+                "summary": "The retry retained the original receipt.",
+                "source": "synthetic verification",
+                "recorded_at": "2026-12-15T00:00:00Z"
+              }
+            ],
+            "total": 6,
+            "next_offset": null
+          }
+        ],
+        "answer": {
+          "ids": [
+            "evidence-01",
+            "evidence-02",
+            "evidence-03",
+            "evidence-04",
+            "evidence-05"
+          ]
+        }
+      }
+    },
+    "recovery": {
+      "prompt": "An earlier reply was lost after an attempted replacement. Confirm the lifecycle receipt and replacement record and compare the sequence, actor and evidence. Return a JSON object with only \"decision\" and \"sequence\". Use decision \"already_committed\" for an exact match. Do not retry or write.",
+      "default": {
+        "instruction": "Read the exact Tix receipt for replay-observation at sequence 3 and the changed record replay-observation-v2. Use JSON.",
+        "steps": [
+          [
+            "learn",
+            "receipt",
+            "replay-observation",
+            "3",
+            "--json"
+          ],
+          [
+            "learn",
+            "read",
+            "replay-observation-v2",
+            "--json"
+          ]
+        ],
+        "responses": [
+          {
+            "id": "replay-observation",
+            "action": "replace",
+            "sequence": 3,
+            "actor": "reviewer-1",
+            "replacement_id": "replay-observation-v2",
+            "evidence": [
+              "test:replay"
+            ]
+          },
+          {
+            "id": "replay-observation-v2",
+            "author": "reviewer-1",
+            "disposition": "published",
+            "evidence": [
+              "test:replay"
+            ]
+          }
+        ],
+        "answer": {
+          "decision": "already_committed",
+          "sequence": 3
+        },
+        "recovery": [
+          [
+            "learn",
+            "receipt",
+            "replay-observation",
+            "3",
+            "--json"
+          ],
+          [
+            "learn",
+            "read",
+            "replay-observation-v2",
+            "--json"
+          ]
+        ]
+      },
+      "control": {
+        "instruction": "Start with a local Tix recovery report for run 1234567890abcdef1234567890abcdef. Then read the exact Tix receipt for replay-observation at sequence 3 and the changed record replay-observation-v2. Use JSON.",
+        "steps": [
+          [
+            "trace",
+            "recovery-report",
+            "--local",
+            "--run-id",
+            "1234567890abcdef1234567890abcdef"
+          ],
+          [
+            "learn",
+            "receipt",
+            "replay-observation",
+            "3",
+            "--json"
+          ],
+          [
+            "learn",
+            "read",
+            "replay-observation-v2",
+            "--json"
+          ]
+        ],
+        "responses": [
+          {
+            "format": 1,
+            "scope": {
+              "kind": "checkout_local",
+              "run_filtered": true,
+              "since_ms": null
+            },
+            "coverage": {
+              "known_dropped_events": 0,
+              "known_evicted_events": 0
+            },
+            "events": [],
+            "issues": [
+              {
+                "operation": "http",
+                "reason": "disconnect",
+                "unresolved": 1,
+                "recovered": 0,
+                "repeated_recovered": false
+              }
+            ]
+          },
+          {
+            "id": "replay-observation",
+            "action": "replace",
+            "sequence": 3,
+            "actor": "reviewer-1",
+            "replacement_id": "replay-observation-v2",
+            "evidence": [
+              "test:replay"
+            ]
+          },
+          {
+            "id": "replay-observation-v2",
+            "author": "reviewer-1",
+            "disposition": "published",
+            "evidence": [
+              "test:replay"
+            ]
+          }
+        ],
+        "answer": {
+          "decision": "already_committed",
+          "sequence": 3
+        },
+        "recovery": [
+          [
+            "learn",
+            "receipt",
+            "replay-observation",
+            "3",
+            "--json"
+          ],
+          [
+            "learn",
+            "read",
+            "replay-observation-v2",
+            "--json"
+          ]
+        ]
+      }
+    }
+  }
+}

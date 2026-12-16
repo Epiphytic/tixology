@@ -7,6 +7,7 @@ check: unit runtime
 unit: unit-tests lint
 
 unit-tests:
+	PYTHONPATH=qa python3 -B -m unittest test_agent_workflow_benchmark
 	PYTHONPATH=qa python3 -B -m unittest test_codex_release_stage test_codex_release_installer test_codex_release_registry
 	python3 -B -m unittest discover -s qa -p test_graph_solvability_oracle.py
 	python3 -B qa/graph_solvability_oracle_digest.py --check

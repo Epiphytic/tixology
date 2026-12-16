@@ -939,7 +939,9 @@ tx:assignmentUpgradeQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:crossHostUpgradeMatrixChange .
 
 tx:crossHostUpgradeMatrixChange a tx:PullRequest ;
-    tx:number 468 ; tx:state "open" ;
+    tx:number 468 ; tx:state "merged" ;
+    tx:mergeCommit commit:e528f2a3c6cce7dab93ef492e83e862da08a4428 ;
+    tx:mergedAt "2026-12-16T00:28:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/468> ;
     rdfs:label "test(upgrade): qualify retained assignments across host versions" ;
     tx:workItem "au-30" ;
@@ -951,3 +953,31 @@ tx:crossHostUpgradeMatrixChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/upgrade-matrix.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/upgrade_matrix.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/installed_command_upgrade.py> .
+
+
+tx:history tx:includes tx:matchedAgentWorkflowBenchmarkChange .
+
+tx:matchedAgentWorkflowBenchmarkChange a tx:PullRequest ;
+    tx:number 469 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/469> ;
+    rdfs:label "test(agents): measure workflow defaults and recovery in fresh sessions" ;
+    tx:workItem "au-29" ;
+    tx:follows tx:agentCliBaselineChange ;
+    tx:affects tx:matchedAgentWorkflowBenchmark, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add matched synthetic agent trials, a signed CLI control, an isolated Beads queue comparison and sanitized evidence. Keep the original discovery sweep when repeating the cases with explicit commands and a corrected fixture parser. Reconcile both graphs and record the confirmed merge of PR 468." ;
+    tx:verification "Validated 72 sanitized samples and recomputed paired summaries. The 16 unchanged historical trials on Codex 0.177.1 passed 3 times. The new cases used Codex 0.177.4 and gpt-6.2-sol. The discovery sweep exposed a projected-option parser limitation and incomplete control instructions. Retain those rows as exploratory evidence. In the isolated Beads queue comparison, both arms passed all four trials with one call each. Compact search and receipt recovery were excluded from the Beads comparison.",
+        "The explicitly guided repeat passed 23 of 24 trials. Both queue and compact search arms passed four of four trials. Direct recovery passed four of four and the control passed three of four, with a timeout after exact readback. Direct recovery used two calls versus three and yielded zero duplicate effects across eight recovery trials. Recovery time differences ranged from -15706 to 2747 ms over four available pairs. Total token differences ranged from -15502 to -247 for compact search over four pairs and from -16151 to -16145 for recovery over three pairs. Report cached input and missing pairs separately. These are descriptive results for the measured fixture.",
+        "Observed the expected failing tests before implementation and the projected-option correction. Seventeen Python unit tests and eight scripted procedure checks passed. Signed SQLite and local workerd both reported schema 123 and the same queue and search results. Queue response sizes were 754 and 972 bytes for default and control. Compact search responses were 222 and 1558 bytes. The historical retest used the pinned synthetic CLI fixture." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/469/files>,
+        <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/docs/workflow/agent-workflow-benchmark.md>,
+        <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/docs/workflow/agent-workflow-benchmark-samples.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/docs/workflow/agent-workflow-benchmark-guided-samples.jsonl>,
+        <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/qa/agent_workflow_cli_contract.py> .
+
+tx:separateGuidanceAndDiscoveryInWorkflowBenchmarks a tx:Decision ;
+    rdfs:label "Keep guided execution and autonomous discovery in separate cohorts" ;
+    rdfs:comment "Keep the original samples and their parser and instruction limits visible. Counterbalance the explicitly guided repeat using the same synthetic tasks and equal command detail. Keep signed CLI contract checks and the isolated common Beads queue read separate from agent workflow comparisons." ;
+    tx:recordedIn tx:matchedAgentWorkflowBenchmarkChange ;
+    tx:affects tx:matchedAgentWorkflowBenchmark ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/docs/workflow/agent-workflow-benchmark.md>,
+        <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/qa/agent_workflow_benchmark.py> .
