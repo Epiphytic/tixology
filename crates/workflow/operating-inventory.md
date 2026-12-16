@@ -34,6 +34,7 @@ applicable transition. The package supplies the selection rules.
 | Key | Type | Procedure |
 | --- | --- | --- |
 | `skill/code-search` | Adapter | Use Semble by default. Only use local code search on explicit request in a trusted, bound checkout with opt-in edit hooks and passing search receipts. |
+| `skill/dashboard-invite` | Adapter | Use the authorized issuer and the private host channel to send, replace or cancel a read-only invitation for the confirmed scope. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
 | `skill/record-findings` | Adapter | Record evidence on the authorized tix or send a proposal for independent review. Use scoped memory for a reusable fact. Read the saved record before handoff. |
 | `skill/tix-knowledge` | Adapter | Use a narrow signed lookup to answer an open question. Check the source. Record a reusable fact with evidence and a finite lifetime when the scope permits it. |
@@ -150,6 +151,10 @@ new launcher activation after `/clear` for a session without path policy.
 | `loop/Phased coordinator approach` | Human decision | Assign roles and set phase capacity. Use `tix watch` to find changes. Request separate signed review and integration decisions. |
 | `loop/Assign a child` | Adapter | Use `tixology handoff` to create the tix, assign it and grant access in one operation. |
 | `loop/Work a lease` | Adapter | Use `ready` and `claim`, or use `claim-next`. Use `heartbeat` to renew the lease. Use the authorized `complete` path for closeout. |
+| `loop/Suggest work after completion` | Adapter | Use `tix complete TICKET_ID --suggest-next` to show newly eligible work without a claim. |
+| `loop/Defer a tix` | Adapter | Use `tix defer` to pause claims until a specified time. Use `tix undefer` to end the pause early. Give a reason for each change. |
+| `loop/Explain dispatch eligibility` | Adapter | Use `tix ready --explain` or `tix blocked` for the queue. Use `tix why TICKET_ID` for one tix. |
+| `loop/Inspect phase status` | Adapter | Use `tix phase status PHASE` to read the signed counts and slot limits. Check eligibility again at claim time. |
 | `loop/Predetermined workflow` | Package | `predetermined-tree` describes known work and prerequisites. Use signed setup operations to assign the work and grant access. |
 | `loop/Dynamic worker pool` | Package | `suggestion-pool` describes work that starts with a suggestion. Use `suggest` to send a proposal. Use a separate signed approval decision to accept it. |
 | `loop/Continuous ontology review` | Human decision | Send an ontology edit proposal with `tix suggest`. Have an independent reviewer inspect the graph and evidence with `tix approvals show` and record a signed proposal decision. |
