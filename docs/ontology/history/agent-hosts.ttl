@@ -876,3 +876,18 @@ tx:qualifyOptionalAdviceAtObservedHostBoundary a tx:Decision ;
     tx:affects tx:liveNotificationHostQualification ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/live-notification-qualification.md#receipt-order>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/live_notification_delivery.py> .
+
+tx:history tx:includes tx:compactKnowledgeReceiptCheck .
+
+tx:compactKnowledgeReceiptCheck a tx:PullRequest ;
+    rdfs:label "test(knowledge): check compact suggestion receipt before full evidence" ;
+    tx:number 486 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/486> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:scopedKnowledgeGuidanceChange, tx:schema23AcceptanceReplayChange ;
+    tx:affects tx:scopedKnowledgeGuidance, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Check the exact compact receipt for the suggestion example. Keep the evidence check on the full pending record. Update the guidance contract and record the merge of PR 485." ;
+    tx:verification "The serial native conformance run expected evidence in the compact receipt. The separate guidance test reproduced the failure. After the fix, seven guided queries took 220.57 ms on native SQLite and 121.43 ms on local workerd. Both hosts passed the signed examples, permission checks and checks for unchanged records." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/486/files>,
+        <https://github.com/Epiphytic/tixology/blob/ae7e0df63367f756f1c942d4ad3bf03ac375a1cc/qa/agent_knowledge_guidance.py>,
+        commit:ae7e0df63367f756f1c942d4ad3bf03ac375a1cc .
