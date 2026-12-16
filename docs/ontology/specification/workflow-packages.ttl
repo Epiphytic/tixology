@@ -1088,6 +1088,9 @@ tx:workflowReworkRoleLeasePreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_role_preview.py> .
 
 tx:workflowRuntimePinning a tx:Capability ;
+    rdfs:comment "The native schema 23 fixture inserts two accepted tasks and reads their stored pins before migration. After migration, replay each acceptance through the current route. Require the original workflow ID, version, digest, state and enrollment issuer for each task." ;
+    rdfs:seeAlso tx:schema23AcceptanceReplayChange ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b0eece4df3ad20e05f32bcfe04d3c24619d5f414/crates/native/src/store.rs> ;
     rdfs:comment "After native migration from schema 23, replaying the original activation must return its event ID, digest and generation. The shared Worker fixture must support replay of migrations after schema 25 with the same working role schema and no foreign key violations." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
     rdfs:label "Preproduction workflow pinning and scoped readback" ;

@@ -4885,7 +4885,9 @@ tx:history tx:includes tx:workflowDispatchInventoryChange .
 
 tx:workflowDispatchInventoryChange a tx:PullRequest ;
     rdfs:label "docs(workflow): inventory dispatch commands and dashboard invitations" ;
-    tx:number 484 ; tx:state "open" ;
+    tx:number 484 ; tx:state "merged" ;
+    tx:mergeCommit commit:2ce6e3f4a14248ff0436ffa5fed756c9cdcc4af6 ;
+    tx:mergedAt "2026-12-16T06:41:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/484> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390AfterAdoptionFixtureFix, tx:workflowProcedureInventoryChange ;
@@ -4897,3 +4899,18 @@ tx:workflowDispatchInventoryChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49733220979/job/153204463208>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
         commit:dfc2d42960bfdfce258572d620584c2d8db1f24a .
+
+tx:history tx:includes tx:schema23AcceptanceReplayChange .
+
+tx:schema23AcceptanceReplayChange a tx:PullRequest ;
+    rdfs:label "test(native): seed historical schema 23 pins before migration" ;
+    tx:number 485 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/485> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:workflowDispatchInventoryChange, tx:phaseRelease1390AfterAdoptionFixtureFix ;
+    tx:affects tx:workflowRuntimePinning, tx:workflowPinMigration, tx:repositoryOntologies ;
+    rdfs:comment "Current task creation and acceptance use tables absent from schema 23. Insert the historical rows directly. Compare both acceptance responses after migration with the original stored pins. Update both graphs and record the merge of PR 484." ;
+    tx:verification "The unit test failure occurred before migration and reproduced locally. The corrected test schema_23_pin_migration_is_atomic_and_preserves_existing_rows verified both replays. It passed in 12.74 seconds with default features and 8.71 seconds with workflow-role-preview." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/485/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49733220979/job/153204463186>,
+        commit:b0eece4df3ad20e05f32bcfe04d3c24619d5f414 .

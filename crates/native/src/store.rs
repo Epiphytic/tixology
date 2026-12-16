@@ -1582,18 +1582,15 @@ mod scheduler_tests {
                     rusqlite::params![TREE, WORKFLOW, source],
                 )
                 .unwrap();
-            let mut accepted_pins = Vec::new();
-            for (id, create_event) in [("work", 3), ("other", 5)] {
-                dispatch(
-                    &db,
-                    "POST",
-                    "/nodes",
-                    json!({"id":id,"path":format!("/task/phase/{id}/"),"title":id}),
-                    create_event,
-                )
-                .unwrap();
-                let accept_route = format!("/tasks/{id}/accept");
-                dispatch(&db, "POST", &accept_route, json!({}), create_event + 1).unwrap();
+            // Current node creation and acceptance use tables added after schema 23.
+            for (id, accepted_at) in [("work", 4), ("other", 6)] {
+                connection
+                    .execute(
+                        "INSERT INTO nodes (id, path, title, accepted_at, accepted_by)
+                         VALUES (?1, ?2, ?1, ?3, ?4)",
+                        rusqlite::params![id, format!("/task/phase/{id}/"), accepted_at, operator],
+                    )
+                    .unwrap();
                 connection
                     .execute(
                         "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer)
@@ -1601,16 +1598,16 @@ mod scheduler_tests {
                         rusqlite::params![id, TREE, initial, issuer],
                     )
                     .unwrap();
-                let replay = dispatch(
-                    &db,
-                    "POST",
-                    &accept_route,
-                    json!({"workflow_digest":TREE,"enrollment_issuer":issuer}),
-                    create_event + 100,
+            }
+            let accepted_pins = db
+                .query(
+                    "SELECT package.workflow_id AS id, package.version, pin.digest, pin.state,
+                            pin.enrollment_issuer
+                     FROM task_workflow_pins pin JOIN workflow_packages package USING (digest)
+                     ORDER BY pin.task_id DESC",
+                    &[],
                 )
                 .unwrap();
-                accepted_pins.push(replay.body["workflow"].clone());
-            }
             let admission = dispatch(
                 &db,
                 "POST",
@@ -1652,7 +1649,22 @@ mod scheduler_tests {
         let before = dispatch(&db, "GET", "/tasks/work/workflow", Value::Null, 0)
             .unwrap()
             .body;
+        assert_eq!(accepted_pins.len(), 2);
         assert_eq!(before["workflow"], accepted_pins[0]);
+        for ((id, event), pin) in [("work", 103), ("other", 105)]
+            .into_iter()
+            .zip(accepted_pins)
+        {
+            let replay = dispatch(
+                &db,
+                "POST",
+                &format!("/tasks/{id}/accept"),
+                json!({"workflow_digest":TREE,"enrollment_issuer":issuer}),
+                event,
+            )
+            .unwrap();
+            assert_eq!(replay.body["workflow"], pin, "{id}");
+        }
         assert!(before.get("pin_migrations").is_none());
         assert!(before.get("pin_migration_generation").is_none());
         assert!(
