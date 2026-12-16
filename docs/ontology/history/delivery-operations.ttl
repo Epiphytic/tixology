@@ -3382,7 +3382,9 @@ tx:phaseRelease1390AfterGuidanceFix a tx:PullRequest ;
 tx:history tx:includes tx:codexLiveReleaseUpdatesChange .
 
 tx:codexLiveReleaseUpdatesChange a tx:PullRequest ;
-    tx:number 489 ; tx:state "open" ;
+    tx:number 489 ; tx:state "merged" ;
+    tx:mergeCommit commit:d6df6ccfab6d86b03b2185119c850b777fd16ae0 ;
+    tx:mergedAt "2026-12-16T16:47:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/489> ;
     rdfs:label "feat(cli): follow installed Codex hooks and schedule stable release updates" ;
     tx:workItem "finding-46ee4eefb6fda00e38438f3f2914fc48db10dacc634b9c215c6214dbc0b4f008" ;
@@ -3423,3 +3425,18 @@ tx:separateLocalAndStableUpdates a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_live_updates.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py> .
+
+tx:history tx:includes tx:phaseRelease1400 .
+
+tx:phaseRelease1400 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.40.0" ;
+    tx:number 490 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/490> ;
+    tx:follows tx:codexLiveReleaseUpdatesChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.40.0 release notes for PRs 488 and 489. The CLI feature in PR 489 sets the minor version increment. Link the candidate to the specification and record the merge of PR 489." ;
+    tx:verification "Preparation run 49850742808 succeeded at d6df6ccf. Both entries match the first-parent commits and subjects in order since v1.39.0. The 498-byte file has SHA-256 5216052af778c20bdbe2ea99aff7742e5785a9a72b055c5afb6ae9ce353095dc." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/490/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49850742808>,
+        <https://github.com/Epiphytic/tixology/blob/1250e235309f5afb05a386e65429f36f824c1978/releases/v1.40.0.md>,
+        commit:1250e235309f5afb05a386e65429f36f824c1978 .
