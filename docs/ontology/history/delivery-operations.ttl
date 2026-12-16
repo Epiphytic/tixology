@@ -3211,7 +3211,9 @@ tx:phaseRelease1390AfterStagingFix a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare a new v1.39.0 candidate after the checks failed on PR 474. Include the merges of PRs 474 and 475 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 475." ;
     tx:verification "Preparation run 49725717831 succeeded at 4afc4438. All 60 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 10295-byte file had SHA-256 860bc584f3f43e24160ab529e47079ddbccffc752c4543a89c56249cc2fb356f." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/476/files>,
+    tx:verification "The native Codex check failed. Release run 49726226246 was cancelled before tag creation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/49726226246>,
+        <https://github.com/Epiphytic/tixology/pull/476/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/49725717831>,
         <https://github.com/Epiphytic/tixology/blob/4043d125ccb33cc8cb4863f81338b31b9d7fca6f/releases/v1.39.0.md>,
         commit:4043d125ccb33cc8cb4863f81338b31b9d7fca6f .
@@ -3220,7 +3222,9 @@ tx:history tx:includes tx:phaseRelease1390NativeRuntimeFix .
 
 tx:phaseRelease1390NativeRuntimeFix a tx:PullRequest ;
     rdfs:label "fix(ci): run native Codex checks with job-local Python on macOS" ;
-    tx:number 477 ; tx:state "open" ;
+    tx:number 477 ; tx:state "merged" ;
+    tx:mergeCommit commit:0ae33c0cf7d59b4a21ef98c77e234bc7a8b0d70c ;
+    tx:mergedAt "2026-12-16T05:36:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/477> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390AfterStagingFix ;
@@ -3230,3 +3234,20 @@ tx:phaseRelease1390NativeRuntimeFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/477/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/49726226246/job/153181814711>,
         commit:11af515bb8b83e39e6ecf20f338de97a4117e5b9 .
+
+tx:history tx:includes tx:phaseRelease1390AfterNativeRuntimeFix .
+
+tx:phaseRelease1390AfterNativeRuntimeFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.39.0" ;
+    tx:number 478 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/478> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390NativeRuntimeFix ;
+    tx:supersedes tx:phaseRelease1390AfterStagingFix ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare a new v1.39.0 candidate after the native Codex check failed on PR 476. Include the merges of PRs 476 and 477 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 477." ;
+    tx:verification "Preparation run 49727820800 succeeded at 0ae33c0c. All 62 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 10612-byte file had SHA-256 e9a4a98025d71cd13ea4b070f59969c08b393333fe4f8cb1a715402e5b6bfccf." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/478/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49727820800>,
+        <https://github.com/Epiphytic/tixology/blob/57ee0a9de3d46d8487c2a583b52607908433cf1d/releases/v1.39.0.md>,
+        commit:57ee0a9de3d46d8487c2a583b52607908433cf1d .
