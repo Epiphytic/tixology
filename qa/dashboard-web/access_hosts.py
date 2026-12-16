@@ -70,8 +70,15 @@ def gateway(assets, signer):
             self.public_asset()
 
         def public_asset(self):
+            if self.path == getattr(self.server, "launch_path", None):
+                self.send_response(302)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Location", self.server.launch_link)
+                self.server.launch_path = self.server.launch_link = None
+                self.end_headers()
+                return
             if self.path == "/dashboard/":
-                page = (assets/"index.html").read_bytes()
+                page = (self.server.assets/"index.html").read_bytes()
                 if self.server.scenario:
                     fixture = (f'<meta name="qualification" content="{public}" '
                                f'data-case="{self.server.scenario}">'
@@ -93,7 +100,10 @@ def gateway(assets, signer):
             name = self.path.removeprefix("/dashboard/")
             if self.path.startswith("/dashboard/") and name in media:
                 self.server.loaded.append(name)
-                return self.respond(200, (assets/name).read_bytes(), media[name])
+                content = (self.server.assets/name).read_bytes()
+                if self.server.scenario == "blocked-storage" and name == "client-worker.mjs":
+                    content = b'Object.defineProperty(globalThis, "indexedDB", {get(){throw new Error("disabled")}});\n' + content
+                return self.respond(200, content, media[name])
             return self.respond(404)
 
         def do_POST(self):
@@ -167,6 +177,7 @@ def gateway(assets, signer):
 
     with ThreadingHTTPServer(("127.0.0.1",0), Handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
+        server.assets = assets
         server.upstream = None
         server.scenario = None
         server.calls = []
@@ -205,6 +216,10 @@ def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, 
             "origin": origin_override or origin, "project":project,
             "invitation_id":invitation["invitation_id"], "secret":invitation["secret"],
         })
+        # Keep the synthetic fragment out of browser process arguments.
+        server.launch_path = "/_launch/" + secrets.token_hex(16)
+        server.launch_link = link
+        link = origin + server.launch_path
     profile.mkdir(exist_ok=True)
     params = [
         CHROME, "--headless=new", f"--user-data-dir={profile}", "--use-mock-keychain",

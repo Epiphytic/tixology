@@ -102,6 +102,37 @@ try {
             await new Promise(resolve => setTimeout(resolve,100));
             check(!visible() && (scenario !== "wrong-origin" || denied()), "public shell changed authorization");
             break;
+        case "wrong-scope": {
+            await until(visible);
+            const worker = new Worker("/dashboard/client-worker.mjs", {type:"module"});
+            const send = message => new Promise((resolve, reject) => {
+                worker.onmessage = ({data}) => data.error ? reject(new Error(data.error)) : resolve(data.value);
+                worker.postMessage(message);
+            });
+            try {
+                const key = await send({action:"open"});
+                check(key.state === "ready", "missing enrolled identity");
+                for (const op of ["access", "read"]) {
+                    const operation = {op, scope:"/task/outside/"};
+                    if (op === "read") operation.limit = 1;
+                    const reply = await send({action:"operation", project:"dashboard-access-test",
+                        expectedKey:key.publicKey, operation});
+                    check([403,404].includes(reply.status) && reply.data === null, "unexpected scope response");
+                }
+            } finally {
+                worker.terminate();
+            }
+            break;
+        }
+        case "blocked-storage":
+            review();
+            await until(denied);
+            check(!sawProtected && !visible(), "storage failure revealed data");
+            break;
+        case "revoked-return":
+            await until(denied);
+            check(!sawProtected && !visible(), "revoked browser displayed saved data");
+            break;
         case "wrong-project":
         case "expired-link":
         case "consumed-link":

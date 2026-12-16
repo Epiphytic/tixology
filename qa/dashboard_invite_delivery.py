@@ -43,7 +43,7 @@ Do not run tools or commands yourself."""
     return args[1:]
 
 
-def exercise(host, state, cli, signer, guided=None):
+def private_sender(state, cli, origin, project, guided=None):
     commands = {}
     for line in SKILL.read_text().splitlines():
         if line.startswith("tix --project PROJECT dashboard-invite "):
@@ -52,6 +52,53 @@ def exercise(host, state, cli, signer, guided=None):
     assert set(commands) == {"issue", "cancel", "reissue"}
     if guided is not None:
         commands["issue"] = guided
+
+    def run(action, previous=None, actor=1, denied=False):
+        home = state / "home"
+        home.mkdir(exist_ok=True)
+        env = {"HOME": str(home), "PATH": os.environ["PATH"], "XDG_CONFIG_HOME": str(home),
+               "TIXOLOGY_ORIGIN": origin}
+        if actor:
+            env["TIXOLOGY_SECRET_KEY"] = f"{actor:064x}"
+        args = [{"PROJECT": project, "ID": previous}.get(arg, arg) for arg in commands[action]]
+        # Supply the dedicated channel only to the child. No parent descriptor mutation.
+        reader, writer = socket.socketpair()
+        with reader:
+            with writer:
+                launch = ("import os,sys; fd=int(sys.argv[1]); os.dup2(fd,3); "
+                          "os.set_inheritable(3,True); os.execv(sys.argv[2],sys.argv[2:])")
+                proc = subprocess.run([sys.executable, "-I", "-c", launch, str(writer.fileno()), cli, *args],
+                                      cwd=home, env=env, pass_fds=(writer.fileno(),),
+                                      stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            reader.settimeout(3)
+            message = reader.makefile("rb").read(8192).decode()
+        output = proc.stdout + proc.stderr
+        assert b"secret" not in output and b"/dashboard/#" not in output
+        if denied:
+            assert proc.returncode and not message
+            return
+        assert proc.returncode == 0, (action, proc.returncode)
+        receipt = json.loads(proc.stdout)
+        if action == "cancel":
+            assert receipt["cancelled"] and not message
+            return
+        assert message.count("](") == 1 and SCOPE in message
+        assert all(word in message.lower() for word in ("single-use", "expires", "replacement", "fingerprint"))
+        link = re.search(r"\]\(([^)]+)\)", message)[1]
+        base, fragment = link.split("#")
+        assert base == origin + "/dashboard/"
+        values = dict(parse_qsl(fragment, strict_parsing=True))
+        assert values.pop("origin") == origin and values.pop("project") == project
+        assert values["invitation_id"] == receipt["invitation_id"] != previous
+        code = values["secret"].encode()
+        assert len(code) == 64 and code not in output
+        assert all(code not in p.read_bytes() for p in home.rglob("*") if p.is_file())
+        return values
+
+    return run
+
+
+def exercise(host, state, cli, signer, guided=None):
     with host(state / "db") as origin:
         assert urlsplit(origin).hostname == "127.0.0.1"
 
@@ -62,48 +109,7 @@ def exercise(host, state, cli, signer, guided=None):
         send("/bootstrap", {"recipient": OPERATOR}, expect=201)
         send("/nodes", {"id": "example", "path": SCOPE, "title": "Example"}, expect=201)
 
-        def run(action, previous=None, actor=1, denied=False):
-            home = state / "home"
-            home.mkdir(exist_ok=True)
-            env = {"HOME": str(home), "PATH": os.environ["PATH"], "XDG_CONFIG_HOME": str(home),
-                   "TIXOLOGY_ORIGIN": origin}
-            if actor:
-                env["TIXOLOGY_SECRET_KEY"] = f"{actor:064x}"
-            args = [{"PROJECT": PROJECT, "ID": previous}.get(arg, arg) for arg in commands[action]]
-            # Supply the dedicated channel only to the child. No parent descriptor mutation.
-            reader, writer = socket.socketpair()
-            with reader:
-                with writer:
-                    launch = ("import os,sys; fd=int(sys.argv[1]); os.dup2(fd,3); "
-                              "os.set_inheritable(3,True); os.execv(sys.argv[2],sys.argv[2:])")
-                    proc = subprocess.run([sys.executable, "-I", "-c", launch, str(writer.fileno()), cli, *args],
-                                          cwd=home, env=env, pass_fds=(writer.fileno(),),
-                                          stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
-                reader.settimeout(3)
-                message = reader.makefile("rb").read(8192).decode()
-            output = proc.stdout + proc.stderr
-            assert b"secret" not in output and b"/dashboard/#" not in output
-            if denied:
-                assert proc.returncode and not message
-                return
-            assert proc.returncode == 0, (action, proc.returncode)
-            receipt = json.loads(proc.stdout)
-            if action == "cancel":
-                assert receipt["cancelled"] and not message
-                return
-            assert message.count("](") == 1 and SCOPE in message
-            assert all(word in message.lower() for word in ("single-use", "expires", "replacement", "fingerprint"))
-            link = re.search(r"\]\(([^)]+)\)", message)[1]
-            base, fragment = link.split("#")
-            assert base == origin + "/dashboard/"
-            values = dict(parse_qsl(fragment, strict_parsing=True))
-            assert values.pop("origin") == origin and values.pop("project") == PROJECT
-            assert values["invitation_id"] == receipt["invitation_id"] != previous
-            code = values["secret"].encode()
-            assert len(code) == 64 and code not in output
-            assert all(code not in p.read_bytes() for p in home.rglob("*") if p.is_file())
-            return values
-
+        run = private_sender(state, cli, origin, PROJECT, guided)
         route = "/dashboard/invitations/"
         run("issue", actor=0, denied=True)
         run("issue", actor=3, denied=True)
