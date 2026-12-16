@@ -124,6 +124,12 @@ impl Command {
     ) -> Result<(), CliError> {
         let (id, issue) = self.parts();
         if let Some(id) = id {
+            if issue.is_some() {
+                delivery
+                    .as_ref()
+                    .expect("issue delivery was prepared")
+                    .check()?;
+            }
             let response = request("cancel", json!({"invitation_id": id}))?;
             let confirmation: Cancelled = decode(&response)?;
             if !confirmation.target.matches(origin, project)

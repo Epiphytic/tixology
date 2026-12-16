@@ -125,6 +125,28 @@ fn refuses_to_deliver_unverified_responses() {
 }
 
 #[test]
+fn reissue_with_disconnected_delivery_sends_no_requests() {
+    let command = Command::Reissue {
+        invitation_id: OLD_ID.to_owned(),
+        issue: issue(),
+    };
+    let (delivery, peer) = sink();
+    delivery.as_ref().unwrap().check().unwrap();
+    drop(peer);
+
+    let error = command
+        .execute(
+            ORIGIN,
+            PROJECT,
+            |action, _| panic!("unexpected {action} request"),
+            |_| panic!("disconnected delivery produced a receipt"),
+            delivery,
+        )
+        .unwrap_err();
+    assert_eq!(error.1.to_string(), "private chat socket is unavailable");
+}
+
+#[test]
 fn reissue_waits_for_matching_cancellation() {
     let command = Command::Reissue {
         invitation_id: OLD_ID.to_owned(),
