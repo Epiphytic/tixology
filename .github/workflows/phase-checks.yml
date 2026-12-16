@@ -97,9 +97,10 @@ jobs:
         if: steps.changed.outputs.release == 'true'
         env:
           PYTHONPATH: .github/scripts
-        run: >-
-          python3 -B -m unittest test_workflows test_phase test_release
-          test_release_inputs test_publish test_ci_images
+        run: |
+          umask 0002
+          python3 -B -m unittest test_workflows test_phase test_release \
+            test_release_inputs test_publish test_ci_images test_post_release_codex_adoption
       - name: Check agent-turn fixtures
         if: steps.changed.outputs.plugin == 'true'
         run: |

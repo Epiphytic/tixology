@@ -23,7 +23,8 @@ class AdoptionTest(unittest.TestCase):
         self.repo = Path(temporary.name).resolve()
         self.home = self.repo / "codex"
         self.state = self.home / "tixology-releases"
-        self.state.mkdir(parents=True, mode=0o700)
+        self.home.mkdir(mode=0o700)
+        self.state.mkdir(mode=0o700)
         self.install_dir = self.repo / "bin"
         self.env = {"CODEX_HOME": str(self.home), "TIX_INSTALL_DIR": str(self.install_dir)}
         self.scope = {**SCOPE, "workspace": str(self.repo)}
