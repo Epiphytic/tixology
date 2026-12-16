@@ -440,6 +440,16 @@ class ReleaseWorkflows(unittest.TestCase):
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
             self.assertEqual(checkout["with"]["persist-credentials"], "false")
 
+    def test_release_checks_run_local_codex_upgrade_fixtures(self):
+        jobs = workflow("release-checks.yml")["jobs"]
+        native = jobs["codex-native"]
+        self.assertEqual(native["runs-on"], {"group": "epiphytic-ci", "labels": MAC})
+        commands = "\n".join(step.get("run", "") for step in native["steps"])
+        self.assertIn("0.177.4", commands)
+        self.assertIn("qa/codex_release_launch_native.py", commands)
+        self.assertIn("qa/test_assignment_upgrade.py", commands)
+        self.assertNotIn("CODEX_API_KEY", commands)
+
     def test_release_publishes_the_cli_without_a_cloud_deployment(self):
         release = workflow("release.yml")
         self.assertEqual(set(release["jobs"]), {"select", "checks", "build", "publish"})

@@ -295,7 +295,8 @@ class NativeAssignmentUpgrade(unittest.TestCase):
         self.assertTrue(all(hook["enabled"] and hook["trustStatus"] == status for hook in hooks))
 
     def test_clean_current_native_install(self):
-        from codex_hook_upgrade import native_host, require_turn
+        from codex_hook_upgrade import native_host
+        from codex_release_launch_native import require_turn
         from codex_startup_receipt import trust_fixture_hooks
 
         codex = shutil.which("codex")
@@ -319,7 +320,16 @@ class NativeAssignmentUpgrade(unittest.TestCase):
     def test_native_assignment_upgrade_from_0_24_and_rollback(self):
         self.exercise_native_assignment_upgrade("c5f418fa868b4f01da1d2e477749b2df3284a180", "0.24.0", 8)
 
-    def exercise_native_assignment_upgrade(self, previous_revision, previous_version, previous_count):
+    def test_install_during_live_assignment_on_0_15(self):
+        self.exercise_native_assignment_upgrade("3d5eacc6ab71eb102ec13bbaef35fa31fd1db5e9",
+                                                "0.15.0", 6, standard_setup=True)
+
+    def test_install_during_live_assignment_on_v1_38(self):
+        self.exercise_native_assignment_upgrade("14d395a2a02cf292c60337071bf94c9d01997f98",
+                                                "0.25.0", 8, standard_setup=True)
+
+    def exercise_native_assignment_upgrade(self, previous_revision, previous_version, previous_count,
+                                           *, standard_setup=False):
         from codex_startup_receipt import (PROMPT, TASK, assigned_host, fake_turn_service,
                                            fixture_provider, run_assigned_host, trust_fixture_hooks)
         from intake import CONTEXT, launch_environment, require_startup, save_payload
@@ -335,9 +345,17 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                 raise TimeoutError("fixture did not release the held A2 model turn")
 
         with tempfile.TemporaryDirectory(prefix="tix-live-assignment-upgrade-") as temporary:
-            fixture = self.new_fixture(temporary)
+            if standard_setup:
+                import codex_hook_upgrade
+                from codex_release_launch_native import HostedFixture
+
+                with patch.object(codex_hook_upgrade, "PREVIOUS", previous_revision):
+                    fixture = HostedFixture(Path(temporary) / "fixture")
+                previous = fixture.old
+            else:
+                fixture = self.new_fixture(temporary)
+                previous = fixture.install(previous_revision)
             root = fixture.root
-            previous = fixture.install(previous_revision)
             self.assertEqual(previous.parent.parent.name, previous_version)
             before = fixture.inventory(previous.parent.parent)
             revision = fixture.command(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.strip()
@@ -387,7 +405,7 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                        "TIXOLOGY_PROFILE": "same-enrolled-fixture", "TIXOLOGY_TURN_BINARY": str(binary)}
                 return command, launch_environment(command, binding, managed=True, env=env), binding, database
 
-            def accepted_once(package, env, binding, database):
+            def accepted_once(package, env, binding, database, *, authority=True):
                 hook = package / "scripts/turn-update.py"
                 for _ in range(2):
                     result = subprocess.run([sys.executable, "-B", hook, "retry"], env=env, cwd=fixture.workspace,
@@ -397,7 +415,12 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                     self.assertEqual(db.execute("SELECT attempts FROM receipts").fetchall(), [(2,)])
                 with closing(sqlite3.connect(binding.with_suffix(".json.sqlite3"))) as outbox:
                     self.assertEqual(outbox.execute("SELECT delivery FROM updates").fetchall(), [("accepted",)])
-                    self.assertEqual(outbox.execute("SELECT count(*) FROM update_authority").fetchone(), (1,))
+                    table = outbox.execute(
+                        "SELECT name FROM sqlite_schema WHERE name = 'update_authority'"
+                    ).fetchone()
+                    self.assertEqual(table is not None, authority)
+                    if authority:
+                        self.assertEqual(outbox.execute("SELECT count(*) FROM update_authority").fetchone(), (1,))
 
             def run_worker(*arguments):
                 try:
@@ -412,7 +435,8 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                     stream.write(f'\n[model_providers.fixture]\nname="fixture"\n'
                                  f'base_url="http://127.0.0.1:{server.server_port}/v1"\n'
                                  'wire_api="responses"\nrequest_max_retries=0\nstream_max_retries=0\n')
-                trust_fixture_hooks(codex, fixture.workspace, fixture.env, config)
+                if not standard_setup:
+                    trust_fixture_hooks(codex, fixture.workspace, fixture.env, config)
                 self.assert_native_hooks(codex, fixture.home, previous, "agent-turn@tixology", previous_count)
                 auth = fixture.home / "auth.json"
                 self.assertFalse(auth.exists())
@@ -430,6 +454,16 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                             self.fail(f"The assigned host did not reach loopback: {stderr} {stdout}")
                         require_startup(first_env)
                         self.assertIsNone(live.poll())
+                        if standard_setup:
+                            from codex_release_launch_native import install_bundle
+
+                            install_bundle(fixture, "v1.39.0", revision)
+                            pending = json.loads((fixture.home / "tixology-releases/pending.json").read_bytes())
+                            self.assertEqual(pending["commit"], revision)
+                            self.assertEqual(pending["plugin_version"], next_version)
+                            self.assertIsNone(live.poll())
+                            self.assertEqual(fixture.inventory(previous.parent.parent), before)
+                            self.assertEqual(config.read_bytes(), state_before[0])
                         trust = operator.inspect_hooks(revision, codex)
                         trust_file.write_text(json.dumps(trust))
                         version, files = operator.stage_release(slot, fixture.home, revision, trust)
@@ -446,7 +480,8 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                         release_model.set()
                     stdout, stderr = live.communicate(timeout=30)
                     self.assertEqual(live.returncode, 0, stderr + stdout)
-                accepted_once(previous.parent.parent, first_env, first_binding, first_db)
+                accepted_once(previous.parent.parent, first_env, first_binding, first_db,
+                              authority=previous_version != "0.15.0")
 
                 cutover_command("activate", "4", revision, receipt.name, str(trust_file))
                 self.assertEqual(operator.selection(slot)["owner"], owner)
@@ -465,7 +500,8 @@ class NativeAssignmentUpgrade(unittest.TestCase):
                 restored, restored_env, restored_binding, restored_db = worker("restored")
                 run_worker(restored, fixture.workspace, restored_env, restored_binding)
                 require_startup(restored_env)
-                accepted_once(previous.parent.parent, restored_env, restored_binding, restored_db)
+                accepted_once(previous.parent.parent, restored_env, restored_binding, restored_db,
+                              authority=previous_version != "0.15.0")
                 self.assertEqual(state_before, (config.read_bytes(), receipt.read_bytes()))
                 self.assertFalse(auth.exists())
                 self.assertEqual(guardian.signed_command.call_count, 2)

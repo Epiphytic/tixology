@@ -531,4 +531,7 @@ if install_script --check-codex-hooks; then
     fail 'Standalone check reported readiness with a symlinked hook script'
 fi
 
+PATH="${PATH#"$sandbox/tools:"}" PYTHONDONTWRITEBYTECODE=1 \
+    python3 -B -m unittest discover -s "$repo_root/qa" -p test_codex_release_installer.py
+
 printf 'Installer checks passed\n'

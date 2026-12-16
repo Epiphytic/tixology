@@ -11,6 +11,10 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "2" * 40
+LEGACY_PLUGINS = (
+    ("0.15.0", "3d5eacc6ab71eb102ec13bbaef35fa31fd1db5e9"),
+    ("0.25.0", "14d395a2a02cf292c60337071bf94c9d01997f98"),
+)
 FAKE_GH = r'''#!/usr/bin/env python3
 import os
 from pathlib import Path
@@ -19,10 +23,12 @@ import sys
 
 args = sys.argv[1:]
 case = os.environ.get("RELEASE_CASE")
+tag = os.environ.get("FIXTURE_RELEASE_TAG", "v1.2.3")
+commit = os.environ.get("FIXTURE_RELEASE_COMMIT", "2" * 40)
 with Path(os.environ["CALLS"]).open("a") as out:
     print(" ".join(args), file=out)
 if args[0] == "api":
-    print("v1.2.3" if args[3].endswith("/latest") else "commit\t" + "2" * 40)
+    print(tag if args[3].endswith("/latest") else "commit\t" + commit)
 elif args[:2] == ["release", "download"]:
     asset = args[args.index("--pattern") + 1]
     destination = Path(args[args.index("--output") + 1])
@@ -34,9 +40,9 @@ elif args[:2] == ["release", "download"]:
             with destination.open("r+b") as out:
                 out.truncate(15)
     else:
-        destination.write_text("#!/bin/sh\nexit 0\n")
+        destination.write_text(f'#!/bin/sh\n[ "$1" != --version ] || echo "tix {tag[1:]}"\n')
 elif args[:2] == ["attestation", "verify"]:
-    assert args[args.index("--source-digest") + 1] == "2" * 40
+    assert args[args.index("--source-digest") + 1] == commit
     assert args[args.index("--source-ref") + 1] == "refs/heads/main"
     assert "release.yml@refs/heads/main" in args[args.index("--cert-identity") + 1]
     bundle = args[2].endswith(".zip")
@@ -66,7 +72,7 @@ class InstallerStage(unittest.TestCase):
                     "RELEASE_CASE": "", "PATH": str(self.root) + os.pathsep + os.environ["PATH"]}
         for name, script in (("gh", FAKE_GH),
                              ("codex", '#!/bin/sh\nprintf "%s\\n" "$*" >> "$CODEX_CALLS"\n'
-                                       'test "$1" = --version && echo "codex-cli 0.177.4"\n')):
+                                       'test "$1" = --version && echo "codex-cli ${FIXTURE_CODEX_VERSION:-0.177.4}"\n')):
             path = self.root / name
             path.write_text(script)
             path.chmod(0o755)
@@ -109,6 +115,51 @@ class InstallerStage(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), original)
         self.assertEqual((cache / "keep").read_bytes(), b"previous cache")
         self.assertEqual(self.codex_calls.read_text().splitlines(), ["--version"])
+
+    def test_pinned_predecessor_bytes_are_held_through_standard_upgrade(self):
+        self.enable()
+        observed = {}
+        for version, revision in LEGACY_PLUGINS:
+            package = self.codex / "plugins/cache/tixology/agent-turn" / version
+            package.mkdir(parents=True)
+            for relative in ("plugin.json", "hooks/hooks.json"):
+                source = package / relative
+                source.parent.mkdir(exist_ok=True)
+                data = subprocess.check_output(
+                    ["git", "-c", f"safe.directory={ROOT}", "show",
+                     f"{revision}:integrations/agent-turn/{relative}"], cwd=ROOT,
+                )
+                source.write_bytes(data)
+                observed[source] = data
+            self.assertEqual(json.loads((package / "plugin.json").read_bytes())["version"], version)
+
+        # The synthetic old executable stands in for the separately attested
+        # 1.38.0 CLI exercised by the cross-host upgrade matrix.
+        baseline = self.root / "bin/tix"
+        baseline.parent.mkdir()
+        baseline.write_text("#!/bin/sh\necho 'tix 1.38.0'\n")
+        baseline.chmod(0o755)
+        later = self.root / "successor.zip"
+        with ZipFile(self.env["BUNDLE"]) as source, ZipFile(later, "x") as successor:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == "manifest.json":
+                    data = json.dumps({**json.loads(data), "tag": "v1.39.0"}).encode()
+                successor.writestr(name, data)
+        self.env.update(BUNDLE=str(later), FIXTURE_RELEASE_TAG="v1.39.0")
+        self.assertIn("Pending review", self.install())
+        self.assertEqual(subprocess.check_output([baseline, "--version"], text=True).strip(), "tix 1.39.0")
+        self.assertEqual({source: source.read_bytes() for source in observed}, observed)
+        self.assertEqual(self.codex_calls.read_text().splitlines(), ["--version"])
+
+    def test_unsupported_codex_preserves_prior_pending_and_cli(self):
+        self.enable()
+        self.install()
+        initial = (self.state / "pending.json").read_bytes()
+        self.env["FIXTURE_CODEX_VERSION"] = "0.176.0"
+        self.assertIn("incompatible", self.install())
+        self.assertEqual((self.state / "pending.json").read_bytes(), initial)
+        self.assertEqual(self.codex_calls.read_text().splitlines(), ["--version", "--version"])
 
     def test_cli_only_does_not_enroll_unless_requested(self):
         self.install()
