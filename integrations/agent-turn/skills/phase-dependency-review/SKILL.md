@@ -1,7 +1,111 @@
 ---
 name: phase-dependency-review
-description: Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
+description: Initialize and start a build pool, launch a fresh worker or restart a slot. Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
 ---
+
+## Start a build pool
+
+Start in the enrolled operator checkout. Run `tix ready`. Check the assigned
+role and reviewer. For ordinary project dispatch, use [shared builders](#enroll-phased-builders).
+For a mixed queue with operator or recovery work, start one isolated worker
+per authorized leaf tix. Use this block once per slot in a fresh Bash process.
+Set `TASK` to the tix ID. Set `PLUGIN` to the absolute directory two levels
+above this skill directory. Use a reviewed Git revision for `BASE` (default
+`origin/main`). Install Git, jq, Python 3, tix and Codex first. Verify the
+installed worker hooks in Codex. Do not run inside another signing session.
+
+```bash
+set -euo pipefail
+umask 077
+: "${TASK:?Set TASK}" "${PLUGIN:?Set PLUGIN}"
+[[ $TASK =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $PLUGIN = /* ]]
+[[ -f "$PLUGIN/scripts/agent-launch.py" ]]
+[[ -z ${TIXOLOGY_SESSION_SOCKET+x} && -z ${TIXOLOGY_SESSION_CAPABILITY+x} ]]
+[[ -z ${TIXOLOGY_IDENTITY_FILE+x} && -z ${TIXOLOGY_PROFILE+x} && -z ${TIXOLOGY_TURN_BINDING+x} ]]
+base=$(git rev-parse --verify "${BASE:-origin/main}^{commit}")
+slot="$HOME/.local/state/tixology/build-pool/$TASK"
+branch="build/$TASK"
+if [[ ${POOL_MODE:-fresh} = shared ]]; then
+  : "${OPERATION:?Set a unique slot operation}" "${PROJECT_HOST:?Set the signed project host}"
+  [[ $OPERATION =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $PROJECT_HOST =~ ^[A-Za-z0-9.-]+$ ]]
+  slot="$HOME/.local/state/tixology/build-pool/shared-$OPERATION"
+  branch="build/shared-$OPERATION"
+fi
+case ${POOL_MODE:-fresh} in
+  fresh|shared)
+    if git show-ref --verify --quiet "refs/heads/$branch"; then exit 1; fi
+    mkdir -p "$(dirname "$slot")"
+    mkdir "$slot"
+    mkdir "$slot/loop"
+    tix comment "$TASK" "Worktree $slot/work, branch $branch at $base. Coordinator owns cleanup."
+    git worktree add -b "$branch" "$slot/work" "$base"
+    if [[ ${POOL_MODE:-fresh} = shared ]]; then
+      "$PLUGIN/scripts/phased-worker.sh" "$OPERATION" "$slot/identity.json" > "$slot/receipt.json"
+      export TIXOLOGY_IDENTITY_FILE="$slot/identity.json"
+      cd "$slot/work"
+    else
+      cd "$slot/work"
+      tix init --worktree --task "$TASK"
+      tix credentials workspace > "$slot/enrollment.json"
+    fi
+    ;;
+  retry-preflight)
+    cd "$slot/work"
+    [[ $(git branch --show-current) = "$branch" && $(git rev-parse HEAD) = "$base" ]]
+    [[ -d "$slot/loop" && ! -L "$slot/loop" ]]
+    contents=$(ls -A "$slot/loop")
+    changes=$(git status --porcelain)
+    [[ -z $contents && -z $changes ]]
+    ;;
+  *) exit 2 ;;
+esac
+if [[ ${POOL_MODE:-fresh} = shared ]]; then
+  key=$(jq -er '.identity.public_key | select(test("^[0-9a-f]{64}$"))' "$slot/receipt.json")
+  domain=$PROJECT_HOST
+  [[ $(tix pubkey) = "$key" ]]
+  tix ready | jq -e 'length > 0' >/dev/null
+else
+  key=$(jq -er '.public_key | select(test("^[0-9a-f]{64}$"))' "$slot/enrollment.json")
+  [[ $(tix pubkey) = "$key" ]]
+  tix ready | jq -e --arg id "$TASK" 'map(.id) == [$id]' >/dev/null
+  domain=$(jq -er '.origin | capture("^https://(?<host>[A-Za-z0-9.-]+)(:[0-9]+)?/?$").host' "$slot/enrollment.json")
+fi
+tix session run --no-prompt -- bash -eu -c '
+  socket=$(printf %s "$TIXOLOGY_SESSION_SOCKET" | jq -Rs .)
+  python3 -B "$1/scripts/agent-launch.py" --loop "$2/loop" \
+    --expected-signer "$3" --max-tickets 1 -- codex exec -m gpt-6.2-sol \
+    --enable network_proxy -c "default_permissions=\"builder\"" \
+    -c "permissions.builder.extends=\":workspace\"" \
+    -c "permissions.builder.network.enabled=true" \
+    -c "permissions.builder.network.mode=\"full\"" \
+    -c "permissions.builder.network.enable_socks5=false" \
+    -c "permissions.builder.network.dangerously_allow_all_unix_sockets=false" \
+    -c "permissions.builder.network.unix_sockets={ $socket = \"allow\" }" \
+    -c "permissions.builder.network.domains={ \"$4\" = \"allow\" }" \
+    -c "shell_environment_policy.inherit=\"all\"" \
+    -c "shell_environment_policy.include_only=[\"PATH\",\"HOME\",\"LANG\",\"TMPDIR\",\"TIXOLOGY_*\",\"XDG_STATE_HOME\",\"XDG_CONFIG_HOME\"]" \
+    "Verify the assignment and latest comment. Build and test only this tix. Do not merge or deploy. Submit the exact tested commit and evidence for independent review. For negotiated detached review use the installed hook prepare-review-handoff and finish the turn after preparation. Otherwise retain the lease pending signed acceptance. Only after verified acceptance and integration use prepare-completion. Report a blocker and stop on repeated failure."
+' worker "$PLUGIN" "$slot" "$key" "$domain"
+```
+
+The signing session permits the worker socket and the HTTPS project host.
+The launcher checks the signer and host before a claim.
+In a second operator terminal run `tix status "$TASK"` and
+`tix actions list "$TASK"`. Match the claimant to the saved key. Verify a
+recent test result or a worktree change for this generation. A wait, PID
+or heartbeat alone does not prove progress. Stop on repeated failures.
+
+If the first preflight failed before a claim, check the signed status.
+Confirm that the supervisor exited and the loop directory is empty.
+Set `POOL_MODE=retry-preflight` and repeat the full block with the same
+`PLUGIN`, `TASK` and `BASE`. Keep the original enrollment.
+
+For a retained claim, stop. Do not use fresh setup or preflight retry.
+Check the original supervisor, signer, generation, worktree and handoff
+with the coordinator. Keep the original loop for recovery.
+After signed closeout and integration,
+check for live users and changes. Remove the worktree with `git worktree remove`.
+Retire the worker and remove unused slot files after evidence review.
 
 Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, issues, problems, and new work from the phase in native Tix. Read the capture reply for likely duplicates before dispatching a follow-up.
 
@@ -72,6 +176,17 @@ Use `tix workflow status TASK` from the enrolled worktree to read the task’s p
 The reviewed predetermined-tree and suggestion-pool sources in `crates/workflow/packages` provide examples for authors. Give a changed contract a new version and run `tix workflow validate FILE` on the local Turtle source. Record the returned digest with the review evidence. Validation uses the local file. Project admission and authority require their own signed operations.
 
 ## Enroll phased builders
+
+Use the [startup block](#start-a-build-pool) with `POOL_MODE=shared` only
+after the checks below. Set `TASK` to the coordination tix for the
+worktree record. This mode can claim **any eligible project tix**.
+Use fresh task mode if the queue includes restricted work. Set
+`PROJECT_HOST` to the project HTTPS hostname without a scheme or port.
+Set `OPERATION` to a different stable ID for each approved slot.
+Run one foreground process per slot. Start with one. Each process stops
+after one assignment. On interrupted provisioning, use the original
+operation and pointer to reconcile the receipt. Do not create a second
+identity or run task mode on the shared slot.
 
 Use a shared project pool by default for ordinary build tix. From the configured repository operator checkout, run the installed plugin's `scripts/phased-worker.sh OPERATION IDENTITY_FILE` for each slot. Use a unique stable operation per slot and a separate absolute pointer path in private state. Retry the same operation and path after an interrupted setup. The worker gets read, claim and suggest on the project's task tree and read and suggest on its specification tree. The five grants are non-delegable. Select the pointer with `TIXOLOGY_IDENTITY_FILE` in the slot launcher and run the signed preflight. Use a fresh host session per claimed tix. Keep existing claims on their current signer until closeout.
 

@@ -19,6 +19,8 @@ REPO = Path(__file__).resolve().parents[1]
 OPERATOR = REPO / "deploy/native-pool/install-plugin-cutover.py"
 PUBLISHED_0137 = "5fc8d3200718d8938e942b946839820b61c4b617"
 PUBLISHED_0138 = "1196526e705e0b33478c5815a09cd543889f4c00"
+# PR 400 introduced the capability probe and execution brief together.
+BRIEF_VERSION = (0, 23, 0)
 REVISION = os.getenv("NATIVE_POOL_REVIEWED_PLUGIN", PUBLISHED_0138)
 LEGACY_REVISION = "3e9041e2c0cb5aacbc15941ac00ba99dced5a0af"
 SOURCES = (
@@ -52,6 +54,10 @@ elif args[:1] == ["read"]:
     print(json.dumps(dict(id=args[1], path="/task/fixture/")))
 elif args[:1] == ["status"]:
     print(Path(os.environ["FIXTURE_STATUS"]).read_text())
+elif args == ["claim-next", "--capabilities"]:
+    with Path(os.environ["FIXTURE_PROBES"]).open("a") as output:
+        output.write(json.dumps([os.environ["TIXOLOGY_FIXTURE_OWNER"], os.environ.get("XDG_STATE_HOME")])+"\\n")
+    print('{{"protocols":["bound-claim-next-v1","execution-brief-v1"]}}')
 elif args[:1] == ["claim-next"]:
     with Path(os.environ["FIXTURE_TRACE"]).open("a") as output:
         output.write(json.dumps([args, os.environ["TIXOLOGY_FIXTURE_OWNER"], os.environ.get("XDG_STATE_HOME")])+"\\n")
@@ -138,6 +144,10 @@ class CutoverTest(unittest.TestCase):
                                    cwd=REPO, capture_output=True)
             if probe.returncode:
                 raise RuntimeError(f"Fetch the exact plugin source {revision} before qualification")
+        manifest = subprocess.check_output(
+            ["git", "show", f"{REVISION}:integrations/agent-turn/plugin.json"], cwd=REPO,
+        )
+        cls.expects_brief = tuple(map(int, json.loads(manifest)["version"].split("."))) >= BRIEF_VERSION
         cls.hook_trust = cls.operator.inspect_hooks(REVISION, cls.codex)
 
     def setUp(self):
@@ -162,7 +172,9 @@ class CutoverTest(unittest.TestCase):
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(("TIXOLOGY_", "XDG_", "GIT_", "CODEX_", "OPENAI_"))}
         self.trace = self.root / "trace"
-        self.env.update(HOME=str(self.home), FIXTURE_TRACE=str(self.trace), PYTHONDONTWRITEBYTECODE="1")
+        self.probes = self.root / "probes"
+        self.env.update(HOME=str(self.home), FIXTURE_TRACE=str(self.trace), FIXTURE_PROBES=str(self.probes),
+                        PYTHONDONTWRITEBYTECODE="1")
         self.trust = self.root / "hook-trust.json"
         write_json(self.trust, self.hook_trust)
         codex = self.pool / "codex-home"
@@ -256,6 +268,20 @@ class CutoverTest(unittest.TestCase):
         return self.call([sys.executable, self.pool / "launch.py", path.name.removeprefix("slot-"), *options],
                          env=env, cwd=path / "work", success=success)
 
+    def assert_wait_claim(self, row, slot, owner, state=None):
+        args, signer, xdg_state = row
+        self.assertEqual((signer, xdg_state), (owner, state))
+        self.assertEqual(args[:5], ["claim-next", "--wait", "--lease-seconds", "900", "--turn-binding"])
+        binding = Path(args[5])
+        self.assertEqual(binding.parent.parent, slot / "loop")
+        self.assertTrue(binding.parent.name.startswith("claim-"))
+        self.assertEqual(binding.name, "binding.json")
+        self.assertEqual(args[6:], ["--execution-brief"] if self.expects_brief else [])
+
+    def assert_capability_probes(self, *workers):
+        actual = list(map(json.loads, self.probes.read_text().splitlines())) if self.probes.exists() else []
+        self.assertEqual(actual, [list(worker) for worker in workers] if self.expects_brief else [])
+
     def protected(self, slot):
         files = ("plugin-runtime.json", "guardian-identity-selection.json", "provision.json",
                  "guardian-runtime.json", "detached-review-runtime.json", "identity-c.json",
@@ -300,7 +326,8 @@ class CutoverTest(unittest.TestCase):
         self.include_host_fixture()
         self.launch(path, self.worker_env(key))
         [row] = map(json.loads, self.trace.read_text().splitlines())
-        self.assertEqual(row[1:], [key, None])
+        self.assert_wait_claim(row, path, key)
+        self.assert_capability_probes((key, None))
         self.operate("restore", 1)
         self.operate("restore", 1)
         self.assertEqual(self.protected(path), before)
@@ -430,8 +457,10 @@ class CutoverTest(unittest.TestCase):
         held_receipt.rename(receipt)
         self.launch(slot, self.worker_env(key, identity, state=self.root / "xdg"))
         self.launch(other_slot, self.worker_env(other_key, other_identity))
-        self.assertEqual([json.loads(line)[1:] for line in self.trace.read_text().splitlines()],
-                         [[key, str(self.root / "xdg")], [other_key, None]])
+        scoped, ordinary = map(json.loads, self.trace.read_text().splitlines())
+        self.assert_wait_claim(scoped, slot, key, str(self.root / "xdg"))
+        self.assert_wait_claim(ordinary, other_slot, other_key)
+        self.assert_capability_probes((key, str(self.root / "xdg")), (other_key, None))
         for number, (slot, _, _) in enumerate(slots, 1):
             self.operate("restore", number)
             self.assertEqual(self.protected(slot), before[slot])
@@ -499,6 +528,16 @@ class CutoverTest(unittest.TestCase):
         old_hooks = operator.hook_listing(codex, original)
         self.operate("install-operator")
         before = [self.protected(slot) for slot, _, _ in slots]
+        missing = dict(self.hook_trust)
+        missing.pop(next(iter(missing)))
+        extra = dict(self.hook_trust)
+        extra["agent-turn@tixology:hooks/hooks.json:stop:0:999"] = next(iter(extra.values()))
+        for invalid in (missing, extra):
+            write_json(self.trust, invalid)
+            denied = self.operate("activate", 1, REVISION, "provision.json", self.trust, success=False)
+            self.assertIn("trust entries differ from the reviewed hook manifest", denied.stderr)
+            self.assertFalse((slots[0][0] / operator.MARKER).exists())
+        write_json(self.trust, self.hook_trust)
         self.operate("activate", 1, REVISION, "provision.json", self.trust)
         import plugin_cutover
         options = plugin_cutover.hook_config(slots[0][0])
@@ -508,7 +547,12 @@ class CutoverTest(unittest.TestCase):
             upgraded = workers.submit(operator.hook_listing, codex, original, flags)
             new_hooks = upgraded.result()
             self.assertEqual(legacy.result(), old_hooks)
-        self.assertEqual(len(new_hooks), 6)
+        expected = self.hook_trust
+        alias = operator.alias(REVISION)
+        actual = {hook["key"].replace(f"agent-turn@{alias}:", "agent-turn@tixology:", 1):
+                  hook["currentHash"].split("/")[0] for hook in new_hooks}
+        self.assertEqual(len(new_hooks), len(expected))
+        self.assertEqual(actual, expected)
         marker_contents = json.loads((slots[0][0] / "plugin-cutover.json").read_text())
         release, _, installed = operator.release_paths(slots[0][0], original, REVISION, marker_contents["version"])
         adapter = [sys.executable, "-c", NATIVE_HOOK_PROBE, installed / "scripts", codex]
@@ -536,7 +580,8 @@ class CutoverTest(unittest.TestCase):
         untrusted_options = plugin_cutover.hook_config(slot)
         untrusted_flags = [arg for option in untrusted_options for arg in ("-c", option)]
         self.assertEqual(sum(hook["trustStatus"] == "trusted"
-                             for hook in operator.hook_listing(codex, original, untrusted_flags)), 5)
+                             for hook in operator.hook_listing(codex, original, untrusted_flags)),
+                         len(expected) - 1)
         rejected = self.call([*adapter, *untrusted_flags], env=probe_env, cwd=slot / "work", success=False)
         self.assertIn("worker hooks are unavailable", rejected.stderr)
         if native_preflight:
@@ -602,7 +647,8 @@ os.waitpid(pid, 0)
             time.sleep(0.05)
         self.assertIn("legacy package", (legacy / "events.jsonl").read_text())
         [row] = map(json.loads, self.trace.read_text().splitlines())
-        self.assertEqual(row[1:], [owner, None])
+        self.assert_wait_claim(row, self.pool / "slot-4", owner)
+        self.assert_capability_probes((owner, None))
 
     def test_same_generation_recovery_and_rejected_enrollment(self):
         path, key, identity = self.create_slot(1, detached=True)
@@ -640,9 +686,16 @@ os.waitpid(pid, 0)
         self.call([sys.executable, "-c", fixture], env=env, cwd=self.pool)
         self.assertIn("same_claim_recovered", (path / "events.jsonl").read_text())
         renewed, wait = map(json.loads, self.trace.read_text().splitlines())
-        self.assertNotIn("--wait", renewed[0])
-        self.assertIn("--wait", wait[0])
-        self.assertEqual(renewed[1], wait[1])
+        args, signer, state = renewed
+        self.assertEqual((signer, state), (key, None))
+        self.assertEqual(args[:2], ["claim-next", "--turn-binding"])
+        retained = Path(args[2])
+        self.assertEqual(retained.parent.parent, path / "loop")
+        self.assertTrue(retained.parent.name.startswith("guard-recovery-"))
+        self.assertEqual(retained.name, "binding.json")
+        self.assertEqual(args[3:], ["--lease-seconds", "900"])
+        self.assert_wait_claim(wait, path, key)
+        self.assert_capability_probes((key, None))
         self.assertEqual(prior.read_text(), json.dumps(binding))
 
 
