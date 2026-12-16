@@ -153,7 +153,7 @@ tx:display a tx:Capability ; tx:component "display" ; tx:file "{FILE}" ;
     assert "403" in example("Publish with write permission", code=1)
     assert "404" in invoke(["learn", "read", published[2]], actor=1, code=1)
     receipt = example("Save a memory suggestion")
-    assert "suggested" in receipt and "test:display-check" in receipt, receipt
+    assert receipt.strip() == "display-check · suggested", receipt
     pending = json.loads(example("Verify the suggestion"))
     assert pending["scope"]["tickets"] == ["display"] and pending["scope"]["files"] == [FILE], pending
     assert pending["lifetime"] == {"kind": "ttl", "seconds": 86400}, pending
