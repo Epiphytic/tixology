@@ -3201,7 +3201,9 @@ tx:history tx:includes tx:phaseRelease1390AfterStagingFix .
 
 tx:phaseRelease1390AfterStagingFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.39.0" ;
-    tx:number 476 ; tx:state "open" ;
+    tx:number 476 ; tx:state "merged" ;
+    tx:mergeCommit commit:52bdf0015dc97eb9e169eb39958b51708f8b0ca5 ;
+    tx:mergedAt "2026-12-16T05:24:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/476> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390StagingFix ;
@@ -3213,3 +3215,18 @@ tx:phaseRelease1390AfterStagingFix a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49725717831>,
         <https://github.com/Epiphytic/tixology/blob/4043d125ccb33cc8cb4863f81338b31b9d7fca6f/releases/v1.39.0.md>,
         commit:4043d125ccb33cc8cb4863f81338b31b9d7fca6f .
+
+tx:history tx:includes tx:phaseRelease1390NativeRuntimeFix .
+
+tx:phaseRelease1390NativeRuntimeFix a tx:PullRequest ;
+    rdfs:label "fix(ci): run native Codex checks with job-local Python on macOS" ;
+    tx:number 477 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/477> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390AfterStagingFix ;
+    tx:affects tx:codexRetainedUpgradeQualification, tx:repositoryOntologies ;
+    rdfs:comment "The macOS runner could not create the hosted tool cache for Python. A local hook check also failed because the npm launcher required Node.js outside the probe search path. Use a verified Python archive in the job directory. Run the native Codex binary directly. Update the qualification contract and record the merge of PR 476." ;
+    tx:verification "The workflow regression failed before the change. All 28 workflow tests then passed. The release workflow shell step passed on local macOS ARM64. The three native assignment cases passed in 11.901 seconds. The native release selector check also passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/477/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49726226246/job/153181814711>,
+        commit:11af515bb8b83e39e6ecf20f338de97a4117e5b9 .
