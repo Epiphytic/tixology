@@ -3156,3 +3156,19 @@ tx:codexRetainedUpgradeQualificationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#installer-and-release-qualification> .
+
+tx:history tx:includes tx:phaseRelease1390 .
+
+tx:phaseRelease1390 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.39.0" ;
+    tx:number 474 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/474> ;
+    tx:workItem "record-findings-primary-rollout" ;
+    tx:follows tx:phaseRelease1380AfterInstaller, tx:scopedWorkerPilotQualificationChange ;
+    rdfs:comment "Prepare the v1.39.0 candidate from the main branch after PR 473. Apply the phase-release label. Link the candidate notes to the release specification and record the merge of PR 473." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    tx:verification "Preparation run 49723621068 succeeded at fb9d66f4. All 58 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 9970-byte file had SHA-256 783b21359b7af0d4c6309caffa3903111289b8b5efd86b4a6f4b59dae854f6f1." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/474/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49723621068>,
+        <https://github.com/Epiphytic/tixology/blob/4b2332a28429a034dbb09f3ffda6d317a9966203/releases/v1.39.0.md>,
+        commit:4b2332a28429a034dbb09f3ffda6d317a9966203 .
