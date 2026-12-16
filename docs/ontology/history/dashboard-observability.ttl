@@ -542,7 +542,9 @@ tx:renderBrowserDashboardOnlyWithCurrentAuthority a tx:Decision ;
 tx:history tx:includes tx:browserDashboardOntologyExplorerChange .
 
 tx:browserDashboardOntologyExplorerChange a tx:PullRequest ;
-    tx:number 467 ; tx:state "open" ;
+    tx:number 467 ; tx:state "merged" ;
+    tx:mergeCommit commit:fc10bb52abdf1831b8ad1176d2724ac3c6840f11 ;
+    tx:mergedAt "2026-12-16T00:19:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/467> ;
     rdfs:label "feat(dashboard): explore authorized ontology pages and ticket links" ;
     tx:workItem "dash-web-07" ;

@@ -934,3 +934,20 @@ tx:assignmentUpgradeQualificationChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/407/files>,
         commit:186707d561ee99ec3ddd3fab262d0bb0b6126ff9, commit:23c4570448075f3202e6d03d069c055d03f978e8,
         commit:ca9be4f75571cdd4caed825b3eb7307b2709276e, commit:26f3cf98272af390f232cd19bc81254440ba95c5 .
+
+
+tx:history tx:includes tx:crossHostUpgradeMatrixChange .
+
+tx:crossHostUpgradeMatrixChange a tx:PullRequest ;
+    tx:number 468 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/468> ;
+    rdfs:label "test(upgrade): qualify retained assignments across host versions" ;
+    tx:workItem "au-30" ;
+    tx:affects tx:crossHostUpgradeMatrix, tx:verification, tx:migrations, tx:cliInstaller, tx:leaseRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Add the isolated predecessor and candidate matrix with input digests, signed compatibility checks and restart profiles. Use a generation-bound claim in the disposable installed plugin fixture. Record the merge of PR 467 in both-graph maintenance." ;
+    tx:verification "After PR 467, both hosts and the debug CLI were rebuilt from 435d10112d22038a1c2a542da7c8de218b7e2c77. The matrix passed schema 112 to 123 on SQLite and local workerd with predecessor v1.38.0. Normalized parity SHA-256 was 617fb6ce6ca865398915e9e181c189b58dfdded393b595074cccb97ff7019548. A rerun with the first input inventory pinned reproduced the digest. Across 12 signed retained-status requests per host, median and maximum were 21.47 and 51.94 ms on SQLite and 6.55 and 7.52 ms on workerd. The installed-plugin fixture passed again at this candidate revision.",
+        "Before PR 467, both CLI versions agreed on workflow pins before and after both preview host restarts at 59a1c393. Over twelve catalog launches per condition, median and 95th percentile were 8.03 and 11.27 ms without consent and 11.42 and 13.41 ms with consent. Lean agent knowledge, graph safety and budget checks and the Python oracle digests passed. Four runner tests, six offline assignment tests and the standard installer fixture passed. The disposable plugin upgrade from 0.13.4 to 0.27.0 ran four launches at 650 stdout bytes per launch and retained ten accepted outbox rows. Native retained Codex PTY tests remain gated." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/468/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/upgrade-matrix.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/upgrade_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installed_command_upgrade.py> .
