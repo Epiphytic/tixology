@@ -943,9 +943,9 @@ tx:codexManagedReleaseRetention a tx:Capability ;
     rdfs:label "Retain and roll back releases used by managed Codex sessions" ;
     rdfs:comment "The private registry shares the staging lock. Before the launcher starts the host, verify the exact staged inventory, executable modes, digest anchor, compatible Codex version and launch scope. Record the release commit, manifest digest, home, origin, project, signer and worktree. Prepare a verified native runtime copy and its release-specific alias. Return invocation-local options without changing native hook trust or the canonical marketplace cache.",
         "Use the host PID and process start identity to track live use. Retain a release after exit while a handoff or recorded Codex session refers to it. Exact resume verifies the registered receipt and the same release, even when a different release is pending. A caller can promote a verified pending release and mark a failed selection rejected. Keep the previous good release and select it after rejection of the active release. Refuse repeat selection of a rejected release.",
-        "Collection removes only verified unreferenced release files and their managed alias, plus verified abandoned staging files. Retain releases with live, pending or retained references, and keep active and previous good releases. Hold on unknown process state, incomplete startup evidence or unverifiable inventory. Report retained paths and reasons. The registry API and native discovery fixture qualify this lifecycle. Automatic selection in each launcher has separate qualification." ;
+        "Collection removes only verified unreferenced release files and their managed alias, plus verified abandoned staging files. Retain releases with live, pending or retained references, and keep active and previous good releases. Hold on unknown process state, incomplete startup evidence or unverifiable inventory. Report retained paths and reasons. The registry API and native discovery fixture qualify this lifecycle. The enrolled launcher uses the same registry for its native selection." ;
     tx:partOf tx:codexStablePluginStaging ;
-    rdfs:seeAlso tx:codexManagedReleaseRetentionChange, tx:codexPluginActiveSessionDeferral,
+    rdfs:seeAlso tx:codexManagedReleaseRetentionChange, tx:codexManagedReleaseLaunch, tx:codexPluginActiveSessionDeferral,
         tx:codexPluginReleaseSelectionQualification,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#retain-and-retire-managed-releases> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py>,
@@ -954,3 +954,21 @@ tx:codexManagedReleaseRetention a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_registry_native.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_stage.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py> .
+
+
+tx:codexManagedReleaseLaunch a tx:Capability ;
+    rdfs:label "Select the verified plugin release for a fresh or exact resumed Codex session" ;
+    rdfs:comment "Eligible local tix codex and installed agent-turn launches verify the pending release inventory, digest anchor, Codex version and scope. Scope identifies the selected home, signed origin and project, signer and canonical workspace. Read the expected plugin's native hook source and trust before starting a conversation. The probe opens no thread and sends no prompt. Interactive adoption starts a direct local process. A supported managed worker checks selection before claiming and binds the native host before releasing its startup gate.",
+        "The launcher uses the existing installed canonical checkout as a local marketplace for the protected invocation, preserving its Git configuration and cache for earlier sessions. A pin, disabled plugin, incompatible release or missing trust holds fresh adoption. The launcher changes no native trust. Unsupported entry points and explicit user configuration keep their own startup behavior.",
+        "Record the exact release when its native SessionStart hook runs in the verified workspace. Recheck release, scope and native trust on exact resume. A registered resume with unverified evidence holds. A legacy resume keeps its existing selection. Native child agents and compaction continue with their host's release. Retained handoffs keep their original selection while the existing session or recovery path is resolved." ;
+    tx:partOf tx:codexManagedReleaseRetention ;
+    rdfs:seeAlso tx:codexStablePluginStaging, tx:codexPluginReleaseSelectionQualification, tx:codexManagedReleaseLaunchChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#select-a-release-from-the-enrolled-launcher> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/codex_release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py> .

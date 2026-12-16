@@ -8,6 +8,7 @@ import sys
 import subprocess
 
 import assignment
+from codex_release_launch import REFERENCE, note_startup
 
 from intake import (CONTEXT, DIGEST, HOST, RESUME, WORKER, record_session, session_id,
                     brief_session_binding, read_snapshot, start_content, startup_marker, worker_content)
@@ -56,21 +57,27 @@ def startup(event, env):
 
 if __name__ == "__main__":
     try:
+        event = json.load(sys.stdin) if os.environ.get(REFERENCE) else None
         if sys.argv[1:] == [assignment.FLAG]:
             activation = assignment.load(os.environ)
             if activation is None:
+                if event is not None:
+                    note_startup(event, os.environ)
                 print("{}")
                 sys.exit(0)
         else:
             activation = None
-        event = json.load(sys.stdin)
+        if event is None:
+            event = json.load(sys.stdin)
         if activation:
             assignment.authorize(activation, event, os.environ, brief_startup=True)
             if activation.get("path_policy"):
                 snapshot, _ = read_snapshot(Path(activation["context"]))
                 initialize(receipt_path(Path(activation["binding_path"])), event["session_id"],
                            Path(activation["workspace"]), snapshot["execution_brief"]["payload"])
-        print(json.dumps(startup(event, os.environ), ensure_ascii=False))
+        result = startup(event, os.environ)
+        note_startup(event, os.environ)
+        print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError, TypeError, AttributeError, KeyError, subprocess.SubprocessError) as error:
         print(f"Tixology could not load the host's intake context: {error}.", file=sys.stderr)
         sys.exit(1)

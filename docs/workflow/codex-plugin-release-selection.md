@@ -219,3 +219,54 @@ reservation took 4.58 ms and the 95th percentile took 5.12 ms. Collection
 with those references still present took 3.53 ms and retired nothing.
 The native refresh fixture found six hooks at each release alias. Its first
 reservation took 15.64 ms.
+
+## Select a release from the enrolled launcher
+
+Use `tix codex` for a fresh local interactive session or `tix codex exec`
+for a fresh local noninteractive session. The installed agent-turn launcher
+also checks the candidate before a fresh managed claim. The selector verifies
+the scoped signer, Codex version, home, workspace and immutable release.
+It uses native `hooks/list` to check the candidate's exact hook source and
+native trust before starting a conversation. A candidate staged before
+release digest anchors were included waits for a compatible stable bundle
+that includes the anchor. The probe opens no thread and
+submits no prompt. Interactive adoption uses a new direct Codex process.
+
+A native trust hold keeps the existing selection. To review the candidate,
+start a new native Codex process with its printed release-specific marketplace
+alias, open `/hooks`, and review the candidate's hooks. Use a local marketplace
+source pointing to the alias runtime directory under the release state.
+After review, close that process and start through the enrolled launcher.
+The launcher does not approve hashes or write the user configuration.
+
+For supported invocations, the launcher presents the existing canonical Git
+checkout as a local marketplace within the process. This prevents native
+discovery from refreshing that Git source and replacing its existing cache
+while older sessions use it. The configured marketplace source stays
+unchanged. An operator pin or customized source pauses fresh selection.
+A scope change during the check holds startup. Other Codex entry points,
+including a shared daemon and explicit configuration overrides, keep their
+own startup behavior.
+
+Use the exact native session ID with `tix codex resume SESSION_ID` to reopen
+a conversation. The SessionStart hook records the chosen release for that
+session. A recorded resume uses the same release and validates the signer
+and workspace again. A legacy conversation without a release receipt keeps
+the existing selection. The launcher holds a recorded resume if its release
+or trust cannot be verified. Native child agents and compaction continue
+within their existing process. A retained managed handoff keeps its existing
+selection until its native session or signed recovery is resolved.
+
+Reproduce the selector and native receipt checks in a disposable home.
+
+```sh
+python3 -B -m unittest discover -s qa -p test_codex_release_launch.py
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_native.py
+```
+
+The native fixture runs Codex 0.177.4 against a loopback model. It moves the
+fixture's canonical Git source forward, verifies that the original cache
+stays byte-identical, and uses only the fixture's local trust. It checks
+fresh hook completion and exact resume after a simulated stable successor
+becomes pending. In one run the native checks for waiting and reviewed trust
+took 103.26 and 58.80 ms, respectively.
