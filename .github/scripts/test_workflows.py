@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -439,6 +440,53 @@ class ReleaseWorkflows(unittest.TestCase):
             checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
             self.assertEqual(checkout["with"]["persist-credentials"], "false")
+
+    def test_release_checks_run_local_codex_upgrade_fixtures(self):
+        jobs = workflow("release-checks.yml")["jobs"]
+        native = jobs["codex-native"]
+        self.assertEqual(native.get("if"), MAIN_PUSH)
+        self.assertEqual(native.get("timeout-minutes"), "18")
+        self.assertEqual(native["runs-on"], {"group": "epiphytic-ci", "labels": MAC})
+        checkout = native["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"], {
+            "ref": MAIN_SHA, "fetch-depth": "0", "persist-credentials": "false",
+        })
+        commands = "\n".join(step.get("run", "") for step in native["steps"])
+        self.assert_native_assignment_invocation(commands)
+        self.assertIn("0.177.4", commands)
+        self.assertIn("qa/codex_release_launch_native.py", commands)
+        self.assertNotIn("CODEX_API_KEY", commands)
+
+    def assert_native_assignment_invocation(self, commands):
+        logical_lines = commands.replace("\\" + "\n", "").splitlines()
+        assignment_commands = [
+            shlex.split(line) for line in logical_lines
+            if re.match(r"^\s*env\s+-i\s", line) and "qa/test_assignment_upgrade.py" in line
+        ]
+        self.assertEqual(len(assignment_commands), 1)
+        [invocation] = assignment_commands
+        python = invocation.index("python3")
+        env = invocation[2:python]
+        self.assertTrue(all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", entry) for entry in env))
+        self.assertEqual([entry for entry in env if entry.startswith("TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=")],
+                         ["TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1"])
+        self.assertEqual(invocation[python:], [
+            "python3", "-B", "qa/test_assignment_upgrade.py", "--require-no-skips",
+            "NativeAssignmentUpgrade.test_clean_current_native_install",
+            "NativeAssignmentUpgrade.test_install_during_live_assignment_on_0_15",
+            "NativeAssignmentUpgrade.test_install_during_live_assignment_on_v1_38",
+        ])
+
+    def test_native_assignment_opt_in_must_reach_the_executable(self):
+        steps = workflow("release-checks.yml")["jobs"]["codex-native"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        flag = "TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1"
+        for misplaced in ("", flag.replace("=1", "=0"), "-- " + flag):
+            with self.subTest(misplaced=misplaced):
+                mutant = commands.replace(flag, misplaced) + "\necho " + flag
+                with self.assertRaises(AssertionError):
+                    self.assert_native_assignment_invocation(mutant)
 
     def test_release_publishes_the_cli_without_a_cloud_deployment(self):
         release = workflow("release.yml")

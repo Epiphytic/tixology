@@ -437,6 +437,7 @@ tx:codexPluginReleaseSelectionQualification a tx:Capability ;
         "A newer version beside the original canonical package can win discovery despite the original marketplace ref pin. The fixture observed failed hooks on fresh launch and cold resume in that case. Inspect native hook source and trust, then verify completion receipts to establish selection. Managed preflight qualification requires trusted hooks from the exact staged version and the same alias manifest as reviewed app-server discovery. The frontend fixture passed on Codex CLI 0.177.4 as well as 0.177.1. Desktop app adoption, shared daemon adoption and compaction remain outside this fixture." ;
     tx:partOf tx:codexPluginActiveSessionDeferral ;
     rdfs:seeAlso tx:codexMarketplaceRefPinQualification, tx:codexHookUpgradeReview, tx:codexPluginReleaseSelectionQualificationChange,
+        tx:codexRetainedUpgradeQualification,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_staged_discovery.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_staged_discovery.py>,
@@ -972,3 +973,21 @@ tx:codexManagedReleaseLaunch a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py> .
+
+
+tx:codexRetainedUpgradeQualification a tx:Capability ;
+    rdfs:label "Qualify retained Codex plugin upgrades in installer and release checks" ;
+    rdfs:comment "The standard installer check exercises CLI-only setup, opt-in enrollment, offline and damaged-bundle holds, an intentional pin and an unsupported Codex version. During a staged upgrade it checks the cached predecessor files and prior pending state as applicable. The installer fixture uses a simulated release service and CLI asset.",
+        "The macOS ARM64 release check provisions Codex CLI 0.177.4 in a disposable home. The native assignment test process receives the opt-in flag. The gate fails if a required case skips. It exercises a clean install and keeps a native assigned host running on a pinned 0.15.0 or 0.25.0 predecessor while standard setup stages the candidate. It checks effective hook sources before and after cutover and restoration, preserves predecessor bytes and requires one logical receipt across retries of the same synthetic update.",
+        "A separate native fixture checks hook review and enabled skills at the exact staged source. It exercises compaction and exact cold resume with a newer candidate pending, rejects an untrusted successor, verifies rollback and collects only the unreferenced successor. It checks that an ordinary terminal executes no fixture Tix command and creates no assignment outbox. Record native hold and review time and retained file bytes. Use disposable homes and a loopback model." ;
+    tx:partOf tx:codexPluginReleaseSelectionQualification ;
+    rdfs:seeAlso tx:codexStablePluginStaging, tx:codexManagedReleaseLaunch, tx:codexManagedReleaseRetention,
+        tx:crossHostUpgradeMatrix, tx:codexRetainedUpgradeQualificationChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#installer-and-release-qualification> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py> .

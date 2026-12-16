@@ -270,3 +270,72 @@ stays byte-identical, and uses only the fixture's local trust. It checks
 fresh hook completion and exact resume after a simulated stable successor
 becomes pending. In one run the native checks for waiting and reviewed trust
 took 103.26 and 58.80 ms, respectively.
+
+## Installer and release qualification
+
+The standard installer shell check runs the deterministic bundled-plugin
+fixture. It checks a CLI-only installation, opt-in, a hold when the bundle
+is unavailable, an operator pin, and a hold on an unsupported Codex version.
+It also checks that setup leaves cached predecessors intact while replacing
+the fixture CLI. The simulated v1.38.0 installer is separate from the
+attested v1.38.0 binary exercised in the [cross-host upgrade
+matrix](../../qa/upgrade-matrix.md).
+
+The macOS ARM64 release check runs Codex CLI 0.177.4 in disposable homes.
+The assigned-host lanes use these exact predecessor snapshots.
+
+| Plugin | Source |
+| --- | --- |
+| 0.15.0 | `3d5eacc6ab71eb102ec13bbaef35fa31fd1db5e9` |
+| 0.25.0 from Tix CLI v1.38.0 | `14d395a2a02cf292c60337071bf94c9d01997f98` |
+
+The older 0.24.0 cutover and rollback test remains available on demand.
+The mandatory release lanes isolate clean setup, 0.15.0 continuity and the
+v1.38.0/0.25.0 regression. The release check passes the native opt-in to the
+assignment test process and fails if any required case is skipped.
+
+The old worker waits on a loopback provider while standard setup stages the
+candidate. Read the exact native hook source on the old worker, new worker
+and restored old worker. Retry only the same synthetic assignment receipt.
+The fixture requires one logical delivery. The 0.15.0 outbox predates the
+separate authority table.
+
+The native selector lane checks the candidate's skill paths, including
+`agent-turn:dashboard-invite` in 0.28.0, and hook trust before startup.
+It checks hook completion, exact cold resume after
+compaction, and rejection and collection of a successor. The ordinary
+terminal has no assignment. A fixture Tix executable detects unintended Tix
+calls. The probe records startup review time and retained file bytes before
+and after collection. One local Codex 0.177.4 run with plugin 0.28.0
+spent 65.88 ms checking the held release and 56.03 ms checking the
+reviewed release. Collection reduced retained state from 2,907,910 to
+1,455,340 file bytes. The terminal can save its own preferences. The
+marketplace, plugin enrollment and hook trust entries remain unchanged
+except for the fixture's explicit native-trust setup.
+
+Run locally with Codex CLI 0.177.4 on PATH. The Mac release job provisions
+that version in a temporary npm prefix. The scripts use disposable Codex
+state and a loopback model. They do not use a user API key.
+
+```sh
+bash qa/installer.sh
+TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1 PYTHONDONTWRITEBYTECODE=1 \
+  python3 -B qa/test_assignment_upgrade.py --require-no-skips \
+  NativeAssignmentUpgrade.test_clean_current_native_install \
+  NativeAssignmentUpgrade.test_install_during_live_assignment_on_0_15 \
+  NativeAssignmentUpgrade.test_install_during_live_assignment_on_v1_38
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_native.py
+```
+
+Run signed assignment checks against the matching prebuilt hosts with
+`qa/bound_claim_next.py`. Use the `native` and `workerd` modes and pass
+`--cli` with `--native` or `--worker-config` respectively. The fixture
+uses synthetic signers for exact claim binding, intake and stale fencing.
+The signed check passed on native SQLite and local workerd.
+
+If standard setup reports a hold, read its reason. An offline launch can
+keep an already verified release. If the candidate is pending native review,
+check its alias in `/hooks` before a new eligible launch. Use the recorded
+native session ID for recovery. Use the [managed release
+registry](#retain-and-retire-managed-releases) to inspect or collect retained
+releases after their references are settled.

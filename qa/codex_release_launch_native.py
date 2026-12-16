@@ -3,15 +3,22 @@
 
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from time import perf_counter
+from time import monotonic, perf_counter
+import tomllib
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from codex_staged_discovery import NEXT, ROOT, SyntheticMarketplace, client, inventory, native_host
+import codex_hook_upgrade as native_fixture
+from codex_hook_upgrade import loopback_model, next_message
+from codex_staged_discovery import (
+    NEXT, ROOT, SyntheticMarketplace, client, inventory, native_host, qualified_tui, watched_python,
+)
+from test_codex_release_installer import FAKE_GH
 
 sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
 import codex_release_launch as launcher
@@ -23,13 +30,27 @@ class HostedFixture(SyntheticMarketplace):
     url = "https://github.com/Epiphytic/tixology.git"
 
 
-def publish(fixture, tag, commit):
+def install_bundle(fixture, tag, commit):
     bundle = fixture.root / f"{tag}.zip"
     subprocess.run([sys.executable, "-B", ROOT / ".github/scripts/bundle_codex_release.py",
-                    tag, commit, bundle], cwd=ROOT, check=True)
-    subprocess.run([sys.executable, "-B", ROOT / ".github/scripts/stage_codex_release.py",
-                    fixture.home / "tixology-releases", bundle, tag, commit, "0.177.4"], check=True)
-
+                    tag, commit, bundle], cwd=ROOT, env=fixture.env, check=True, timeout=30)
+    tools = fixture.root / "fixture-release-tools"
+    tools.mkdir(exist_ok=True)
+    github = tools / "gh"
+    github.write_text(FAKE_GH)
+    github.chmod(0o700)
+    installed = fixture.root / "fixture-cli"
+    env = {
+        **fixture.env, "PATH": str(tools) + os.pathsep + fixture.env["PATH"],
+        "BUNDLE": str(bundle), "TIX_INSTALL_DIR": str(installed), "CALLS": str(tools / "calls"),
+        "FIXTURE_RELEASE_TAG": tag, "FIXTURE_RELEASE_COMMIT": commit, "RELEASE_CASE": "",
+    }
+    result = subprocess.run(["bash", ROOT / "setup.sh"], env=env, cwd=fixture.workspace,
+                            capture_output=True, text=True, timeout=35)
+    assert result.returncode == 0 and "Pending review" in result.stdout, result.stdout + result.stderr
+    actual = subprocess.check_output([installed / "tix", "--version"], env=env, text=True).strip()
+    assert actual == "tix " + tag[1:]
+    return bundle
 
 
 def advance_fixture_pending(fixture):
@@ -60,6 +81,59 @@ def require_turn(hooks, manifest):
                and Path(hook["sourcePath"]).resolve() == manifest for hook in relevant)
 
 
+class CompactionResponses(native_fixture.Responses):
+    def do_POST(self):
+        if self.path not in ("/v1/responses", "/v1/responses/compact") or self.headers.get("Authorization"):
+            self.send_error(403)
+            return
+        json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.compacted = True
+        if self.path.endswith("/compact"):
+            data = json.dumps({
+                "id": "fixture-compact", "object": "response.compaction", "created_at": 1,
+                "output": [{"type": "compaction", "id": "fixture-summary", "encrypted_content": "opaque-fixture"}],
+                "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            }).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        item = {"id": "fixture-summary", "type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": "Fixture compact summary.", "annotations": []}]}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for event, payload in [
+            ("response.created", {"response": {"id": "fixture-compact"}}),
+            ("response.output_item.done", {"item": item}),
+            ("response.completed", {"response": {"id": "fixture-compact", "status": "completed", "output": []}}),
+        ]:
+            data = json.dumps({"type": event, **payload})
+            self.wfile.write(f"event: {event}\ndata: {data}\n\n".encode())
+
+
+def compact(fixture, session, args):
+    with patch.object(native_fixture, "Responses", CompactionResponses), loopback_model() as (server, url):
+        server.compacted = False
+        with client(fixture, url, overrides=args) as (send, messages):
+            thread = send("thread/resume", {"threadId": session, "cwd": str(fixture.workspace)}, 2)
+            assert thread["thread"]["id"] == session
+            send("thread/compact/start", {"threadId": session}, 3)
+            deadline = monotonic() + 20
+            while (message := next_message(messages, deadline)) is not None:
+                if message.get("method") == "turn/completed":
+                    assert message["params"]["turn"]["status"] == "completed"
+                    assert server.compacted
+                    return
+    raise AssertionError("Codex did not acknowledge fixture compaction")
+
+
+def release_bytes(state):
+    return sum(path.stat().st_size for path in state.rglob("*")
+               if path.is_file() and not path.is_symlink())
+
+
 def exercise(root):
     fixture = HostedFixture(root / "fixture", pinned=False)
     canonical = fixture.home / "config.toml"
@@ -68,7 +142,7 @@ def exercise(root):
     scope = {"origin": "https://fixture.invalid", "project": "fixture", "signer": "1" * 64,
              "workspace": str(fixture.workspace)}
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    publish(fixture, "v1.2.3", revision)
+    install_bundle(fixture, "v1.2.3", revision)
     fixture.publish(NEXT)
 
     command = ["codex", "exec", "--json", "Run pwd"]
@@ -83,6 +157,13 @@ def exercise(root):
     with client(fixture, "http://127.0.0.1:1/v1", overrides=[*hold.flags, *candidate.options]) as (send, _):
         hooks = inventory(send, fixture, candidate.plugin_id)
         assert all(item["trustStatus"] == "untrusted" for item in hooks)
+        [catalog] = send("skills/list", {"cwds": [str(fixture.workspace)], "forceReload": True}, 91)["data"]
+        package = candidate.hook_path.parents[1]
+        skills = {entry["name"] for entry in catalog["skills"]
+                  if Path(entry["path"]).resolve().is_relative_to(package) and entry["enabled"]}
+        expected_skills = {"agent-turn:dashboard-invite", "agent-turn:phase-dependency-review",
+                           "agent-turn:tix-knowledge"}
+        assert expected_skills <= skills, skills
     with canonical.open("a") as config:
         for item in hooks:
             config.write(f'\n[hooks.state.{json.dumps(item["key"])}]\n'
@@ -110,12 +191,52 @@ def exercise(root):
     assert resumed.selection.hook_path == selected.selection.hook_path
     with patch.dict(fixture.env, resumed.env, clear=True):
         app_server_flags = tuple(flag for flag in resumed.flags if flag != "--no-daemon")
+        compact(fixture, session, app_server_flags)
+        assert registry.session_receipt(fixture.home, session)["commit"] == revision
         with native_host(fixture, overrides=app_server_flags, resume=session) as turn:
             require_turn(turn(), resumed.selection.hook_path)
     assert registry.session_receipt(fixture.home, session)["commit"] == revision
     assert trusted_config == canonical.read_bytes()
     assert fixture.inventory(fixture.old.parent.parent) == old_cache
+    failed = registry.reserve(fixture.home, scope=scope, codex_version="0.177.4")
+    assert failed.receipt["commit"] == successor
+    holds, _ = launcher.marketplace_guard(fixture.home)
+    assert not launcher.review_native(command, fixture.env, scope, failed, hold_options=holds)
+    registry.reject(fixture.home, failed.reference)
+    assert registry.cancel(fixture.home, failed.reference)
+
+    retained = fixture.home / "tixology-releases"
+    before_cleanup = release_bytes(retained)
+    retired = registry.collect(fixture.home)
+    assert f"release-{successor}" in retired["removed"], retired
+    assert f"release-{revision}" in retired["retained"], retired
+    after_cleanup = release_bytes(retained)
+    assert after_cleanup < before_cleanup
+    rolled_back = launcher.select_launch(command, fixture.env, scope)
+    assert rolled_back.selection.receipt["commit"] == revision
+
+    [native_source] = {Path(hook["sourcePath"]) for hook in hooks}
+    assert native_source.resolve() == selected.selection.hook_path
+    alias_env, hook_log = watched_python(fixture, native_source)
+    # An ordinary, unbound terminal must not use a Tix CLI or produce
+    # assigned-session activity even though the reviewed hooks execute.
+    mock_bin = fixture.root / "ordinary-no-tix"
+    mock_bin.mkdir(mode=0o700)
+    attempted = mock_bin / "invoked"
+    fake_tix = mock_bin / "tix"
+    fake_tix.write_text('#!/bin/sh\ntouch "$FIXTURE_FORBIDDEN_TIX_CALL"\nexit 99\n')
+    fake_tix.chmod(0o700)
+    alias_env.update(PATH=str(mock_bin) + os.pathsep + alias_env["PATH"], FIXTURE_FORBIDDEN_TIX_CALL=str(attempted))
+    assert trusted_config == canonical.read_bytes()
+    qualified_tui(fixture, rolled_back.flags, alias_env, hook_log)
+    assert not attempted.exists()
+    assert not (Path(alias_env["XDG_STATE_HOME"]) / "tixology/action-outbox").exists()
+    before_tui = tomllib.loads(trusted_config.decode())
+    after_tui = tomllib.loads(canonical.read_text())
+    fields = ("hooks", "plugins", "marketplaces", "cli_auth_credentials_store")
+    assert all(before_tui.get(key) == after_tui.get(key) for key in fields)
     assert not list(selected.selection.hook_path.parents[1].rglob("__pycache__"))
+    print(f"Retained release state: {before_cleanup} bytes before collection, {after_cleanup} bytes after")
     print(f"Codex 0.177.4 native holds/review {wait_ms:.2f} ms / {trusted_ms:.2f} ms; "
           "fresh and exact resumed hooks completed; canonical Git source and cache preserved")
 

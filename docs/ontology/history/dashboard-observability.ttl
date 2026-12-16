@@ -562,7 +562,9 @@ tx:browserDashboardOntologyExplorerChange a tx:PullRequest ;
 tx:history tx:includes tx:privateDashboardInvitationDeliveryChange .
 
 tx:privateDashboardInvitationDeliveryChange a tx:PullRequest ;
-    tx:number 470 ; tx:state "open" ;
+    tx:number 470 ; tx:state "merged" ;
+    tx:mergeCommit commit:359640960be189e85146946470133f88a6e8daeb ;
+    tx:mergedAt "2026-12-16T00:40:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/470> ;
     rdfs:label "feat(cli): deliver single-use dashboard invitations through private channels" ;
     tx:workItem "dash-web-06" ;

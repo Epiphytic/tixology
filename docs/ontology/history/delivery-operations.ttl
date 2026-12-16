@@ -3131,3 +3131,26 @@ tx:checkNativeCodexTrustBeforeManagedReleaseLaunch a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py> .
+
+
+tx:history tx:includes tx:codexRetainedUpgradeQualificationChange .
+
+tx:codexRetainedUpgradeQualificationChange a tx:PullRequest ;
+    tx:number 471 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/471> ;
+    rdfs:label "test(codex): qualify retained upgrades in installer and release checks" ;
+    tx:workItem "codex-upgrade-05" ;
+    tx:follows tx:codexManagedReleaseLaunchChange, tx:crossHostUpgradeMatrixChange, tx:privateDashboardInvitationDeliveryChange ;
+    tx:affects tx:codexRetainedUpgradeQualification, tx:codexPluginReleaseSelectionQualification,
+        tx:codexStablePluginStaging, tx:cliInstaller, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Run deterministic hold and enrollment cases in the installer check. Add the native macOS ARM64 gate for retained assignments and exact session recovery. Exercise the shipped dashboard invitation skill from its verified release-specific source. Reconcile both graphs and record the merge of PR 470." ;
+    tx:verification "The workflow contract test failed before the native gate was added. A simulated container ownership mismatch failed before the pinned-source lookup was scoped to the fixture checkout. Both passed after correction. The workflow contract rejected seven mutations covering the main-push gate, timeout, credential persistence, checkout depth and each of the three required native tests. The existing 0.24.0 cutover test remains available on demand. Moving the opt-in flag from the assignment command to a separate echo initially passed. The expanded test rejects absent, disabled and misplaced flags. Running with opt-in absent initially exited successfully after a skip. The required-case runner now exits unsuccessfully on that skip. The 55 workflow and release tests, installer shell with nine Python cases, and six default assignment tests passed. A temporary npm prefix installed and reported native Codex CLI 0.177.4.",
+        "At the rebased plugin 0.28.0 revision, three native clean and assigned install tests passed in 66.07 seconds and passed again in 96.02 seconds with skips treated as failures. The assigned runs used Git-pinned 0.15.0 and v1.38.0's 0.25.0 plugin snapshots with native exec. A separate native app-server and terminal probe checked the staged dashboard-invite skill, native trust, exact compaction and cold resume, rollback, collection and an unbound PTY with zero Tix calls. Hold and review checks took 65.88 and 56.03 ms. Collection reduced state from 2907910 to 1455340 file bytes.",
+        "Separate signed loopback regressions passed against prebuilt native SQLite and local workerd for bound claim-next, exact intake and stale fencing. Installer provenance replies and CLI assets were simulated. Native hook hashes were approved only inside the disposable fixture. Native Codex and pinned plugin execution were exercised directly. PR 468 records the separate attested v1.38.0 CLI run." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/471/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#installer-and-release-qualification> .
