@@ -19,7 +19,8 @@ REPO = Path(__file__).resolve().parents[1]
 OPERATOR = REPO / "deploy/native-pool/install-plugin-cutover.py"
 PUBLISHED_0137 = "5fc8d3200718d8938e942b946839820b61c4b617"
 PUBLISHED_0138 = "1196526e705e0b33478c5815a09cd543889f4c00"
-PUBLISHED_0280 = "6a7bf60c19d1e2214e056c794d20e70d58330705"
+# PR 400 introduced the capability probe and execution brief together.
+BRIEF_VERSION = (0, 23, 0)
 REVISION = os.getenv("NATIVE_POOL_REVIEWED_PLUGIN", PUBLISHED_0138)
 LEGACY_REVISION = "3e9041e2c0cb5aacbc15941ac00ba99dced5a0af"
 SOURCES = (
@@ -143,6 +144,10 @@ class CutoverTest(unittest.TestCase):
                                    cwd=REPO, capture_output=True)
             if probe.returncode:
                 raise RuntimeError(f"Fetch the exact plugin source {revision} before qualification")
+        manifest = subprocess.check_output(
+            ["git", "show", f"{REVISION}:integrations/agent-turn/plugin.json"], cwd=REPO,
+        )
+        cls.expects_brief = tuple(map(int, json.loads(manifest)["version"].split("."))) >= BRIEF_VERSION
         cls.hook_trust = cls.operator.inspect_hooks(REVISION, cls.codex)
 
     def setUp(self):
@@ -271,11 +276,11 @@ class CutoverTest(unittest.TestCase):
         self.assertEqual(binding.parent.parent, slot / "loop")
         self.assertTrue(binding.parent.name.startswith("claim-"))
         self.assertEqual(binding.name, "binding.json")
-        self.assertEqual(args[6:], ["--execution-brief"] if REVISION == PUBLISHED_0280 else [])
+        self.assertEqual(args[6:], ["--execution-brief"] if self.expects_brief else [])
 
     def assert_capability_probes(self, *workers):
         actual = list(map(json.loads, self.probes.read_text().splitlines())) if self.probes.exists() else []
-        self.assertEqual(actual, [list(worker) for worker in workers] if REVISION == PUBLISHED_0280 else [])
+        self.assertEqual(actual, [list(worker) for worker in workers] if self.expects_brief else [])
 
     def protected(self, slot):
         files = ("plugin-runtime.json", "guardian-identity-selection.json", "provision.json",

@@ -3460,14 +3460,16 @@ tx:reviewHistoricalNonDeliveryWithoutReattachment a tx:Decision ;
 
 tx:history tx:includes tx:nativePool028QualificationQuickStartChange .
 
-tx:nativePool028QualificationQuickStartChange a tx:Change ;
-    rdfs:label "Qualify agent-turn 0.28.0 and document build pool startup" ;
-    rdfs:comment "Extend the operator fixture to check manifest trust by key and hash, claim capability detection, execution-brief arguments and retained-generation recovery. Correct the operator guide to require all reviewed hook hashes for the selected release. Add the executable startup procedure to the phase review skill and link to it from the worktree setup skill. Record both graph updates and reconcile the merge of PR 487." ;
+tx:nativePool028QualificationQuickStartChange a tx:PullRequest ;
+    tx:number 488 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/488> ;
+    rdfs:label "fix(workflow): make pool startup executable and qualify agent-turn 0.28.0" ;
+    rdfs:comment "Extend the operator fixture to check manifest trust by key and hash, claim capability detection, execution-brief arguments and retained-generation recovery. Correct the operator guide to require all reviewed hook hashes for the selected release. Add executable task and shared project startup to the phase review skill. Add a task-mode retry for failed preflight before a claim. Link to startup from the worktree setup skill. Record both graph updates and reconcile the merge of PR 487." ;
     tx:affects tx:nativePoolPhasedPluginCutover, tx:nativePoolQuickStart, tx:repositoryOntologies, tx:supervisedWorkerLoop ;
-    tx:evidence commit:6a7bf60c19d1e2214e056c794d20e70d58330705,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/488/files>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/plugin-cutover.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#start-a-build-pool>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md> ;
-    tx:verification "The quick start test runs the published Bash block with a real disposable Git worktree and synthetic Tix and launcher commands. It checks the enrolled signer and one-assignment launch. It verifies refusal with retained slot state and when the assigned tix is absent from the ready result." ;
+    tx:verification "The quick start tests run the published Bash block with real disposable Git worktrees and synthetic Tix and launcher commands. They check task and shared signer selection, one-assignment launch, the signing socket and HTTPS project host permissions. Task cases check retry with an empty loop and refusal with retained state or an incorrect ready result. Shared startup was tested only with synthetic Tix and launcher commands. The released agent-turn 0.28.0 package under test is from merge 6a7bf60c19d1e2214e056c794d20e70d58330705." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_plugin_cutover.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_quickstart.py> .

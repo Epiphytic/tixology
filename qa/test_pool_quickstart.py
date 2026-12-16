@@ -27,11 +27,18 @@ class QuickStart(unittest.TestCase):
             (plugin / "scripts/agent-launch.py").write_text(
                 'import os, sys, json\nfrom pathlib import Path\n'
                 'Path(os.environ["TRACE"]).write_text(json.dumps([os.getcwd(), *sys.argv[1:]]))\n')
+            provision = plugin / "scripts/phased-worker.sh"
+            provision.write_text("""#!/bin/sh
+test "$1" = op-1 || exit 1
+touch "$2"
+printf '{"identity":{"public_key":"%s"}}' "$KEY"
+""")
+            provision.chmod(0o700)
             cli = root / "tix"
             cli.write_text("""#!/bin/sh
 case "$*" in
-  "init --worktree --task $TASK") touch enrolled ;;
-  'credentials workspace') test -f enrolled || exit 1; printf '{"public_key":"%s","origin":"https://example.org"}' "$KEY" ;;
+  "init --worktree --task $TASK") touch ../enrolled ;;
+  'credentials workspace') test -f ../enrolled || exit 1; printf '{"public_key":"%s","origin":"https://example.org"}' "$KEY" ;;
   'session run --no-prompt -- '*) shift 4; export TIXOLOGY_SESSION_SOCKET="/tmp/fake socket"; exec "$@" ;;
   pubkey) echo "$KEY" ;;
   'ready') echo "$READY" ;;
@@ -52,12 +59,14 @@ esac
             result = run()
             self.assertEqual(result.returncode, 0, result.stderr)
             work, *args = json.loads(trace.read_text())
-            self.assertTrue((Path(work) / "enrolled").exists())
+            self.assertTrue((Path(work).parent / "enrolled").exists())
             self.assertEqual(args[args.index("--expected-signer")+1], env["KEY"])
             self.assertEqual(args[args.index("--max-tickets")+1], "1")
             self.assertEqual(args[args.index("--")+1], "codex")
             self.assertIn('permissions.builder.network.unix_sockets={ "/tmp/fake socket" = "allow" }', args)
             self.assertIn('permissions.builder.network.domains={ "example.org" = "allow" }', args)
+            self.assertIn("prepare-review-handoff", args[-1])
+            self.assertIn("prepare-completion", args[-1])
             loop = Path(args[args.index("--loop")+1])
             retained = loop / "retained"
             retained.write_text("held")
@@ -65,10 +74,32 @@ esac
             self.assertNotEqual(run().returncode, 0)
             self.assertEqual(retained.read_text(), "held")
             self.assertFalse(trace.exists())
+            env["POOL_MODE"] = "retry-preflight"
+            self.assertNotEqual(run().returncode, 0)
+            self.assertFalse(trace.exists())
+            retained.unlink()
+            env["KEY"] = "b" * 64
+            self.assertNotEqual(run().returncode, 0)
+            self.assertFalse(trace.exists())
+            env["KEY"] = "a" * 64
+            retry = run()
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertEqual(json.loads(trace.read_text()), [work, *args])
+            trace.unlink()
+            del env["POOL_MODE"]
             env["TASK"] = "other"
             self.assertNotEqual(run().returncode, 0)
-            self.assertTrue((loop.parent.parent / "other/work/enrolled").exists())
+            self.assertTrue((loop.parent.parent / "other/enrolled").exists())
             self.assertFalse(trace.exists())
+
+            env.update(TASK="phase", POOL_MODE="shared", OPERATION="op-1",
+                       PROJECT_HOST="example.org")
+            shared = run()
+            self.assertEqual(shared.returncode, 0, shared.stderr)
+            shared_work, *shared_args = json.loads(trace.read_text())
+            self.assertTrue((Path(shared_work).parent / "identity.json").is_file())
+            self.assertFalse((Path(shared_work).parent / "enrolled").exists())
+            self.assertEqual(shared_args[shared_args.index("--expected-signer")+1], env["KEY"])
 
 
 if __name__ == "__main__":
