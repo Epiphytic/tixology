@@ -66,3 +66,71 @@ class Schedule(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.schedule("--disable-auto-updates")
         self.assertFalse(service.exists())
+
+    def local_checkout(self):
+        repo = self.root / "local ' source"
+        repo.mkdir()
+        self.source = repo
+        def git(*args):
+            return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+        git("init", "-q")
+        git("config", "user.email", "test@example.invalid")
+        git("config", "user.name", "Fixture")
+        git("config", "commit.gpgsign", "false")
+        for name in (".github/scripts/bundle_codex_release.py", ".github/scripts/stage_codex_release.py",
+                     "integrations/agent-turn/plugin.json", "integrations/agent-turn/hooks/hooks.json"):
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_bytes((fixture.ROOT / name).read_bytes())
+        cli = repo / "crates/cli"
+        cli.mkdir(parents=True)
+        (cli / "Cargo.toml").write_text("fixture")
+        cargo = self.root / "cargo"
+        cargo.write_text("""#!/bin/sh
+set -eu
+test "$*" = 'build --locked --release --manifest-path crates/cli/Cargo.toml --bin tix'
+test "$(cat crates/cli/Cargo.toml)" = fixture
+mkdir -p "$CARGO_TARGET_DIR/release"
+echo build >> "$HOME/builds"
+printf '#!/bin/sh\\necho "tix %s"\\n' "$TIX_RELEASE_VERSION" > "$CARGO_TARGET_DIR/release/tix"
+chmod +x "$CARGO_TARGET_DIR/release/tix"
+""")
+        cargo.chmod(0o700)
+        git("add", ".")
+        git("commit", "-qm", "first")
+        return git
+
+    def test_local_once_and_scheduled(self):
+        import json
+        git = self.local_checkout()
+        self.enable()
+        first = git("rev-parse", "HEAD")
+        manifest = self.source / "crates/cli/Cargo.toml"
+        manifest.write_text("dirty")
+        args = ["--local-repo", str(self.source)]
+        self.install("--update-if-newer", *args)
+        binary = self.root / "bin/tix"
+        self.assertIn(first, subprocess.check_output([binary, "--version"], text=True))
+        self.assertEqual(json.loads((self.state / "local.json").read_text())["tag"], "local-" + first)
+        for tool in ["launchctl", "systemctl"]:
+            path = self.root / tool
+            path.write_text("#!/bin/sh\nexit 0\n")
+            path.chmod(0o700)
+        self.schedule("--enable-auto-updates", "15", *args)
+        runner = self.root / ".local/share/tixology/updates/check"
+        def check():
+            subprocess.run([runner], env=self.env, cwd="/", check=True, timeout=15, capture_output=True)
+        check()
+        self.assertEqual((self.root / "builds").read_text(), "build\n")
+        git("commit", "--allow-empty", "-qm", "next")
+        check()
+        second = git("rev-parse", "HEAD")
+        self.assertIn(second, subprocess.check_output([binary, "--version"], text=True))
+        git("commit", "-qam", "broken")
+        with self.assertRaises(subprocess.CalledProcessError):
+            check()
+        self.assertIn(second, subprocess.check_output([binary, "--version"], text=True))
+        self.assertEqual(json.loads((self.state / "local.json").read_text())["tag"], "local-" + second)
+        self.assertFalse(self.calls.exists())
+        self.install("--update-if-newer")
+        self.assertFalse((self.state / "local.json").exists())
+        self.assertEqual(json.loads((self.state / "pending.json").read_text())["tag"], "v1.2.3")

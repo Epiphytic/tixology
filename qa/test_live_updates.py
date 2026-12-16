@@ -18,6 +18,17 @@ class LiveUpdates(unittest.TestCase):
     run_stage = registry.ReleaseRegistry.run_stage
     launch = registry.ReleaseRegistry.launch
 
+    def test_local_selection_and_stable_retention(self):
+        import test_codex_release_stage as fixture
+        self.publish(registry.FIRST, "v1.2.3")
+        self.write_bundle(commit=registry.SECOND, tag="v0.0.0")
+        local = fixture.stage.stage(self.state, self.bundle, "v0.0.0", registry.SECOND, "0.177.4", local=True)
+        self.assertNotEqual(local["commit"], registry.SECOND)
+        self.assertEqual(self.launch().receipt["commit"], local["commit"])
+        self.assertEqual(registry.collect(self.home)["removed"], [])
+        self.publish(registry.SECOND, "v1.3.0")
+        self.assertEqual(self.launch().receipt["commit"], registry.SECOND)
+
     def test_follow_and_pin(self):
         self.publish(registry.FIRST, "v1.2.3")
         old = self.launch()

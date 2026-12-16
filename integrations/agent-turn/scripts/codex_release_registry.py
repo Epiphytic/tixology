@@ -211,18 +211,25 @@ def release_record(row, pinned=False):
                                                    if pinned else RELEASE_RECORD)
             and row["format"] == 1 and row["status"] == "pending" and matches(SHA, row["commit"])
             and row["candidate"] == "release-" + row["commit"] and row["marketplace"] == alias(row["commit"])
-            and isinstance(row["tag"], str) and row["tag"].startswith("v")
-            and matches(VERSION, row["tag"][1:]) and matches(VERSION, row["plugin_version"])
+            and isinstance(row["tag"], str)
+            and ((row["tag"].startswith("v") and matches(VERSION, row["tag"][1:]))
+                 or (re.fullmatch(r"local-[a-f0-9]{40}", row["tag"])
+                     and hashlib.sha256(row["tag"].encode()).hexdigest()[:40] == row["commit"]))
+            and matches(VERSION, row["plugin_version"])
             and matches(DIGEST, row["bundle_sha256"])
             and (not pinned or all(matches(DIGEST, row[key]) for key in ("manifest_sha256", "marketplace_sha256"))))
 
 
 def pending(state):
+    return read_pending(state, "local.json") or read_pending(state, "pending.json")
+
+
+def read_pending(state, name):
     try:
-        row = json.loads(file_bytes(state / "pending.json", 0o600, 4096))
+        row = json.loads(file_bytes(state / name, 0o600, 4096))
     except FileNotFoundError:
         return None
-    if not release_record(row):
+    if not release_record(row) or (name == "local.json") != row["tag"].startswith("local-"):
         raise ValueError("invalid pending release")
     return row
 
@@ -565,13 +572,14 @@ def retire(state, row):
 
 
 def collect_locked(state, value):
-    staged = pending(state)
     retained = {}
     for key in ("active", "previous"):
         if value[key]:
             retained.setdefault(f"release-{value[key]}", []).append(key + " good selection")
-    if staged is not None and staged["commit"] not in value["rejected"]:
-        retained.setdefault(staged["candidate"], []).append("pending selection")
+    for name in ("local.json", "pending.json"):
+        staged = read_pending(state, name)
+        if staged is not None and staged["commit"] not in value["rejected"]:
+            retained.setdefault(staged["candidate"], []).append("pending selection")
     session_refs = set(value["sessions"].values())
     stale = []
     observed = {}
