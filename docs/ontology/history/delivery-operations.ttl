@@ -3048,7 +3048,9 @@ tx:keepCodingSignerScopedToHost a tx:Decision ;
 tx:history tx:includes tx:codexStablePluginStagingChange .
 
 tx:codexStablePluginStagingChange a tx:PullRequest ;
-    tx:number 462 ; tx:state "open" ;
+    tx:number 462 ; tx:state "merged" ;
+    tx:mergeCommit commit:a6accaef3506dd5b7d40374c948f09486faab740 ;
+    tx:mergedAt "2026-12-15T23:49:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/462> ;
     rdfs:label "feat(codex): stage verified stable plugin bundles during setup" ;
     tx:workItem "codex-upgrade-02" ;
@@ -3071,3 +3073,29 @@ tx:publishVerifiedCodexCandidateBeforeSelection a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/setup.sh> .
+
+
+tx:history tx:includes tx:codexManagedReleaseRetentionChange .
+
+tx:codexManagedReleaseRetentionChange a tx:PullRequest ;
+    tx:number 465 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/465> ;
+    rdfs:label "feat(codex): track release use and recover retained selections" ;
+    tx:workItem "codex-upgrade-04" ;
+    tx:follows tx:codexStablePluginStagingChange, tx:codexPluginReleaseSelectionQualificationChange ;
+    rdfs:comment "Add the staged digest anchor, managed release references and exact-resume receipts. Retain active, previous good and in-use releases. Add explicit rejection, rollback and guarded collection. Keep launcher wiring in its own change. Reconcile both graphs and record the verified merges of PRs 462, 463 and 464." ;
+    tx:affects tx:codexManagedReleaseRetention, tx:codexStablePluginStaging, tx:verification, tx:repositoryOntologies ;
+    tx:verification "The new registry tests failed before the implementation. A terminal cleanup retry also failed after an earlier collector removed its reference, then passed after the idempotency fix. Twenty-three disposable tests passed, including interrupted activation, parallel reservations, live and stopped process tracking, exact resume, old-release retention during startup refresh, rejection, rollback, forged scope or pin, foreign alias and unverifiable inventory. The installer shell checks passed.",
+        "Native Codex CLI 0.177.4 refreshed the canonical cached plugin in a disposable home while the registry-owned old alias stayed discoverable. The old alias, new alias and exact resumed old alias each exposed six untrusted native hooks at the expected source. The native configuration was byte-identical. The first reservation took 15.64 ms in one recorded run. With 128 reservations held by one synthetic process, reservation median and 95th percentile were 4.58 and 5.12 ms and collection took 3.53 ms with all references retained." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/465/files>,
+        <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/qa/test_codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/qa/codex_release_registry_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/docs/workflow/codex-plugin-release-selection.md#retain-and-retire-managed-releases> .
+
+tx:keepCodexReleaseReferencesThroughExactResume a tx:Decision ;
+    rdfs:label "Pin managed Codex release references before native startup" ;
+    rdfs:comment "Serialize staging, reservation and collection with the same lock. Bind each reference to the exact home, scope and staged manifest. Release-specific runtime copies isolate retained sessions from a canonical marketplace refresh. Keep the previous good release and retain a release whenever use cannot be determined." ;
+    tx:recordedIn tx:codexManagedReleaseRetentionChange ;
+    tx:affects tx:codexManagedReleaseRetention, tx:codexStablePluginStaging ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/integrations/agent-turn/scripts/codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/159fe3ab74dacce143076ebc3f30f4a38d4980f9/.github/scripts/stage_codex_release.py> .

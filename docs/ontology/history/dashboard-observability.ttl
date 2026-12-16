@@ -511,7 +511,9 @@ tx:checkCurrentWrappedIdentityBeforeSigning a tx:Decision ;
 tx:history tx:includes tx:authenticatedBrowserDashboardChange .
 
 tx:authenticatedBrowserDashboardChange a tx:PullRequest ;
-    tx:number 463 ; tx:state "open" ;
+    tx:number 463 ; tx:state "merged" ;
+    tx:mergeCommit commit:1dd933ef98efe0b890b5dee6674c0beee3da0b2a ;
+    tx:mergedAt "2026-12-15T23:55:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/463> ;
     rdfs:label "feat(dashboard): authorize enrolled viewers before rendering data" ;
     tx:workItem "dash-web-05" ;
