@@ -3249,7 +3249,9 @@ tx:phaseRelease1390AfterNativeRuntimeFix a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare a new v1.39.0 candidate after the native Codex check failed on PR 476. Include the merges of PRs 476 and 477 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 477." ;
     tx:verification "Preparation run 49727820800 succeeded at 0ae33c0c. All 62 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 10612-byte file had SHA-256 e9a4a98025d71cd13ea4b070f59969c08b393333fe4f8cb1a715402e5b6bfccf." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/478/files>,
+    tx:verification "The installer check found missing compiler inputs. Release run 49728273396 was cancelled before tag creation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/49728273396>,
+        <https://github.com/Epiphytic/tixology/pull/478/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/49727820800>,
         <https://github.com/Epiphytic/tixology/blob/57ee0a9de3d46d8487c2a583b52607908433cf1d/releases/v1.39.0.md>,
         commit:57ee0a9de3d46d8487c2a583b52607908433cf1d .
@@ -3285,7 +3287,9 @@ tx:history tx:includes tx:phaseRelease1390InputFix .
 
 tx:phaseRelease1390InputFix a tx:PullRequest ;
     rdfs:label "fix(release): include ontology and embedded plugin compiler inputs" ;
-    tx:number 480 ; tx:state "open" ;
+    tx:number 480 ; tx:state "merged" ;
+    tx:mergeCommit commit:4e8dccdcd75cc10c90a5114b7e98037ca220d571 ;
+    tx:mergedAt "2026-12-16T05:56:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/480> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390AfterNativeRuntimeFix, tx:postReleaseCodexAdoptionChange ;
@@ -3295,3 +3299,20 @@ tx:phaseRelease1390InputFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/480/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/49728273396/job/153188422182>,
         commit:4b4ba4ff0e47532a65d4fe837c327d99f86b21c4 .
+
+tx:history tx:includes tx:phaseRelease1390AfterInputFix .
+
+tx:phaseRelease1390AfterInputFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.39.0" ;
+    tx:number 481 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/481> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390InputFix ;
+    tx:supersedes tx:phaseRelease1390AfterNativeRuntimeFix ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare a new v1.39.0 candidate after the installer check failed on PR 478. Include the merges of PRs 478, 479 and 480 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 480." ;
+    tx:verification "Preparation run 49730567914 succeeded at 4e8dccdc. All 65 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 11099-byte file had SHA-256 dafed160dfce2a2e5946c085af7581c6b931ae31de9557b626564fff8d633501." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/481/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49730567914>,
+        <https://github.com/Epiphytic/tixology/blob/94a9a10f457c13d5e87b9471ac725c4aeb3e1c98/releases/v1.39.0.md>,
+        commit:94a9a10f457c13d5e87b9471ac725c4aeb3e1c98 .
