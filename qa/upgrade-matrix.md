@@ -93,17 +93,22 @@ python3 -B qa/graph_solvability_oracle_digest.py --check
 ## Recorded qualification
 
 The v1.38.0 predecessor and the debug candidate built at
-`59a1c3934693fdf8d17505780c8b5b4466cb7749` (CLI reports 0.1.0)
+`435d10112d22038a1c2a542da7c8de218b7e2c77` (CLI reports 0.1.0)
 passed schema 112 to 123 on native SQLite and local workerd. The normalized
 parity SHA-256 was
 `617fb6ce6ca865398915e9e181c189b58dfdded393b595074cccb97ff7019548`.
 
 | Signed retained-status profile | Samples | Median ms | Maximum ms |
 | --- | ---: | ---: | ---: |
-| Native SQLite | 12 | 26.50 | 60.84 |
-| Local workerd | 12 | 7.56 | 9.40 |
+| Native SQLite | 12 | 21.47 | 51.94 |
+| Local workerd | 12 | 6.55 | 7.52 |
 
-Both CLI versions agreed on the original and new workflow pins before and
+A second run with the first input inventory pinned reproduced the same digest.
+The installed-plugin fixture also passed at this revision.
+
+The following preview and catalog measurements were collected before #467
+at `59a1c3934693fdf8d17505780c8b5b4466cb7749`. They cover the workflow
+preview only and exclude the dashboard changes. Both CLI versions agreed on the original and new workflow pins before and
 after restart on both workflow-role-preview hosts. The local catalog
 contained 32 entries and used 105,282 bytes. Over 12 launches in each
 condition, the median and p95 were 8.03 and 11.27 ms without consent,
