@@ -1,7 +1,74 @@
 ---
 name: phase-dependency-review
-description: Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
+description: Initialize and start a build pool, launch a fresh worker or restart a slot. Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
 ---
+
+## Start a build pool
+
+Start in the enrolled operator checkout. Run `tix ready`. Check the assigned
+role and reviewer. For ordinary project dispatch, use [shared builders](#enroll-phased-builders).
+For a mixed queue with operator or recovery work, start one isolated worker
+per authorized leaf tix. Use this block once per slot in a fresh Bash process.
+Set `TASK` to the tix ID. Set `PLUGIN` to the absolute directory two levels
+above this skill directory. Use a reviewed Git revision for `BASE` (default
+`origin/main`). Install Git, jq, Python 3, tix and Codex first. Verify the
+installed worker hooks in Codex. Do not run inside another signing session.
+
+```bash
+set -euo pipefail
+umask 077
+: "${TASK:?Set TASK}" "${PLUGIN:?Set PLUGIN}"
+[[ $TASK =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $PLUGIN = /* ]]
+[[ -f "$PLUGIN/scripts/agent-launch.py" ]]
+[[ -z ${TIXOLOGY_SESSION_SOCKET+x} && -z ${TIXOLOGY_SESSION_CAPABILITY+x} ]]
+[[ -z ${TIXOLOGY_IDENTITY_FILE+x} && -z ${TIXOLOGY_PROFILE+x} && -z ${TIXOLOGY_TURN_BINDING+x} ]]
+base=$(git rev-parse --verify "${BASE:-origin/main}^{commit}")
+slot="$HOME/.local/state/tixology/build-pool/$TASK"
+branch="build/$TASK"
+mkdir -p "$(dirname "$slot")"
+mkdir "$slot"
+mkdir "$slot/loop"
+tix comment "$TASK" "Worktree $slot/work, branch $branch at $base. Coordinator owns cleanup."
+git worktree add -b "$branch" "$slot/work" "$base"
+cd "$slot/work"
+tix init --worktree --task "$TASK"
+tix credentials workspace > "$slot/enrollment.json"
+key=$(jq -er '.public_key | select(test("^[0-9a-f]{64}$"))' "$slot/enrollment.json")
+[[ $(tix pubkey) = "$key" ]]
+tix ready | jq -e --arg id "$TASK" 'map(.id) == [$id]' >/dev/null
+domain=$(jq -er '.origin | capture("^https://(?<host>[A-Za-z0-9.-]+)(:[0-9]+)?/?$").host' "$slot/enrollment.json")
+tix session run --no-prompt -- bash -eu -c '
+  socket=$(printf %s "$TIXOLOGY_SESSION_SOCKET" | jq -Rs .)
+  python3 -B "$1/scripts/agent-launch.py" --loop "$2/loop" \
+    --expected-signer "$3" --max-tickets 1 -- codex exec -m gpt-6.2-sol \
+    --enable network_proxy -c "default_permissions=\"builder\"" \
+    -c "permissions.builder.extends=\":workspace\"" \
+    -c "permissions.builder.network.enabled=true" \
+    -c "permissions.builder.network.mode=\"full\"" \
+    -c "permissions.builder.network.enable_socks5=false" \
+    -c "permissions.builder.network.dangerously_allow_all_unix_sockets=false" \
+    -c "permissions.builder.network.unix_sockets={ $socket = \"allow\" }" \
+    -c "permissions.builder.network.domains={ \"$4\" = \"allow\" }" \
+    -c "shell_environment_policy.inherit=\"all\"" \
+    -c "shell_environment_policy.include_only=[\"PATH\",\"HOME\",\"LANG\",\"TMPDIR\",\"TIXOLOGY_*\",\"XDG_STATE_HOME\",\"XDG_CONFIG_HOME\"]" \
+    "Verify the assignment and latest comment. Build and test only this tix. Submit evidence for independent review. Do not merge or deploy."
+' worker "$PLUGIN" "$slot" "$key" "$domain"
+```
+
+The signing session permits the worker socket and the HTTPS project host.
+The launcher checks the signer and host before a claim.
+In a second operator terminal run `tix status "$TASK"` and
+`tix actions list "$TASK"`. Match the claimant to the saved key. Verify a
+recent test result or a worktree change for this generation. A wait, PID
+or heartbeat alone does not prove progress. Stop on repeated failures.
+
+If the directory exists, inspect the original slot. Do not initialize it
+again. Check the signed status and the prior supervisor. Preserve a held
+claim, dirty worktree or uncertain handoff for reconciliation. For a verified
+restart with no live supervisor, use the same worktree, signer and loop.
+Set `slot` and `key` from the original path and enrollment above. From that worktree, run the block from `domain=` through the end. After signed closeout and integration,
+check for live users and changes. Remove the worktree with `git worktree remove`.
+Retire the worker and remove unused slot files after evidence review.
 
 Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, issues, problems, and new work from the phase in native Tix. Read the capture reply for likely duplicates before dispatching a follow-up.
 

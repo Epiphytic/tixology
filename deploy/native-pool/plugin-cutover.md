@@ -29,7 +29,7 @@ commit before you approve the hashes.
 The installer applies the hook adapter in `plugin-hook-alias.patch` to
 the staged package. Review the adapter with the operator change. The
 adapter checks the release alias, installed manifest, package version,
-and six trusted hook hashes.
+and all trusted hook hashes for that release.
 
 Each worker uses its original Codex home. Activation adds a code-only
 cache link for the reviewed release. The launch command selects that

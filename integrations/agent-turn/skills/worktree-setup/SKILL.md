@@ -1,7 +1,11 @@
 ---
 name: worktree-setup
-description: Set up Tixology for a Git repository or enroll a linked Git worktree for a named tix or phase when asked to configure Tixology worktree access.
+description: Start a build pool or fresh worker. Set up Tixology for a Git repository or enroll a linked Git worktree for a named tix or phase when asked to configure Tixology worktree access.
 ---
+
+**Pool startup** — [Start a build pool](../phase-dependency-review/SKILL.md#start-a-build-pool).
+Use the first Bash block for a fresh task worker. Use the shared pool procedure
+for project dispatch. Check retained state before a restart.
 
 When authorized Tixology work exposes a learning, workaround, bug, issue, or problem, use [record-findings](../record-findings/SKILL.md) to capture it and any new work in native Tix. Keep ordinary unbound sessions unmanaged.
 
