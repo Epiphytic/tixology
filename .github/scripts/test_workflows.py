@@ -443,8 +443,20 @@ class ReleaseWorkflows(unittest.TestCase):
     def test_release_checks_run_local_codex_upgrade_fixtures(self):
         jobs = workflow("release-checks.yml")["jobs"]
         native = jobs["codex-native"]
+        self.assertEqual(native.get("if"), MAIN_PUSH)
+        self.assertEqual(native.get("timeout-minutes"), "18")
         self.assertEqual(native["runs-on"], {"group": "epiphytic-ci", "labels": MAC})
+        checkout = native["steps"][0]
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"], {
+            "ref": MAIN_SHA, "fetch-depth": "0", "persist-credentials": "false",
+        })
         commands = "\n".join(step.get("run", "") for step in native["steps"])
+        self.assertEqual(re.findall(r"(?m)^ +NativeAssignmentUpgrade\.(\w+)\b", commands), [
+            "test_clean_current_native_install",
+            "test_install_during_live_assignment_on_0_15",
+            "test_install_during_live_assignment_on_v1_38",
+        ])
         self.assertIn("0.177.4", commands)
         self.assertIn("qa/codex_release_launch_native.py", commands)
         self.assertIn("qa/test_assignment_upgrade.py", commands)

@@ -289,6 +289,10 @@ The assigned-host lanes use these exact predecessor snapshots.
 | 0.15.0 | `3d5eacc6ab71eb102ec13bbaef35fa31fd1db5e9` |
 | 0.25.0 from Tix CLI v1.38.0 | `14d395a2a02cf292c60337071bf94c9d01997f98` |
 
+The older 0.24.0 cutover and rollback test remains available on demand.
+The mandatory release lanes isolate clean setup, 0.15.0 continuity and the
+v1.38.0/0.25.0 regression.
+
 The old worker waits on a loopback provider while standard setup stages the
 candidate. Read the exact native hook source on the old worker, new worker
 and restored old worker. Retry only the same synthetic assignment receipt.
