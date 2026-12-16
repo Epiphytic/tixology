@@ -881,7 +881,9 @@ tx:history tx:includes tx:compactKnowledgeReceiptCheck .
 
 tx:compactKnowledgeReceiptCheck a tx:PullRequest ;
     rdfs:label "test(knowledge): check compact suggestion receipt before full evidence" ;
-    tx:number 486 ; tx:state "open" ;
+    tx:number 486 ; tx:state "merged" ;
+    tx:mergeCommit commit:40d4795b1938e01a5cc1b7f54251a99fb48d459f ;
+    tx:mergedAt "2026-12-16T07:14:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/486> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:scopedKnowledgeGuidanceChange, tx:schema23AcceptanceReplayChange ;

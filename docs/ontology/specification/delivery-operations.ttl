@@ -208,7 +208,7 @@ tx:cliReleasePublication a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.37.0.md>,
         tx:phaseRelease1390, tx:phaseRelease1390AfterStagingFix,
         tx:phaseRelease1390AfterNativeRuntimeFix, tx:phaseRelease1390AfterInputFix,
-        tx:phaseRelease1390AfterAdoptionFixtureFix,
+        tx:phaseRelease1390AfterAdoptionFixtureFix, tx:phaseRelease1390AfterGuidanceFix,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.39.0.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>, tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
