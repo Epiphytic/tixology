@@ -3161,7 +3161,9 @@ tx:history tx:includes tx:phaseRelease1390 .
 
 tx:phaseRelease1390 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.39.0" ;
-    tx:number 474 ; tx:state "open" ;
+    tx:number 474 ; tx:state "merged" ;
+    tx:mergeCommit commit:0b3e4ba61e0f22889294e03b9095656cf50e4aff ;
+    tx:mergedAt "2026-12-16T05:10:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/474> ;
     tx:workItem "record-findings-primary-rollout" ;
     tx:follows tx:phaseRelease1380AfterInstaller, tx:scopedWorkerPilotQualificationChange ;
@@ -3172,3 +3174,21 @@ tx:phaseRelease1390 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49723621068>,
         <https://github.com/Epiphytic/tixology/blob/4b2332a28429a034dbb09f3ffda6d317a9966203/releases/v1.39.0.md>,
         commit:4b2332a28429a034dbb09f3ffda6d317a9966203 .
+
+tx:history tx:includes tx:phaseRelease1390StagingFix .
+
+tx:phaseRelease1390StagingFix a tx:PullRequest ;
+    rdfs:label "fix(release): preserve private plugin paths and fetch installer history" ;
+    tx:number 475 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/475> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390 ;
+    tx:affects tx:parallelPhaseChecks, tx:codexStablePluginStaging, tx:codexManagedReleaseRetention,
+        tx:codexRetainedUpgradeQualification, tx:privateDashboardInvitationDelivery, tx:repositoryOntologies ;
+    rdfs:comment "The unit tests for PR 474 lacked the earlier commits for installer checks. A process mask of 0002 also permitted group writes to new directories. Fetch full history only for the unit tests in the quality matrix. Create private directories for the candidate and the runtime copy. Select Python 3.12 for the native Codex check. Simplify the dashboard error condition for Clippy. Keep error output off the chat delivery socket when it also serves as standard error. Update the two graphs and record the merge of PR 474." ;
+    tx:verification "The workflow and release registry regression tests failed before the fix. After the fix, 81 tests passed with umask 0002. The workflow test for Python selection failed before the change. All 28 workflow tests then passed. The three local native cases and the selector check passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/475/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49724153287/job/153175021031>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49724153287/job/153175021351>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49724153287/job/153175021051>,
+        commit:49e93c4fb7579e48b6772b21b20c1ea1f3d2eaa7 .

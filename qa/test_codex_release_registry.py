@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import subprocess
 import signal
 import sys
@@ -38,10 +39,19 @@ class ReleaseRegistry(unittest.TestCase):
     def launch(self, resume=None):
         return reserve(self.home, scope=self.scope, codex_version="0.177.4", resume=resume)
 
+    def test_group_writable_umask_keeps_staging_and_runtime_private(self):
+        previous = os.umask(0o002)
+        try:
+            self.publish(FIRST, "v1.2.3")
+            self.assertTrue(self.launch().reference)
+        finally:
+            os.umask(previous)
+
     def test_parallel_launch_and_refresh_of_canonical_cache(self):
         self.publish(FIRST, "v1.2.3")
         canonical = self.home / "plugins/cache/tixology"
-        canonical.mkdir(parents=True)
+        for path in (canonical.parent.parent, canonical.parent, canonical):
+            path.mkdir(mode=0o700)
         refreshed = canonical / "refreshed"
         refreshed.write_text("canonical marketplace refresh")
         with ThreadPoolExecutor(max_workers=4) as pool:

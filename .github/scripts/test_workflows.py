@@ -206,6 +206,8 @@ esac
         checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        self.assertEqual(checkout["with"].get("fetch-depth"),
+                         "${{ matrix.suite == 'unit-tests' && '0' || '1' }}")
         run = next(step for step in steps if step.get("id") == "suite")
         self.assertIn('make "$SUITE"', run["run"])
         self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml", run["run"])
@@ -452,6 +454,9 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(checkout["with"], {
             "ref": MAIN_SHA, "fetch-depth": "0", "persist-credentials": "false",
         })
+        python = native["steps"][1]
+        self.assertRegex(python.get("uses", ""), r"^actions/setup-python@[0-9a-f]{40}$")
+        self.assertEqual(python["with"]["python-version"], "3.12")
         commands = "\n".join(step.get("run", "") for step in native["steps"])
         self.assert_native_assignment_invocation(commands)
         self.assertIn("0.177.4", commands)

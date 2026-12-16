@@ -925,6 +925,7 @@ tx:knowledgeCli a tx:Capability ;
 
 
 tx:codexStablePluginStaging a tx:Capability ;
+    rdfs:comment "Create each directory in the staged candidate with mode 0700. A process mask of 0002 must not give the group write access." ;
     rdfs:label "Stage an attested stable Codex plugin during CLI setup" ;
     rdfs:comment "The stable release includes an agent-turn archive built from tracked files at the release commit. Its manifest records the tag, commit, plugin version, qualified Codex versions, file digests and executable modes. The release workflow attests the archive and includes it in the immutable release publication intent alongside the four CLI binaries.",
         "Standard setup recognizes an enabled canonical agent-turn enrollment. CLI-only users can opt in with setup.sh --enroll-codex-updates and an existing Codex home. Setup verifies the archive attestation against the stable CLI release commit before invoking the helper. An incompatible host, pinned or customized marketplace, missing bundle, provenance failure or damaged inventory yields a hold and preserves the installed CLI and any older candidate.",
@@ -937,12 +938,14 @@ tx:codexStablePluginStaging a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/bundle_codex_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_stage.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py> .
 
 
 tx:codexManagedReleaseRetention a tx:Capability ;
+    rdfs:comment "Create private parent directories for the runtime package and the marketplace descriptor. A process mask of 0002 must permit a verified launch reservation without a change to the access checks." ;
     rdfs:label "Retain and roll back releases used by managed Codex sessions" ;
     rdfs:comment "The private registry shares the staging lock. Before the launcher starts the host, verify the exact staged inventory, executable modes, digest anchor, compatible Codex version and launch scope. Record the release commit, manifest digest, home, origin, project, signer and worktree. Prepare a verified native runtime copy and its release-specific alias. Return invocation-local options without changing native hook trust or the canonical marketplace cache.",
         "Use the host PID and process start identity to track live use. Retain a release after exit while a handoff or recorded Codex session refers to it. Exact resume verifies the registered receipt and the same release, even when a different release is pending. A caller can promote a verified pending release and mark a failed selection rejected. Keep the previous good release and select it after rejection of the active release. Refuse repeat selection of a rejected release.",
@@ -980,7 +983,7 @@ tx:codexManagedReleaseLaunch a tx:Capability ;
 tx:codexRetainedUpgradeQualification a tx:Capability ;
     rdfs:label "Qualify retained Codex plugin upgrades in installer and release checks" ;
     rdfs:comment "The standard installer check exercises CLI-only setup, opt-in enrollment, offline and damaged-bundle holds, an intentional pin and an unsupported Codex version. During a staged upgrade it checks the cached predecessor files and prior pending state as applicable. The installer fixture uses a simulated release service and CLI asset.",
-        "The macOS ARM64 release check provisions Codex CLI 0.177.4 in a disposable home. The native assignment test process receives the opt-in flag. The gate fails if a required case skips. It exercises a clean install and keeps a native assigned host running on a pinned 0.15.0 or 0.25.0 predecessor while standard setup stages the candidate. It checks effective hook sources before and after cutover and restoration, preserves predecessor bytes and requires one logical receipt across retries of the same synthetic update.",
+        "The macOS ARM64 release check selects Python 3.12 with a pinned action. It provisions Codex CLI 0.177.4 in a disposable home. The native assignment test process receives the opt-in flag. The gate fails if a required case skips. It exercises a clean install and keeps a native assigned host running on a pinned 0.15.0 or 0.25.0 predecessor while standard setup stages the candidate. It checks effective hook sources before and after cutover and restoration, preserves predecessor bytes and requires one logical receipt across retries of the same synthetic update.",
         "A separate native fixture checks hook review and enabled skills at the exact staged source. It exercises compaction and exact cold resume with a newer candidate pending, rejects an untrusted successor, verifies rollback and collects only the unreferenced successor. It checks that an ordinary terminal executes no fixture Tix command and creates no assignment outbox. Record native hold and review time and retained file bytes. Use disposable homes and a loopback model." ;
     tx:partOf tx:codexPluginReleaseSelectionQualification ;
     rdfs:seeAlso tx:codexStablePluginStaging, tx:codexManagedReleaseLaunch, tx:codexManagedReleaseRetention,

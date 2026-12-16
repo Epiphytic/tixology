@@ -250,7 +250,11 @@ def stage(state, bundle, tag, commit, codex):
                 candidate.mkdir(mode=0o700)
                 for name, (data, mode) in files.items():
                     entry = candidate / name
-                    entry.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    # parents=True applies the requested mode only to the leaf.
+                    parent = candidate
+                    for part in entry.relative_to(candidate).parts[:-1]:
+                        parent /= part
+                        parent.mkdir(mode=0o700, exist_ok=True)
                     write_file(entry, data, mode)
                 for directory, _, _ in os.walk(candidate, topdown=False):
                     sync_directory(directory)
