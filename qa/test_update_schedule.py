@@ -131,6 +131,16 @@ chmod +x "$CARGO_TARGET_DIR/release/tix"
         self.assertIn(second, subprocess.check_output([binary, "--version"], text=True))
         self.assertEqual(json.loads((self.state / "local.json").read_text())["tag"], "local-" + second)
         self.assertFalse(self.calls.exists())
+        # Published stagers that predate local installs leave the local selector alone.
+        from zipfile import ZipFile
+        with ZipFile(self.env["BUNDLE"]) as archive:
+            bundle = {name: archive.read(name) for name in archive.namelist()}
+        bundle["stage.py"] = bundle["stage.py"].replace(b'if (state / "local.json").exists():', b'if False:')
+        with ZipFile(self.env["BUNDLE"], "w") as archive:
+            for name, data in bundle.items():
+                archive.writestr(name, data)
+        self.install("--update-if-newer", mode="attestation")
+        self.assertTrue((self.state / "local.json").exists())
         self.install("--update-if-newer")
         self.assertFalse((self.state / "local.json").exists())
         self.assertEqual(json.loads((self.state / "pending.json").read_text())["tag"], "v1.2.3")

@@ -36,7 +36,7 @@ def dispatch(filename):
             if state is None:
                 return
             value = releases.registry(state)
-            staged = releases.pending(state)
+            staged = releases.pending(state, value["rejected"])
             sha = staged["commit"] if staged else None
             if not sha or sha in value["rejected"]:
                 sha = value["active"]

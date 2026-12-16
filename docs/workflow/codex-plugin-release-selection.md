@@ -45,6 +45,43 @@ The job uses the standard release attestation checks. It skips older
 versions. It retries plugin staging if the CLI is current and the enrolled
 home has no matching pending release.
 
+### Use a local Git checkout
+
+Use only a checkout that you trust. Each new commit can run build scripts
+and plugin code with your user permissions. Local builds do not have a
+GitHub attestation. Install Git and Cargo. Use a Tix checkout that includes
+the local plugin staging helper for an enrolled Codex home.
+
+To check once, run this command.
+
+```sh
+bash setup.sh --update-if-newer --local-repo /absolute/path/to/tixology
+```
+
+To check every 15 minutes, run this command.
+
+```sh
+bash setup.sh --enable-auto-updates 15 --local-repo /absolute/path/to/tixology
+```
+
+The job saves the absolute checkout path. It follows the checked-out
+`HEAD`, including branch changes and resets. It ignores uncommitted edits.
+It does not fetch commits or use GitHub as a fallback. Cargo can download
+locked dependencies. A changed commit starts a release build in a temporary
+directory. The CLI reports `0.0.0+local.COMMIT`. An unchanged commit skips
+the build if the enrolled plugin is also current.
+
+The plugin uses a separate `local.json` selection. Its tag identifies the
+Git commit. Its storage key is the first 40 hexadecimal digits of the
+SHA-256 digest of `local-COMMIT`. This keeps the stable release anchor
+available for the same commit. A rejected local candidate cannot replace
+the stable selection. Correct the source in a new commit to retry.
+
+To return to GitHub, run `bash setup.sh --enable-auto-updates 15` without
+the repository option. The next successful stable plugin installation
+clears the local selection. To switch immediately, also run
+`bash setup.sh --update-if-newer`. Disabling the timer keeps installed files.
+
 ### Live Codex hooks
 
 For a standard Git marketplace, install agent-turn 0.29.0 or later once.

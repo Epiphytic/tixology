@@ -24,8 +24,13 @@ class LiveUpdates(unittest.TestCase):
         self.write_bundle(commit=registry.SECOND, tag="v0.0.0")
         local = fixture.stage.stage(self.state, self.bundle, "v0.0.0", registry.SECOND, "0.177.4", local=True)
         self.assertNotEqual(local["commit"], registry.SECOND)
-        self.assertEqual(self.launch().receipt["commit"], local["commit"])
+        selection = self.launch()
+        self.assertEqual(selection.receipt["commit"], local["commit"])
         self.assertEqual(registry.collect(self.home)["removed"], [])
+        registry.reject(self.home, selection.reference)
+        self.assertEqual(self.launch().receipt["commit"], registry.FIRST)
+        with self.assertRaisesRegex(ValueError, "rejected"):
+            fixture.stage.stage(self.state, self.bundle, "v0.0.0", registry.SECOND, "0.177.4", local=True)
         self.publish(registry.SECOND, "v1.3.0")
         self.assertEqual(self.launch().receipt["commit"], registry.SECOND)
 

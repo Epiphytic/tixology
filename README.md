@@ -29,6 +29,9 @@ Run `bash setup.sh` again to upgrade the CLI. If Codex and Python 3 are availabl
 To install a newer stable release only, run `bash setup.sh --update-if-newer`.
 To check GitHub each hour, run `bash setup.sh --enable-auto-updates`.
 To change the interval to 15 minutes, run `bash setup.sh --enable-auto-updates 15`.
+To follow committed changes in a trusted local checkout, run
+`bash setup.sh --enable-auto-updates 15 --local-repo /path/to/tixology`.
+Local builds execute code from that checkout without GitHub attestation.
 To stop the checks, run `bash setup.sh --disable-auto-updates`.
 See [automatic updates and live Codex hooks](docs/workflow/codex-plugin-release-selection.md#automatic-updates).
 

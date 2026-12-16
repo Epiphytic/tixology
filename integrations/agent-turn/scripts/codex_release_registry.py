@@ -220,8 +220,11 @@ def release_record(row, pinned=False):
             and (not pinned or all(matches(DIGEST, row[key]) for key in ("manifest_sha256", "marketplace_sha256"))))
 
 
-def pending(state):
-    return read_pending(state, "local.json") or read_pending(state, "pending.json")
+def pending(state, rejected=()):
+    local = read_pending(state, "local.json")
+    if local and local["commit"] not in rejected:
+        return local
+    return read_pending(state, "pending.json") or local
 
 
 def read_pending(state, name):
@@ -385,7 +388,7 @@ def reserve(codex_home, *, scope, codex_version, resume=None, follow=False):
                 raise ValueError("managed release state is unavailable")
             return None
         value = registry(state)
-        staged = pending(state)
+        staged = pending(state, value["rejected"])
         if resume is not None:
             if not selection_record(resume, state.parent) or resume["scope"] != scope:
                 raise ValueError("managed release receipt scope does not match this launch")
@@ -491,7 +494,7 @@ def mark_good(codex_home, reference):
             raise ValueError("rejected release cannot become active")
         if value["active"] == sha:
             return True
-        staged = pending(state)
+        staged = pending(state, value["rejected"])
         if staged is None or staged["commit"] != sha:
             return False
         row = anchor(state, sha)

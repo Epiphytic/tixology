@@ -488,7 +488,28 @@ PYTHON
         printf 'tix setup: Hold %s plugin: cannot prepare the attested bundle.\n' "$tag" >&2
         return 0
     fi
+    # Older stable bundles do not know about the local override.
+    local prior_local=
+    if [[ -f "$state/local.json" ]]; then
+        prior_local=$(python3 -I -c 'import os,sys; print(os.lstat(sys.argv[1]).st_ino)' "$state/local.json") || return 0
+    fi
     python3 -I -B "$download_stage/stage.py" "$state" "$bundle" "$tag" "$object_sha" "$codex_version" || return 0
+    if [[ -n "$prior_local" && -f "$state/local.json" ]]; then
+        python3 -I - "$state" "$prior_local" "$object_sha" <<'PYTHON'
+import fcntl
+import json
+from pathlib import Path
+import sys
+
+state = Path(sys.argv[1])
+local = state / "local.json"
+with (state / "stage.lock").open("rb") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if (local.exists() and local.lstat().st_ino == int(sys.argv[2])
+            and json.loads((state / "pending.json").read_bytes())["commit"] == sys.argv[3]):
+        local.unlink()
+PYTHON
+    fi
 }
 
 install_binary() {
