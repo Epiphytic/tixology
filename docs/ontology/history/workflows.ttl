@@ -635,7 +635,9 @@ tx:separateFindingTransferFromAudit a tx:Decision ;
 tx:history tx:includes tx:scopedWorkerPilotQualificationChange .
 
 tx:scopedWorkerPilotQualificationChange a tx:PullRequest ;
-    tx:number 473 ; tx:state "open" ;
+    tx:number 473 ; tx:state "merged" ;
+    tx:mergeCommit commit:fb9d66f4bfa9d129aa26405c3b9af255da3b7695 ;
+    tx:mergedAt "2026-12-16T01:16:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/473> ;
     rdfs:label "test(workflow): pilot one scoped worker through reviewed integration" ;
     tx:workItem "au-31" ;
