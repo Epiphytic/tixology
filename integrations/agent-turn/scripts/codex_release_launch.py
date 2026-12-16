@@ -14,6 +14,8 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+HOST_VERSION = "TIXOLOGY_CODEX_HOST_VERSION"
+PREVIOUS = "TIXOLOGY_CODEX_PREVIOUS_REFERENCE"
 REFERENCE = "TIXOLOGY_CODEX_RELEASE_REFERENCE"
 HOOK_SOURCE = "TIXOLOGY_CODEX_RELEASE_HOOK_SOURCE"
 WORKSPACE = "TIXOLOGY_CODEX_RELEASE_WORKSPACE"
@@ -209,7 +211,7 @@ def marketplace_guard(home):
 
 def select_launch(command, env, scope, *, registry=None, version=running_version,
                   review=review_native, allow_fresh=True):
-    child_env = {key: value for key, value in env.items() if key not in (REFERENCE, HOOK_SOURCE, WORKSPACE)}
+    child_env = {key: value for key, value in env.items() if key not in (REFERENCE, HOOK_SOURCE, WORKSPACE, PREVIOUS)}
     if Path(command[0]).name != "codex":
         return Launch(command, child_env, None)
     home = codex_home(env)
@@ -237,28 +239,38 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     result = Launch([command[0], *hold_options, *command[1:]], child_env, home, flags=hold_options)
     if (exact and not receipt) or not (exact or allow_fresh):
         return result
-    selection = None
-    try:
-        scope = scope() if callable(scope) else scope
-        selection = registry.reserve(home, scope=scope, codex_version=version(command, env), resume=receipt)
-        if not selection:
+    follow = bool(receipt and not pinned and env.get("TIXOLOGY_CODEX_PIN") != "1" and allow_fresh)
+    while True:
+        selection = None
+        try:
+            scope = scope() if callable(scope) else scope
+            host_version = version(command, env)
+            selection = registry.reserve(home, scope=scope, codex_version=host_version,
+                                         resume=receipt, follow=follow)
+            if not selection:
+                if receipt:
+                    raise ValueError("the recorded Codex release is unavailable")
+                return result
+            local = ("--no-daemon",) if interactive and "--no-daemon" not in command else ()
+            flags = (*hold_options, *selection.options, *local)
+            reviewed = Launch([command[0], *flags, *command[1:]],
+                              {**child_env, HOST_VERSION: host_version, "PYTHONDONTWRITEBYTECODE": "1"},
+                              home, selection, flags)
+            if not review(command, reviewed.env, scope, selection, hold_options=hold_options):
+                raise ValueError(f"{selection.plugin_id} hooks are not trusted for this workspace")
+            break
+        except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as error:
+            if selection is not None:
+                registry.cancel(home, selection.reference)
+            if follow:
+                print(f"tix: Cannot resume on latest release: {error}. Checking recorded release.", file=sys.stderr)
+                follow = False
+                continue
             if receipt:
-                raise ValueError("the recorded Codex release is unavailable")
+                raise ValueError(f"hold exact Codex resume: {error}") from None
+            print(f"tix: Hold staged Codex release: {error}. Continuing with the existing selection.",
+                  file=sys.stderr)
             return result
-        local = ("--no-daemon",) if interactive and "--no-daemon" not in command else ()
-        flags = (*hold_options, *selection.options, *local)
-        reviewed = Launch([command[0], *flags, *command[1:]],
-                          {**child_env, "PYTHONDONTWRITEBYTECODE": "1"}, home, selection, flags)
-        if not review(command, reviewed.env, scope, selection, hold_options=hold_options):
-            raise ValueError(f"{selection.plugin_id} hooks are not trusted for this workspace")
-    except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as error:
-        if selection is not None:
-            registry.cancel(home, selection.reference)
-        if receipt:
-            raise ValueError(f"hold exact Codex resume: {error}") from None
-        print(f"tix: Hold staged Codex release: {error}. Continuing with the existing selection.",
-              file=sys.stderr)
-        return result
     try:
         unchanged = marketplace_guard(home) == (hold_options, pinned)
     except (OSError, ValueError, TypeError, AttributeError):
@@ -266,6 +278,10 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     if not unchanged:
         registry.cancel(home, selection.reference)
         raise ValueError("hold Codex launch: marketplace configuration changed during native review")
+    if follow:
+        reviewed.env[PREVIOUS] = receipt["reference"]
+    elif receipt:
+        reviewed.env["TIXOLOGY_CODEX_PIN"] = "1"
     reviewed.env[REFERENCE] = selection.reference
     reviewed.env[HOOK_SOURCE] = str(selection.hook_path.resolve())
     reviewed.env[WORKSPACE] = scope["workspace"]
@@ -289,7 +305,9 @@ def note_startup(event, env, *, registry=None, source=None):
         raise ValueError("selected Codex release has no exact native session ID")
     registry = registry or release_registry()
     home = codex_home(env)
-    registry.remember_session(home, reference, session.lower())
+    previous = env.get(PREVIOUS) if event["source"] == "resume" else None
+    registry.remember_session(home, reference, session.lower(),
+                              **({"previous": previous} if previous else {}))
     if event["source"] == "startup":
         try:
             registry.mark_good(home, reference)

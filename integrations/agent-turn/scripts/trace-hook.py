@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Record the host's user submission and explicit context coverage."""
 
+if __name__ == "__main__":
+    from live_release import dispatch
+    dispatch(__file__)
+
 from contextlib import closing
 import json
 import os

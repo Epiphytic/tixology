@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Deliver authorized commit notices at assigned Codex and Claude hook boundaries."""
 
+if __name__ == "__main__":
+    from live_release import dispatch
+    dispatch(__file__)
+
 import json
 import os
 from pathlib import Path

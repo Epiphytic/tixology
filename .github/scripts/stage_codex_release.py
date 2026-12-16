@@ -179,10 +179,10 @@ def write_anchor(state, staging, receipt, files):
     sync_directory(state)
 
 
-def write_pending(state, staging, receipt):
+def write_pending(state, staging, receipt, name="pending.json"):
     path = staging / "pending.json"
     write_file(path, encoded(receipt), 0o600)
-    os.replace(path, state / "pending.json")
+    os.replace(path, state / name)
     sync_directory(state)
 
 
@@ -206,8 +206,13 @@ def check_candidate(path, files):
             raise ValueError("existing release candidate differs from attested package")
 
 
-def stage(state, bundle, tag, commit, codex):
+def stage(state, bundle, tag, commit, codex, *, local=False):
     manifest, contents = bundle_contents(bundle, tag, commit, codex)
+    if local:
+        # A future attested release of this same Git commit needs its own anchor.
+        tag = "local-" + commit
+        commit = digest(tag.encode())[:40]
+        manifest.update(tag=tag, commit=commit)
     if not os.path.lexists(state):
         if (state.parent.resolve(strict=True) != state.parent or state.parent.stat().st_uid != os.getuid()):
             raise ValueError("Codex home must be canonical and owned by the enrolling user")
@@ -231,7 +236,7 @@ def stage(state, bundle, tag, commit, codex):
     with stage_lock(state):
         reject_bad_selection(state, commit)
         previous = existing_pending(state)
-        if previous:
+        if previous and not local:
             new_version, old_version = version(tag[1:]), version(previous["tag"][1:])
             if new_version < old_version or version(receipt["plugin_version"]) < version(previous["plugin_version"]):
                 raise ValueError("older candidate cannot replace pending selection")
@@ -262,8 +267,14 @@ def stage(state, bundle, tag, commit, codex):
                 sync_directory(state)
             check_candidate(target, files)
             write_anchor(state, staging, receipt, files)
-            if previous != receipt:
-                write_pending(state, staging, receipt)
+            if local:
+                write_pending(state, staging, receipt, "local.json")
+            else:
+                if previous != receipt:
+                    write_pending(state, staging, receipt)
+                if (state / "local.json").exists():
+                    (state / "local.json").unlink()
+                    sync_directory(state)
     return receipt
 
 

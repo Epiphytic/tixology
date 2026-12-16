@@ -20,6 +20,84 @@ Keep a staged release outside the original marketplace cache. Use a
 release-specific alias to select a reviewed package before discovery.
 Keep both packages until their sessions and retained handoffs finish.
 
+## Automatic updates
+
+Automatic checks are off until you enable them. Save the installer as
+`setup.sh`. Use Python 3.11 or later. Configure GitHub CLI for unattended
+access to the release assets. Use the same account that runs Codex.
+
+| Command | Result |
+| --- | --- |
+| `bash setup.sh --update-if-newer` | Check the latest stable GitHub release once. |
+| `bash setup.sh --enable-auto-updates` | Check every 60 minutes. |
+| `bash setup.sh --enable-auto-updates 15` | Set the interval to 15 minutes. Use 1 to 525600 whole minutes. |
+| `bash setup.sh --disable-auto-updates` | Remove the user schedule and its installer copy. |
+
+One schedule applies to each user. The schedule uses a macOS LaunchAgent
+or a Linux systemd user timer. The user service manager must be active.
+The first check occurs after the interval. To check now, use the first
+command. A failed check can run again at the next interval.
+
+The job uses a copy of the installer in `~/.local/share/tixology/updates`.
+It saves the absolute PATH entries, install directory and Codex home.
+To change these values or replace the installer copy, enable the job again.
+The job uses the standard release attestation checks. It skips older
+versions. It retries plugin staging if the CLI is current and the enrolled
+home has no matching pending release.
+
+### Use a local Git checkout
+
+Use only a checkout that you trust. Each new commit can run build scripts
+and plugin code with your user permissions. Local builds do not have a
+GitHub attestation. Install Git and Cargo. Use a Tix checkout that includes
+the local plugin staging helper for an enrolled Codex home.
+
+To check once, run this command.
+
+```sh
+bash setup.sh --update-if-newer --local-repo /absolute/path/to/tixology
+```
+
+To check every 15 minutes, run this command.
+
+```sh
+bash setup.sh --enable-auto-updates 15 --local-repo /absolute/path/to/tixology
+```
+
+The job saves the absolute checkout path. It follows the checked-out
+`HEAD`, including branch changes and resets. It ignores uncommitted edits.
+It does not fetch commits or use GitHub as a fallback. Cargo can download
+locked dependencies. A changed commit starts a release build in a temporary
+directory. The CLI reports `0.0.0+local.COMMIT`. An unchanged commit skips
+the build if the enrolled plugin is also current.
+
+The plugin uses a separate `local.json` selection. Its tag identifies the
+Git commit. Its storage key is the first 40 hexadecimal digits of the
+SHA-256 digest of `local-COMMIT`. This keeps the stable release anchor
+available for the same commit. A rejected local candidate cannot replace
+the stable selection. Correct the source in a new commit to retry.
+
+To return to GitHub, run `bash setup.sh --enable-auto-updates 15` without
+the repository option. The next successful stable plugin installation
+clears the local selection. To switch immediately, also run
+`bash setup.sh --update-if-newer`. Disabling the timer keeps installed files.
+
+### Live Codex hooks
+
+For a standard Git marketplace, install agent-turn 0.29.0 or later once.
+Earlier hooks cannot select a new implementation. Each compatible hook
+uses the latest verified local release by default. The hook checks the
+inventory and Codex version. If the hook registration file changes, the
+installed hook continues to run. Review the new registrations in Codex.
+A live update does not change the skill list, startup instructions or
+the code of a running worker. Use a new launch for those changes.
+
+Set `TIXOLOGY_CODEX_PIN=1` before launch to keep the selected hook code
+and use the recorded release on exact resume. This setting does not pin
+the CLI. A marketplace ref or a custom marketplace source also stops
+automatic plugin selection. The managed startup receipt always identifies
+the native package. A live hook holds a file lock until it exits.
+
 ## Launch boundaries
 
 | Boundary | Evidence and handling |
@@ -29,7 +107,7 @@ Keep both packages until their sessions and retained handoffs finish.
 | Fresh local app server | A new app server lists the alias hook manifest and trusted hooks before it starts the thread. Both receipt source paths match that manifest. |
 | Desktop app or shared daemon | This test covers the native app-server executable on its stdio transport. It does not establish whether the Desktop app or an already running daemon applies a caller's options before thread discovery. Defer adoption when the process and its effective options cannot be verified. |
 | Managed worker | The worker's option translator passes the alias to a real app-server preflight. The preflight lists the alias hook source and trusted state. The test does not run the signer or launch a claimed ticket. |
-| Exact resume | Use the recorded session ID and the original release selection. A cold resume completes both original hooks when the staged release is available only through its alias. Discovery of a newer canonical package fails this control. |
+| Pinned exact resume | Use the recorded session ID and the original release selection. A cold resume completes both original hooks when the staged release is available only through its alias. Discovery of a newer canonical package fails this control. |
 | Compaction | Compaction continues the existing session. Retain its release and verify its reset hooks against that release. This fixture does not drive a model compaction. |
 | Retained handoff | A new process can still own an existing assignment or pending delivery. Retain the release until signed predecessor state and pending delivery are reconciled. An empty process list does not prove this state. |
 | Incompatible host or unclear ownership | Defer if the host cannot select or report the required package, the launcher cannot identify the owning home and session, or a required receipt cannot be verified. |
@@ -55,7 +133,7 @@ canonical cache.
 | Staged | The release identity, package bytes, and executable bits match the approved archive. The original marketplace still selects the old release. |
 | Waiting for review | The intended alias lists the expected source and the new hook hashes require review. It has no successful activation receipt. |
 | Active | A fresh eligible launch selects the reviewed alias. Native discovery and successful required hook receipts name that release. |
-| Deferred | A launch has an exact resume, a retained handoff, an unsupported host, or unclear ownership. The relevant receipts record why the launcher keeps the old release. |
+| Deferred | A launch has a pinned resume, a retained handoff, an unsupported host, or unclear ownership. The relevant receipts record why the launcher keeps the old release. |
 | Rollback | Future launches return to the previous selection. The previous package is verified and its hooks complete. A live session keeps its original package until it exits. |
 
 The explicit checkout installer defers a shared cache update while a process uses that home.
@@ -150,8 +228,7 @@ whether it was activated from a separate verified launch receipt.
 A supported launcher rechecks ownership, compatibility, operator pins,
 candidate integrity and the current launch boundary before using the
 marketplace alias. The staging receipt confers no hook trust or activation.
-Use the normal review and eligible-launch rules above. An existing session
-or exact resume keeps its recorded release. This staging step does not
+Use the normal review and eligible-launch rules above. The native package stays in place during a live hook update. This staging step does not
 qualify an existing daemon, Desktop process or arbitrary Codex invocation
 for activation.
 
@@ -177,8 +254,7 @@ The installer and launcher serialize changes with
 reference before it starts native Codex. It attaches the host PID and
 process start time. A retained handoff or recorded native session pins
 its exact release after the host exits. Resume checks the saved receipt
-against the same home, scope and manifest. A newer pending release does
-not change this receipt.
+against the same home, scope and manifest. A verified resume can replace the receipt if the previous reference still matches.
 
 An eligible startup can promote the pending release after verification.
 The registry keeps the previous good release. When the launcher explicitly
@@ -254,8 +330,10 @@ own startup behavior.
 
 Use the exact native session ID with `tix codex resume SESSION_ID` to reopen
 a conversation. The SessionStart hook records the chosen release for that
-session. A recorded resume uses the same release and validates the signer
-and workspace again. A legacy conversation without a release receipt keeps
+session. A recorded resume checks the signer and workspace again.
+It tries the latest eligible release first. If review or verification
+fails, it checks the recorded release. A retained handoff keeps the
+recorded selection. A legacy conversation without a release receipt keeps
 the existing selection. The launcher holds a recorded resume if its release
 or trust cannot be verified. Native child agents and compaction continue
 within their existing process. A retained managed handoff keeps its existing
@@ -271,7 +349,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_nativ
 The native fixture runs Codex 0.177.4 against a loopback model. It moves the
 fixture's canonical Git source forward, verifies that the original cache
 stays byte-identical, and uses only the fixture's local trust. It checks
-fresh hook completion and exact resume after a simulated stable successor
+fresh hook completion and pinned exact resume after a simulated stable successor
 becomes pending. In one run the native checks for waiting and reviewed trust
 took 103.26 and 58.80 ms, respectively.
 

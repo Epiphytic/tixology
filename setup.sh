@@ -488,7 +488,111 @@ PYTHON
         printf 'tix setup: Hold %s plugin: cannot prepare the attested bundle.\n' "$tag" >&2
         return 0
     fi
+    # Older stable bundles do not know about the local override.
+    local prior_local=
+    if [[ -f "$state/local.json" ]]; then
+        prior_local=$(python3 -I -c 'import os,sys; print(os.lstat(sys.argv[1]).st_ino)' "$state/local.json") || return 0
+    fi
     python3 -I -B "$download_stage/stage.py" "$state" "$bundle" "$tag" "$object_sha" "$codex_version" || return 0
+    if [[ -n "$prior_local" && -f "$state/local.json" ]]; then
+        python3 -I - "$state" "$prior_local" "$object_sha" <<'PYTHON'
+import fcntl
+import json
+from pathlib import Path
+import sys
+
+state = Path(sys.argv[1])
+local = state / "local.json"
+with (state / "stage.lock").open("rb") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if (local.exists() and local.lstat().st_ino == int(sys.argv[2])
+            and json.loads((state / "pending.json").read_bytes())["commit"] == sys.argv[3]):
+        local.unlink()
+PYTHON
+    fi
+}
+
+install_binary() {
+    mkdir -p "$install_dir" || fail "Cannot create $install_dir. Choose a writable TIX_INSTALL_DIR."
+    # Stage the verified binary on the destination filesystem for replacement.
+    stage=$(mktemp -d "$install_dir/.tix-install.XXXXXXXX") ||
+        fail "Cannot create a staging directory in $install_dir. Choose a writable TIX_INSTALL_DIR."
+    cp "$download_stage/$asset" "$stage/$asset" || fail "Cannot stage the verified binary."
+    chmod 0755 "$stage/$asset" || fail "Cannot make the verified binary executable."
+    ln -s tix "$stage/tixology" || fail "Cannot prepare the tixology alias."
+    mv -f "$stage/tixology" "$install_dir/tixology" || fail "Cannot install the tixology alias in $install_dir."
+    mv -f "$stage/$asset" "$install_dir/tix" || fail "Cannot replace tix in $install_dir."
+    printf 'Installed tix %s in %s.\n' "$tag" "$install_dir"
+    local catalog_help
+    if catalog_help=$(cd / && "$install_dir/tix" workflow catalog upgrade --help </dev/null 2>/dev/null) &&
+        [[ "$catalog_help" == *'Usage: tix workflow catalog upgrade'* && "$catalog_help" == *'--preview'* ]]; then
+        if ! (cd / && "$install_dir/tix" workflow catalog upgrade </dev/null >/dev/null); then
+            printf 'tix setup: warning: the CLI is installed, but the workflow catalog update failed. Run "tix workflow catalog upgrade" to retry.\n' >&2
+        fi
+    fi
+}
+
+install_local() {
+    local revision version enrollment state codex_version
+    [[ -z "${TIX_EXPECTED_RELEASE_TAG:-}${TIX_EXPECTED_RELEASE_COMMIT:-}" ]] ||
+        fail "A local checkout cannot satisfy an expected GitHub release."
+    revision=$(git -C "$local_repo" rev-parse --verify 'HEAD^{commit}') ||
+        fail "Cannot read local HEAD."
+    [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid local commit."
+    tag="local-$revision"
+    version="0.0.0+local.$revision"
+    enrollment=$(codex_release_enrollment)
+    if [[ -x "$install_dir/tix" && "$("$install_dir/tix" --version)" == "tix $version" ]]; then
+        if [[ "$enrollment" != stage:* ]] || python3 -I -c '
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1]) / "local.json"
+sys.exit(0 if path.exists() and json.loads(path.read_bytes())["tag"] == sys.argv[2] else 1)
+' "${enrollment#stage:}" "$tag"; then
+            printf 'Already installed local commit %s.\n' "$revision"
+            return
+        fi
+    fi
+    [[ ! -d "$install_dir/tix" && ! -d "$install_dir/tixology" ]] || fail "Invalid installation paths."
+    download_stage=$(mktemp -d "${TMPDIR:-/tmp}/.tix-local.XXXXXXXX")
+    download_stage=$(cd "$download_stage" && pwd -P)
+    stage=
+    trap 'rm -rf -- "$download_stage"; if [[ -n "$stage" ]]; then rm -rf -- "$stage"; fi' EXIT
+    trap 'exit 1' HUP INT TERM
+    mkdir "$download_stage/src"
+    git -C "$local_repo" archive "$revision" | tar -xf - -C "$download_stage/src"
+    printf 'Building trusted local commit %s without GitHub attestation.\n' "$revision"
+    (cd "$download_stage/src" && TIX_RELEASE_VERSION="$version" CARGO_TARGET_DIR="$download_stage/build" \
+        cargo build --locked --release --manifest-path crates/cli/Cargo.toml --bin tix) ||
+        fail "Local CLI build failed."
+    mv "$download_stage/build/release/tix" "$download_stage/$asset"
+    [[ "$("$download_stage/$asset" --version)" == "tix $version" ]] || fail "Local CLI version differs."
+    [[ $(git -C "$local_repo" rev-parse HEAD) == "$revision" ]] || fail "Local HEAD changed during build."
+    [[ $(codex_release_enrollment) == "$enrollment" ]] || fail "Codex enrollment changed during build."
+    case "$enrollment" in
+        stage:*)
+            state=${enrollment#stage:}
+            codex_version=$(codex --version)
+            [[ "$codex_version" == "codex-cli "* ]] || fail "Cannot identify Codex."
+            (cd "$local_repo" && python3 -I -B - "$download_stage" "$revision" "$state" "${codex_version#codex-cli }" <<'PYTHON'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+sys.path.insert(0, str(root / "src/.github/scripts"))
+from bundle_codex_release import bundle
+from stage_codex_release import stage
+
+revision, state, codex = sys.argv[2:]
+asset = root / "local.zip"
+bundle("v0.0.0", revision, asset)
+stage(Path(state), asset, "v0.0.0", revision, codex, local=True)
+PYTHON
+            ) || fail "Cannot stage the local plugin. Check the checkout and Codex version."
+            ;;
+        hold:*) printf 'tix setup: Hold plugin: %s.\n' "${enrollment#hold:}" >&2 ;;
+    esac
+    install_binary
 }
 
 main() {
@@ -499,7 +603,116 @@ main() {
     local os arch platform asset tag object_type object_sha tag_depth=0
     local codex_checkout= review_codex=no installed_plugin= enroll_codex=no
 
+    local polling=no local_repo=
+    if [[ "${1:-}" == --enable-auto-updates || "${1:-}" == --update-if-newer ]]; then
+        if [[ "$#" -ge 3 && "${@: -2:1}" == --local-repo ]]; then
+            [[ -n "${!#}" ]] || fail "Specify a trusted local Tix repository."
+            local_repo=$(cd -- "${!#}" && pwd -P) || fail "Cannot open the local repository."
+            [[ "$(git -C "$local_repo" rev-parse --show-toplevel)" == "$local_repo" ]] ||
+                fail "Specify the root of a trusted local Git checkout."
+            git -C "$local_repo" cat-file -e HEAD:crates/cli/Cargo.toml ||
+                fail "The local repository has no committed Tix CLI."
+            set -- "${@:1:$#-2}"
+        fi
+    fi
     case "${1:-}" in
+        --enable-auto-updates|--disable-auto-updates)
+            [[ "$#" == 1 || ( "$1" == --enable-auto-updates && "$#" == 2 ) ]] ||
+                fail "Usage: bash setup.sh --enable-auto-updates [MINUTES] [--local-repo DIR] | --disable-auto-updates"
+            [[ -f "$0" ]] || fail "Save setup.sh to a file before you configure automatic updates."
+            python3 -I -B - "$(uname -s)" "$0" "$install_dir" "$local_repo" "$@" <<'PYTHON'
+"""Install or remove one user timer. Keep a private copy of the reviewed installer."""
+
+import os
+from pathlib import Path
+import plistlib
+import shlex
+import subprocess
+import sys
+import tempfile
+
+
+def publish(path, data, mode=0o600):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
+        try:
+            f.write(data)
+            f.flush()
+            os.fchmod(f.fileno(), mode)
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def configure(platform, installer, destination, local_repo, operation, minutes="60"):
+    if not minutes.isascii() or not minutes.isdecimal() or not 1 <= int(minutes) <= 525600:
+        raise SystemExit("Specify an interval of 1 through 525600 minutes.")
+    seconds = int(minutes) * 60
+    enable = operation == "--enable-auto-updates"
+    home = Path.home()
+    state = home / ".local/share/tixology/updates"
+    script = state / "setup.sh"
+    runner = state / "check"
+    if platform not in ("Darwin", "Linux"):
+        raise SystemExit("Automatic updates require launchd or systemd.")
+    if enable:
+        # Do not persist tokens, the caller's working directory or session variables.
+        paths = [p for p in os.get_exec_path() if os.path.isabs(p)]
+        env = {"PATH": os.pathsep.join(paths), "TIX_INSTALL_DIR": os.path.abspath(destination),
+               "CODEX_HOME": os.path.abspath(os.environ.get("CODEX_HOME") or home / ".codex"),
+               "GH_PROMPT_DISABLED": "1"}
+        exports = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
+        publish(script, Path(installer).read_bytes())
+        source = " --local-repo " + shlex.quote(local_repo) if local_repo else ""
+        command = f'exec /bin/bash {shlex.quote(str(script))} --update-if-newer{source} </dev/null\n'
+        publish(runner, ("#!/bin/sh\ncd / || exit 1\n" + exports + command).encode(), 0o700)
+
+    if platform == "Darwin":
+        label = "org.epiphytic.tix-update"
+        domain = f"gui/{os.getuid()}"
+        job = home / "Library/LaunchAgents" / (label + ".plist")
+        if subprocess.run(["launchctl", "print", domain + "/" + label],
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+            subprocess.run(["launchctl", "bootout", domain + "/" + label], check=True)
+        if enable:
+            publish(job, plistlib.dumps(dict(Label=label, StartInterval=seconds,
+                                             ProgramArguments=[str(runner)])))
+            subprocess.run(["launchctl", "bootstrap", domain, job], check=True)
+        else:
+            job.unlink(missing_ok=True)
+    else:
+        units = home / ".config/systemd/user"
+        job = units / "tix-update.timer"
+        service = units / "tix-update.service"
+        ctl = ["systemctl", "--user"]
+        if enable:
+            publish(service, b"[Service]\nType=oneshot\nExecStart=%h/.local/share/tixology/updates/check\n")
+            publish(job, (f"[Timer]\nOnActiveSec={seconds}s\nOnUnitActiveSec={seconds}s\n"
+                          "AccuracySec=1s\n[Install]\nWantedBy=timers.target\n").encode())
+            subprocess.run([*ctl, "daemon-reload"], check=True)
+            subprocess.run([*ctl, "enable", job.name], check=True)
+            subprocess.run([*ctl, "restart", job.name], check=True)
+        elif job.exists():
+            subprocess.run([*ctl, "disable", "--now", job.name], check=True)
+            job.unlink()
+            service.unlink(missing_ok=True)
+            subprocess.run([*ctl, "daemon-reload"], check=True)
+    if not enable:
+        runner.unlink(missing_ok=True)
+        script.unlink(missing_ok=True)
+    print(f"Automatic Tix updates every {minutes} minutes." if enable else "Automatic Tix updates disabled.")
+
+
+if __name__ == "__main__":
+    configure(*sys.argv[1:])
+PYTHON
+            return
+            ;;
+        --update-if-newer)
+            [[ "$#" == 1 ]] || fail "Specify one update operation."
+            polling=yes
+            ;;
         --check-codex-hooks|--review-codex-hooks)
             [[ "$#" == 1 ]] || fail "Specify one Codex hook operation."
             [[ "$1" != --review-codex-hooks ]] || review_codex=yes
@@ -542,12 +755,62 @@ main() {
     esac
     asset="tix-$arch-$platform"
 
+    # Serialize manual and scheduled installs on the destination directory.
+    if command -v python3 >/dev/null 2>&1; then
+        mkdir -p "$install_dir"
+        exec 8<"$install_dir"
+        python3 -c 'import fcntl; fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)' ||
+            fail "Another installation is running or the directory cannot be locked."
+    elif [[ "$polling" == yes ]]; then
+        fail "Automatic updates require Python 3."
+    fi
+    if [[ -n "$local_repo" ]]; then
+        install_local
+        return
+    fi
     command -v gh >/dev/null 2>&1 ||
         fail "Install the current GitHub CLI from https://cli.github.com and run 'gh auth login --hostname $host'."
     tag=$(gh api --hostname "$host" "repos/$repo/releases/latest" --jq .tag_name) ||
         fail "Cannot read the latest release. Check that a release exists and your GitHub CLI credentials can read $repo."
     [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
         fail "Expected a release tag in vMAJOR.MINOR.PATCH format. Received '$tag'."
+
+    if [[ "$polling" == yes && -x "$install_dir/tix" ]]; then
+        local installed decision
+        installed=$("$install_dir/tix" --version) || fail "Cannot read the installed version."
+        decision=$(python3 -I - "$installed" "$tag" "${CODEX_HOME:-$HOME/.codex}" <<'PYTHON'
+import json
+from pathlib import Path
+import re
+import sys
+
+current, tag, home = sys.argv[1:]
+if re.fullmatch(r"tix 0[.]0[.]0[+]local[.][a-f0-9]{40}", current):
+    print("upgrade")
+    sys.exit()
+if not re.fullmatch(r"tix [0-9]+[.][0-9]+[.][0-9]+", current):
+    sys.exit("Cannot compare the installed version.")
+old = tuple(map(int, current[4:].split(".")))
+new = tuple(map(int, tag[1:].split(".")))
+pending = Path(home) / "tixology-releases/pending.json"
+if new < old:
+    print("skip")
+elif new == old:
+    try:
+        staged = json.loads(pending.read_bytes()).get("tag") == tag and not pending.with_name("local.json").exists()
+    except FileNotFoundError:
+        staged = False
+    print("skip" if staged else "check-plugin")
+else:
+    print("upgrade")
+PYTHON
+        ) || fail "Cannot determine update status."
+        if [[ "$decision" == skip ]] ||
+            [[ "$decision" == check-plugin && "$(codex_release_enrollment)" != stage:* ]]; then
+            printf 'No newer Tix release available (%s).\n' "$installed"
+            return
+        fi
+    fi
 
     # Read the tag ref itself, then peel annotated tag objects down to a commit.
     local object
@@ -598,23 +861,7 @@ main() {
         installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
     fi
 
-    mkdir -p "$install_dir" || fail "Cannot create $install_dir. Choose a writable TIX_INSTALL_DIR."
-    # Stage the verified binary on the destination filesystem for replacement.
-    stage=$(mktemp -d "$install_dir/.tix-install.XXXXXXXX") ||
-        fail "Cannot create a staging directory in $install_dir. Choose a writable TIX_INSTALL_DIR."
-    cp "$download_stage/$asset" "$stage/$asset" || fail "Cannot stage the verified binary."
-    chmod 0755 "$stage/$asset" || fail "Cannot make the verified binary executable."
-    ln -s tix "$stage/tixology" || fail "Cannot prepare the tixology alias."
-    mv -f "$stage/tixology" "$install_dir/tixology" || fail "Cannot install the tixology alias in $install_dir."
-    mv -f "$stage/$asset" "$install_dir/tix" || fail "Cannot replace tix in $install_dir."
-    printf 'Installed tix %s in %s.\n' "$tag" "$install_dir"
-    local catalog_help
-    if catalog_help=$(cd / && "$install_dir/tix" workflow catalog upgrade --help </dev/null 2>/dev/null) &&
-        [[ "$catalog_help" == *'Usage: tix workflow catalog upgrade'* && "$catalog_help" == *'--preview'* ]]; then
-        if ! (cd / && "$install_dir/tix" workflow catalog upgrade </dev/null >/dev/null); then
-            printf 'tix setup: warning: the CLI is installed, but the workflow catalog update failed. Run "tix workflow catalog upgrade" to retry.\n' >&2
-        fi
-    fi
+    install_binary
     if [[ -n "$codex_checkout" ]]; then
         local readiness=0
         codex_readiness yes "$installed_plugin" "$review_codex" 9<&- || readiness=$?

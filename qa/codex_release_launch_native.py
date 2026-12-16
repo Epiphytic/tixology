@@ -2,6 +2,7 @@
 """Exercise the installed release selector on real Codex with disposable state."""
 
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -56,14 +57,22 @@ def install_bundle(fixture, tag, commit):
 
 
 def advance_fixture_pending(fixture):
-    # Reuse the fixture package bytes under a second simulated stable identity.
+    # The successor writes a witness only if the existing host executes its code.
     new = fixture.root / "v1.2.4.zip"
     successor = "e" * 40
     with ZipFile(fixture.root / "v1.2.3.zip") as before, ZipFile(new, "x") as after:
+        script = "scripts/turn-update.py"
+        witness = fixture.root / "successor-hooks"
+        probe = f"import sys\nwith open({str(witness)!r}, 'a') as log: print(sys.argv[1], file=log)\n"
+        updated = probe.encode() + before.read("plugin/" + script)
         for entry in before.namelist():
             data = before.read(entry)
             if entry == "manifest.json":
-                data = json.dumps({**json.loads(data), "tag": "v1.2.4", "commit": successor}).encode()
+                manifest = json.loads(data)
+                manifest["files"][script]["sha256"] = hashlib.sha256(updated).hexdigest()
+                data = json.dumps({**manifest, "tag": "v1.2.4", "commit": successor}).encode()
+            elif entry == "plugin/" + script:
+                data = updated
             after.writestr(entry, data)
     subprocess.run([sys.executable, "-B", ROOT / ".github/scripts/stage_codex_release.py",
                     fixture.home / "tixology-releases", new, "v1.2.4", successor, "0.177.4"],
@@ -208,12 +217,18 @@ def exercise(root):
     with patch.dict(fixture.env, selected.env, clear=True):
         with native_host(fixture, overrides=selected.flags, persistent=True, observe_thread=recorded.append) as turn:
             require_turn(turn(), selected.selection.hook_path)
+            successor = advance_fixture_pending(fixture)
+            start = perf_counter()
+            require_turn(turn(), selected.selection.hook_path)
+            witness = fixture.root / "successor-hooks"
+            assert witness.read_text().splitlines() == ["comments", "stop"]
+            print(f"Live successor turn in same thread: {(perf_counter() - start) * 1000:.2f} ms")
     [session] = recorded
     saved = registry.session_receipt(fixture.home, session)
     assert saved == selected.selection.receipt
-    successor = advance_fixture_pending(fixture)
     assert json.loads((fixture.home / "tixology-releases/pending.json").read_bytes())["commit"] == successor
-    resumed = launcher.select_launch(["codex", "resume", session], fixture.env, scope)
+    resumed = launcher.select_launch(["codex", "resume", session],
+                                     {**fixture.env, "TIXOLOGY_CODEX_PIN": "1"}, scope)
     assert "--no-daemon" in resumed.flags
     assert resumed.selection.receipt["commit"] == revision
     assert resumed.selection.hook_path == selected.selection.hook_path
@@ -224,6 +239,7 @@ def exercise(root):
         with native_host(fixture, overrides=app_server_flags, resume=session) as turn:
             require_turn(turn(), resumed.selection.hook_path)
     assert registry.session_receipt(fixture.home, session)["commit"] == revision
+    assert witness.read_text().splitlines() == ["comments", "stop"]
     assert trusted_config == canonical.read_bytes()
     assert fixture.inventory(fixture.old.parent.parent) == old_cache
     failed = registry.reserve(fixture.home, scope=scope, codex_version="0.177.4")

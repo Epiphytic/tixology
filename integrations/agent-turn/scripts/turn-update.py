@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Deliver a host Stop event to the ticket that was claimed before launch."""
 
+if __name__ == "__main__":
+    from live_release import dispatch
+    dispatch(__file__)
+
 import argparse
 from contextlib import closing
 import fcntl

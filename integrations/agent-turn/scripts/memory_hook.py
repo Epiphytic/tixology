@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Inject optional memory at supported assigned hook boundaries."""
 
+if __name__ == "__main__":
+    from live_release import dispatch
+    dispatch(__file__)
+
 from hashlib import sha256
 import json
 import os

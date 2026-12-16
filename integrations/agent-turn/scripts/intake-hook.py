@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Tell the host how to load the current authorized tix intake context."""
 
+if __name__ == "__main__":
+    from live_release import dispatch
+    dispatch(__file__)
+
 import json
 import os
 from pathlib import Path

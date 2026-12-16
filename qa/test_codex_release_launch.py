@@ -59,7 +59,7 @@ class CodexReleaseLaunch(unittest.TestCase):
                                             "workspace-write", "--", "one prompt"])
         self.assertEqual(selected.env[self.launch.REFERENCE], self.reference)
         self.registry.reserve.assert_called_once_with(self.home, scope=self.scope,
-                                                     codex_version="0.177.4", resume=None)
+                                                     codex_version="0.177.4", resume=None, follow=False)
         self.assertEqual(self.native.call_count, 1)
         self.registry.mark_good.assert_not_called()
 
@@ -67,7 +67,7 @@ class CodexReleaseLaunch(unittest.TestCase):
         selected = self.choose(["resume", self.session])
         self.registry.session_receipt.assert_called_once_with(self.home, self.session)
         self.registry.reserve.assert_called_once_with(
-            self.home, scope=self.scope, codex_version="0.177.4", resume=self.selection.receipt,
+            self.home, scope=self.scope, codex_version="0.177.4", resume=self.selection.receipt, follow=True,
         )
         self.assertIn(self.session, selected.command)
         self.assertEqual(selected.command.count("--no-daemon"), 1)
@@ -75,6 +75,18 @@ class CodexReleaseLaunch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "trusted"):
             self.choose(["exec", "resume", self.session])
         self.registry.cancel.assert_called_with(self.home, self.reference)
+
+    def test_untrusted_successor_falls_back_to_recorded_release(self):
+        self.native.side_effect = [False, True]
+        selected = self.choose(["resume", self.session])
+        self.assertEqual(selected.env["TIXOLOGY_CODEX_PIN"], "1")
+        self.assertFalse(self.registry.reserve.call_args.kwargs.get("follow"))
+        self.assertNotIn(self.launch.PREVIOUS, selected.env)
+
+    def test_explicit_pin_keeps_recorded_selection(self):
+        self.env["TIXOLOGY_CODEX_PIN"] = "1"
+        self.choose(["resume", self.session])
+        self.assertFalse(self.registry.reserve.call_args.kwargs.get("follow"))
 
     def test_pending_trust_keeps_original_invocation(self):
         self.native.return_value = False

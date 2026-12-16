@@ -211,18 +211,28 @@ def release_record(row, pinned=False):
                                                    if pinned else RELEASE_RECORD)
             and row["format"] == 1 and row["status"] == "pending" and matches(SHA, row["commit"])
             and row["candidate"] == "release-" + row["commit"] and row["marketplace"] == alias(row["commit"])
-            and isinstance(row["tag"], str) and row["tag"].startswith("v")
-            and matches(VERSION, row["tag"][1:]) and matches(VERSION, row["plugin_version"])
+            and isinstance(row["tag"], str)
+            and ((row["tag"].startswith("v") and matches(VERSION, row["tag"][1:]))
+                 or (re.fullmatch(r"local-[a-f0-9]{40}", row["tag"])
+                     and hashlib.sha256(row["tag"].encode()).hexdigest()[:40] == row["commit"]))
+            and matches(VERSION, row["plugin_version"])
             and matches(DIGEST, row["bundle_sha256"])
             and (not pinned or all(matches(DIGEST, row[key]) for key in ("manifest_sha256", "marketplace_sha256"))))
 
 
-def pending(state):
+def pending(state, rejected=()):
+    local = read_pending(state, "local.json")
+    if local and local["commit"] not in rejected:
+        return local
+    return read_pending(state, "pending.json") or local
+
+
+def read_pending(state, name):
     try:
-        row = json.loads(file_bytes(state / "pending.json", 0o600, 4096))
+        row = json.loads(file_bytes(state / name, 0o600, 4096))
     except FileNotFoundError:
         return None
-    if not release_record(row):
+    if not release_record(row) or (name == "local.json") != row["tag"].startswith("local-"):
         raise ValueError("invalid pending release")
     return row
 
@@ -367,7 +377,7 @@ def get_reference(value, reference):
     return value["refs"][reference]
 
 
-def reserve(codex_home, *, scope, codex_version, resume=None):
+def reserve(codex_home, *, scope, codex_version, resume=None, follow=False):
     """Reverify the release and publish a durable reference before native startup."""
     check_scope(scope)
     if not matches(VERSION, codex_version):
@@ -378,12 +388,15 @@ def reserve(codex_home, *, scope, codex_version, resume=None):
                 raise ValueError("managed release state is unavailable")
             return None
         value = registry(state)
-        staged = pending(state)
+        staged = pending(state, value["rejected"])
         if resume is not None:
             if not selection_record(resume, state.parent) or resume["scope"] != scope:
                 raise ValueError("managed release receipt scope does not match this launch")
             if get_reference(value, resume["reference"])["receipt"] != resume:
                 raise ValueError("managed release receipt does not match its reference")
+            if resume["manifest_sha256"] != anchor(state, resume["commit"])["manifest_sha256"]:
+                raise ValueError("managed release receipt pin differs from its digest anchor")
+        if resume is not None and not follow:
             sha = resume["commit"]
         else:
             sha = staged["commit"] if staged and staged["commit"] not in value["rejected"] else value["active"]
@@ -394,8 +407,6 @@ def reserve(codex_home, *, scope, codex_version, resume=None):
         row = anchor(state, sha)
         if staged and staged["commit"] == sha and any(row[key] != staged[key] for key in RELEASE_RECORD):
             raise ValueError("pending release differs from its digest anchor")
-        if resume is not None and resume["manifest_sha256"] != row["manifest_sha256"]:
-            raise ValueError("managed release receipt pin differs from its digest anchor")
         root, files = verify(state, row, codex_version)
         reference = uuid.uuid4().hex
         receipt = {"format": 1, "reference": reference, "home": str(state.parent), "scope": dict(scope),
@@ -437,7 +448,7 @@ def bind(codex_home, reference, pid, *, retained=False):
         write_registry(state, value)
 
 
-def remember_session(codex_home, reference, session):
+def remember_session(codex_home, reference, session, *, previous=None):
     """Record a native session ID after confirmed startup and retain its release."""
     if not matches(SESSION, session):
         raise ValueError("invalid Codex session ID")
@@ -447,9 +458,12 @@ def remember_session(codex_home, reference, session):
         value = registry(state)
         row = get_reference(value, reference)
         prior = value["sessions"].get(session)
+        if previous and prior not in (previous, reference):
+            raise ValueError("Codex session changed during release selection")
         if prior is not None:
             before, after = value["refs"][prior]["receipt"], row["receipt"]
-            if any(before[key] != after[key] for key in SELECTION_RECORD - {"reference"}):
+            keys = {"home", "scope"} if previous == prior else SELECTION_RECORD - {"reference"}
+            if any(before[key] != after[key] for key in keys):
                 raise ValueError("Codex session is already pinned to a different managed release")
             if prior == reference:
                 return
@@ -480,7 +494,7 @@ def mark_good(codex_home, reference):
             raise ValueError("rejected release cannot become active")
         if value["active"] == sha:
             return True
-        staged = pending(state)
+        staged = pending(state, value["rejected"])
         if staged is None or staged["commit"] != sha:
             return False
         row = anchor(state, sha)
@@ -561,13 +575,14 @@ def retire(state, row):
 
 
 def collect_locked(state, value):
-    staged = pending(state)
     retained = {}
     for key in ("active", "previous"):
         if value[key]:
             retained.setdefault(f"release-{value[key]}", []).append(key + " good selection")
-    if staged is not None and staged["commit"] not in value["rejected"]:
-        retained.setdefault(staged["candidate"], []).append("pending selection")
+    for name in ("local.json", "pending.json"):
+        staged = read_pending(state, name)
+        if staged is not None and staged["commit"] not in value["rejected"]:
+            retained.setdefault(staged["candidate"], []).append("pending selection")
     session_refs = set(value["sessions"].values())
     stale = []
     observed = {}
@@ -590,7 +605,12 @@ def collect_locked(state, value):
             continue
         try:
             row = anchor(state, sha)
-            removed.append(retire(state, row))
+            # A live hook can outlast replacement of the pending selection.
+            with (path / "manifest.json").open("rb") as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                removed.append(retire(state, row))
+        except BlockingIOError:
+            retained[path.name] = ["live hook"]
         except (OSError, ValueError):
             retained[path.name] = ["ownership or release inventory could not be verified"]
     debris = [(path, True) for path in state.glob(".stage-*")]

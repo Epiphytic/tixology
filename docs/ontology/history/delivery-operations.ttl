@@ -3378,3 +3378,48 @@ tx:phaseRelease1390AfterGuidanceFix a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49741924221>,
         <https://github.com/Epiphytic/tixology/blob/ee41e8e64b162793548b9939adad18b7fb3e1352/releases/v1.39.0.md>,
         commit:ee41e8e64b162793548b9939adad18b7fb3e1352 .
+
+tx:history tx:includes tx:codexLiveReleaseUpdatesChange .
+
+tx:codexLiveReleaseUpdatesChange a tx:PullRequest ;
+    tx:number 489 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/489> ;
+    rdfs:label "feat(cli): follow installed Codex hooks and schedule stable release updates" ;
+    tx:workItem "finding-46ee4eefb6fda00e38438f3f2914fc48db10dacc634b9c215c6214dbc0b4f008" ;
+    tx:follows tx:codexManagedReleaseLaunchChange, tx:postReleaseCodexAdoptionChange ;
+    rdfs:comment "Add single and scheduled checks for stable GitHub releases or a trusted local checkout. Keep local and stable plugin selections separate. Use the latest compatible installed hook scripts in agent-turn 0.29.0. Change the default for registered resume. Keep explicit pins, native trust checks and the active cache replacement guard. Update both graphs and record the merge of PR 488." ;
+    tx:affects tx:cliInstaller, tx:scheduledStableUpdates, tx:codexStablePluginStaging,
+        tx:codexManagedReleaseRetention, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks,
+        tx:codexPluginActiveSessionDeferral, tx:codexRetainedUpgradeQualification, tx:repositoryOntologies ;
+    tx:verification "The installer tests use simulated GitHub and user service commands. The hook and resume tests use disposable release inventories. The 22 assignment inventory tests passed. The first Codex CLI 0.177.4 loopback probe measured fresh adoption at 1203.93 ms. Pending and reviewed trust checks took 96.10 and 67.38 ms. In a later run, a second turn in the same thread took 571.79 ms. The staged successor recorded one comments invocation and one Stop invocation. The native receipt stayed on the original release. Pinned exact resume added no successor invocation.",
+        "An isolated local build took 28.39 seconds. Both CLI names reported 0.0.0+local.4ea10642e26ce2027ae1f9415639ef987b956a81. Setup staged agent-turn 0.29.0. The unchanged check took 73 ms. A macOS launchd schedule with a 900-second interval succeeded with stable v1.39.0. Fixtures check a failed build, rejected local selection and the return to stable staging." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/489/files>,
+        commit:9b4f02a4d650ac5bd4478b0f993ff75954487079,
+        commit:4ea10642e26ce2027ae1f9415639ef987b956a81,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_live_updates.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py> .
+
+tx:followVerifiedCodexReleases a tx:Decision ;
+    rdfs:label "Separate local release selection from automatic downloads" ;
+    rdfs:comment "Use compatible local hooks by default. Keep the native startup receipt and protect the selected files during execution. Verify the previous reference before a registered resume changes the selection. Keep the recorded release available for a pin or a failed successor review. Require the operator to enable scheduled downloads." ;
+    tx:supersedes tx:checkNativeCodexTrustBeforeManagedReleaseLaunch ;
+    tx:recordedIn tx:codexLiveReleaseUpdatesChange ;
+    tx:affects tx:scheduledStableUpdates, tx:codexManagedReleaseLaunch, tx:codexManagedReleaseRetention, tx:codexLiveReleaseHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/live_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#automatic-updates> .
+
+tx:separateLocalAndStableUpdates a tx:Decision ;
+    rdfs:label "Keep local builds separate from attested releases" ;
+    rdfs:comment "Require an explicit trusted checkout for local builds. Use a separate selection and storage key to preserve the stable candidate. If the registry rejects a local plugin, the stable candidate remains available." ;
+    tx:recordedIn tx:codexLiveReleaseUpdatesChange ;
+    tx:affects tx:scheduledStableUpdates, tx:codexManagedReleaseRetention, tx:codexLiveReleaseHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_live_updates.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py> .
