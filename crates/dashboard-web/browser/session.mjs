@@ -135,6 +135,26 @@ export class DashboardSession {
         return { items: data.items, hasMore: data.has_more, deadline };
     }
 
+    async rdf(action, body) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline);
+        const {target,publicKey} = active;
+        const until = await this.#authorize(target,publicKey,epoch);
+        const result = await this.#call({
+            action:"operation", project:target.project, expectedKey:publicKey,
+            operation:{op:"rdf", action, body},
+        },epoch);
+        await this.#authorize(target,publicKey,epoch);
+        requireState(this.#now() < Math.min(until, active.deadline));
+        if ([404,409,413].includes(result.status)) {
+            return {items:[], complete:false, truncated:result.status === 413};
+        }
+        requireState(result.status === 200 &&
+            Array.isArray(action === "neighborhood" ? result.data?.entities : result.data?.items));
+        return result.data;
+    }
+
     async refresh() {
         const active = this.#active;
         requireState(active && this.#now() < active.deadline);

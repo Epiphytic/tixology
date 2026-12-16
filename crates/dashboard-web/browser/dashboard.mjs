@@ -1,3 +1,4 @@
+import {explorer} from "./explorer.mjs";
 import { DashboardSession, parseInvitation, validTarget } from "./session.mjs";
 import { selection } from "./selection.mjs";
 
@@ -18,6 +19,7 @@ const logout = byId("logout");
 const controls = [...document.querySelectorAll("#access button")];
 const denied = "Dashboard access is unavailable. Open the paired dashboard again or ask the issuer for a new invitation.";
 
+let closeExplorer;
 let worker;
 let requestId = 0;
 let requests = new Map();
@@ -73,6 +75,8 @@ async function remember(target) {
 
 function clear(message, {dropTarget = false} = {}) {
     revision += 1;
+    closeExplorer?.();
+    closeExplorer = undefined;
     session.clear();
     worker?.terminate();
     worker = undefined;
@@ -145,14 +149,18 @@ function openDashboard(target) {
         await remember(target);
         if (!current()) return;
         scopeTitle.textContent = `${target.project} ${target.scope}`;
+        const tickets = [];
         items.replaceChildren(...result.items.map(item => {
             const row = document.createElement("li");
             const code = document.createElement("code");
             code.textContent = item.path;
             row.append(item.title, code);
+            if (item.path.startsWith("/task/")) tickets.push({...item,row});
             return row;
         }));
         byId("more").hidden = !result.hasMore;
+        closeExplorer = explorer(byId("ontology"), (action,body) => session.rdf(action,body),
+            target.project, tickets, () => clear(denied));
         view.hidden = false;
         logout.hidden = false;
         form.hidden = true;

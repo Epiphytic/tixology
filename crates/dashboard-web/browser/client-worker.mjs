@@ -86,6 +86,7 @@ function perform(project, operation) {
                 throw new Error("invalid dashboard limit");
             }
             return signer.tasks(project, operation.branch, operation.limit);
+        case "rdf": return signer.rdf(project,operation.action,JSON.stringify(operation.body));
         case "access": return signer.dashboard_access(project, operation.scope);
         case "read": return signer.dashboard_read(project, operation.scope, operation.limit);
         case "preview": return signer.invitation_preview(project, operation.invitation_id, operation.secret);

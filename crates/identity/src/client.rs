@@ -3,6 +3,9 @@
 use serde_json::json;
 use url::{Host, Url};
 
+mod rdf;
+pub use rdf::RdfRead;
+
 pub fn is_loopback(url: &Url) -> bool {
     match url.host() {
         Some(Host::Domain(host)) => matches!(host, "localhost" | "localhost."),
@@ -85,6 +88,7 @@ fn lower_hex(value: &str, size: usize) -> bool {
 
 /// Browser surface. No arbitrary routes or method arguments are accepted.
 pub enum Operation {
+    Rdf(RdfRead),
     Task {
         id: String,
     },
@@ -119,12 +123,23 @@ pub struct Route {
 }
 
 impl Operation {
+    /// Accept only the four RDF read actions and their JSON request fields.
+    pub fn rdf(action: &str, body: &str) -> Result<Self, &'static str> {
+        RdfRead::parse(action, body).map(Self::Rdf)
+    }
+
+    /// Build a bounded RDF read for server-side schema validation.
+    pub fn rdf_for_server_validation(action: &str, body: &str) -> Result<Self, &'static str> {
+        RdfRead::bounded(action, body).map(Self::Rdf)
+    }
+
     /// Compile an operation for a trusted same-origin browser context.
     pub fn route(self, project: &str) -> Result<Route, &'static str> {
         if !id(project) {
             return Err("invalid dashboard project");
         }
         let (method, route, body) = match self {
+            Self::Rdf(read) => read.into_route(),
             Self::Task { id: value } if id(&value) => {
                 ("GET", format!("/nodes/{value}"), Vec::new())
             }
