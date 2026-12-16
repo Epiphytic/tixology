@@ -221,11 +221,17 @@ def exchange(process, method, params=None, request_id=None):
     raise SigningPreflightBlocked("Codex command executor did not respond")
 
 
-def verify_worker_hooks(process, cwd, *, exact_plugin=False):
+def verify_worker_hooks(process, cwd, *, exact_plugin=False, release=None):
     failure = "Codex worker hooks are unavailable; check agent-turn and review its hooks in Codex"
     plugin = Path(__file__).resolve().parents[1]
     try:
         response = exchange(process, "hooks/list", {"cwds": [str(cwd)]}, 3)
+        if release is not None:
+            from codex_release_launch import trusted_hooks
+
+            if not trusted_hooks(response, cwd, release):
+                raise ValueError
+            return
         [entry] = response["data"]
         if Path(entry["cwd"]).resolve() != cwd or entry["errors"]:
             raise ValueError
@@ -255,7 +261,7 @@ def verify_worker_hooks(process, cwd, *, exact_plugin=False):
 
 
 def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None, verified_brief=False,
-                      manual=False):
+                      manual=False, release=None):
     if Path(host[0]).name != "codex":
         return
     command = manual_probe_command(host) if manual else probe_command(host)
@@ -308,7 +314,7 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
                     if type(result.get("exitCode")) is not int or result["exitCode"] != 0:
                         raise SigningPreflightBlocked(failure)
                 if worker_hooks:
-                    verify_worker_hooks(process, Path.cwd().resolve(), exact_plugin=alias)
+                    verify_worker_hooks(process, Path.cwd().resolve(), exact_plugin=alias, release=release)
             finally:
                 timer.cancel()
                 process.kill()

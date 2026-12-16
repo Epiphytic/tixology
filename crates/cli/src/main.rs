@@ -5,6 +5,7 @@ mod agent;
 mod auth;
 mod bounded_process;
 mod claim_commands;
+mod codex_release;
 mod dashboard;
 mod doctor;
 mod execution_trace;
@@ -2285,7 +2286,8 @@ fn run(
             }) => (command, attended_recovery),
             Command::Codex { mut arguments } => {
                 arguments.insert(0, "codex".into());
-                (arguments, false)
+                let signer = credentials.public_key().map_err(input_error)?;
+                (codex_release::command(arguments, signer), false)
             }
             _ => {
                 unreachable!("validated signing session target requires a signing session command")

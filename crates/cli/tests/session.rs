@@ -146,6 +146,15 @@ fn codex_directs_managed_launches_to_the_managed_launcher() {
 
 #[test]
 fn codex_reuses_the_checked_broker_and_forwards_arguments_and_exit_status() {
+    verify_codex_argument_passthrough(false);
+}
+
+#[test]
+fn codex_embedded_release_launcher_preserves_unsupported_invocations() {
+    verify_codex_argument_passthrough(true);
+}
+
+fn verify_codex_argument_passthrough(release_state: bool) {
     use std::{
         ffi::OsString,
         fs,
@@ -186,9 +195,20 @@ exit 42
         OsString::from_vec(vec![0xff]),
     ];
     let capability = "1".repeat(64);
-    let child = Command::new(env!("CARGO_BIN_EXE_tix"))
-        .env_clear()
-        .env("PATH", directory.path())
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tix"));
+    command.env_clear().env("PATH", directory.path());
+    if release_state {
+        let python_path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(directory.path().to_path_buf())
+                .chain(std::env::split_paths(&python_path)),
+        )
+        .unwrap();
+        let home = directory.path().join("codex-home");
+        fs::create_dir_all(home.join("tixology-releases")).unwrap();
+        command.env("PATH", path).env("CODEX_HOME", home);
+    }
+    let child = command
         .env("EXPECTED_SOCKET", &socket)
         .env("TIXOLOGY_SESSION_SOCKET", &socket)
         .env("TIXOLOGY_SESSION_CAPABILITY", &capability)

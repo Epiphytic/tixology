@@ -16,15 +16,18 @@ import stop_supervisor
 
 from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
+from codex_release_launch import (
+    HOOK_SOURCE, REFERENCE, WORKSPACE, codex_home, public_scope, release_registry, select_launch,
+)
 from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff
 from execution_brief import FORMAT
 from intake import (
     BRIEF_BOOTSTRAP, CONTEXT, HOST, HOSTS, WORKER_BOOTSTRAP, claim_protocols, current_brief,
     launch_environment, prepare_command, read_context, read_result, read_snapshot, require_managed_launch,
-    require_startup, save_payload,
+    require_startup, save_payload, session_receipt,
 )
-from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, lock_host, require_idle_host
+from lease_heartbeat import ATTACHED_FD, LeaseHeartbeat, exec_ready, exit_receipt, lock_host, require_idle_host
 from opencode_adapter import EXIT_UNCONFIRMED
 from tix_command import identity_selection, pin_workspace, tix_binary, workspace_directory
 from trace_context import configure, dropped
@@ -99,6 +102,7 @@ def launch_host(binary, runner, command, env, activity_host, binding):
             raise
     child = None
     cancelled = None
+    reference = (env or {}).get(REFERENCE)
     opencode = (binding is not None and env.get(HOST) == "opencode") or (
         runner == "--supervised-loop" and Path(command[command.index("--") + 1]).name == "opencode"
     )
@@ -125,14 +129,19 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         if binding is not None:
             heartbeat = LeaseHeartbeat(binary, env, binding)
             read_fd, write_fd = os.pipe()
-            gate_read, gate_write = os.pipe()
-            env = {**env, ATTACHED_FD: str(write_fd), START_GATE_FD: str(gate_read)}
+            env = {**env, ATTACHED_FD: str(write_fd)}
             env.pop("TIXOLOGY_LEASE_TOKEN", None)
-            fds += (write_fd, gate_read)
+            fds += (write_fd,)
+        if binding is not None or reference:
+            gate_read, gate_write = os.pipe()
+            env = {**env, START_GATE_FD: str(gate_read)}
+            fds += (gate_read,)
         child = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), runner, *command],
             env=env, pass_fds=fds, stdout=subprocess.PIPE if capture_stdout else None,
         )
+        if reference:
+            release_registry().bind(codex_home(env), reference, child.pid)
         if heartbeat is not None:
             if not heartbeat.record("running", child.pid) or not heartbeat.host_identity:
                 raise ValueError("could not publish the running bound host receipt")
@@ -141,9 +150,10 @@ def launch_host(binary, runner, command, env, activity_host, binding):
                 assignment.publish(receipt_path, receipt, child.pid, heartbeat.host_identity)
             if opencode and cancelled:
                 raise SystemExit(128 + cancelled)
-            os.write(gate_write, b"1")
         elif opencode and cancelled and child.poll() is None:
             child.send_signal(cancelled)
+        if gate_write is not None:
+            os.write(gate_write, b"1")
     except BaseException:
         attempt_telemetry.record(env, activation, "finished", outcome="cancelled" if cancelled else "start_failed")
         if child is not None:
@@ -329,6 +339,12 @@ def main(arguments):
     host_name = Path(host[0]).name
     if options.loop and host_name != "codex":
         require_managed_launch(host)
+    def candidate(command, env, *, fresh=True):
+        return select_launch(
+            command, env, lambda: public_scope(binary, env, options.expected_signer),
+            allow_fresh=fresh and not env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"),
+        )
+
     if supervised:
         bootstrap = False
         protocols = claim_protocols(binary) if host_name in HOSTS else set()
@@ -338,23 +354,60 @@ def main(arguments):
             if bootstrap:
                 require_bound_claim_read(binary, protocols)
 
+        pending = None
+
+        def discard_pending():
+            nonlocal pending
+            if pending is not None and pending.selection is not None:
+                release_registry().cancel(pending.home, pending.selection.reference)
+            pending = None
+
+        def preflight():
+            nonlocal pending
+            discard_pending()
+            pending = candidate(host, os.environ, fresh=not (
+                options.recover_review_handoff or options.resume_stop_once or options.reconcile_stop
+            ))
+            signing_preflight(binary, pending.command, worker_hooks=True,
+                              expected_signer=options.expected_signer, release=pending.selection)
+
         def launch_ticket(env, binding):
+            nonlocal pending
             snapshot, _ = read_snapshot(Path(env[CONTEXT]))
             brief = "execution_brief" in snapshot
             invocation = [*host[:-1], BRIEF_BOOTSTRAP] if brief and bootstrap else host
+            if snapshot.get("resumed") is not False:
+                discard_pending()
+                pending = candidate(host, env, fresh=False)
+            release = pending.selection if pending is not None else None
+            if pending is not None:
+                invocation = [invocation[0], *pending.flags, *invocation[1:]]
+            if release is not None:
+                for key in (REFERENCE, HOOK_SOURCE, WORKSPACE, "PYTHONDONTWRITEBYTECODE"):
+                    env[key] = pending.env[key]
             signing_preflight(binary, invocation, env, worker_hooks=True, expected_signer=options.expected_signer,
-                              verified_brief=brief)
+                              verified_brief=brief, release=release)
             if host_name in HOSTS:
                 assignment.require_generation(binding)
                 env = launch_environment(host, Path(env["TIXOLOGY_TURN_BINDING"]), managed=True, bootstrap=bootstrap, env=env)
             command = prepare_command(invocation, env)
             if host_name == "opencode":
                 command = [sys.executable, str(Path(__file__).with_name("opencode_adapter.py")), *host[1:]]
-            return launch(binary, "--attached-host", command, env, activity_host=host, binding=binding)
+            # The child binds its process identity before exec. Its startup
+            # hook can retain the native session reference after this returns.
+            selected = pending
+            pending = None
+            try:
+                return launch(binary, "--attached-host", command, env, activity_host=host, binding=binding)
+            finally:
+                if release is not None:
+                    release_registry().cancel(selected.home, release.reference)
 
-        return serve(binary, options.loop, options.max_tickets,
-                     lambda: signing_preflight(binary, host, worker_hooks=True, expected_signer=options.expected_signer), launch_ticket,
-                     options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop, protocols)
+        try:
+            return serve(binary, options.loop, options.max_tickets, preflight, launch_ticket,
+                         options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop, protocols)
+        finally:
+            discard_pending()
     if options.loop:
         return launch(binary, "--supervised-loop", arguments)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
@@ -379,19 +432,37 @@ def main(arguments):
             context = Path(directory) / "context.json"
             save_payload(context, snapshot)
             env.update({CONTEXT: str(context), "TIXOLOGY_TURN_HOOK": str(Path(__file__).with_name("turn-update.py"))})
-            if "execution_brief" in snapshot and host_name == "codex":
-                signing_preflight(binary, host, env, worker_hooks=True, expected_signer=options.expected_signer,
-                                  verified_brief=True, manual=True)
-            command = prepare_command(host, env)
-            if host_name == "opencode":
-                command = [sys.executable, str(Path(__file__).with_name("opencode_adapter.py")), *host[1:]]
-            return launch(binary, "--attached-host", command, env, activity_host=host, binding=binding)
-    return launch(binary, "--attached-host", host)
+            fresh = not (session_receipt(path).exists() or exit_receipt(path).exists())
+            release = candidate(host, env, fresh=fresh)
+            try:
+                if ("execution_brief" in snapshot or release.selection is not None) and host_name == "codex":
+                    signing_preflight(binary, release.command, release.env, worker_hooks=True,
+                                      expected_signer=options.expected_signer,
+                                      verified_brief="execution_brief" in snapshot, manual=True,
+                                      release=release.selection)
+                command = prepare_command(release.command, release.env)
+                if host_name == "opencode":
+                    command = [sys.executable, str(Path(__file__).with_name("opencode_adapter.py")), *host[1:]]
+            except BaseException:
+                if release.selection is not None:
+                    release_registry().cancel(release.home, release.selection.reference)
+                raise
+            try:
+                return launch(binary, "--attached-host", command, release.env, activity_host=host, binding=binding)
+            finally:
+                if release.selection is not None:
+                    release_registry().cancel(release.home, release.selection.reference)
+    release = candidate(host, os.environ)
+    try:
+        return launch(binary, "--attached-host", release.command, release.env)
+    finally:
+        if release.selection is not None:
+            release_registry().cancel(release.home, release.selection.reference)
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"tix agent launcher: {error}", file=sys.stderr)
         sys.exit(1)
