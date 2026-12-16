@@ -3352,7 +3352,27 @@ tx:phaseRelease1390AfterAdoptionFixtureFix a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare a new v1.39.0 candidate after the adoption tests failed on PR 481. Include the merges of PRs 481 and 482 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 482." ;
     tx:verification "Preparation run 49732469789 succeeded at d0727104. All 67 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 11413-byte file had SHA-256 320e387fbbad247d17352533fea4a8c6c3f9d336b092250ce9fe84da88198148." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/483/files>,
+    tx:verification "The workflow inventory and schema 23 fixture checks failed. The native Codex check timed out. Release run 49733220979 was cancelled before tag creation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/49733220979>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49733220979/job/153204463631>,
+        <https://github.com/Epiphytic/tixology/pull/483/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/49732469789>,
         <https://github.com/Epiphytic/tixology/blob/c20987459b35a4f6cad4d0bfd0a3eadd375e0940/releases/v1.39.0.md>,
         commit:c20987459b35a4f6cad4d0bfd0a3eadd375e0940 .
+
+tx:history tx:includes tx:phaseRelease1390AfterGuidanceFix .
+
+tx:phaseRelease1390AfterGuidanceFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.39.0" ;
+    tx:number 487 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/487> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:compactKnowledgeReceiptCheck ;
+    tx:supersedes tx:phaseRelease1390AfterAdoptionFixtureFix ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare a new v1.39.0 candidate after the checks failed on PR 483. Include the merges of PRs 483 through 486 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 486." ;
+    tx:verification "Preparation run 49741924221 succeeded at 40d4795b. All 71 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 12083-byte file had SHA-256 b140f83636c580cc6a82a129c809512cf121766205d541550f0e99b853453a35." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/487/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49741924221>,
+        <https://github.com/Epiphytic/tixology/blob/ee41e8e64b162793548b9939adad18b7fb3e1352/releases/v1.39.0.md>,
+        commit:ee41e8e64b162793548b9939adad18b7fb3e1352 .
