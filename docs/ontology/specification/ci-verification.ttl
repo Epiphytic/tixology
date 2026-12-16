@@ -309,6 +309,7 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:crossHostUpgradeMatrix ;
     rdfs:seeAlso tx:agentCliBaseline ;
     rdfs:comment "The domain authority fixture binds JSON false and true as SQLite integers zero and one when exercising policy queries." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> ;
@@ -538,3 +539,18 @@ tx:assignmentUpgradeQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_cli.py> .
+
+
+tx:crossHostUpgradeMatrix a tx:Capability ;
+    rdfs:label "Qualify a pinned predecessor and candidate across both local hosts" ;
+    rdfs:comment "Use prebuilt native and Worker artifacts for the stable predecessor and candidate. Record exact executable and module digests and optionally enforce an approved inventory. Copy Worker configuration and modules into disposable state. Run only on local loopback hosts with synthetic signing and isolated client state.",
+        "Commit a pending review while another task has an active lease on the predecessor. Interrupt the server after the handoff receipt is available. Start the candidate with the retained database and verify schema advancement, exact handoff replay and bound execution brief access without exposing the token. The old and new CLI agree on signed status, including the original lease generation and deadline. An in-place server downgrade fails closed. Restart the candidate and verify retained state again. Bootstrap a separate clean candidate database.",
+        "Compare the normalized contract across SQLite and local workerd and measure signed retained-status reads. Run the installer, plugin, preview workflow pin and proof fixtures separately with their required inputs. Native retained-session terminal qualification has its own fixture." ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:migrations, tx:cliInstaller, tx:leaseRecovery, tx:graphSolvabilityModelQualification, tx:crossHostUpgradeMatrixChange,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/upgrade-matrix.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/upgrade_matrix.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_upgrade_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_cli_pin_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/installed_command_upgrade.py> .
