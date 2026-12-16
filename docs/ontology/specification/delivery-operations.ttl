@@ -333,7 +333,7 @@ tx:cliInstaller a tx:Capability ;
     rdfs:comment "When the caller specifies an expected release tag or commit, require both values to match the latest stable release before installation." ;
     rdfs:label "Attestation-verified CLI installation and upgrades" ;
     rdfs:comment "After both installation steps succeed, setup runs the help probe on the installed tix from / with empty standard input. Setup suppresses the probe diagnostics. The probe must succeed and show both Usage: tix workflow catalog upgrade and --preview. If the probe fails or a marker is absent, setup skips the catalog update without an upgrade warning and completes installation. If attestation or executable replacement fails, setup runs neither the probe nor the update.\n\nDownload the root setup.sh from the public main branch and run it with authenticated GitHub CLI access to fetch the latest stable vMAJOR.MINOR.PATCH release and select the matching tix target on x86-64 or ARM64 macOS or GNU/Linux. The installer resolves the Git tag to its commit using the GitHub API. Verification requires an attestation for the downloaded bytes from this repository's release.yml on refs/heads/main, with a source digest equal to that tag's commit, issued by GitHub Actions OIDC. The installer requires the verifying certificate to identify a self-hosted runner. The release workflow routes jobs to the Epiphytic runner group. After verification, the installer installs the tixology alias and replaces tix. The default destination is the user's ~/.local/bin and TIX_INSTALL_DIR overrides it. A missing or rejected attestation leaves an existing executable in place.\n\nThe optional Codex plugin installation does a check of the copy in the version directory of the native Codex cache. Setup accepts the configured Codex home path and its resolved path for this check.\n\nWhen the probe succeeds with both markers, setup runs tix workflow catalog upgrade from / with empty standard input and uses the configuration of the account that runs setup. Both calls run from / to avoid diagnostics from the caller’s checkout. The command applies the existing offline consent and compatibility checks. If the command fails, setup keeps the verified CLI, returns success and prints a warning with the offline retry command tix workflow catalog upgrade." ;
-    rdfs:comment "Run a single update check or enable a user schedule. Both use the stable release installer. When Python is available, lock the installation directory during manual and scheduled installations." ;
+    rdfs:comment "Run a single update check or enable a user schedule. Use the stable GitHub release by default. Specify --local-repo to build from a trusted Git checkout instead. When Python is available, lock the installation directory during manual and scheduled installations." ;
     rdfs:seeAlso tx:cliWorkflowCatalogConsent, tx:scheduledStableUpdates,
         tx:codexStablePluginStaging,
         tx:codexHookUpgradeReview,
@@ -350,15 +350,13 @@ tx:cliInstaller a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
 
 tx:scheduledStableUpdates a tx:Capability ;
-    rdfs:label "Check GitHub for stable Tix updates on a user schedule" ;
-    rdfs:comment "Automatic updates are off by default. Use setup.sh --enable-auto-updates to schedule one check per user every 60 minutes. Supply 1 through 525600 whole minutes to set the interval. The macOS LaunchAgent or Linux systemd user timer starts the first check after this interval. Use --disable-auto-updates to remove the schedule and installer copy.",
-        "Run --update-if-newer for a single check. The schedule runs this command with a private installer copy and the saved installation directory, Codex home and absolute search paths. Skip older releases. For the same CLI version, retry staging when an eligible Codex home has no matching pending release. Keep the standard release attestation checks." ;
+    rdfs:label "Check stable releases or a trusted local checkout for Tix updates" ;
+    rdfs:comment "Use --update-if-newer for a single check. Automatic checks are off by default. Use --enable-auto-updates for an hourly macOS LaunchAgent or Linux systemd user timer. Supply 1 through 525600 whole minutes to change the interval. The job saves the installer, absolute search paths, installation directory, Codex home and optional checkout path. Use --disable-auto-updates to remove the schedule and installer copy. GitHub checks require stable release attestation. Skip older releases. Retry staging for a current CLI if the enrolled home lacks a matching pending release or has a local selection.\n\nUse --local-repo DIR with either check to follow committed HEAD without a fetch or GitHub fallback. Local code runs with user permissions without GitHub attestation. Skip unchanged installations. Build an archive of HEAD with Cargo in locked release mode. Check the version 0.0.0+local.COMMIT, HEAD and enrollment. Stage the plugin for eligible homes before CLI replacement. Keep local.json separate from stable staging. Use the first 40 hexadecimal digits of the SHA-256 digest of local-COMMIT as the storage key. Successful stable staging clears the local selection." ;
     tx:partOf tx:cliInstaller ;
-    rdfs:seeAlso tx:codexStablePluginStaging,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#automatic-updates> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/setup.sh> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_live_updates.py> .
 
 tx:cliWorkflowCatalogConsent a tx:Capability ;
     rdfs:label "Approve and install compatible bundled workflow updates" ;
@@ -949,7 +947,7 @@ tx:codexStablePluginStaging a tx:Capability ;
         "Under an owner-only release directory outside the Codex native cache, a local lock serializes package publication and pending updates. Publish the validated candidate first. Record the checked manifest and marketplace digests in a private anchor before replacing the pending receipt atomically. Hold a release rejected by the local release registry. The durable receipt records the release identity, bundle digest and release-specific alias for offline review, eligible launches and compatible live hooks. Exact repeated setup retains the same selection. The installer preserves caches, configuration, hook trust and existing sessions.",
         "If the installed Python lacks TOML support and the local settings show no possible enrollment, continue the ordinary CLI-only hook readiness check. Explicit enrollment, an existing release state or cache, or configuration that might name agent-turn requires Python 3.11 or newer on PATH before staging." ;
     tx:partOf tx:cliInstaller ;
-    rdfs:seeAlso tx:codexManagedReleaseRetention, tx:codexPluginReleaseSelectionQualification, tx:codexStablePluginStagingChange, tx:codexLiveReleaseHooks,
+    rdfs:seeAlso tx:codexManagedReleaseRetention, tx:codexPluginReleaseSelectionQualification, tx:codexStablePluginStagingChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#stage-the-published-candidate-with-setup> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/bundle_codex_release.py>,
@@ -966,7 +964,7 @@ tx:codexManagedReleaseRetention a tx:Capability ;
     rdfs:label "Retain and roll back releases used by managed Codex sessions" ;
     rdfs:comment "The private registry shares the staging lock. Before the launcher starts the host, verify the exact staged inventory, executable modes, digest anchor, compatible Codex version and launch scope. Record the release commit, manifest digest, home, origin, project, signer and worktree. Prepare a verified native runtime copy and its release-specific alias. Return invocation-local options without changing native hook trust or the canonical marketplace cache.",
         "Use the host PID and process start identity to track live use. Retain a release after exit while a handoff or recorded Codex session refers to it. Verify the recorded receipt, scope and digest anchor before selection on resume. Change the session release only when the previous reference still matches. A shared manifest lock keeps the selected hook files available until the hook exits. A caller can promote a verified pending release and mark a failed selection rejected. Keep the previous good release and select it after rejection of the active release. Refuse repeat selection of a rejected release.",
-        "Collection removes only verified unreferenced release files and their managed alias, plus verified abandoned staging files. Retain releases with live, pending or retained references, and keep active and previous good releases. Hold on unknown process state, incomplete startup evidence or unverifiable inventory. Report retained paths and reasons. The registry API and native discovery fixture qualify this lifecycle. The enrolled launcher uses the same registry for its native selection." ;
+        "Collection removes only verified unreferenced release files and their managed alias, plus verified abandoned staging files. Retain both local and stable pending candidates unless rejected. Keep live and retained references, the active release and the previous good release. Hold on unknown process state, incomplete startup evidence or unverifiable inventory. Report retained paths and reasons. The registry API and native discovery fixture qualify this lifecycle. The enrolled launcher uses the same registry for its native selection." ;
     tx:partOf tx:codexStablePluginStaging ;
     rdfs:seeAlso tx:codexManagedReleaseRetentionChange, tx:codexManagedReleaseLaunch, tx:codexPluginActiveSessionDeferral,
         tx:codexPluginReleaseSelectionQualification,
@@ -1000,19 +998,12 @@ tx:codexManagedReleaseLaunch a tx:Capability ;
 
 tx:codexLiveReleaseHooks a tx:Capability ;
     rdfs:label "Use the latest compatible local hook code in a running Codex session" ;
-    rdfs:comment "From agent-turn 0.29.0, a hook in the canonical or managed Codex cache checks the local release registry. Select the pending release or the active release if the pending release is absent or rejected. Verify the anchor, inventory and Codex version. Require identical hook registrations. Run the selected script in a fresh interpreter. Keep the installed script if verification fails.",
+    rdfs:comment "From agent-turn 0.29.0, a hook in the canonical or managed Codex cache checks the local release registry. Check the local selection first, then the stable pending release, then the active release. Skip rejected candidates. Verify the anchor, inventory and Codex version. Require identical hook registrations. Run the selected script in a fresh interpreter. Keep the installed script if verification fails.",
         "Skip entry points outside the Codex cache paths before a home or workspace check. Respect a marketplace pin, custom source, disabled plugin, held launch or TIXOLOGY_CODEX_PIN=1. The environment pin also keeps the recorded release on exact resume. It does not pin the CLI. Managed startup intake records the native source. Live dispatch leaves the skill list, startup instructions and running worker code unchanged." ;
     tx:partOf tx:codexManagedReleaseLaunch ;
-    rdfs:seeAlso tx:codexManagedReleaseRetention, tx:codexPluginActiveSessionDeferral,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#live-codex-hooks> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/live_release.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_launch.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/live_release.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_live_updates.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_launch.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py> .
 
 tx:codexRetainedUpgradeQualification a tx:Capability ;
     rdfs:label "Qualify retained Codex plugin upgrades in installer and release checks" ;
