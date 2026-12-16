@@ -147,6 +147,37 @@ fn reissue_with_disconnected_delivery_sends_no_requests() {
 }
 
 #[test]
+fn reissue_with_delivery_disconnected_during_cancel_sends_no_issue_request() {
+    let command = Command::Reissue {
+        invitation_id: OLD_ID.to_owned(),
+        issue: issue(),
+    };
+    let (delivery, peer) = sink();
+    let mut peer = Some(peer);
+    let mut actions = Vec::new();
+
+    let error = command
+        .execute(
+            ORIGIN,
+            PROJECT,
+            |action, body| {
+                actions.push(action.to_owned());
+                assert_eq!(action, "cancel");
+                assert_eq!(body, json!({"invitation_id": OLD_ID}));
+                drop(peer.take().unwrap());
+                Ok(bytes(
+                    &json!({"version": 1, "invitation_id": OLD_ID, "cancelled": true}),
+                ))
+            },
+            |_| panic!("disconnected delivery produced a receipt"),
+            delivery,
+        )
+        .unwrap_err();
+    assert_eq!(actions, ["cancel"]);
+    assert_eq!(error.1.to_string(), "private chat socket is unavailable");
+}
+
+#[test]
 fn reissue_waits_for_matching_cancellation() {
     let command = Command::Reissue {
         invitation_id: OLD_ID.to_owned(),
