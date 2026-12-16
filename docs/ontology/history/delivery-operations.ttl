@@ -3136,7 +3136,9 @@ tx:checkNativeCodexTrustBeforeManagedReleaseLaunch a tx:Decision ;
 tx:history tx:includes tx:codexRetainedUpgradeQualificationChange .
 
 tx:codexRetainedUpgradeQualificationChange a tx:PullRequest ;
-    tx:number 471 ; tx:state "open" ;
+    tx:number 471 ; tx:state "merged" ;
+    tx:mergeCommit commit:c9e3184ba424cd7c5560b728eeae0a1cde1326b2 ;
+    tx:mergedAt "2026-12-16T00:54:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/471> ;
     rdfs:label "test(codex): qualify retained upgrades in installer and release checks" ;
     tx:workItem "codex-upgrade-05" ;

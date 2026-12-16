@@ -137,7 +137,8 @@ tx:dashboardReaderInvitations a tx:Capability ;
         "Fresh signed receipt reads can recover a grant during the 600-second receipt window while the grant is live. Exact event replay returns HTTP 409. Maintenance removes expired invitation state in batches of up to 64 and preserves audit records. Successful issue, first pair, approval and cancellation each produce one audit entry without secret material." ;
     tx:partOf tx:localAgentActivityDashboard ;
     rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardBrowserAccessProof,
-        tx:dashboardReaderInvitationsChange, tx:privateDashboardInvitationDelivery, tx:migrations,
+        tx:dashboardReaderInvitationsChange, tx:privateDashboardInvitationDelivery,
+        tx:browserDashboardUpgradeQualification, tx:migrations,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_invitations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0117_dashboard_invitations.sql> ;
@@ -269,7 +270,8 @@ tx:authenticatedBrowserDashboard a tx:Capability ;
         "Reopen a saved scope with the enrolled identity in the same origin and profile while its grant is live. Automatic signed access waits for a visible, activated page at startup and after history restoration. Access and data routes require fresh signed events and check current authority. The read returns up to 25 record IDs, paths and titles and whether further rows exist. The shell preloads no protected records, activity or ontology data. Signed responses use no-store and no-referrer.",
         "Recheck scope access after the data response and before rendering. While visible, renew authority using intervals capped at 15 seconds and the remaining grant life. Drop pending results and clear the view on sign-out, page hiding, denial or expiry. Persist only the public selection and reopen choice alongside the existing protected browser key record. Forgetting the browser clears local pairing state. The issuer can revoke the server grant. The scoped local CLI viewer retains its Nostr and OIDC profiles." ;
     tx:partOf tx:agentWorkflows ;
-    rdfs:seeAlso tx:authenticatedBrowserDashboardChange, tx:dashboardBrowserIdentityLifecycle, tx:browserDashboardOntologyExplorer,
+    rdfs:seeAlso tx:authenticatedBrowserDashboardChange, tx:dashboardBrowserIdentityLifecycle,
+        tx:browserDashboardOntologyExplorer, tx:browserDashboardUpgradeQualification,
         tx:dashboardReaderInvitations, tx:localAgentActivityDashboard, tx:portableDashboardBrowserClient,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md#serve-the-browser-viewer> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
@@ -314,3 +316,20 @@ tx:privateDashboardInvitationDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard_invite.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invite_delivery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py> .
+
+
+tx:browserDashboardUpgradeQualification a tx:Capability ;
+    rdfs:label "Qualify enrolled browser access across viewer upgrades and rollback" ;
+    rdfs:comment "Use desktop Chrome at one disposable loopback origin with synthetic signed SQLite and workerd projects. Pair and approve on the first enrolled viewer. Replace its assets with the candidate, restore the previous assets and install the candidate again while restarting the same browser profile. Check that the same enrolled key and protected ticket survive, and that the candidate alone loads the explorer. Keep the storage origin and signed API contract stable when changing viewer assets.",
+        "Check public HEAD and GET yield the generic shell without an invitation request. Check a second profile stays empty, denied IndexedDB prevents enrollment and a sibling scope cannot return protected records. Race two independent signed pair requests and require one success and one denial. Revoke the grant, require resumed access to fail before reading saved data, and forget the identity to return to the guest state.",
+        "Exercise the shipped private command within the disposable fixture. Give the synthetic link to Chrome through a one-use fixture redirect to keep its fragment out of browser command arguments and reports. Measure changes in compressed assets and include the existing scoped CLI dashboard checks. This qualification changes viewer assets against the current host and covers desktop Chrome on loopback." ;
+    tx:partOf tx:authenticatedBrowserDashboard ;
+    rdfs:seeAlso tx:browserDashboardUpgradeQualificationChange, tx:browserDashboardOntologyExplorer,
+        tx:dashboardBrowserIdentityLifecycle, tx:dashboardReaderInvitations,
+        tx:localAgentActivityDashboard, tx:privateDashboardInvitationDelivery ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invite_delivery.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/upgrade.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access.test.mjs> .
