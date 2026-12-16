@@ -223,8 +223,7 @@ def exercise_fixture(root, prior, current, env):
     with patch.dict(os.environ, env, clear=True), patch.object(tempfile, "tempdir", str(root)):
         fixture.setUp()
     try:
-        fixture.binding.write_text(json.dumps({"project": "p", "ticket": "t", "claim": "c",
-            "origin": "https://example.invalid", "signer": "a" * 64, "generation": FIXTURE_GENERATION}))
+        fixture.generation_binding()
         original_cli = fixture.env["TIXOLOGY_TURN_BINARY"]
         wrapper = root / "tix"
         command = shlex.join([sys.executable, str(Path(__file__).resolve()), "fixture-cli", original_cli])

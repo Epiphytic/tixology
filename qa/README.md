@@ -44,6 +44,11 @@ The server checks the client certificate and gives the verified SPIFFE identity 
 The tests check certificate rejection and access through alternate hostnames and routes.
 The listener stops and the test removes the temporary files when the test ends.
 
+## CLI, server and plugin upgrade matrix
+
+Use the [upgrade matrix](upgrade-matrix.md) to qualify a pinned predecessor
+and the candidate against disposable native SQLite and local workerd hosts.
+
 ## Detached review recovery after a plugin upgrade
 
 Use a disposable Linux Secret Service.
