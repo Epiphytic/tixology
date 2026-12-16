@@ -10,7 +10,11 @@ import sys
 def dispatch(filename):
     if os.environ.get("TIXOLOGY_CODEX_PIN") == "1" or os.environ.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
         return
-    script = Path(filename).resolve()
+    # Non-Codex entry points must not probe the workspace or the user's home.
+    path = Path(filename)
+    if "native-cache" not in path.parts and "plugins/cache/tixology/agent-turn/" not in path.as_posix():
+        return
+    script = path.resolve()
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
     state = home / "tixology-releases"
     canonical = home / "plugins/cache/tixology/agent-turn"
