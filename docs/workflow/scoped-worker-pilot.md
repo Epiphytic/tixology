@@ -104,3 +104,46 @@ after 23.079 seconds of pilot time, and workerd after 14.602 seconds.
 The retained observations lasted 2.167 and 2.091 seconds respectively.
 The final report confirmed the disposable fixtures were removed and
 classified the run `smoke_only`.
+
+## Full measured results
+
+The full run used pilot commit
+`2f32b87149f2a64e30d10cffc0d1b25168f3bd52` on base `138229fc`.
+The pilot script and its tests are byte-identical in rebased commit
+`b04fd551c60fa46b118455c2ea4f56c83af426b4`. The retained sanitized
+`full.jsonl` has SHA-256
+`118a5660111e596918acf9aabf5b8c2de2b5b22f1b2c7d07739cecd875fdf9a6`.
+
+| Evidence milestone | SQLite seconds from pilot start | workerd seconds from pilot start |
+| --- | ---: | ---: |
+| Lint repaired and workflow pinned | 1.815 | 2.124 |
+| Two cycle refusals recorded without a graph change | 2.300 | 2.237 |
+| Real signed wait expired and prerequisite completed | 10.177 | 9.977 |
+| Submitted artifact verified against Git | 13.854 | 10.896 |
+| Independent reviews approved | 16.905 | 11.121 |
+| Actual local squash recorded | 19.459 | 11.953 |
+| Independent closeout accepted | 20.192 | 12.034 |
+| Host stopped and schema 123 verified | 1820.379 | 1812.200 |
+
+Both integrations matched reviewed Git tree
+`f187a85866abbaf81b66b09dd94ac16e83883bbb` and patch SHA-256
+`2a057bfbc62b5911177d0d3b0f83ba90a9393f621bb038266b00324434d95147`.
+The signed terminal workflow and artifact readback, local target ancestry,
+empty ready queue, empty stage occupancy and zero live workers passed at
+every checkpoint.
+
+| Signed host | Elapsed read-only observation, seconds | Stable checkpoints |
+| --- | ---: | ---: |
+| SQLite | 1800.164 | 31 |
+| workerd | 1800.109 | 31 |
+
+The observation began after independent closeout on each host. Each
+host's evidence digest stayed constant throughout its 31 checks. This is
+30 minutes of retained evidence after closeout. The actual work and review
+milestones are listed separately above.
+
+The full run exited with status 0, reported `qualification=observed` and
+confirmed removal of both disposable fixtures. Five guard tests passed.
+Claude approved the implementation. The run kept one worker slot per host
+and did not perform rollout or scaling. Use these results for the pinned
+disposable pilot. A wider rollout needs its own approval and evidence.

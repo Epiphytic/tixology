@@ -591,7 +591,9 @@ tx:keepDashboardInvitationDeliveryOutsideModelContext a tx:Decision ;
 tx:history tx:includes tx:browserDashboardUpgradeQualificationChange .
 
 tx:browserDashboardUpgradeQualificationChange a tx:PullRequest ;
-    tx:number 472 ; tx:state "open" ;
+    tx:number 472 ; tx:state "merged" ;
+    tx:mergeCommit commit:5c5c55f943bf54b841426855d5f9a7c5ecb6430b ;
+    tx:mergedAt "2026-12-16T00:59:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/472> ;
     rdfs:label "test(dashboard): verify browser upgrade, rollback and invitation races" ;
     tx:workItem "dash-web-08" ;
