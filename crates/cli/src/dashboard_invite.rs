@@ -48,15 +48,17 @@ pub(super) enum Command {
 impl Command {
     pub(super) fn can_report_error(&self) -> bool {
         #[cfg(unix)]
-        if self
-            .parts()
-            .1
-            .is_some_and(|issue| matches!(issue.delivery, Delivery::Chat))
-            && socket_alias(3, libc::STDERR_FILENO)
         {
-            return false;
+            !(self
+                .parts()
+                .1
+                .is_some_and(|issue| matches!(issue.delivery, Delivery::Chat))
+                && socket_alias(3, libc::STDERR_FILENO))
         }
-        true
+        #[cfg(not(unix))]
+        {
+            true
+        }
     }
 
     pub(super) fn prepare(&self, debug: bool) -> Result<Option<Sink>, CliError> {

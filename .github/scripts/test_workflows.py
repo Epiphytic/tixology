@@ -454,6 +454,9 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(checkout["with"], {
             "ref": MAIN_SHA, "fetch-depth": "0", "persist-credentials": "false",
         })
+        python = native["steps"][1]
+        self.assertRegex(python.get("uses", ""), r"^actions/setup-python@[0-9a-f]{40}$")
+        self.assertEqual(python["with"]["python-version"], "3.12")
         commands = "\n".join(step.get("run", "") for step in native["steps"])
         self.assert_native_assignment_invocation(commands)
         self.assertIn("0.177.4", commands)
