@@ -333,10 +333,12 @@ def add_cache(state, root, row, files):
             child = Path(temp) / "candidate"
             child.mkdir(mode=0o700)
             destination = child / package
-            destination.parent.mkdir(parents=True)
+            destination.parent.parent.mkdir(mode=0o700)
+            destination.parent.mkdir(mode=0o700)
             shutil.copytree(root / "integrations/agent-turn", destination, symlinks=True)
             descriptor = child / ".agents/plugins/marketplace.json"
-            descriptor.parent.mkdir(parents=True)
+            descriptor.parent.parent.mkdir(mode=0o700)
+            descriptor.parent.mkdir(mode=0o700)
             fd = os.open(descriptor, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as out:
                 out.write(metadata)

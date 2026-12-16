@@ -206,6 +206,8 @@ esac
         checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        self.assertEqual(checkout["with"].get("fetch-depth"),
+                         "${{ matrix.suite == 'unit-tests' && '0' || '1' }}")
         run = next(step for step in steps if step.get("id") == "suite")
         self.assertIn('make "$SUITE"', run["run"])
         self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml", run["run"])
