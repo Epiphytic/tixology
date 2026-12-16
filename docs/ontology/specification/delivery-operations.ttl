@@ -1002,6 +1002,7 @@ tx:codexRetainedUpgradeQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py> .
 
 tx:postReleaseCodexAdoption a tx:Capability ;
+    rdfs:comment "The adoption tests create the temporary Codex home and release directory separately with mode 0700. Both directories must stay private with umask 0002." ;
     rdfs:label "Verify local Codex adoption after stable publication" ;
     rdfs:comment "Run the adoption command outside a managed Codex session in the enrolled release checkout. Require a successful main release run and publication step. Match the latest stable tag to the run commit and the clean checkout. Check the workspace and enrollment. Respect operator pins and native hook review.",
         "Use standard setup for installation and staging. Check both CLI versions and the staged package. Start a temporary read-only Codex session without the signing socket and capability. Verify discovery of agent-turn:record-findings from the selected package. Check the command turn, native hook completion and the exact session receipt. Close the temporary session and release its reference. Match the manifest digest to the staged package. Check the active commit under the registry lock before saving a private adoption receipt.",
@@ -1012,5 +1013,7 @@ tx:postReleaseCodexAdoption a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/post_release_codex_adoption.py>,
         <https://github.com/Epiphytic/tixology/blob/main/setup.sh> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_post_release_codex_adoption.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py> .

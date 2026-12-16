@@ -3304,7 +3304,9 @@ tx:history tx:includes tx:phaseRelease1390AfterInputFix .
 
 tx:phaseRelease1390AfterInputFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.39.0" ;
-    tx:number 481 ; tx:state "open" ;
+    tx:number 481 ; tx:state "merged" ;
+    tx:mergeCommit commit:b5da27ce7951820a0a4ceb4dfa878774a7a298a0 ;
+    tx:mergedAt "2026-12-16T06:02:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/481> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390InputFix ;
@@ -3312,7 +3314,24 @@ tx:phaseRelease1390AfterInputFix a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare a new v1.39.0 candidate after the installer check failed on PR 478. Include the merges of PRs 478, 479 and 480 in the notes. Update the comparison link to the new base. Link the candidate to the specification and record the merge of PR 480." ;
     tx:verification "Preparation run 49730567914 succeeded at 4e8dccdc. All 65 entries matched the first-parent commit IDs and subjects in order since v1.38.0. The 11099-byte file had SHA-256 dafed160dfce2a2e5946c085af7581c6b931ae31de9557b626564fff8d633501." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/481/files>,
+    tx:verification "The select job failed in the adoption tests before tag creation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/49731305740/job/153197795134>,
+        <https://github.com/Epiphytic/tixology/pull/481/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/49730567914>,
         <https://github.com/Epiphytic/tixology/blob/94a9a10f457c13d5e87b9471ac725c4aeb3e1c98/releases/v1.39.0.md>,
         commit:94a9a10f457c13d5e87b9471ac725c4aeb3e1c98 .
+
+tx:history tx:includes tx:phaseRelease1390AdoptionFixtureFix .
+
+tx:phaseRelease1390AdoptionFixtureFix a tx:PullRequest ;
+    rdfs:label "fix(ci): verify Codex adoption with the release runner umask" ;
+    tx:number 482 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/482> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390AfterInputFix ;
+    tx:affects tx:parallelPhaseChecks, tx:postReleaseCodexAdoption, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "The adoption fixture permitted group writes to its temporary Codex home on the release runner. Set private permissions on each directory. Include adoption in the release smoke tests with the runner mask. Update both graphs and record the merge of PR 481." ;
+    tx:verification "A local run with umask 0002 reproduced four failures and two errors. The new smoke regression failed before the workflow change. All 65 release script tests passed after the fixes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/482/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49731305740/job/153197795134>,
+        commit:302f701f5faacbdffe5d1150fc1cc2e3a01f0b8b .
