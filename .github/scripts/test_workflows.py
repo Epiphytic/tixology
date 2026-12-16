@@ -454,10 +454,15 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(checkout["with"], {
             "ref": MAIN_SHA, "fetch-depth": "0", "persist-credentials": "false",
         })
-        python = native["steps"][1]
-        self.assertRegex(python.get("uses", ""), r"^actions/setup-python@[0-9a-f]{40}$")
-        self.assertEqual(python["with"]["python-version"], "3.12")
         commands = "\n".join(step.get("run", "") for step in native["steps"])
+        self.assertNotIn("actions/setup-python@", str(native))
+        self.assertIn("@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin", commands)
+        self.assertNotIn("node_modules/.bin", commands)
+        self.assertRegex(commands, r"cpython-3\.12\.\d+%2B\d+-aarch64-apple-darwin-install_only_stripped.tar.gz")
+        self.assertRegex(commands, r"[0-9a-f]{64}  python.tar.gz")
+        self.assertLess(commands.index("shasum -a 256 -c -"), commands.index("tar -xzf"))
+        self.assertLess(commands.index('export PATH="$scratch/python/bin:$PATH"'),
+                        commands.index("qa/test_assignment_upgrade.py"))
         self.assert_native_assignment_invocation(commands)
         self.assertIn("0.177.4", commands)
         self.assertIn("qa/codex_release_launch_native.py", commands)

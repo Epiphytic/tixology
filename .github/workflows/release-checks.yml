@@ -154,22 +154,30 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: '3.12'
       - name: Qualify pinned Codex releases in disposable terminals
         run: |
           scratch=$(mktemp -d "${RUNNER_TEMP}/codex-upgrade.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
           mkdir -m 700 "$scratch/home"
+          # The self-hosted macOS runner cannot write the hosted Python cache.
+          (
+            cd "$scratch"
+            curl -fsSL --retry 3 -o python.tar.gz https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz
+            echo '608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255  python.tar.gz' | shasum -a 256 -c -
+            tar -xzf python.tar.gz
+          )
+          export PATH="$scratch/python/bin:$PATH"
+          test "$(python3 --version)" = 'Python 3.12.16'
           env -i PATH="$PATH" HOME="$scratch/home" npm_config_cache="$scratch/npm-cache" \
             npm install --ignore-scripts --no-audit --no-fund --prefix "$scratch" @openai/codex@0.177.4
-          test "$(env -i PATH="$PATH" HOME="$scratch/home" "$scratch/node_modules/.bin/codex" --version)" = 'codex-cli 0.177.4'
-          env -i PATH="$scratch/node_modules/.bin:$PATH" HOME="$scratch/home" \
+          # Hook discovery runs without Node on PATH.
+          native="$scratch/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin"
+          test "$(env -i PATH="/usr/bin:/bin" HOME="$scratch/home" "$native/codex" --version)" = 'codex-cli 0.177.4'
+          env -i PATH="$native:$PATH" HOME="$scratch/home" \
             PYTHONDONTWRITEBYTECODE=1 TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1 \
             python3 -B qa/test_assignment_upgrade.py --require-no-skips \
               NativeAssignmentUpgrade.test_clean_current_native_install \
               NativeAssignmentUpgrade.test_install_during_live_assignment_on_0_15 \
               NativeAssignmentUpgrade.test_install_during_live_assignment_on_v1_38
-          env -i PATH="$scratch/node_modules/.bin:$PATH" HOME="$scratch/home" \
+          env -i PATH="$native:$PATH" HOME="$scratch/home" \
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_native.py
