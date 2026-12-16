@@ -3106,7 +3106,9 @@ tx:keepCodexReleaseReferencesThroughExactResume a tx:Decision ;
 tx:history tx:includes tx:codexManagedReleaseLaunchChange .
 
 tx:codexManagedReleaseLaunchChange a tx:PullRequest ;
-    tx:number 466 ; tx:state "open" ;
+    tx:number 466 ; tx:state "merged" ;
+    tx:mergeCommit commit:59a1c3934693fdf8d17505780c8b5b4466cb7749 ;
+    tx:mergedAt "2026-12-16T00:14:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/466> ;
     rdfs:label "feat(codex): select retained plugin releases for fresh and resumed sessions" ;
     tx:workItem "codex-upgrade-03" ;

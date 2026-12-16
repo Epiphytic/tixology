@@ -537,3 +537,21 @@ tx:renderBrowserDashboardOnlyWithCurrentAuthority a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/f21658d99573dd1f79e7e3e5d652cb0426b7a6a2/crates/dashboard-web/browser/session.mjs>,
         <https://github.com/Epiphytic/tixology/blob/f21658d99573dd1f79e7e3e5d652cb0426b7a6a2/crates/domain/src/dashboard_access.rs>,
         <https://github.com/Epiphytic/tixology/blob/f21658d99573dd1f79e7e3e5d652cb0426b7a6a2/qa/dashboard-web/access.test.mjs> .
+
+
+tx:history tx:includes tx:browserDashboardOntologyExplorerChange .
+
+tx:browserDashboardOntologyExplorerChange a tx:PullRequest ;
+    tx:number 467 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/467> ;
+    rdfs:label "feat(dashboard): explore authorized ontology pages and ticket links" ;
+    tx:workItem "dash-web-07" ;
+    tx:affects tx:browserDashboardOntologyExplorer, tx:authenticatedBrowserDashboard, tx:portableDashboardBrowserClient, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add on-demand ontology search, relation navigation, statement evidence and visible ticket links to the signed viewer. Bound the browser worker's operation set and leave RDF schema validation and visibility to the server. Check current viewer access on both sides of each request. Update both graphs and record the merge of PR 466." ;
+    tx:verification "Ten JavaScript tests and five Rust identity browser_client tests passed. Desktop Chrome passed 16 scenarios against each loopback host, SQLite and local workerd, including discard after dashboard revocation. A fixture with 300 searchable items, a cross-module cycle, a linked ticket and a restricted source used 4764 RDF response bytes per host, including the discarded result. The 300-match query took 145 ms on SQLite and 88 ms on workerd through the second frame after results appeared, with 25 ms sampling granularity. Brotli sizes were 7201 bytes for the shell, 1294 for the worker, 5494 for the authorization glue and 46311 for authorization Wasm. Separate signed split and combined neighborhood fixtures produced the same four entities and matching SHA-256 on both hosts." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/467/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/explorer.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md#explore-project-ontologies> .
