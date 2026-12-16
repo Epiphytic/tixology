@@ -604,13 +604,13 @@ tx:browserDashboardUpgradeQualificationChange a tx:PullRequest ;
         "The previous and candidate Brotli byte totals were 4970 and 7201 for the shell, 1268 and 1294 for the dedicated worker, 5425 and 5493 for the authorization glue, and 45370 and 46338 for authorization Wasm. First explorer search frames took 149 ms on SQLite and 46 ms on workerd with 4764 RDF body bytes per explorer scenario.",
         "Ten JavaScript tests, twenty CLI dashboard tests and twelve opt-in native tests passed. The fixed-clock invitation checks verified the exact 600-second boundary and the parent expiry cap. The CLI browser fixture showed 52 visible tickets, 101 comments, two runs and four actions. The phase, task and agent observations were 1231.5, 849.9 and 211.3 ms. The live signed command-history canary and standalone process harness remain separate, as do production gateway, mobile and Safari qualification." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/472/files>,
-        <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard-web/upgrade.md>,
-        <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard-web/upgrade.py>,
-        <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard_invite_delivery.py> .
+        <https://github.com/Epiphytic/tixology/blob/2bb4132e28814d0b5aad43148c6cfbb7d756782a/qa/dashboard-web/upgrade.md>,
+        <https://github.com/Epiphytic/tixology/blob/2bb4132e28814d0b5aad43148c6cfbb7d756782a/qa/dashboard-web/upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/2bb4132e28814d0b5aad43148c6cfbb7d756782a/qa/dashboard_invite_delivery.py> .
 
 tx:retainOriginAndReplaceDashboardAssetsAsAUnit a tx:Decision ;
     rdfs:label "Replace the complete viewer asset directory at the stable origin" ;
     rdfs:comment "Keep the browser storage origin and signed API contract stable across viewer versions. Restore the prior directory as a unit for rollback. Recheck guest, enrolled and revoked access. Handle a lost browser key through issuer revocation and fresh pairing." ;
     tx:recordedIn tx:browserDashboardUpgradeQualificationChange ;
     tx:affects tx:browserDashboardUpgradeQualification, tx:authenticatedBrowserDashboard ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard-web/upgrade.md#rollout-and-recovery> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2bb4132e28814d0b5aad43148c6cfbb7d756782a/qa/dashboard-web/upgrade.md#rollout-and-recovery> .
