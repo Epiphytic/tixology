@@ -3239,7 +3239,9 @@ tx:history tx:includes tx:phaseRelease1390AfterNativeRuntimeFix .
 
 tx:phaseRelease1390AfterNativeRuntimeFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.39.0" ;
-    tx:number 478 ; tx:state "open" ;
+    tx:number 478 ; tx:state "merged" ;
+    tx:mergeCommit commit:7cc83f61cbdfd6a257ea9a52c53c390af18152dd ;
+    tx:mergedAt "2026-12-16T05:39:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/478> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390NativeRuntimeFix ;
@@ -3251,3 +3253,28 @@ tx:phaseRelease1390AfterNativeRuntimeFix a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49727820800>,
         <https://github.com/Epiphytic/tixology/blob/57ee0a9de3d46d8487c2a583b52607908433cf1d/releases/v1.39.0.md>,
         commit:57ee0a9de3d46d8487c2a583b52607908433cf1d .
+
+tx:history tx:includes tx:postReleaseCodexAdoptionChange .
+
+tx:postReleaseCodexAdoptionChange a tx:PullRequest ;
+    tx:number 479 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/479> ;
+    rdfs:label "feat(codex): verify local adoption after stable publication" ;
+    tx:workItem "post-release-codex-adoption" ;
+    tx:follows tx:phaseRelease1390AfterNativeRuntimeFix, tx:codexManagedReleaseLaunchChange ;
+    tx:affects tx:postReleaseCodexAdoption, tx:cliInstaller, tx:codexManagedReleaseLaunch, tx:repositoryOntologies ;
+    rdfs:comment "Add a local adoption command for a published stable release. Check the publication identity again in setup. Record fresh session evidence and support a repeat after native review. Document the procedure, update both graphs and record the merge of PR 478." ;
+    tx:verification "The 64 release script tests and 36 installer and selector tests passed. The native release job ran three assignment cases in 12.589 seconds. The temporary Codex CLI 0.177.4 probe took 1196.65 ms with a loopback provider. It verified the record-findings skill, a command turn, hook completion and the release session receipt. The predecessor remained available." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/479/files>,
+        commit:f3d7e0f644cf505cd9c22bde733fcd6cfc340214,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_post_release_codex_adoption.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py> .
+
+tx:verifyCodexAdoptionLocally a tx:Decision ;
+    rdfs:label "Check adoption in the enrolled Codex home after publication" ;
+    rdfs:comment "Publication cannot verify the plugin selection and trust in the local home. Require fresh session evidence before recording adoption. Keep the operator pin and native trust controls in effect." ;
+    tx:recordedIn tx:postReleaseCodexAdoptionChange ;
+    tx:affects tx:postReleaseCodexAdoption, tx:codexManagedReleaseLaunch ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/post_release_codex_adoption.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#verify-adoption-after-stable-publication> .
