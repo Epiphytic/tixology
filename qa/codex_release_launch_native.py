@@ -20,9 +20,11 @@ from codex_staged_discovery import (
 )
 from test_codex_release_installer import FAKE_GH
 
+sys.path.insert(0, str(ROOT / ".github/scripts"))
 sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
 import codex_release_launch as launcher
 import codex_release_registry as registry
+import post_release_codex_adoption as adoption
 
 
 class HostedFixture(SyntheticMarketplace):
@@ -170,6 +172,32 @@ def exercise(root):
                          f'trusted_hash={json.dumps(item["currentHash"].split("/")[0])}\n')
     registry.cancel(fixture.home, candidate.reference)
     trusted_config = canonical.read_bytes()
+
+    with loopback_model() as (server, url):
+        adoption_start = perf_counter()
+        server.proceed.set()
+        local_provider = (
+            'model_provider = "adoption_fixture"\n'
+            '[model_providers.adoption_fixture]\n'
+            'name = "adoption fixture"\n'
+            f'base_url = "{url}"\n'
+        )
+        canonical.write_bytes(local_provider.encode() + trusted_config)
+        try:
+            version = json.loads((candidate.hook_path.parents[1] / "plugin.json").read_bytes())["version"]
+            evidence = adoption.fresh_session(fixture.home, fixture.workspace, fixture.env, scope,
+                                              revision, version)
+            assert server.requested.is_set()
+            assert evidence["tool"] == "commandExecution"
+            assert "agent-turn:record-findings" in evidence["skills"]
+            assert {"sessionStart", "postToolUse", "stop"} <= set(evidence["hooks"])
+            assert registry.session_receipt(fixture.home, evidence["session"]) is None
+            assert evidence["manifest_sha256"] == registry.anchor(
+                fixture.home / "tixology-releases", revision)["manifest_sha256"]
+            assert fixture.inventory(fixture.old.parent.parent) == old_cache
+        finally:
+            canonical.write_bytes(trusted_config)
+    print(f"Fresh release adoption probe with loopback provider: {(perf_counter() - adoption_start) * 1000:.2f} ms")
 
     before = perf_counter()
     selected = launcher.select_launch(command, fixture.env, scope)

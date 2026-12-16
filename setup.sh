@@ -569,6 +569,11 @@ main() {
         esac
     done
 
+    if [[ -n "${TIX_EXPECTED_RELEASE_TAG:-}${TIX_EXPECTED_RELEASE_COMMIT:-}" &&
+        ( "${TIX_EXPECTED_RELEASE_TAG:-}" != "$tag" || "${TIX_EXPECTED_RELEASE_COMMIT:-}" != "$object_sha" ) ]]; then
+        fail "Latest release $tag ($object_sha) does not match the requested stable publication."
+    fi
+
     if [[ -n "$codex_checkout" ]]; then
         codex_upgrade_preflight
         lock_codex_home

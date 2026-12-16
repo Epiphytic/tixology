@@ -102,6 +102,19 @@ class InstallerStage(unittest.TestCase):
     def enable(self):
         self.config.write_text('[plugins."agent-turn@tixology"]\nenabled = true\n')
 
+    def test_expected_release_changed_before_setup_cannot_install(self):
+        for tag, commit in (("v1.2.4", SHA), ("v1.2.3", "3" * 40)):
+            with self.subTest(tag=tag, commit=commit):
+                result = subprocess.run(
+                    ["bash", ROOT / "setup.sh"], capture_output=True, text=True, timeout=20,
+                    env={**self.env, "TIX_EXPECTED_RELEASE_TAG": tag,
+                         "TIX_EXPECTED_RELEASE_COMMIT": commit},
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("does not match the requested stable publication", result.stderr)
+                self.assertFalse((self.root / "bin/tix").exists())
+                self.assertNotIn("release download", self.calls.read_text())
+
     def test_existing_enrollment_stages_without_native_startup(self):
         self.enable()
         original = self.config.read_bytes()
