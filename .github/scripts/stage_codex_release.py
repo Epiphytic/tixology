@@ -143,6 +143,42 @@ def existing_pending(state):
     return value
 
 
+def reject_bad_selection(state, commit):
+    path = state / "registry.json"
+    if not os.path.lexists(path):
+        return
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        info = os.fstat(source.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 2 * 1024 * 1024):
+            raise ValueError("invalid release registry")
+        registry = json.load(source)
+    if (not isinstance(registry, dict) or registry.get("format") != 1
+            or not isinstance(registry.get("rejected"), list)
+            or any(not isinstance(value, str) or not SHA.fullmatch(value) for value in registry["rejected"])):
+        raise ValueError("invalid release registry")
+    if commit in registry["rejected"]:
+        raise ValueError("release selection was rejected")
+
+
+def write_anchor(state, staging, receipt, files):
+    name = receipt["candidate"] + ".json"
+    path = state / name
+    data = encoded({**receipt, "manifest_sha256": digest(files["manifest.json"][0]),
+                    "marketplace_sha256": digest(files[".agents/plugins/marketplace.json"][0])})
+    if os.path.lexists(path):
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+            info = os.fstat(source.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != len(data)
+                    or source.read() != data):
+                raise ValueError("release digest anchor differs from attested package")
+        return
+    write_file(staging / name, data, 0o600)
+    os.replace(staging / name, path)
+    sync_directory(state)
+
+
 def write_pending(state, staging, receipt):
     path = staging / "pending.json"
     write_file(path, encoded(receipt), 0o600)
@@ -193,6 +229,7 @@ def stage(state, bundle, tag, commit, codex):
     files["manifest.json"] = encoded(manifest), 0o600
 
     with stage_lock(state):
+        reject_bad_selection(state, commit)
         previous = existing_pending(state)
         if previous:
             new_version, old_version = version(tag[1:]), version(previous["tag"][1:])
@@ -220,6 +257,7 @@ def stage(state, bundle, tag, commit, codex):
                 os.rename(candidate, target)
                 sync_directory(state)
             check_candidate(target, files)
+            write_anchor(state, staging, receipt, files)
             if previous != receipt:
                 write_pending(state, staging, receipt)
     return receipt

@@ -1,0 +1,187 @@
+"""Exercise the managed release registry in disposable Codex homes."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import subprocess
+import signal
+import sys
+import unittest
+from unittest.mock import patch
+
+import test_codex_release_stage as fixture
+
+sys.path.insert(0, str(fixture.ROOT / "integrations/agent-turn/scripts"))
+from codex_release_registry import (
+    bind, cancel, collect, finish, mark_good, reject, remember_session, reserve, session_receipt,
+)
+
+FIRST, SECOND, THIRD = ("a" * 40, "b" * 40, "c" * 40)
+SESSION = "9236aaf1-71ca-4f3b-93ed-f9d6e3ed182b"
+
+
+class ReleaseRegistry(unittest.TestCase):
+    write_bundle = fixture.ReleaseStage.write_bundle
+    run_stage = fixture.ReleaseStage.run_stage
+
+    def setUp(self):
+        fixture.ReleaseStage.setUp(self)
+        self.state.rename(self.home / "tixology-releases")
+        self.state = self.home / "tixology-releases"
+        self.pending = self.state / "pending.json"
+        self.scope = {"origin": "https://example.invalid", "project": "sample",
+                      "signer": "1" * 64, "workspace": str(self.home)}
+
+    def publish(self, sha, tag):
+        self.write_bundle(commit=sha, tag=tag)
+        self.run_stage(tag, sha)
+
+    def launch(self, resume=None):
+        return reserve(self.home, scope=self.scope, codex_version="0.177.4", resume=resume)
+
+    def test_parallel_launch_and_refresh_of_canonical_cache(self):
+        self.publish(FIRST, "v1.2.3")
+        canonical = self.home / "plugins/cache/tixology"
+        canonical.mkdir(parents=True)
+        refreshed = canonical / "refreshed"
+        refreshed.write_text("canonical marketplace refresh")
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            choices = list(pool.map(lambda _: self.launch(), range(4)))
+        self.assertEqual(len({choice.reference for choice in choices}), 4)
+        self.assertEqual(len({choice.options for choice in choices}), 1)
+        self.assertEqual(choices[0].hook_path,
+                         self.state / f"native-cache/{FIRST}/cache/agent-turn/0.27.0/hooks/hooks.json")
+        self.assertEqual(refreshed.read_text(), "canonical marketplace refresh")
+        self.assertFalse((self.home / "config.toml").exists())
+        self.assertIn("plugins.agent-turn@tixology.enabled=false", choices[0].options)
+        self.assertEqual(collect(self.home)["removed"], [])
+
+    def test_exact_resume_and_conservative_inspection(self):
+        self.publish(FIRST, "v1.2.3")
+        first = self.launch()
+        remember_session(self.home, first.reference, SESSION)
+        self.publish(SECOND, "v1.3.0")
+        self.assertEqual(self.launch().receipt["commit"], SECOND)
+        saved = session_receipt(self.home, SESSION)
+        self.assertEqual(saved, first.receipt)
+        with self.assertRaises(ValueError):
+            reserve(self.home, scope={**self.scope, "project": "different"},
+                    codex_version="0.177.4", resume=saved)
+        resumed = self.launch(saved)
+        self.assertEqual(resumed.receipt["commit"], FIRST)
+        with patch("codex_release_registry.process_start", return_value=None):
+            self.assertEqual(collect(self.home)["removed"], [])
+        with patch("codex_release_registry.process_start", return_value=""):
+            self.assertIn("unknown", str(collect(self.home)).lower())
+        finish(self.home, resumed.reference, retained=False)
+        finish(self.home, first.reference, retained=False)
+        self.assertIsNone(session_receipt(self.home, SESSION))
+        self.assertFalse((self.state / f"release-{FIRST}").exists())
+
+    def test_bound_live_process_pins_candidate_until_exit(self):
+        self.publish(FIRST, "v1.2.3")
+        old = self.launch()
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            bind(self.home, old.reference, child.pid)
+            child.send_signal(signal.SIGSTOP)
+            self.publish(SECOND, "v1.3.0")
+            self.assertEqual(finish(self.home, old.reference, retained=False)["removed"], [])
+        finally:
+            child.send_signal(signal.SIGCONT)
+            child.terminate()
+            child.wait(timeout=5)
+        self.assertFalse(collect(self.home)["retained"].get(f"release-{FIRST}"))
+        self.assertFalse((self.state / f"release-{FIRST}").exists())
+        self.assertEqual(finish(self.home, old.reference, retained=False)["removed"], [])
+
+    def test_rejected_release_restores_previous_good(self):
+        self.publish(FIRST, "v1.2.3")
+        mark_good(self.home, self.launch().reference)
+        self.publish(SECOND, "v1.3.0")
+        bad = self.launch()
+        mark_good(self.home, bad.reference)
+        reject(self.home, bad.reference)
+        self.assertEqual(self.launch().receipt["commit"], FIRST)
+        with self.assertRaises(ValueError):
+            self.launch(bad.receipt)
+        self.write_bundle(commit=SECOND, tag="v1.3.0")
+        with self.assertRaisesRegex(ValueError, "rejected"):
+            self.run_stage("v1.3.0", SECOND)
+        self.publish(THIRD, "v1.4.0")
+        mark_good(self.home, self.launch().reference)
+        self.assertTrue((self.state / f"release-{FIRST}").is_dir())
+
+    def test_tampered_manifest_is_denied_before_alias_publication(self):
+        self.publish(FIRST, "v1.2.3")
+        anchor = self.state / f"release-{FIRST}.json"
+        original = anchor.read_bytes()
+        manifest = self.state / f"release-{FIRST}/manifest.json"
+        manifest.write_text(json.dumps({"format": 1}))
+        with self.assertRaises(ValueError):
+            self.launch()
+        self.assertEqual(anchor.read_bytes(), original)
+        self.assertFalse((self.home / "plugins").exists())
+
+
+    def test_interrupted_activation_before_native_alias_is_retained(self):
+        self.publish(FIRST, "v1.2.3")
+        script = """
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import codex_release_registry as release
+release.add_cache = lambda *_: os._exit(79)
+release.reserve(Path(sys.argv[2]), scope=json.loads(sys.argv[3]), codex_version="0.177.4")
+"""
+        crashed = subprocess.run([sys.executable, "-B", "-c", script,
+                                  str(fixture.ROOT / "integrations/agent-turn/scripts"),
+                                  str(self.home), json.dumps(self.scope)], check=False, timeout=5)
+        self.assertEqual(crashed.returncode, 79)
+        self.publish(SECOND, "v1.3.0")
+        report = collect(self.home)
+        self.assertIn("unknown launch outcome", report["retained"][f"release-{FIRST}"])
+        self.assertTrue((self.state / f"release-{FIRST}").is_dir())
+        self.assertEqual(self.launch().receipt["commit"], SECOND)
+
+    def test_cancel_cannot_remove_concurrent_session_or_bound_reference(self):
+        self.publish(FIRST, "v1.2.3")
+        self.assertTrue(cancel(self.home, self.launch().reference))
+        active = self.launch()
+        remember_session(self.home, active.reference, SESSION)
+        self.assertFalse(cancel(self.home, active.reference))
+        self.assertEqual(session_receipt(self.home, SESSION), active.receipt)
+
+    def test_conflicting_alias_and_tampered_runtime_copy_hold(self):
+        from pathlib import Path
+
+        self.publish(FIRST, "v1.2.3")
+        selection = self.launch()
+        alias = self.home / "plugins/cache/tixology-release-aaaaaaaaaaaa"
+        target = alias.readlink()
+        foreign = self.home / "foreign"
+        foreign.mkdir()
+        alias.unlink()
+        alias.symlink_to(foreign)
+        with self.assertRaisesRegex(ValueError, "foreign"):
+            self.launch()
+        self.assertEqual(alias.resolve(), foreign)
+        alias.unlink()
+        alias.symlink_to(target)
+        Path(selection.hook_path).write_text("changed")
+        with self.assertRaisesRegex(ValueError, "digest"):
+            self.launch()
+
+    def test_late_success_cannot_replace_newer_pending(self):
+        self.publish(FIRST, "v1.2.3")
+        old = self.launch()
+        self.publish(SECOND, "v1.3.0")
+        self.assertFalse(mark_good(self.home, old.reference))
+        self.assertTrue(mark_good(self.home, self.launch().reference))
+
+    def test_forged_resume_receipt_and_incompatible_version_are_denied(self):
+        self.publish(FIRST, "v1.2.3")
+        ref = self.launch()
+        with self.assertRaises(ValueError):
+            self.launch({**ref.receipt, "manifest_sha256": "9" * 64})
+        with self.assertRaises(ValueError):
+            reserve(self.home, scope=self.scope, codex_version="0.177.2", resume=ref.receipt)
