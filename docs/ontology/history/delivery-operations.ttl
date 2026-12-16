@@ -3257,7 +3257,9 @@ tx:phaseRelease1390AfterNativeRuntimeFix a tx:PullRequest ;
 tx:history tx:includes tx:postReleaseCodexAdoptionChange .
 
 tx:postReleaseCodexAdoptionChange a tx:PullRequest ;
-    tx:number 479 ; tx:state "open" ;
+    tx:number 479 ; tx:state "merged" ;
+    tx:mergeCommit commit:4a7dd1d1bf33b2d23585f6b35e6d88077cbc2127 ;
+    tx:mergedAt "2026-12-16T05:51:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/479> ;
     rdfs:label "feat(codex): verify local adoption after stable publication" ;
     tx:workItem "post-release-codex-adoption" ;
@@ -3278,3 +3280,18 @@ tx:verifyCodexAdoptionLocally a tx:Decision ;
     tx:affects tx:postReleaseCodexAdoption, tx:codexManagedReleaseLaunch ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/post_release_codex_adoption.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#verify-adoption-after-stable-publication> .
+
+tx:history tx:includes tx:phaseRelease1390InputFix .
+
+tx:phaseRelease1390InputFix a tx:PullRequest ;
+    rdfs:label "fix(release): include ontology and embedded plugin compiler inputs" ;
+    tx:number 480 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/480> ;
+    tx:workItem "release-139-staging-ci" ;
+    tx:follows tx:phaseRelease1390AfterNativeRuntimeFix, tx:postReleaseCodexAdoptionChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "The installer check for PR 478 found six compiler dependencies outside the release input list. Include the ontology sources, crate manifest and four embedded agent-turn files. Keep the compiler dependency check in effect. Update the release contract and record the merge of PR 479." ;
+    tx:verification "Seven new cases failed before the fix. These included the ontology crate manifest. After the fix, 41 focused tests passed. The release.py --verify-dep-info check passed with the local optimized CLI dependency file tix.d." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/480/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/49728273396/job/153188422182>,
+        commit:4b4ba4ff0e47532a65d4fe837c327d99f86b21c4 .
