@@ -110,3 +110,132 @@ fn browser_operations_reject_ambiguous_and_out_of_scope_inputs() {
         .is_err()
     );
 }
+
+#[test]
+fn rdf_reads_sign_only_fixed_project_routes_and_validated_bodies() {
+    let cursor = "ab".repeat(32);
+    for (action, route, body) in [
+        (
+            "find",
+            "/imports/rdf-retrieval/find",
+            serde_json::json!({"query":"release","page_size":64,"cursor":cursor}),
+        ),
+        (
+            "follow",
+            "/imports/rdf-retrieval/follow",
+            serde_json::json!({"iri":"urn:root","predicate":null,"direction":"incoming","page_size":1}),
+        ),
+        (
+            "explain",
+            "/imports/rdf-retrieval/explain",
+            serde_json::json!({"subject":"urn:root","predicate":"urn:p","object":"\"value\"","page_size":8}),
+        ),
+        (
+            "neighborhood",
+            "/imports/rdf-neighborhood",
+            serde_json::json!({"root":"urn:root","predicates":["urn:p"],"direction":"both","depth":2,"page_size":16,"hash_only":true,"expected_sha256":cursor}),
+        ),
+        (
+            "neighborhood",
+            "/imports/rdf-neighborhood",
+            serde_json::json!({"root":"urn:root","predicates":[],"direction":"outgoing","depth":0,"page_size":1,"cursor":cursor}),
+        ),
+    ] {
+        let origin = "https://dashboard.example";
+        let json = serde_json::to_string_pretty(&body).unwrap();
+        let request = Request::new(origin, "demo", Operation::rdf(action, &json).unwrap()).unwrap();
+        let url = format!("{origin}/projects/demo{route}");
+        assert_eq!(request.url().as_str(), url);
+        assert_eq!(request.method(), "POST");
+        assert_eq!(request.body(), json.as_bytes());
+
+        let mut key = [0; 32];
+        key[31] = 1;
+        let now = 1_700_000_000;
+        let header = NostrSigner::new(&key)
+            .unwrap()
+            .sign(
+                request.url().as_str(),
+                request.method(),
+                request.body(),
+                now,
+                "fixture",
+                &[7; 32],
+            )
+            .unwrap();
+        assert!(tixology_identity::verify(&header, &url, "POST", request.body(), now).is_ok());
+        assert!(tixology_identity::verify(&header, &url, "POST", b"{}", now).is_err());
+    }
+}
+
+#[test]
+fn rdf_reads_reject_unexpected_fields_and_unbounded_inputs() {
+    for (action, body) in [
+        (
+            "https://elsewhere.example",
+            r#"{"query":"x","page_size":1}"#,
+        ),
+        ("../find", r#"{"query":"x","page_size":1}"#),
+        (
+            "find",
+            r#"{"query":"x","page_size":1,"operation":"follow"}"#,
+        ),
+        ("find", r#"{"query":"x","page_size":1,"page_size":2}"#),
+        ("find", r#"{"query":"x","page_size":0}"#),
+        ("find", r#"{"query":"x","page_size":65}"#),
+        ("find", r#"{"query":"x","page_size":"1"}"#),
+        ("find", r#"{"query":"x","page_size":1,"scope":"/spec/"}"#),
+        ("find", r#"{"query":"x"}"#),
+        ("find", r#"["x",1]"#),
+        ("find", "{"),
+        (
+            "follow",
+            r#"{"iri":"urn:root","direction":"both","page_size":1}"#,
+        ),
+        (
+            "neighborhood",
+            r#"{"root":"urn:root","predicates":["urn:p"],"direction":"both","depth":3,"page_size":1}"#,
+        ),
+        (
+            "neighborhood",
+            r#"{"root":"urn:root","predicates":[],"direction":"both","depth":1,"page_size":1}"#,
+        ),
+        (
+            "neighborhood",
+            r#"{"root":"urn:root","predicates":[],"direction":"both","depth":0,"page_size":1,"cursor":null}"#,
+        ),
+    ] {
+        assert!(Operation::rdf(action, body).is_err(), "{action}: {body}");
+    }
+
+    for body in [
+        serde_json::json!({"query":"x".repeat(4097),"page_size":1}),
+        serde_json::json!({"query":"x","page_size":1,"cursor":"a".repeat(65)}),
+    ] {
+        assert!(Operation::rdf("find", &body.to_string()).is_err());
+    }
+    let body = serde_json::json!({"subject":"urn:s","predicate":"urn:p","object":"<urn:o>","page_size":1,"citation_predicates":vec!["urn:c";17]});
+    assert!(Operation::rdf("explain", &body.to_string()).is_err());
+    let oversized = " ".repeat(512 * 1024) + r#"{"query":"x","page_size":1}"#;
+    assert!(Operation::rdf("find", &oversized).is_err());
+
+    let op = Operation::rdf("find", r#"{"query":"x","page_size":1}"#).unwrap();
+    assert!(op.route("../demo").is_err());
+}
+
+#[test]
+fn server_validated_rdf_reads_keep_the_original_body_and_fixed_route() {
+    let body = r#" { "query": "a\u0062", "page_size": 1 } "#;
+    let operation = Operation::rdf_for_server_validation("find", body).unwrap();
+    let request = Request::new("https://dashboard.example", "demo", operation).unwrap();
+    assert_eq!(
+        request.url().as_str(),
+        "https://dashboard.example/projects/demo/imports/rdf-retrieval/find",
+    );
+    assert_eq!(request.method(), "POST");
+    assert_eq!(request.body(), body.as_bytes());
+    assert!(Operation::rdf_for_server_validation("../find", body).is_err());
+    assert!(Operation::rdf_for_server_validation("find", "[]").is_err());
+    let oversized = format!("{body}{}", " ".repeat(512 * 1024));
+    assert!(Operation::rdf_for_server_validation("find", &oversized).is_err());
+}

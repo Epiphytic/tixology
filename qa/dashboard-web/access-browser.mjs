@@ -6,6 +6,7 @@ const find = id => document.getElementById(id);
 const marker = "protected synthetic release";
 const denied = () => /unavailable|expired|cannot be reviewed|cannot be paired|does not match/i.test(find("status").textContent);
 const visible = () => !find("view").hidden && find("items").textContent.includes(marker);
+let searchMs;
 let sawProtected = false;
 const observer = new MutationObserver(() => { sawProtected ||= visible(); });
 observer.observe(find("view"), {subtree:true, childList:true, attributes:true});
@@ -54,6 +55,48 @@ async function pair() {
 try {
     check(location.hash === "", "invitation fragment remains in the URL");
     switch (scenario) {
+        case "explore": {
+            await pair();
+            const root = find("ontology");
+            const button = name => [...root.querySelectorAll("button")].find(b => b.textContent === name);
+            const search = async text => {
+                find("ontology-query").value = text;
+                find("ontology-query").form.requestSubmit();
+                await until(() => !root.textContent.includes("Checking access"));
+            };
+            await search("private-label");
+            check(!root.textContent.includes("private-label") && root.textContent.includes("No readable"),"hidden result");
+            const started = performance.now();
+            await search("Queue item");
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            searchMs = Math.ceil(performance.now() - started);
+            check(button("Next page") && root.textContent.includes("limit"),"missing limit");
+            button("Next page").click();
+            await until(() => button("urn:item:008"));
+            check(document.activeElement.tagName === "H3","page focus");
+            await search("Publication guide");
+            button("urn:memo").click();
+            await until(() => button("Evidence"));
+            check(root.textContent.includes("specification"),"missing provenance");
+            button("Evidence").click();
+            await until(() => root.textContent.includes("assertion"));
+            button("Back").click();
+            await until(() => button("Incoming links"));
+            button("Incoming links").click();
+            await until(() => button("Outgoing links"));
+            find("ontology-depth").value = "2";
+            button("Explore this relation").click();
+            await until(() => root.textContent.includes("Depth 1"));
+            check(root.textContent.includes("Depth 0"),"cycle root absent");
+            find("items").querySelectorAll("button")[1].click();
+            await until(() => button("Back to ticket"));
+            button("Back to ticket").click();
+            check(find("items").contains(document.activeElement),"ticket focus");
+            await search("urn:item:123");
+            await until(denied);
+            check(!root.childElementCount && !visible(),"revoked page retained");
+            break;
+        }
         case "guest":
         case "wrong-origin":
             await new Promise(resolve => setTimeout(resolve,100));
@@ -145,7 +188,7 @@ try {
             break;
         default: throw new Error("unknown fixture scenario");
     }
-    await control("result",{scenario,ok:true,sawProtected});
+    await control("result",{scenario,ok:true,sawProtected,searchMs});
 } catch (error) {
     await control("result",{scenario,ok:false,error:error.message});
 } finally {

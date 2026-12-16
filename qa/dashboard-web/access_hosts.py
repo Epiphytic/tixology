@@ -38,6 +38,7 @@ def gateway(assets, signer):
     media = {
         "dashboard.css": "text/css",
         "dashboard.mjs": "text/javascript",
+        "explorer.mjs": "text/javascript",
         "session.mjs": "text/javascript",
         "selection.mjs": "text/javascript",
         "client-worker.mjs": "text/javascript",
@@ -103,6 +104,8 @@ def gateway(assets, signer):
             if self.path == "/_qualification":
                 return self.control(payload)
             project, separator, action = self.path.removeprefix("/projects/").partition("/dashboard/")
+            if self.path.startswith(f"/projects/{PROJECT}/imports/"):
+                return self.relay(PROJECT, self.path.split("/imports/", 1)[1], payload)
             if not self.path.startswith("/projects/") or not separator or project not in (PROJECT,OTHER):
                 return self.respond(404)
             return self.relay(project, action, payload)
@@ -123,6 +126,11 @@ def gateway(assets, signer):
                     "browser_key":self.server.paired["browser_key"],
                 })["grant_id"]
                 self.server.approved_key = self.server.paired["browser_key"]
+                if self.server.scenario == "explore":
+                    admin("POST", PROJECT, "/grants", {
+                        "id":"explorer", "parent_id":"root-spec", "branch":"/spec/demo/",
+                        "recipient":self.server.approved_key, "actions":["read"], "delegable":False,
+                    }, 201)
             else:
                 return self.respond(400)
             return self.respond(204)
@@ -136,9 +144,17 @@ def gateway(assets, signer):
                 conn.request("POST", self.path, payload, headers)
                 upstream = conn.getresponse()
                 status, result = upstream.status, upstream.read()
-                assert upstream.getheader("Cache-Control") == "no-store"
-                assert upstream.getheader("Referrer-Policy") == "no-referrer"
+                if action.startswith("rdf-"):
+                    self.server.rdf_bytes += len(result)
+                    assert b"private-label" not in result
+                else:
+                    assert upstream.getheader("Cache-Control") == "no-store"
+                    assert upstream.getheader("Referrer-Policy") == "no-referrer"
             if status == 200 and project == PROJECT:
+                if action == "rdf-retrieval/find" and json.loads(payload).get("query") == "urn:item:123":
+                    assert b"urn:item:123" in result
+                    admin("POST", PROJECT, f"/grants/{self.server.grant}/revoke")
+                    self.server.rdf_revoked = True
                 if action == "invitations/pair":
                     self.server.paired = json.loads(result)
                 if action == "access":
@@ -156,6 +172,7 @@ def gateway(assets, signer):
         server.calls = []
         server.loaded = []
         server.revoked_during_read = False
+        server.rdf_bytes = 0
         def admin(method, project, route, body=None, expected=200):
             path = f"/projects/{project}{route}"
             payload = None if body is None else json.dumps(body).encode()
@@ -203,7 +220,10 @@ def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, 
         finally:
             stop_browser(process)
     assert result["scenario"] == scenario and result["ok"], result
-    if scenario in ("guest","wrong-origin"):
+    if scenario == "explore":
+        assert server.rdf_revoked and result["searchMs"] > 0
+        print(f'first_page_frame_ms={result["searchMs"]}',flush=True)
+    elif scenario in ("guest","wrong-origin"):
         assert server.calls == [] and "auth_bg.wasm" not in server.loaded
     elif scenario in ("wrong-project","expired-link","consumed-link"):
         assert server.calls == ["invitations/preview"], server.calls
@@ -265,7 +285,24 @@ def exercise(host, state, assets, signer):
             visit(fixture,state/"reader","recover",issue())
             assert server.approved_key != original
             visit(fixture,state/"expiring","expiry",issue(8))
-    print(f"browser scenarios=14 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
+            root = f"urn:tixology:node:{PROJECT}:child"
+            for source, triples in [
+                ("specification", ["<urn:peer> <urn:see> <urn:memo> .",
+                    '<urn:memo> <urn:label> "Publication guide" .']),
+                ("history", ["<urn:memo> <urn:see> <urn:peer> .", f"<urn:memo> <urn:see> <{root}> ."] +
+                    [f'<urn:item:{i:03}> <urn:label> "Queue item" .' for i in range(300)]),
+                ("private", ['<urn:hidden> <urn:label> "private-label" .']),
+            ]:
+                admin("POST", PROJECT, "/imports", {
+                    "destination":"/spec/hidden/" if source == "private" else "/spec/demo/",
+                    "source":source, "format":"turtle", "policy":"trust_import",
+                    "content":"\n".join(triples),
+                })
+            elapsed = visit(fixture,state/"explore","explore",issue())
+            for action in ["rdf-retrieval/find","rdf-retrieval/follow","rdf-retrieval/explain","rdf-neighborhood"]:
+                assert action in server.calls, (action,server.calls)
+            print(f"explorer_ms={elapsed} response_bytes={server.rdf_bytes}",flush=True)
+    print(f"browser scenarios=16 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
 
 
 def main():

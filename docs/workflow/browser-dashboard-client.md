@@ -167,3 +167,35 @@ worker creation, local Wasm load, IndexedDB, signing and the local server
 read. It does not include the full dashboard page, browser launch or network
 conditioning. The full-view latency and loaded graph response gates from the
 [dashboard design](browser-dashboard-design.md) still apply to the product.
+
+## Explore project ontologies
+
+Search by label or IRI, then open an entity to follow incoming or outgoing
+links. Select **Evidence** for statement provenance. Select depth one or two
+and **Explore this relation** to request a neighborhood along that predicate.
+Each search, follow or explanation requests up to eight rows. Neighborhoods
+request four entities per page. **Next page** follows the server cursor.
+**Back** repeats the previous authorized request, keeping at most 24 queries
+in memory. Tab and Enter operate the controls. Focus moves to the result
+heading after a request.
+
+**Related entities** follows incoming links for a displayed ticket.
+**Back to ticket** returns focus only to a matching ticket in the visible
+page of the same project. The browser identity needs separate read access to
+ontology sources. Pairing for a ticket branch alone does not grant it.
+The server filters sources, including specification, history and vocabulary,
+by current access. Partial coverage, truncation and empty readable results
+are reported without estimating hidden counts. The client rechecks dashboard
+access before and after each request and clears the view on denial.
+
+Run the asset build and the access_hosts.py Chrome fixture on both hosts.
+The explorer run used 300 searchable items, a cross-module cycle, a linked
+ticket and a restricted source. Across 16 scenarios per host, the explorer
+received 4,764 bytes of RDF response bodies per host, including the final
+request discarded after dashboard revocation. From submitting the 300-match
+query through the second animation frame after results appeared, one local
+run measured 145 ms on SQLite and 88 ms on workerd, including 25 ms polling
+granularity. The compressed shell was 7,201 bytes, worker 1,294 bytes,
+authorization glue 5,494 bytes and authorization Wasm 46,311 bytes.
+The separate qa/rdf_neighborhood.py split and combined fixtures produced the
+same four entities and SHA-256 on both hosts.

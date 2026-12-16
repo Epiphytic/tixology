@@ -268,7 +268,7 @@ tx:authenticatedBrowserDashboard a tx:Capability ;
         "Reopen a saved scope with the enrolled identity in the same origin and profile while its grant is live. Automatic signed access waits for a visible, activated page at startup and after history restoration. Access and data routes require fresh signed events and check current authority. The read returns up to 25 record IDs, paths and titles and whether further rows exist. The shell preloads no protected records, activity or ontology data. Signed responses use no-store and no-referrer.",
         "Recheck scope access after the data response and before rendering. While visible, renew authority using intervals capped at 15 seconds and the remaining grant life. Drop pending results and clear the view on sign-out, page hiding, denial or expiry. Persist only the public selection and reopen choice alongside the existing protected browser key record. Forgetting the browser clears local pairing state. The issuer can revoke the server grant. The scoped local CLI viewer retains its Nostr and OIDC profiles." ;
     tx:partOf tx:agentWorkflows ;
-    rdfs:seeAlso tx:authenticatedBrowserDashboardChange, tx:dashboardBrowserIdentityLifecycle,
+    rdfs:seeAlso tx:authenticatedBrowserDashboardChange, tx:dashboardBrowserIdentityLifecycle, tx:browserDashboardOntologyExplorer,
         tx:dashboardReaderInvitations, tx:localAgentActivityDashboard, tx:portableDashboardBrowserClient,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md#serve-the-browser-viewer> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
@@ -280,3 +280,20 @@ tx:authenticatedBrowserDashboard a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_web_access.rs> .
+
+
+tx:browserDashboardOntologyExplorer a tx:Capability ;
+    rdfs:label "Explore authorized ontology pages and visible ticket links in the browser" ;
+    rdfs:comment "Search by label or IRI, follow an entity's incoming or outgoing links, inspect statement evidence or view a neighborhood along one relation at depth one or two. Search, follow and evidence request up to eight rows. Neighborhood pages request four entities. Use the server cursor to continue. Back repeats the authorized request and retains at most 24 queries in memory. Keyboard controls support Tab and Enter and move focus to the result title after a request.",
+        "Start Related entities from a displayed ticket. Back to ticket returns focus only to a matching visible ticket in the same project. The signed worker limits requests to the fixed bounded find, follow, explain and neighborhood routes and checks JSON syntax before signing. The server validates the operation schema and filters ontology sources under current read authority. Ticket branch enrollment gives no ontology read grant.",
+        "Recheck dashboard access before sending each RDF request and again before rendering the result. Discard denied, expired or stale responses after access changes. Show readable empty results, partial coverage and truncation without estimating hidden counts." ;
+    tx:partOf tx:authenticatedBrowserDashboard ;
+    rdfs:seeAlso tx:portableDashboardBrowserClient, tx:rdfNeighborhood, tx:browserDashboardOntologyExplorerChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md#explore-project-ontologies> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/explorer.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/session.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/client/rdf.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/explorer.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/browser_client.rs> .

@@ -211,6 +211,13 @@ impl BrowserSigner {
             .await
     }
 
+    pub async fn rdf(&self, project: &str, action: &str, body: &str) -> Result<Response, JsValue> {
+        let operation =
+            Operation::rdf_for_server_validation(action, body).map_err(JsValue::from_str)?;
+        js_sys::JSON::parse(body).map_err(|_| JsValue::from_str("invalid dashboard RDF query"))?;
+        self.perform(project, operation).await
+    }
+
     pub async fn dashboard_access(
         &self,
         project: &str,
