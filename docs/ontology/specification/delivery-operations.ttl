@@ -925,10 +925,10 @@ tx:codexStablePluginStaging a tx:Capability ;
     rdfs:label "Stage an attested stable Codex plugin during CLI setup" ;
     rdfs:comment "The stable release includes an agent-turn archive built from tracked files at the release commit. Its manifest records the tag, commit, plugin version, qualified Codex versions, file digests and executable modes. The release workflow attests the archive and includes it in the immutable release publication intent alongside the four CLI binaries.",
         "Standard setup recognizes an enabled canonical agent-turn enrollment. CLI-only users can opt in with setup.sh --enroll-codex-updates and an existing Codex home. Setup verifies the archive attestation against the stable CLI release commit before invoking the helper. An incompatible host, pinned or customized marketplace, missing bundle, provenance failure or damaged inventory yields a hold and preserves the installed CLI and any older candidate.",
-        "Under an owner-only release directory outside the Codex native cache, a local lock serializes package publication and pending updates. Publish the validated candidate first and replace the pending receipt atomically. The durable receipt records the release identity, bundle digest and release-specific alias for later offline review and an eligible fresh launch. Exact repeated setup retains the same selection. The installer preserves caches, configuration, hook trust and existing sessions.",
+        "Under an owner-only release directory outside the Codex native cache, a local lock serializes package publication and pending updates. Publish the validated candidate first. Record the checked manifest and marketplace digests in a private anchor before replacing the pending receipt atomically. Hold a release rejected by the local release registry. The durable receipt records the release identity, bundle digest and release-specific alias for later offline review and an eligible fresh launch. Exact repeated setup retains the same selection. The installer preserves caches, configuration, hook trust and existing sessions.",
         "If the installed Python lacks TOML support and the local settings show no possible enrollment, continue the ordinary CLI-only hook readiness check. Explicit enrollment, an existing release state or cache, or configuration that might name agent-turn requires Python 3.11 or newer on PATH before staging." ;
     tx:partOf tx:cliInstaller ;
-    rdfs:seeAlso tx:codexPluginReleaseSelectionQualification, tx:codexStablePluginStagingChange,
+    rdfs:seeAlso tx:codexManagedReleaseRetention, tx:codexPluginReleaseSelectionQualification, tx:codexStablePluginStagingChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#stage-the-published-candidate-with-setup> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/bundle_codex_release.py>,
@@ -937,3 +937,20 @@ tx:codexStablePluginStaging a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_stage.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py> .
+
+
+tx:codexManagedReleaseRetention a tx:Capability ;
+    rdfs:label "Retain and roll back releases used by managed Codex sessions" ;
+    rdfs:comment "The private registry shares the staging lock. Before the launcher starts the host, verify the exact staged inventory, executable modes, digest anchor, compatible Codex version and launch scope. Record the release commit, manifest digest, home, origin, project, signer and worktree. Prepare a verified native runtime copy and its release-specific alias. Return invocation-local options without changing native hook trust or the canonical marketplace cache.",
+        "Use the host PID and process start identity to track live use. Retain a release after exit while a handoff or recorded Codex session refers to it. Exact resume verifies the registered receipt and the same release, even when a different release is pending. A caller can promote a verified pending release and mark a failed selection rejected. Keep the previous good release and select it after rejection of the active release. Refuse repeat selection of a rejected release.",
+        "Collection removes only verified unreferenced release files and their managed alias, plus verified abandoned staging files. Retain releases with live, pending or retained references, and keep active and previous good releases. Hold on unknown process state, incomplete startup evidence or unverifiable inventory. Report retained paths and reasons. The registry API and native discovery fixture qualify this lifecycle. Automatic selection in each launcher has separate qualification." ;
+    tx:partOf tx:codexStablePluginStaging ;
+    rdfs:seeAlso tx:codexManagedReleaseRetentionChange, tx:codexPluginActiveSessionDeferral,
+        tx:codexPluginReleaseSelectionQualification,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#retain-and-retire-managed-releases> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_registry_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py> .

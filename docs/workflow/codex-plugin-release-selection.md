@@ -154,3 +154,68 @@ Use the normal review and eligible-launch rules above. An existing session
 or exact resume keeps its recorded release. This staging step does not
 qualify an existing daemon, Desktop process or arbitrary Codex invocation
 for activation.
+
+
+### Retain and retire managed releases
+
+The staging helper writes a private digest anchor at
+`tixology-releases/release-COMMIT.json`. It records the verified bundle
+identity and the staged manifest and marketplace digests. The launcher holds
+a candidate that has no digest anchor. Stage it again with an attested
+release bundle whose staging helper writes the anchor.
+
+The launcher checks the complete staged file inventory and executable
+modes. It checks the Codex version, workspace, origin, project and signer.
+It makes a verified native runtime copy under
+`tixology-releases/native-cache/COMMIT/`. A release-specific symlink in
+`plugins/cache/` points to that copy. The launcher selects the alias only
+for its Codex invocation. Staging and retention do not write native hook
+trust or replace the canonical marketplace cache.
+
+The installer and launcher serialize changes with
+`tixology-releases/stage.lock`. The launcher writes a private release
+reference before it starts native Codex. It attaches the host PID and
+process start time. A retained handoff or recorded native session pins
+its exact release after the host exits. Resume checks the saved receipt
+against the same home, scope and manifest. A newer pending release does
+not change this receipt.
+
+An eligible startup can promote the pending release after verification.
+The registry keeps the previous good release. When the launcher explicitly
+rejects an active release, the registry selects the previous good release
+and prevents another launch of the rejected release. A trust prompt needs
+review and does not by itself reject a release. If no previous good release
+is available, hold the launch. A rejected release can stay on disk for a
+live host or retained session.
+
+Collection verifies process identity, cache ownership and file inventory
+before retirement. It keeps live, pending, previous good and retained
+releases. It also keeps a release if process inspection fails or an
+inspection is deferred, or if a launcher dies before the registry can determine the outcome of host startup. A
+successful retirement removes the verified runtime copy, its managed
+alias and its staged files. It keeps the digest anchor. Unmanaged paths
+stay in place. The report gives paths relative to `tixology-releases/`
+and a reason for each retained path.
+
+To collect unused managed releases in a specific Codex home, give its
+canonical absolute path explicitly.
+
+```sh
+python3 -I -B integrations/agent-turn/scripts/codex_release_registry.py collect /PATH/TO/CODEX_HOME
+```
+
+Reproduce staging, retention and native Codex discovery with disposable
+homes. The native fixture checks exact release discovery across a real
+startup refresh of the canonical marketplace on Codex CLI 0.177.4. It does
+not write native trust.
+
+```sh
+PYTHONPATH=qa python3 -B -m unittest test_codex_release_stage test_codex_release_installer test_codex_release_registry
+PYTHONPATH=qa python3 -B qa/codex_release_registry_native.py
+```
+
+With one process holding 128 reservations in a disposable home, the median
+reservation took 4.58 ms and the 95th percentile took 5.12 ms. Collection
+with those references still present took 3.53 ms and retired nothing.
+The native refresh fixture found six hooks at each release alias. Its first
+reservation took 15.64 ms.

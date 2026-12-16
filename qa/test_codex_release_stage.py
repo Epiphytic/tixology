@@ -97,7 +97,7 @@ class ReleaseStage(unittest.TestCase):
             results = list(threads.map(lambda _: self.run_stage(), range(4)))
         self.assertTrue(all(result == results[0] for result in results))
         self.assertFalse(abandoned.exists())
-        self.assertEqual(len(list(self.state.glob("release-*"))), 1)
+        self.assertEqual(len([path for path in self.state.glob("release-*") if path.is_dir()]), 1)
         self.assertEqual(json.loads(self.pending.read_bytes()), results[0])
 
     def test_existing_candidate_damage_cannot_change_pending(self):

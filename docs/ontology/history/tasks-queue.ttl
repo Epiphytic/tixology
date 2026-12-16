@@ -1104,7 +1104,9 @@ tx:requireProductiveEvidenceForPhaseStatus a tx:Decision ;
 tx:history tx:includes tx:scopedAgentQueueGuidanceChange .
 
 tx:scopedAgentQueueGuidanceChange a tx:PullRequest ;
-    tx:number 464 ; tx:state "open" ;
+    tx:number 464 ; tx:state "merged" ;
+    tx:mergeCommit commit:e9eda0e65ab5011c9b2641edf7eeeeff62759399 ;
+    tx:mergedAt "2026-12-16T00:00:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/464> ;
     rdfs:label "docs(agents): default to unfinished work and explain scoped notifications" ;
     tx:workItem "au-28" ;
