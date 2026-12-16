@@ -3461,7 +3461,9 @@ tx:reviewHistoricalNonDeliveryWithoutReattachment a tx:Decision ;
 tx:history tx:includes tx:nativePool028QualificationQuickStartChange .
 
 tx:nativePool028QualificationQuickStartChange a tx:PullRequest ;
-    tx:number 488 ; tx:state "open" ;
+    tx:number 488 ; tx:state "merged" ;
+    tx:mergeCommit commit:af53954c218b3493d6a69ae2f86baa97aded53e8 ;
+    tx:mergedAt "2026-12-16T15:48:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/488> ;
     rdfs:label "fix(workflow): make pool startup executable and qualify agent-turn 0.28.0" ;
     rdfs:comment "Extend the operator fixture to check manifest trust by key and hash, claim capability detection, execution-brief arguments and retained-generation recovery. Correct the operator guide to require all reviewed hook hashes for the selected release. Add executable task and shared project startup to the phase review skill. Add a task-mode retry for failed preflight before a claim. Link to startup from the worktree setup skill. Record both graph updates and reconcile the merge of PR 487." ;
