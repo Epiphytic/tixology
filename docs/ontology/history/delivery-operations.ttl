@@ -3342,7 +3342,9 @@ tx:history tx:includes tx:phaseRelease1390AfterAdoptionFixtureFix .
 
 tx:phaseRelease1390AfterAdoptionFixtureFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.39.0" ;
-    tx:number 483 ; tx:state "open" ;
+    tx:number 483 ; tx:state "merged" ;
+    tx:mergeCommit commit:14f69b048c21383d4321c4b7da340327c35e5971 ;
+    tx:mergedAt "2026-12-16T06:15:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/483> ;
     tx:workItem "release-139-staging-ci" ;
     tx:follows tx:phaseRelease1390AdoptionFixtureFix ;
