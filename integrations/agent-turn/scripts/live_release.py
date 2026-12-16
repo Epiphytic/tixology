@@ -12,7 +12,8 @@ def dispatch(filename):
         return
     # Non-Codex entry points must not probe the workspace or the user's home.
     path = Path(filename)
-    if "native-cache" not in path.parts and "plugins/cache/tixology/agent-turn/" not in path.as_posix():
+    # Codex can pass a release alias symlink under plugins/cache.
+    if "native-cache" not in path.parts and "/plugins/cache/tixology" not in path.as_posix():
         return
     script = path.resolve()
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
