@@ -586,3 +586,31 @@ tx:keepDashboardInvitationDeliveryOutsideModelContext a tx:Decision ;
     tx:affects tx:privateDashboardInvitationDelivery, tx:dashboardReaderInvitations ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/104eb39ef97f50d7d3c61287fcc86f6189f2915c/crates/cli/src/dashboard_invite.rs>,
         <https://github.com/Epiphytic/tixology/blob/104eb39ef97f50d7d3c61287fcc86f6189f2915c/integrations/agent-turn/skills/dashboard-invite/SKILL.md> .
+
+
+tx:history tx:includes tx:browserDashboardUpgradeQualificationChange .
+
+tx:browserDashboardUpgradeQualificationChange a tx:PullRequest ;
+    tx:number 472 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/472> ;
+    rdfs:label "test(dashboard): verify browser upgrade, rollback and invitation races" ;
+    tx:workItem "dash-web-08" ;
+    tx:follows tx:authenticatedBrowserDashboardChange, tx:browserDashboardOntologyExplorerChange,
+        tx:privateDashboardInvitationDeliveryChange ;
+    tx:affects tx:browserDashboardUpgradeQualification, tx:authenticatedBrowserDashboard,
+        tx:dashboardReaderInvitations, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Qualify the same enrolled Chrome profile across predecessor, candidate, rollback and reinstall on both signed loopback hosts. Add isolation, storage denial, revocation and invitation race checks. Document asset rollout and identity recovery. Record the verified merge of PR 470 in both-graph maintenance." ;
+    tx:verification "Pairing, upgrade, rollback and reinstall took 607, 419, 428 and 456 ms on SQLite and 444, 302, 320 and 308 ms on local workerd. These are single desktop Chrome loopback samples inclusive of browser process start and shutdown. The same enrolled key and ticket survived. Both hosts passed the 16 browser access cases. The two-signer race returned one HTTP 200 and one HTTP 403 per host. Sibling scope access and data reads were denied. After revocation the saved profile issued no protected read.",
+        "The previous and candidate Brotli byte totals were 4970 and 7201 for the shell, 1268 and 1294 for the dedicated worker, 5425 and 5493 for the authorization glue, and 45370 and 46338 for authorization Wasm. First explorer search frames took 149 ms on SQLite and 46 ms on workerd with 4764 RDF body bytes per explorer scenario.",
+        "Ten JavaScript tests, twenty CLI dashboard tests and twelve opt-in native tests passed. The fixed-clock invitation checks verified the exact 600-second boundary and the parent expiry cap. The CLI browser fixture showed 52 visible tickets, 101 comments, two runs and four actions. The phase, task and agent observations were 1231.5, 849.9 and 211.3 ms. The live signed command-history canary and standalone process harness remain separate, as do production gateway, mobile and Safari qualification." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/472/files>,
+        <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard-web/upgrade.md>,
+        <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard-web/upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard_invite_delivery.py> .
+
+tx:retainOriginAndReplaceDashboardAssetsAsAUnit a tx:Decision ;
+    rdfs:label "Replace the complete viewer asset directory at the stable origin" ;
+    rdfs:comment "Keep the browser storage origin and signed API contract stable across viewer versions. Restore the prior directory as a unit for rollback. Recheck guest, enrolled and revoked access. Handle a lost browser key through issuer revocation and fresh pairing." ;
+    tx:recordedIn tx:browserDashboardUpgradeQualificationChange ;
+    tx:affects tx:browserDashboardUpgradeQualification, tx:authenticatedBrowserDashboard ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/165e7d49610a501cd361da365f3fae85dd8c5538/qa/dashboard-web/upgrade.md#rollout-and-recovery> .
