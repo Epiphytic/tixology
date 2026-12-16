@@ -168,6 +168,12 @@ esac
             command = f"cargo clippy --locked --manifest-path crates/{crate}/Cargo.toml"
             self.assertIn(f"{command} --features {features} --all-targets -- -D warnings", result.stdout)
 
+    def test_release_smoke_covers_adoption_under_runner_umask(self):
+        steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
+        check = next(step for step in steps if step.get("name") == "Check CI and release scripts")
+        self.assertIn("umask 0002", check["run"])
+        self.assertIn("test_post_release_codex_adoption", check["run"].split())
+
     def test_reuses_all_release_checks_at_the_main_commit(self):
         phase = workflow("phase-checks.yml")
         self.assertEqual(phase["permissions"], {"contents": "read", "packages": "read"})
