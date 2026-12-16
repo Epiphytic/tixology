@@ -136,7 +136,8 @@ tx:dashboardReaderInvitations a tx:Capability ;
     rdfs:comment "Project-scoped signed POST routes issue, preview, pair, approve, cancel and read invitation receipts. Preview checks the invitation proof and current authority and returns the project, scope and requesting key without occupying the pairing slot. The issuer needs live delegable read authority over one existing branch. First pairing binds the verified browser key. Approval checks the exact key and current parent authority, then atomically creates a nondelegable read grant and consumes the invitation. Pairing and first approval require time strictly before the 600-second invitation deadline.",
         "Fresh signed receipt reads can recover a grant during the 600-second receipt window while the grant is live. Exact event replay returns HTTP 409. Maintenance removes expired invitation state in batches of up to 64 and preserves audit records. Successful issue, first pair, approval and cancellation each produce one audit entry without secret material." ;
     tx:partOf tx:localAgentActivityDashboard ;
-    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardBrowserAccessProof, tx:dashboardReaderInvitationsChange, tx:migrations,
+    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardBrowserAccessProof,
+        tx:dashboardReaderInvitationsChange, tx:privateDashboardInvitationDelivery, tx:migrations,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_invitations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0117_dashboard_invitations.sql> ;
@@ -297,3 +298,19 @@ tx:browserDashboardOntologyExplorer a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/explorer.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/browser_client.rs> .
+
+
+tx:privateDashboardInvitationDelivery a tx:Capability ;
+    rdfs:label "Deliver scoped browser invitations through a private channel" ;
+    rdfs:comment "The dashboard-invite CLI issues, cancels and replaces invitations through the existing signed invitation routes. Check the origin, selected project and canonical task or specification branch. The issuer needs the corresponding delegation authority. The protected Markdown contains the single-use link with its code in the fragment, exact read scope, expiry, fingerprint confirmation and explicit issuer approval instructions. Standard output gives the non-secret receipt.",
+        "Chat delivery requires a connected, separate Unix stream socket on inherited descriptor 3 and a trusted host action bound to the authenticated requester and selected project. The host keeps the receiving socket out of model tools, logs and previews. It delivers the complete message once on success and discards partial messages. The CLI checks the transport and the host verifies the recipient. An ordinary shell or chat with no trusted private action cannot deliver the protected chat message. Terminal delivery requires a direct private interactive terminal.",
+        "A replacement checks the delivery channel before cancellation and again before issuance. Require confirmed cancellation of the exact previous pending invitation before issuing its replacement. If the outcome is uncertain, reconcile it before retrying. The issuer revokes an approved grant separately. Browser pairing and explicit approval still apply to a replacement. The optional discovery fixture exposes synthetic command arguments to the model and performs the selected action on signed loopback hosts." ;
+    tx:partOf tx:dashboardReaderInvitations ;
+    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:privateDashboardInvitationDeliveryChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-design.md#private-invitation-delivery> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard_invite.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/dashboard-invite/SKILL.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard_invite/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/dashboard_invite.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_invite_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py> .

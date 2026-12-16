@@ -958,7 +958,9 @@ tx:crossHostUpgradeMatrixChange a tx:PullRequest ;
 tx:history tx:includes tx:matchedAgentWorkflowBenchmarkChange .
 
 tx:matchedAgentWorkflowBenchmarkChange a tx:PullRequest ;
-    tx:number 469 ; tx:state "open" ;
+    tx:number 469 ; tx:state "merged" ;
+    tx:mergeCommit commit:138229fc68238fd3dcb2dba5dd4088eb936532bc ;
+    tx:mergedAt "2026-12-16T00:33:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/469> ;
     rdfs:label "test(agents): measure workflow defaults and recovery in fresh sessions" ;
     tx:workItem "au-29" ;

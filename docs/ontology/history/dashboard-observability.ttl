@@ -557,3 +557,30 @@ tx:browserDashboardOntologyExplorerChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/explorer.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_neighborhood.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md#explore-project-ontologies> .
+
+
+tx:history tx:includes tx:privateDashboardInvitationDeliveryChange .
+
+tx:privateDashboardInvitationDeliveryChange a tx:PullRequest ;
+    tx:number 470 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/470> ;
+    rdfs:label "feat(cli): deliver single-use dashboard invitations through private channels" ;
+    tx:workItem "dash-web-06" ;
+    tx:follows tx:dashboardReaderInvitationsChange, tx:authenticatedBrowserDashboardChange ;
+    tx:affects tx:privateDashboardInvitationDelivery, tx:dashboardReaderInvitations,
+        tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add protected issue and replacement delivery, cancellation and agent guidance. Add the private host delivery contract. Publish the dashboard invitation skill in agent-turn 0.28.0 and distinguish the existing hook status messages by event. Reconcile both graphs and record the verified merge of PR 469." ;
+    tx:verification "The disconnected replacement regression failed before the transport checks were corrected. A separate fixture closes the peer while cancellation is in progress. Removing the second transport check caused an unexpected issue request. Both checks passed with the production code. Six Rust unit tests and two CLI preflight tests passed. Thirteen offline discovery and telemetry tests and 32 release tests passed. The disposable installed plugin fixture exercised 0.13.4 to 0.28.0.",
+        "A fresh Sol agent selected the exact allowlisted private action from the shipped skill. The fixture exercised that action and the issue, cancel and replacement flow against signed disposable SQLite and local workerd. It checked unauthenticated and delegated denial, the private payload and public receipt, and pairing and approval. Qualification used a disposable socket. Live chat delivery requires host integration with the trusted private transport and authenticated recipient binding." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/470/files>,
+        <https://github.com/Epiphytic/tixology/blob/104eb39ef97f50d7d3c61287fcc86f6189f2915c/docs/workflow/browser-dashboard-design.md#private-invitation-delivery>,
+        <https://github.com/Epiphytic/tixology/blob/104eb39ef97f50d7d3c61287fcc86f6189f2915c/qa/dashboard_invite_delivery.py>,
+        <https://github.com/Epiphytic/tixology/blob/f58ceefc120c438440463a5595050751cdf513b8/crates/cli/src/dashboard_invite/tests.rs> .
+
+tx:keepDashboardInvitationDeliveryOutsideModelContext a tx:Decision ;
+    rdfs:label "Route invitation secrets through the trusted host private channel" ;
+    rdfs:comment "Deliver invitation Markdown through the private socket or direct terminal and return the non-secret receipt separately. Require the chat host to verify recipient binding. Recheck private delivery after confirmed cancellation and before creating a replacement. Recover an uncertain issue through reconciliation before retrying." ;
+    tx:recordedIn tx:privateDashboardInvitationDeliveryChange ;
+    tx:affects tx:privateDashboardInvitationDelivery, tx:dashboardReaderInvitations ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/104eb39ef97f50d7d3c61287fcc86f6189f2915c/crates/cli/src/dashboard_invite.rs>,
+        <https://github.com/Epiphytic/tixology/blob/104eb39ef97f50d7d3c61287fcc86f6189f2915c/integrations/agent-turn/skills/dashboard-invite/SKILL.md> .

@@ -1084,3 +1084,9 @@ exact Markdown heading and open the source to confirm the result. Keep
 Semble for typos, concept and capability questions, uncertain results and
 unsupported inputs. See the skill for stale, unavailable and exhaustive
 search rules. Do not use partial results as proof of absence.
+
+## Private dashboard invitations
+
+Use [dashboard-invite](skills/dashboard-invite/SKILL.md) when the requesting
+user asks for a dashboard link. An approved chat host must supply a dedicated
+private delivery channel. See the [host contract](../../docs/workflow/browser-dashboard-design.md#private-invitation-delivery).
