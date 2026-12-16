@@ -164,7 +164,7 @@ jobs:
           test "$(env -i PATH="$PATH" HOME="$scratch/home" "$scratch/node_modules/.bin/codex" --version)" = 'codex-cli 0.177.4'
           env -i PATH="$scratch/node_modules/.bin:$PATH" HOME="$scratch/home" \
             PYTHONDONTWRITEBYTECODE=1 TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1 \
-            python3 -B qa/test_assignment_upgrade.py \
+            python3 -B qa/test_assignment_upgrade.py --require-no-skips \
               NativeAssignmentUpgrade.test_clean_current_native_install \
               NativeAssignmentUpgrade.test_install_during_live_assignment_on_0_15 \
               NativeAssignmentUpgrade.test_install_during_live_assignment_on_v1_38

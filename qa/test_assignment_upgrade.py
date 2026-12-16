@@ -516,4 +516,10 @@ class NativeAssignmentUpgrade(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if "--require-no-skips" in sys.argv:
+        sys.argv.remove("--require-no-skips")
+        result = unittest.main(exit=False).result
+        if result.skipped:
+            print("Required assignment qualification skipped a test", file=sys.stderr)
+        sys.exit(not result.wasSuccessful() or bool(result.skipped))
     unittest.main()

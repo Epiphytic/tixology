@@ -291,7 +291,8 @@ The assigned-host lanes use these exact predecessor snapshots.
 
 The older 0.24.0 cutover and rollback test remains available on demand.
 The mandatory release lanes isolate clean setup, 0.15.0 continuity and the
-v1.38.0/0.25.0 regression.
+v1.38.0/0.25.0 regression. The release check passes the native opt-in to the
+assignment test process and fails if any required case is skipped.
 
 The old worker waits on a loopback provider while standard setup stages the
 candidate. Read the exact native hook source on the old worker, new worker
@@ -319,7 +320,7 @@ state and a loopback model. They do not use a user API key.
 ```sh
 bash qa/installer.sh
 TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1 PYTHONDONTWRITEBYTECODE=1 \
-  python3 -B qa/test_assignment_upgrade.py \
+  python3 -B qa/test_assignment_upgrade.py --require-no-skips \
   NativeAssignmentUpgrade.test_clean_current_native_install \
   NativeAssignmentUpgrade.test_install_during_live_assignment_on_0_15 \
   NativeAssignmentUpgrade.test_install_during_live_assignment_on_v1_38
