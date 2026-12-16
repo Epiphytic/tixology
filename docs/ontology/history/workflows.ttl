@@ -630,3 +630,29 @@ tx:separateFindingTransferFromAudit a tx:Decision ;
     tx:recordedIn tx:exchangeApprovedFindingsChange ;
     tx:affects tx:approvedFindingExchange, tx:reviewedFindingExport ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/finding_exchange_hosts.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#k2-exchange-approved-aggregate-findings> .
+
+
+tx:history tx:includes tx:scopedWorkerPilotQualificationChange .
+
+tx:scopedWorkerPilotQualificationChange a tx:PullRequest ;
+    tx:number 473 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/473> ;
+    rdfs:label "test(workflow): pilot one scoped worker through reviewed integration" ;
+    tx:workItem "au-31" ;
+    tx:affects tx:scopedWorkerPilotQualification, tx:phasedCoordinatorGuidance,
+        tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Exercise capture, lint repair, graph refusal, timed wait, verified Git artifact, independent review, integration and closeout in a one-worker disposable pilot. Record smoke and full read-only observation evidence. Reconcile both graphs and record the verified merge of PR 472." ;
+    tx:verification "The five stop-policy tests passed after the initial missing-harness failure. The signed smoke exposed that a latched retry stop prevented the distinct legal next step. A separate retry guard stopped after two impossible edge refusals and the signed pilot proceeded with the legal prerequisite. Both smoke runs completed with schema 123. The smoke observations were 2.167 seconds on SQLite and 2.091 seconds on workerd.",
+        "The full 2f32b871 run on 138229fc closed out at 20.192 seconds on native SQLite and 12.034 seconds on local workerd. The artifact and reviewed tree matched across hosts. Each host then passed 31 stable read-only checkpoints. The measured intervals were 1800.164 seconds on SQLite and 1800.109 seconds on workerd. These intervals began after independent closeout and measure retained evidence. Both hosts stopped with schema 123, fixtures were removed and the runner exited zero with qualification observed and no scaling. The sanitized full.jsonl SHA-256 is 118a5660111e596918acf9aabf5b8c2de2b5b22f1b2c7d07739cecd875fdf9a6. The harness and tests are byte-identical at rebased b04fd551. Claude approved the implementation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/473/files>,
+        <https://github.com/Epiphytic/tixology/blob/b04fd551c60fa46b118455c2ea4f56c83af426b4/qa/workflow_pilot.py>,
+        <https://github.com/Epiphytic/tixology/blob/b04fd551c60fa46b118455c2ea4f56c83af426b4/qa/test_workflow_pilot.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/scoped-worker-pilot.md#full-measured-results> .
+
+tx:observeRetainedPilotEvidenceAfterCloseout a tx:Decision ;
+    rdfs:label "Observe retained pilot evidence after independent closeout" ;
+    rdfs:comment "Bound the retry path by unchanged durable evidence and keep the original absolute deadline. Require evidence from real local Git objects before the signed integration, and keep the thirty-minute checkpoint period read-only after independent closeout. Use the results for the one-slot fixture." ;
+    tx:recordedIn tx:scopedWorkerPilotQualificationChange ;
+    tx:affects tx:scopedWorkerPilotQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/scoped-worker-pilot.md#evidence-and-stop-conditions>,
+        <https://github.com/Epiphytic/tixology/blob/b04fd551c60fa46b118455c2ea4f56c83af426b4/qa/workflow_pilot.py> .
