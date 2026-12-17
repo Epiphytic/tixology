@@ -1198,3 +1198,34 @@ tx:deferMandatoryEligibility a tx:Decision ;
     tx:affects tx:projectEligibilityPolicy, tx:tasks ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/src/execution_capabilities/eligibility.rs>,
         <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/crates/domain/src/eligibility_policy.rs> .
+
+tx:history tx:includes tx:advisoryWorkerSelectionChange .
+
+tx:advisoryWorkerSelectionChange a tx:Change ;
+    rdfs:label "Apply worker preferences to new task and workflow claims" ;
+    tx:workItem "finding-fa7c3b0be003c2b9f78106357e551a2132613b3e78edef277f870eb14ee1a51f" ;
+    tx:follows tx:projectEligibilityPolicyChange ;
+    tx:affects tx:advisoryWorkerSelection, tx:queue, tx:tasks, tx:exactReservedClaimAcquisition, tx:dispatchEligibilityExplanation, tx:scopedWorkflowDispatch, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add per-request worker selection to queue reads, eligibility explanations and ordinary and staged claims. Bind explicit selection to exact acquisition and scoped cursor identity. Store policy and work revisions for waiting requests. Update the rewind fixtures. Combine adjacent comments on the same capability to save 22 statements while preserving their text and evidence. Update both graphs." ;
+    tx:verification "Signed ordinary and staged dispatch checks passed on SQLite and local workerd with python3 -B qa/worker_selection.py --host HOST --workflow-role-preview --cli crates/cli/target/debug/tix. Use native and workerd for HOST. The CLI stopped after the protocol check on a legacy host. Ten ready polls with 16, 128 and 512 additional mismatches took 371.8, 402.2 and 480.7 ms on SQLite and 143.8, 187.0 and 435.8 ms on local workerd. The first two sizes reached a lower priority task. The last returned HTTP 413 because another candidate remained after the 512-candidate limit. Native Slot 2 exact acquisition and bound claim-next checks passed. All seven split QA tests and 15 schema tests passed. CLI and domain Clippy checks passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/crates/cli/src/worker_selection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/docs/ticket-fields.md#select-work-for-a-worker>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/qa/slot2_exact_claim.py>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/crates/domain/src/worker_selection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/crates/domain/src/dispatch_explanation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/crates/domain/src/workflow_dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/migrations/0126_dispatch_waiter_eligibility.sql>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/qa/worker_selection.py> .
+
+tx:useAdvisoryWorkerPreferences a tx:Decision ;
+    rdfs:label "Apply preferences to fresh acquisitions without trusting worker labels" ;
+    rdfs:comment "Allow workers to narrow selection or explicitly ignore preferences. Keep authority checks independent and preserve existing lease recovery. Mandatory eligibility still requires trusted evidence." ;
+    tx:supersedes tx:describeWorkerCapabilitiesBeforeEnforcement ;
+    tx:recordedIn tx:advisoryWorkerSelectionChange ;
+    tx:affects tx:queue, tx:advisoryWorkerSelection, tx:scopedWorkflowDispatch ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/src/execution_capabilities/eligibility.rs> .
