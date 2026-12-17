@@ -1,3 +1,6 @@
+DROP TABLE IF EXISTS project_eligibility_policy_revisions;
+DROP TABLE IF EXISTS task_secret_authoring_policy;
+
 DROP TABLE IF EXISTS task_completion_suggestions;
 
 DROP TABLE IF EXISTS phase_plan_receipts;
