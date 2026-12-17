@@ -404,6 +404,10 @@ impl Operation<'_> {
             {
                 self.validate_task_eligibility(&document)?;
             }
+            if tree(&node.path) == "task" {
+                self.preserve_claim_requirements(id, &previous, &document)?;
+            }
+
             self.strip_task_dependency_fields(id, &node.path, &mut document)?;
             self.author_secret_references(&node.path, &mut document, Some(&previous))?;
             document.to_string()

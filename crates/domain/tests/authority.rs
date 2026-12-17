@@ -3460,3 +3460,187 @@ fn dispatch_explanation_keeps_policy_blocker_after_exact_deferral_expiry() {
         409,
     );
 }
+
+fn protected_claim_fixture() -> (Host, Value) {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.conn
+        .execute(
+            "UPDATE grants SET expires_at = 15 WHERE id = 'root-spec'",
+            [],
+        )
+        .unwrap();
+    for (id, actor) in [("claim-worker", CHILD), ("claim-session", GRANDCHILD)] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/grants",
+            grant(
+                id,
+                "root-task",
+                actor,
+                "/task/",
+                &["read", "write", "claim"],
+            ),
+            201,
+        );
+    }
+    let document = json!({"execution_requirements":{"project.renderer":"metal"}});
+    host.invoke(
+        ROOT,
+        "PUT",
+        "/eligibility-policy",
+        json!({"version":1,"expected_revision":0,"fields":{"project.renderer":{
+            "type":"label","matching":"any","mode":"mandatory","allowed_values":["metal"]
+        }}}),
+        200,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"protected","path":"/task/protected/","title":"Protected fixture","document":document}),
+        201,
+    );
+    host.invoke_with_credential(
+        ROOT,
+        "PUT",
+        &format!("/eligibility-policy/sessions/{GRANDCHILD}"),
+        json!({"worker":CHILD,"branch":"/task/","policy_revision":1,
+               "capabilities":{"project.renderer":"metal"},"ttl_seconds":45}),
+        200,
+        None,
+        Some("nostr"),
+    );
+    (host, document)
+}
+
+#[test]
+fn protected_claim_expires_with_issuer_root_and_actions_require_session_signing() {
+    let (mut host, _) = protected_claim_fixture();
+    let claim = host.invoke_with_credential(
+        GRANDCHILD,
+        "POST",
+        "/tasks/protected/claim",
+        json!({"lease_seconds":60}),
+        200,
+        None,
+        Some("nostr"),
+    );
+    assert_eq!(claim["expires_at"], 15);
+    let action = json!({"project":"alpha","task":"protected","generation":claim["generation"],
+        "run_id":"0000000027107aac8ccddeeff0123456",
+        "worktree_id":"335e563d22634e43ac41813ef7ef8a72","host":"codex"
+    });
+    let refused = host.invoke_with_credential(
+        GRANDCHILD,
+        "POST",
+        "/tasks/protected/actions/runs",
+        action.clone(),
+        409,
+        None,
+        Some("jwt_bearer"),
+    );
+    assert_eq!(refused["code"], "action_stale_claim");
+    host.invoke_with_credential(
+        GRANDCHILD,
+        "POST",
+        "/tasks/protected/actions/runs",
+        action,
+        200,
+        None,
+        Some("nostr"),
+    );
+    host.now = 14;
+    let heartbeat = json!({"token":claim["token"],"lease_seconds":60});
+    let renewed = host.invoke_with_credential(
+        GRANDCHILD,
+        "POST",
+        "/tasks/protected/heartbeat",
+        heartbeat.clone(),
+        200,
+        None,
+        Some("nostr"),
+    );
+    assert_eq!(renewed["expires_at"], 15);
+    host.now = 15;
+    host.invoke_with_credential(
+        GRANDCHILD,
+        "POST",
+        "/tasks/protected/heartbeat",
+        heartbeat,
+        409,
+        None,
+        Some("nostr"),
+    );
+    host.invoke_with_credential(
+        GRANDCHILD,
+        "POST",
+        "/tasks/protected/claim",
+        json!({"lease_seconds":60}),
+        409,
+        None,
+        Some("nostr"),
+    );
+}
+
+#[test]
+fn protected_claim_policy_refuses_edits_during_retained_or_legacy_review() {
+    let (mut host, document) = protected_claim_fixture();
+    for id in ["legacy-review", "detached-review"] {
+        host.invoke(
+            ROOT,
+            "POST",
+            "/nodes",
+            json!({"id": id, "path":format!("/task/{id}/"), "title":"Ordinary fixture"}),
+            201,
+        );
+        let lease = host.invoke(
+            CHILD,
+            "POST",
+            &format!("/tasks/{id}/claim"),
+            json!({"lease_seconds":60}),
+            200,
+        );
+        let claim = lease["claim_id"].as_str().unwrap();
+        let generation = lease["generation"].as_str().unwrap();
+        let revision = lease["revision"].as_i64().unwrap();
+        if id == "detached-review" {
+            host.conn
+                .execute(
+                    "INSERT INTO task_detached_review
+                    (task_id,path,operation_id,owner,claim_id,generation,revision,evidence,state)
+                 VALUES (?1,'/task/detached-review/','fixture',?2,?3,?4,?5,'fixture','held')",
+                    rusqlite::params![id, CHILD, claim, generation, revision],
+                )
+                .unwrap();
+        } else {
+            host.conn
+                .execute(
+                    "INSERT INTO task_turn_updates
+                    (task_id,owner,claim_id,turn_id,request_digest,comment,state,recorded_at)
+                 VALUES (?1,?2,?3,'fixture','fixture','fixture','in_progress',10)",
+                    rusqlite::params![id, CHILD, claim],
+                )
+                .unwrap();
+            host.conn.execute(
+                "INSERT INTO task_claim_review_acquisitions
+                    (task_id,owner,claim_id,turn_id,reviewer,operation_id,review_generation,lease_seconds,
+                     acquired_at,expires_at)
+                 VALUES (?1,?2,?3,'fixture',?4,'fixture','fixture',20,10,30)",
+                rusqlite::params![id, CHILD, claim, ROOT],
+            ).unwrap();
+        }
+        let denied = host.invoke(
+            CHILD,
+            "PUT",
+            &format!("/nodes/{id}"),
+            json!({"revision":revision, "lease_token":lease["token"], "document":document}),
+            409,
+        );
+        assert_eq!(
+            denied["error"],
+            "workflow does not support protected claim eligibility"
+        );
+    }
+}

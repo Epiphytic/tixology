@@ -1,3 +1,13 @@
+DROP TRIGGER IF EXISTS claim_eligibility_fence_workflow_pin;
+DROP TRIGGER IF EXISTS claim_eligibility_fence_workflow_document;
+DROP TRIGGER IF EXISTS claim_eligibility_fence_workflow_policy;
+DROP TRIGGER IF EXISTS claim_eligibility_recheck_document;
+DROP TRIGGER IF EXISTS claim_eligibility_revoke_identity;
+DROP TRIGGER IF EXISTS claim_eligibility_revoke_issuer_authority;
+DROP TABLE IF EXISTS claim_eligibility_acquisitions;
+DROP TABLE IF EXISTS claim_eligibility_sessions;
+DROP VIEW IF EXISTS claim_eligibility_protected_tasks;
+DROP VIEW IF EXISTS claim_eligibility_mandatory_fields;
 DROP TABLE IF EXISTS workflow_dispatch_waiter_eligibility;
 DROP TABLE IF EXISTS project_eligibility_policy_revisions;
 DROP TABLE IF EXISTS task_secret_authoring_policy;

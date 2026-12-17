@@ -135,9 +135,51 @@ number into `expected_revision` in a supported policy file.
 Run `tix eligibility-policy FILE` to replace the policy.
 
 A preference helps select a worker. A mandatory condition requires
-matching labels from trusted session evidence. The service rejects
-activation of mandatory fields until claim paths can enforce them.
-Discovery and validation cannot authorize a claim.
+matching labels from a trusted session attestation and live claim
+grants. Discovery, validation and worker-supplied labels do not give
+claim authority. An ordinary task can use mandatory fields. Current
+managed workflow and detached or legacy claim-review adapters refuse
+protected work. Policy activation also refuses a change that would
+protect a task already using one of those adapters.
+
+### Attest an ordinary claim session
+
+A trusted launcher makes a new Nostr key for one worker session and
+keeps the key in that launch's signing broker. Give the stable worker
+key and session key separate ordinary claim grants for the intended
+task branch. Keep the stable key as the assignee when a task has an
+assignee. The session key signs the claim and its subsequent requests.
+
+Use an independent administrator key to confirm the running host,
+model and other labels from sources the administrator controls.
+Use public keys and labels in the attestation file. Keep private keys
+and credentials in the appropriate signer or credential store.
+The administrator must revoke the attestation when the host, model
+or execution context changes.
+
+```json
+{
+  "worker": "<stable worker public key>",
+  "branch": "/task/release/",
+  "policy_revision": 3,
+  "capabilities": {"project.renderer": "metal"},
+  "ttl_seconds": 300
+}
+```
+
+```sh
+tix --profile supervisor request PUT "/eligibility-policy/sessions/$SESSION_PUBLIC_KEY" --json attestation.json
+tix --profile launch-session session run -- codex
+tix --profile supervisor request POST "/eligibility-policy/sessions/$SESSION_PUBLIC_KEY/revoke"
+```
+
+Use the current policy revision. The attestation expires after at most
+one hour. A new launch uses a new session key. Use a fresh key after a
+policy update. A task edit can keep or narrow a mandatory condition.
+A protected generation ends if a policy edit or requirement edit
+affects it, either claim grant is removed, or the attestation expires
+or is revoked. Restart the protected task with a new claim after that
+change. Never retry an exact claim checkpoint with a different key.
 
 ## Set logical secret references
 

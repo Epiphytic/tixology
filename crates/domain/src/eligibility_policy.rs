@@ -83,9 +83,6 @@ impl Operation<'_> {
         let fields = serde_json::from_str(row["fields"].as_str().ok_or_else(unavailable_revision)?)
             .map_err(|_| unavailable_revision())?;
         let policy = Policy::new(revision, fields).map_err(|_| unavailable_revision())?;
-        if policy.has_mandatory_fields() {
-            return Err(unavailable_revision());
-        }
         Ok(policy)
     }
 
@@ -151,12 +148,39 @@ impl Operation<'_> {
             return Err(failure);
         }
         let next = Policy::new(current + 1, input.fields).map_err(Failure::bad_request)?;
-        if next.has_mandatory_fields() {
-            return Err(Failure::new(
-                409,
-                "mandatory eligibility requires trusted enforcement",
-            ));
+        let mandatory: Vec<_> = next
+            .fields()
+            .iter()
+            .filter(|(_, field)| field.mode == Mode::Mandatory)
+            .map(|(name, _)| name)
+            .collect();
+        let keys = json!(json!(mandatory).to_string());
+        if !mandatory.is_empty() && !self.query(
+            "WITH unsupported AS (
+                 SELECT task_id FROM task_workflow_pins
+                 UNION
+                 SELECT task_id FROM task_detached_review WHERE state IN ('awaiting_review','reviewing','held','accepted')
+                 UNION
+                 SELECT task_id FROM task_claim_review_acquisitions WHERE expires_at > ?2
+             ) SELECT 1 AS protected FROM unsupported JOIN nodes node ON node.id = unsupported.task_id
+             CROSS JOIN json_each(node.document, '$.execution_requirements') requirement
+             WHERE requirement.key IN (SELECT value FROM json_each(?1)) LIMIT 1",
+            &[keys.clone(), json!(self.req.now)],
+        )?.is_empty() {
+            return Err(Failure::new(409, "workflow does not support protected claim eligibility"));
         }
+        self.query(
+            "DELETE FROM task_leases WHERE task_id IN (
+                 SELECT task_id FROM claim_eligibility_protected_tasks
+                 UNION
+                 SELECT node.id FROM task_leases lease JOIN nodes node ON node.id = lease.task_id
+                 WHERE EXISTS (
+                     SELECT 1 FROM json_each(node.document, '$.execution_requirements') requirement
+                     WHERE requirement.key IN (SELECT value FROM json_each(?1))
+                 )
+             )",
+            &[keys],
+        )?;
         self.query(
             "INSERT INTO project_eligibility_policy_revisions(revision,schema_version,fields,actor,event_id,recorded_at)
              VALUES (?1,?2,?3,?4,?5,?6)",

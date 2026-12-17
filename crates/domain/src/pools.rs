@@ -202,8 +202,20 @@ pub(super) fn pool_reads(
 
 impl Operation<'_> {
     pub(super) fn require_project_administrator(&self) -> Result<(), Failure> {
+        self.project_administrator_grants().map(|_| ())
+    }
+
+    pub(super) fn project_administrator_deadline(&self) -> Result<Option<i64>, Failure> {
+        let mut deadline = i64::MAX;
+        for grant in self.project_administrator_grants()? {
+            self.cap_permission_deadline(&grant, &mut deadline)?;
+        }
+        Ok((deadline < i64::MAX).then_some(deadline))
+    }
+
+    fn project_administrator_grants(&self) -> Result<Vec<String>, Failure> {
         if self.req.principal == self.req.operator && !crate::deployment::owns_project(self.db)? {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let grants = self.effective_grants()?;
         let roots = [
@@ -214,19 +226,23 @@ impl Operation<'_> {
             ("/spec/", READ | crate::authority::WRITE),
             ("/history/", READ | crate::authority::APPEND),
         ];
-        if roots.iter().all(|&(branch, actions)| {
-            grants.iter().any(|grant| {
-                grant.tree == crate::forest::tree(branch)
-                    && grant.branch == branch
-                    && grant.actions & actions == actions
-                    && grant.parent_id.is_none()
-                    && grant.deployment_depth.unwrap_or(grant.depth) == 1
-                    && grant.can_delegate()
-            })
-        }) {
-            return Ok(());
+        let mut selected = Vec::with_capacity(roots.len());
+        for (branch, actions) in roots {
+            let grant = grants
+                .iter()
+                .filter(|grant| {
+                    grant.tree == crate::forest::tree(branch)
+                        && grant.branch == branch
+                        && grant.actions & actions == actions
+                        && grant.parent_id.is_none()
+                        && grant.deployment_depth.unwrap_or(grant.depth) == 1
+                        && grant.can_delegate()
+                })
+                .max_by_key(|grant| grant.expires_at.unwrap_or(i64::MAX))
+                .ok_or_else(Failure::forbidden)?;
+            selected.push(grant.id.clone());
         }
-        Err(Failure::forbidden())
+        Ok(selected)
     }
 
     pub(super) fn add_pool_binding(&self) -> Result<Value, Failure> {

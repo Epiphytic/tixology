@@ -55,13 +55,31 @@ impl Operation<'_> {
     }
 
     pub(super) fn active_work_lease(&self, id: &str) -> Result<Option<Value>, Failure> {
-        Ok(self
-            .query(
-                "SELECT owner, generation, claim_grant_id, claim_lineage, expires_at
-             FROM task_leases WHERE task_id = ?1 AND expires_at > ?2",
-                &[json!(id), json!(self.req.now)],
-            )?
-            .pop())
+        let row = self.query(
+            "SELECT lease.owner, lease.generation, lease.claim_grant_id, lease.claim_lineage, lease.expires_at,
+                    node.path,node.document
+             FROM task_leases lease JOIN nodes node ON node.id = lease.task_id
+             WHERE lease.task_id = ?1 AND lease.expires_at > ?2",
+            &[json!(id), json!(self.req.now)],
+        )?.pop();
+        let Some(Value::Object(mut lease)) = row else {
+            return Ok(None);
+        };
+        let path = lease.remove("path").ok_or_else(Failure::internal)?;
+        let document = lease.remove("document").ok_or_else(Failure::internal)?;
+        let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
+        if self
+            .retained_claim_eligibility(
+                path.as_str().ok_or_else(Failure::internal)?,
+                document.as_str().ok_or_else(Failure::internal)?,
+                owner,
+                &lease["generation"],
+            )
+            .is_err()
+        {
+            return Ok(None);
+        }
+        Ok(Some(Value::Object(lease)))
     }
 
     pub(super) fn claim_authority(&self, path: &str) -> Result<(String, String), Failure> {
@@ -413,7 +431,9 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?
                 .remove("assignment_change");
         }
+        let previous_document = content["document"].clone();
         edit(&mut content)?;
+        self.preserve_claim_requirements(&node.id, &previous_document, &content["document"])?;
         let last = self
             .query(
                 "SELECT max(revision) AS revision FROM task_work_revisions WHERE task_id = ?1",
@@ -512,6 +532,8 @@ impl Operation<'_> {
             )?;
         }
         let title = content["title"].as_str().ok_or_else(Failure::internal)?;
+        let previous = serde_json::from_str(&node.document).map_err(|_| Failure::internal())?;
+        self.preserve_claim_requirements(&node.id, &previous, &content["document"])?;
         let document = content["document"].to_string();
         let updated = self.query(
             "UPDATE nodes SET title = ?2, document = ?3, version = version + 1

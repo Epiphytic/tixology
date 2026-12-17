@@ -111,13 +111,17 @@ impl Operation<'_> {
         {
             return Err(not_found());
         }
-        self.query(
-            "SELECT token,generation,expires_at FROM task_leases
+        let lease = self
+            .query(
+                "SELECT token,generation,expires_at FROM task_leases
              WHERE task_id=?1 AND owner=?2 AND expires_at>?3",
-            &[json!(id), json!(self.req.principal), json!(self.req.now)],
-        )?
-        .pop()
-        .ok_or_else(not_found)
+                &[json!(id), json!(self.req.principal), json!(self.req.now)],
+            )?
+            .pop()
+            .ok_or_else(not_found)?;
+        self.caller_retained_claim_eligibility(&node, &lease["generation"])
+            .map_err(|_| not_found())?;
+        Ok(lease)
     }
 
     pub(super) fn linked_claim_intake(&self, id: &str) -> Result<Value, Failure> {

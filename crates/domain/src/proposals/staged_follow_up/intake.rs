@@ -287,6 +287,7 @@ impl Operation<'_> {
                 json!(input.idempotency_key), json!(fingerprint), json!(self.now_micros), json!(self.mechanism),
             ],
         )?.pop().ok_or_else(Failure::internal)?;
+        self.require_unprotected_workflow(id)?;
         self.query(
             "INSERT INTO task_workflow_pins (task_id,digest,state,enrollment_issuer) VALUES (?1,?2,?3,?4)",
             &[json!(id), json!(input.workflow_digest), json!(StagedProfile::SuggestionWorking.initial_state()),
