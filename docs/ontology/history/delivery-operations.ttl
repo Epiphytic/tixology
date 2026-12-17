@@ -3445,14 +3445,17 @@ tx:phaseRelease1400 a tx:PullRequest ;
 
 tx:history tx:includes tx:macOSDeveloperIDChange .
 
-tx:macOSDeveloperIDChange a tx:Change ;
-    rdfs:label "Add optional Developer ID signing to macOS CLI releases" ;
+tx:macOSDeveloperIDChange a tx:PullRequest ;
+    rdfs:label "feat(release): sign macOS binaries with an optional Developer ID identity" ;
+    tx:number 491 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/491> ;
     tx:workItem "finding-ccf338e2c620d9b6f9e073e68a138383baf4afae84027d7e981a42b9e9f1eb9b" ;
     tx:follows tx:phaseRelease1400 ;
     tx:affects tx:release, tx:cliReleasePublication, tx:signingSession, tx:repositoryOntologies ;
     rdfs:comment "Check the configured certificate fingerprint before runner selection. Sign and verify both Mac binaries before GitHub attestation. Document runner provisioning and signing session reuse in a shell. Update both graphs and record the merge of PR 490." ;
     tx:verification "The three DeveloperID tests check workflow order, fingerprint validation and the signing policy. The signing test uses a simulated codesign command." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/491/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
 
