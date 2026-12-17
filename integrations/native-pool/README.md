@@ -230,16 +230,38 @@ sentry classifier test exits before it starts the supervision loop.
 
 ## Qualify recovery after lease expiry and reassignment
 
-Use a disposable copy of the native pool runtime that has the signed
-detached-release receipt reader. Install the hourly observer from this
-checkout with its normal installer. The fixture exercises fresh installation,
-repeat installation, upgrade and rollback before checking retained custody.
+For a runtime that already has the expiry patch, use the installed source
+directories as read-only inputs. The fixtures copy the Python modules to
+temporary directories. They do not copy slot data. Set `pool_dir` and
+`observer_dir` to the runtime and hourly observer directories. Set
+`test_cli` to the absolute path of the test CLI.
+
+```sh
+python3 -B qa/test_native_pool_retained_checkout.py --runtime "$pool_dir" --observer "$observer_dir"
+python3 -B qa/test_native_pool_expired_reassignment.py "$pool_dir" --host native --cli "$test_cli"
+python3 -B qa/test_native_pool_expired_reassignment.py "$pool_dir" --candidate --host native --cli "$test_cli"
+python3 -B qa/test_native_pool_expired_reassignment.py "$pool_dir" --candidate --host workerd --cli "$test_cli"
+```
+
+The default expiry test uses the runtime copy of `expired_reassignment.py`.
+The `--candidate` option selects only that module from this checkout.
+Compare the source path and SHA-256 digest in each expiry report. A successful
+candidate test does not verify the installed version. Keep the installed
+files and retained slots unchanged during qualification.
+
+For a legacy runtime with the signed detached-release receipt reader,
+apply the expiry patch to a disposable copy. Install the hourly observer in
+a temporary directory. The fixture checks fresh installation, repeat
+installation, upgrade and rollback before it checks retained custody.
 
 ```sh
 repo=$(git rev-parse --show-toplevel)
 pool_fixture=$(mktemp -d)
 observer_fixture=$(mktemp -d)
 cp "$pool_dir"/{guardian,rollover,recovery-common,detached_release}.py "$pool_fixture/"
+for module in builder_roster.py provider_capacity.py; do
+  if test -f "$pool_dir/$module"; then cp "$pool_dir/$module" "$pool_fixture/"; fi
+done
 python3 -B deploy/hourly-build-check/install.py "$observer_fixture"
 cp "$repo/integrations/native-pool/expired_reassignment.py" "$pool_fixture/"
 git -C "$pool_fixture" apply "$repo/integrations/native-pool/expired-reassignment.patch"
