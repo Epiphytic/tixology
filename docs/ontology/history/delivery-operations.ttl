@@ -3430,7 +3430,9 @@ tx:history tx:includes tx:phaseRelease1400 .
 
 tx:phaseRelease1400 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.40.0" ;
-    tx:number 490 ; tx:state "open" ;
+    tx:number 490 ; tx:state "merged" ;
+    tx:mergeCommit commit:a9847a806c21c002e2c39e7fddcc521208b3ae0a ;
+    tx:mergedAt "2026-12-16T18:34:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/490> ;
     tx:follows tx:codexLiveReleaseUpdatesChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
