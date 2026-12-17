@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS workflow_dispatch_waiter_eligibility;
 DROP TABLE IF EXISTS project_eligibility_policy_revisions;
 DROP TABLE IF EXISTS task_secret_authoring_policy;
 

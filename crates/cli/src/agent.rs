@@ -714,6 +714,7 @@ pub(crate) fn dispatch(
             lease_seconds,
             execution_brief,
             turn_binding,
+            worker,
         } if execution_brief || turn_binding.is_some() => {
             if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
                 return Err(input_error(
@@ -725,7 +726,7 @@ pub(crate) fn dispatch(
             let brief = c.intake_protocols(execution_brief)?.brief;
             let binding = c.binding_owner(turn_binding)?;
             let mut claim = c.query_with(
-                claim_request(&route, lease_seconds, brief, false)?,
+                claim_request(&route, lease_seconds, brief, false, &worker)?,
                 claim_decoder(brief),
             )?;
             execution_trace::claim(&claim);
@@ -740,9 +741,15 @@ pub(crate) fn dispatch(
             capabilities: _,
             linked_intake,
             execution_brief,
+            worker,
             ..
         } => {
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
+                if worker.options().is_some() {
+                    return Err(input_error(
+                        "worker selection cannot change an existing turn binding",
+                    ));
+                }
                 if turn_binding.is_some() || path == "-" || path.is_empty() {
                     return Err(input_error(
                         "use the existing turn binding for a read-only claim view",
@@ -792,7 +799,8 @@ pub(crate) fn dispatch(
             let linked = !brief && (linked_intake || execution_brief) && supported.linked;
             let binding = c.binding_owner(turn_binding)?;
             let mut claim = c.wait_for("tasks", wait, true, |deadline| {
-                let request = claim_request("/tasks/claim-next", lease_seconds, brief, linked)?;
+                let request =
+                    claim_request("/tasks/claim-next", lease_seconds, brief, linked, &worker)?;
                 let value = c.query_until(request, deadline, claim_decoder(brief))?;
                 Ok((!value.is_null()).then_some(value))
             })?;
@@ -1009,22 +1017,21 @@ fn paginate_context(
     Ok(())
 }
 
-fn claim_request(route: &str, lease_seconds: u64, brief: bool, linked: bool) -> Output<Request> {
+fn claim_request(
+    route: &str,
+    lease_seconds: u64,
+    brief: bool,
+    linked: bool,
+    worker: &worker_selection::Args,
+) -> Output<Request> {
+    let mut body = json!({"lease_seconds":lease_seconds});
     if brief {
-        Ok(Request::post(
-            route,
-            json!({
-                "lease_seconds":lease_seconds, "execution_brief":EXECUTION_BRIEF_PROTOCOL,
-            }),
-        ))
+        body["execution_brief"] = json!(EXECUTION_BRIEF_PROTOCOL);
     } else if linked {
-        Ok(Request::post(
-            route,
-            json!({"lease_seconds":lease_seconds, "linked_intake":true}),
-        ))
-    } else {
-        Request::lease(route, None, Some(lease_seconds)).map_err(input_error)
+        body["linked_intake"] = json!(true);
     }
+    worker.apply(&mut body);
+    worker_selection::claim_request(route, body).map_err(input_error)
 }
 
 fn claim_decoder(brief: bool) -> fn(&[u8]) -> serde_json::Result<Value> {

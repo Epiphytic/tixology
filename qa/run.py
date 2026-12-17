@@ -139,6 +139,7 @@ def main(argv=None):
         from workflow_lifecycle_first_event import QUALIFICATION
         from workflow_phased_coordinator import DIGEST
         from workflow_role_matching import profile as profile_role_matching
+        from worker_selection import exercise_dispatch as exercise_worker_dispatch
 
         for key in list(os.environ):
             if key.startswith("TIXOLOGY_"):
@@ -155,6 +156,7 @@ def main(argv=None):
                 "TIXOLOGY_LIFECYCLE_ENGINE_REVISION": QUALIFICATION["engine_revision"],
             })
             worker_with_cached_build = suite_worker()
+            signer = build_signer()
             with native(state / "native", workflow_role_preview=True) as sqlite:
                 with worker_with_cached_build(state / "worker", workflow_role_preview=True) as workerd:
                     subprocess.run(
@@ -165,11 +167,12 @@ def main(argv=None):
                              "TIXOLOGY_TEST_WORKER_URL": workerd},
                         check=True,
                     )
+                    exercise_worker_dispatch(sqlite, signer)
+                    exercise_worker_dispatch(workerd, signer)
             cli_manifest = ROOT / "crates/cli/Cargo.toml"
             subprocess.run(["cargo", "build", "--locked", "--manifest-path", cli_manifest,
                             "--features", "workflow-role-preview", "--bin", "tixology"], check=True)
             cli = cargo_target(cli_manifest) / "debug/tixology"
-            signer = build_signer()
             for label, host in (("sqlite", native), ("workerd", worker_with_cached_build)):
                 profile_role_matching(label, lambda directory: host(directory, workflow_role_preview=True),
                                       state / f"role-matching-{label}", signer, cli)
@@ -230,6 +233,8 @@ def main(argv=None):
                     from eligibility_policy import exercise as exercise_eligibility_policy
                     from provider_supervision import exercise as exercise_provider_supervision
                     from task_secret_authoring import exercise as exercise_task_secret_authoring
+                    from worker_selection import exercise as exercise_worker_selection
+                    from worker_selection import exercise_cli as exercise_worker_selection_cli
 
                     exercise_composable(url, signer)
                     authoring_client = state / "task-secret-authoring-client"
@@ -241,6 +246,10 @@ def main(argv=None):
                     provider_client = state / "provider-supervision-client"
                     provider_client.mkdir()
                     exercise_provider_supervision(url, signer, Path(cli), provider_client)
+                    selection_client = state / "worker-selection-client"
+                    selection_client.mkdir()
+                    exercise_worker_selection(url, signer)
+                    exercise_worker_selection_cli(url, Path(cli), selection_client)
                 exercise_approval_terminal(cli, url, client_env)
                 # Exercise the symlinked temporary roots used by hosts such as macOS.
                 bound_client = state / "bound-client"

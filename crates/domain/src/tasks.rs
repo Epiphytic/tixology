@@ -1,6 +1,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tixology::execution_capabilities::WorkerSelection;
 
 use crate::{
     Db, Failure, Operation,
@@ -9,6 +10,7 @@ use crate::{
     forest::{CreateNode, StoredNode, not_found, tree},
     phase_acceptance::{accepted_phase_gate, validate_revision},
     validate_id,
+    worker_selection::Filter,
     workflow_artifacts::valid_sha256,
     workflow_packages::legacy_workflow_gate,
     workflow_schedule::AdaptiveBuildScan,
@@ -147,6 +149,7 @@ struct Handoff {
 #[serde(deny_unknown_fields)]
 struct ClaimRequest {
     lease_seconds: i64,
+    worker_selection: Option<WorkerSelection>,
     #[serde(default)]
     linked_intake: bool,
     #[serde(default)]
@@ -157,6 +160,7 @@ struct ClaimRequest {
 #[serde(deny_unknown_fields)]
 struct DirectClaimRequest {
     lease_seconds: i64,
+    worker_selection: Option<WorkerSelection>,
     #[serde(default)]
     linked_intake: bool,
     #[serde(default)]
@@ -358,7 +362,7 @@ impl Operation<'_> {
         Ok(with_state(response, json!(state.assignee), status))
     }
 
-    fn ready_queue(&self, after: &str, limit: u16) -> Result<Vec<Value>, Failure> {
+    fn ready_queue(&self, after: &str, limit: u16, filter: &Filter) -> Result<Vec<Value>, Failure> {
         let pool_reads = self.pool_reads(Some("task"), None)?;
         let branches =
             accessible_queue_branches(self.db, self.req.now, &self.req.principal, pool_reads)?;
@@ -447,7 +451,7 @@ impl Operation<'_> {
                     cursor,
                     priority,
                     usize::from(limit) - tasks.len(),
-                    &mut scan,
+                    (&mut scan, Some(filter)),
                 )?;
                 remaining = rest;
                 if page.is_empty() && !remaining.is_empty() {
@@ -496,8 +500,9 @@ impl Operation<'_> {
         }
         // This exclusive bound admits only the exact task path.
         let upper = format!("{path}\u{1}");
+        let filter = Filter::new(self, None)?;
         Ok(!self
-            .ready_range(path, &upper, "", priority, 1, scan)?
+            .ready_range(path, &upper, "", priority, 1, (scan, Some(&filter)))?
             .is_empty())
     }
 
@@ -508,8 +513,9 @@ impl Operation<'_> {
         cursor: &str,
         priority: i64,
         limit: usize,
-        scan: &mut AdaptiveBuildScan,
+        scan_and_filter: (&mut AdaptiveBuildScan, Option<&Filter>),
     ) -> Result<Vec<Value>, Failure> {
+        let (scan, filter) = scan_and_filter;
         let mut ready = Vec::new();
         let mut after = cursor.to_owned();
         let mut batch = limit;
@@ -538,6 +544,11 @@ impl Operation<'_> {
             for row in page {
                 let task = row["id"].as_str().ok_or_else(Failure::internal)?;
                 if scan.can_build(self, task)?
+                    && filter.is_none_or(|filter| {
+                        row["document"]
+                            .as_str()
+                            .is_some_and(|document| filter.reason(self, document).is_none())
+                    })
                     && (!scan.lifecycle_configured || self.lifecycle_claim_eligible(task)?)
                 {
                     ready.push(row);
@@ -557,9 +568,11 @@ impl Operation<'_> {
     }
 
     pub(super) fn ready_tasks(&self) -> Result<Value, Failure> {
-        let (after, explain) = crate::dispatch_explanation::queue_arguments(&self.req.route, true)?;
+        let (after, explain, selection) =
+            crate::dispatch_explanation::queue_arguments(&self.req.route, true)?;
+        let filter = Filter::new(self, selection)?;
         let tasks = self
-            .ready_queue(after, READY_PAGE_SIZE)?
+            .ready_queue(after, READY_PAGE_SIZE, &filter)?
             .into_iter()
             .map(|row| {
                 let assignee = row["assignee"].clone();
@@ -576,7 +589,9 @@ impl Operation<'_> {
             let mut explained = Vec::with_capacity(tasks.len());
             for task in tasks {
                 let id = task["id"].as_str().ok_or_else(Failure::internal)?;
-                explained.push(json!({"task":task,"explanation":self.explain_ordinary_task(id)?}));
+                explained.push(
+                    json!({"task":task,"explanation":self.explain_ordinary_filtered(id, &filter)?}),
+                );
             }
             return Ok(json!({"tasks":explained}));
         }
@@ -634,11 +649,18 @@ impl Operation<'_> {
                 return Ok(reply);
             }
         }
-        let Some(row) = self.ready_queue("", 1)?.pop() else {
+        let filter = Filter::new(self, input.worker_selection.clone())?;
+        let Some(row) = self.ready_queue("", 1, &filter)?.pop() else {
             return Ok(Value::Null);
         };
         let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-        let mut reply = self.claim(id, deadline, false, input.linked_intake, None)?;
+        let mut reply = self.claim(
+            id,
+            deadline,
+            false,
+            input.linked_intake,
+            (None, input.worker_selection),
+        )?;
         self.attach_claim_details(id, &mut reply, false, input.linked_intake, brief)?;
         Ok(reply)
     }
@@ -742,23 +764,35 @@ impl Operation<'_> {
                     .unwrap()
                     .push(json!(crate::execution_brief::FORMAT));
             }
+            if let Some(selection) = &input.worker_selection {
+                fingerprint.as_array_mut().unwrap().push(json!(selection));
+            }
             let digest = format!("{:x}", Sha256::digest(fingerprint.to_string()));
             let mut reply = self.claim(
                 id,
                 deadline,
                 false,
                 false,
-                Some(ExactAcquisition {
-                    input: exact,
-                    digest,
-                }),
+                (
+                    Some(ExactAcquisition {
+                        input: exact,
+                        digest,
+                    }),
+                    input.worker_selection,
+                ),
             )?;
             if brief {
                 self.attach_execution_brief(id, &mut reply, true)?;
             }
             return Ok(reply);
         }
-        let mut reply = self.claim(id, deadline, false, input.linked_intake, None)?;
+        let mut reply = self.claim(
+            id,
+            deadline,
+            false,
+            input.linked_intake,
+            (None, input.worker_selection),
+        )?;
         if brief && !reply["task"]["path"].is_string() {
             return Err(not_found());
         }
@@ -776,7 +810,7 @@ impl Operation<'_> {
             self.lease_deadline(input.lease_seconds)?,
             true,
             input.linked_intake,
-            None,
+            (None, input.worker_selection),
         )?;
         self.attach_claim_details(id, &mut reply, false, input.linked_intake, brief)?;
         Ok(reply)
@@ -788,8 +822,9 @@ impl Operation<'_> {
         deadline: i64,
         force: bool,
         linked: bool,
-        exact: Option<ExactAcquisition>,
+        acquisition: (Option<ExactAcquisition>, Option<WorkerSelection>),
     ) -> Result<Value, Failure> {
+        let (exact, selection) = acquisition;
         let node = self.claimable_node(id)?;
         if exact.is_some() && !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
@@ -846,6 +881,7 @@ impl Operation<'_> {
                 return Err(not_ready());
             }
         }
+        self.require_worker_selection(&node, selection)?;
         self.enforce_lifecycle_claim(id)?;
         self.require_schedule_capacity(id, crate::workflow_schedule::ScheduleStage::Build, force)?;
         let lease = self
@@ -1617,8 +1653,9 @@ mod tests {
             operator: "operator".into(),
         };
         db.steps.set(0);
-        let tasks = Operation::new(db, &req, "", req.now.saturating_mul(1_000_000))
-            .ready_queue("", 1)
+        let op = Operation::new(db, &req, "", req.now.saturating_mul(1_000_000));
+        let tasks = op
+            .ready_queue("", 1, &Filter::new(&op, None).unwrap())
             .unwrap();
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0]["id"], "target");
@@ -1727,14 +1764,23 @@ mod tests {
             operator: "operator".into(),
         };
         let op = Operation::new(&db, &req, "", 10_000_000);
-        assert_eq!(op.ready_queue("", 1).unwrap_err().status, 413);
+        assert_eq!(
+            op.ready_queue("", 1, &Filter::new(&op, None).unwrap())
+                .unwrap_err()
+                .status,
+            413
+        );
         db.conn
             .execute(
                 "UPDATE nodes SET priority = 0 WHERE id IN ('blocked-0513', 'blocked-0512')",
                 [],
             )
             .unwrap();
-        assert_eq!(op.ready_queue("", 1).unwrap()[0]["id"], "target");
+        assert_eq!(
+            op.ready_queue("", 1, &Filter::new(&op, None).unwrap())
+                .unwrap()[0]["id"],
+            "target"
+        );
     }
 
     #[test]

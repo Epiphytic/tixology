@@ -18,6 +18,7 @@ const MAX_WORKING_REWORK_ROUNDS: u64 = 7;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Claim {
+    worker_selection: Option<tixology::execution_capabilities::WorkerSelection>,
     workflow_digest: String,
     expected_revision: i64,
     expected_state: String,
@@ -240,6 +241,7 @@ impl Operation<'_> {
         if let Some(prior) = prior {
             return Ok(prior);
         }
+        self.require_worker_selection(node, input.worker_selection.clone())?;
         let now = u64::try_from(self.now_micros).map_err(|_| Failure::internal())?;
         let previous = self.working_claim_lease(&binding.task, &input.role)?;
         if previous.as_ref().map_or(0, |lease| lease.generation) != input.expected_generation

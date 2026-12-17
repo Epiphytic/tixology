@@ -18,9 +18,10 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
-    rdfs:comment "Schema 124 stores the revision and policy for project task secret references.\n\nSchema 125 stores immutable project eligibility policy revisions with a schema version from 1 to 255, field definitions, actor, event ID and recording time. The rewind fixtures for schemas 25, 117, 118 and 120 remove task_secret_authoring_policy and project_eligibility_policy_revisions when present. Rewind to schema 25 and compare its catalog with the original. Replay to the latest schema and verify that both policy tables are empty. For the chained rewinds to 120, 118 and 117, replay all later migrations from a copy at each step. Check that each replay restores the latest catalog and passes the SQLite foreign key check." ;
+    rdfs:comment "Schema 124 stores the revision and policy for project task secret references.\n\nSchema 125 stores immutable project eligibility policy revisions with a schema version from 1 to 255, field definitions, actor, event ID and recording time. The rewind fixtures for schemas 25, 117, 118 and 120 remove task_secret_authoring_policy and project_eligibility_policy_revisions when present. Rewind to schema 25 and compare its catalog with the original. Replay to the latest schema and verify that both policy tables are empty. For the chained rewinds to 120, 118 and 117, replay all later migrations from a copy at each step. Check that each replay restores the latest catalog and passes the SQLite foreign key check.\n\nSchema 126 stores eligibility policy and work revisions for a dispatch waiter by actor, phase and stage. Deleting the waiter also removes its revision record. The rewind fixtures for schemas 25, 117, 118 and 120 remove this table before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0124_task_secret_authoring.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0125_project_eligibility_policy.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0125_project_eligibility_policy.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0126_dispatch_waiter_eligibility.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
     rdfs:seeAlso tx:completionSuggestions ;

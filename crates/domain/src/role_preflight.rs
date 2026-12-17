@@ -171,7 +171,7 @@ impl Operation<'_> {
             report.checks.push(Check::failed(
                 "evidence",
                 "builder_claim_unavailable",
-                "Check the current lease, assignee, lifecycle policy and queue capacity.",
+                "Check worker requirements, the current lease, assignee, lifecycle policy and queue capacity.",
             ));
         }
         let handoff = self.latest_handoff(&node.id, None)?;

@@ -89,7 +89,7 @@ impl Operation<'_> {
         Ok(policy)
     }
 
-    fn require_eligibility_discovery(&self) -> Result<(), Failure> {
+    pub(super) fn require_eligibility_discovery(&self) -> Result<(), Failure> {
         if self
             .read_branches()?
             .iter()

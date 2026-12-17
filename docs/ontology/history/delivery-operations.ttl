@@ -3564,7 +3564,9 @@ tx:history tx:includes tx:phaseRelease1410AfterRewindFix .
 
 tx:phaseRelease1410AfterRewindFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.41.0" ;
-    tx:number 498 ; tx:state "open" ;
+    tx:number 498 ; tx:state "merged" ;
+    tx:mergeCommit commit:1f4e782d504409598b11680df208f6689784ee86 ;
+    tx:mergedAt "2026-12-17T18:53:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/498> ;
     tx:follows tx:projectEligibilityPolicyChange ;
     tx:supersedes tx:phaseRelease1410 ;

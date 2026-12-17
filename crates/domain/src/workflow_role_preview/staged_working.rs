@@ -448,6 +448,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.require_worker_selection(node, input.worker_selection.clone())?;
         self.enforce_lifecycle_claim(&node.id)?;
         if self.task_coverage_blocks_builder(&node.id)? {
             return Err(conflict("approved task coverage blocks the builder claim"));

@@ -14,6 +14,32 @@ pub const MAX_KEYS: usize = 32;
 pub const MAX_ALTERNATIVES: usize = 16;
 pub const MAX_LABEL_BYTES: usize = 64;
 
+/// Wire options for optional worker selection. These labels do not confer authority.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkerSelection {
+    pub version: u8,
+    #[serde(default)]
+    pub capabilities: WorkerCapabilities,
+    #[serde(default)]
+    pub ignore_preferences: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_revision: Option<u64>,
+}
+
+pub const SELECTION_VERSION: u8 = 1;
+
+impl Default for WorkerSelection {
+    fn default() -> Self {
+        Self {
+            version: SELECTION_VERSION,
+            capabilities: WorkerCapabilities::default(),
+            ignore_preferences: false,
+            policy_revision: None,
+        }
+    }
+}
+
 /// Use one label or several alternative labels for each required key.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(transparent)]

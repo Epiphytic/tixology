@@ -43,6 +43,7 @@ struct Authorization {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Claim {
+    worker_selection: Option<tixology::execution_capabilities::WorkerSelection>,
     workflow_digest: String,
     expected_revision: i64,
     expected_sequence: u64,
@@ -480,6 +481,7 @@ impl Operation<'_> {
         {
             return Ok(prior);
         }
+        self.require_worker_selection(node, input.worker_selection.clone())?;
         let authorization = self.exact_working_integration_approval(
             node,
             &input.authorization_event_id,

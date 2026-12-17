@@ -282,9 +282,10 @@ pub(super) fn claim(
     wait: bool,
     lease_seconds: u64,
     operation_key: Option<&str>,
-    provider_observation: Option<&Path>,
+    provider_and_worker: (Option<&Path>, &worker_selection::Args),
     connection: Connection<'_>,
 ) -> Output<()> {
+    let (provider_observation, worker) = provider_and_worker;
     if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
         return Err(input_error(
             "workflow dispatch requires its own role signing session",
@@ -335,7 +336,9 @@ pub(super) fn claim(
         body["provider_observation"] =
             serde_json::from_str::<Value>(&source).map_err(input_error)?;
     }
-    let request = Request::post("/workflow/dispatch/claim", body);
+    worker.apply(&mut body);
+    let request =
+        worker_selection::claim_request("/workflow/dispatch/claim", body).map_err(input_error)?;
     let output = connection
         .wait(&scope, wait, true, |deadline| {
             let response = connection.request(&request, deadline)?;

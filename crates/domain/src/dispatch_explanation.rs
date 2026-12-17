@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use tixology::Node;
+use tixology::{Node, execution_capabilities::WorkerSelection};
 
 use crate::{
     Failure, Operation,
@@ -7,6 +7,7 @@ use crate::{
     forest::{not_found, tree},
     phase_acceptance::accepted_phase_gate,
     tasks::{detached_review_gate, task_dependency_gate},
+    worker_selection::{Filter, query_selection},
     workflow_packages::{legacy_workflow_gate, unbudgeted_workflow_gate},
     workflow_schedule::ScheduleStage,
 };
@@ -14,12 +15,16 @@ use crate::{
 const BLOCKED_PAGE: usize = 64;
 const PREREQUISITE_LIMIT: usize = 8;
 
-pub(super) fn queue_arguments(route: &str, allow_explain: bool) -> Result<(&str, bool), Failure> {
+pub(super) fn queue_arguments(
+    route: &str,
+    allow_explain: bool,
+) -> Result<(&str, bool, Option<WorkerSelection>), Failure> {
     let Some((_, query)) = route.split_once('?') else {
-        return Ok(("", false));
+        return Ok(("", false, None));
     };
     let mut after = None;
     let mut explain = false;
+    let mut selection = None;
     for field in query.split('&') {
         match field.split_once('=') {
             Some(("after", path)) if after.is_none() => {
@@ -36,10 +41,13 @@ pub(super) fn queue_arguments(route: &str, allow_explain: bool) -> Result<(&str,
                 after = Some(path);
             }
             Some(("explain", "1")) if allow_explain && !explain => explain = true,
+            Some(("worker_selection", value)) if selection.is_none() => {
+                selection = Some(query_selection(value)?);
+            }
             _ => return Err(Failure::bad_request("invalid task queue query")),
         }
     }
-    Ok((after.unwrap_or(""), explain))
+    Ok((after.unwrap_or(""), explain, selection))
 }
 
 pub(super) fn blocker(code: &str, next_action: &str) -> Value {
@@ -87,10 +95,39 @@ impl Operation<'_> {
     }
 
     pub(super) fn explain_ordinary_task(&self, id: &str) -> Result<Value, Failure> {
+        self.explain_ordinary_selection(id, None)
+    }
+
+    pub(super) fn explain_ordinary_selection(
+        &self,
+        id: &str,
+        selection: Option<WorkerSelection>,
+    ) -> Result<Value, Failure> {
         let node = self.load_node(id)?;
         if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
+        self.explain_ordinary_node(node, &Filter::new(self, selection)?)
+    }
+
+    pub(super) fn explain_ordinary_filtered(
+        &self,
+        id: &str,
+        filter: &Filter,
+    ) -> Result<Value, Failure> {
+        let node = self.load_node(id)?;
+        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        self.explain_ordinary_node(node, filter)
+    }
+
+    fn explain_ordinary_node(
+        &self,
+        node: crate::forest::StoredNode,
+        filter: &Filter,
+    ) -> Result<Value, Failure> {
+        let id = &node.id;
         let gates = self.ordinary_claim_gates(id)?;
         let state = self.task_state(id)?;
         let revision = self.effective_work_revision(id)?.unwrap_or(node.version);
@@ -183,6 +220,9 @@ impl Operation<'_> {
                 blockers.push(blocker("schedule_capacity", "wait_for_capacity"));
             }
         }
+        if !resumable && gates["open"] == 1 {
+            blockers.extend(filter.reason(self, &node.document));
+        }
         let eligible = blockers.is_empty();
         let next = if resumable {
             "resume_claim"
@@ -217,7 +257,8 @@ impl Operation<'_> {
     }
 
     pub(super) fn blocked_tasks(&self) -> Result<Value, Failure> {
-        let (after, _) = queue_arguments(&self.req.route, false)?;
+        let (after, _, selection) = queue_arguments(&self.req.route, false)?;
+        let filter = Filter::new(self, selection)?;
         let branches: Vec<_> = self
             .read_branches()?
             .into_iter()
@@ -248,7 +289,7 @@ impl Operation<'_> {
         let mut tasks = Vec::new();
         for row in rows {
             let id = row["id"].as_str().ok_or_else(Failure::internal)?;
-            let explanation = self.explain_ordinary_task(id)?;
+            let explanation = self.explain_ordinary_filtered(id, &filter)?;
             if explanation["eligible"] == false && explanation["resumable"] == false {
                 tasks.push(explanation);
             }

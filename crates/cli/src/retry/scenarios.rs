@@ -105,6 +105,7 @@ fn failed_mutation_http_statuses_never_guarantee_noncommit() {
             force: false,
             execution_brief: false,
             turn_binding: None,
+            worker: Default::default(),
         }
         .request(&credentials)
         .unwrap();
