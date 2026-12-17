@@ -511,7 +511,7 @@ fn prune(
             true
         } else {
             match target.check_authority(binding, true) {
-                Err(AuthorityFailure::Denied) => true,
+                Err(AuthorityFailure::Denied | AuthorityFailure::Ineligible) => true,
                 Err(AuthorityFailure::Unavailable) => false,
                 Ok(authority) => authority
                     .discarded_for

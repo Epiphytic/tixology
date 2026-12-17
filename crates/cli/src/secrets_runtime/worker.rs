@@ -85,6 +85,7 @@ struct CatalogEntry {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FetchFailure {
+    Ineligible,
     Denied,
     Uncertain,
     Unavailable,
@@ -95,14 +96,16 @@ enum FetchFailure {
 
 impl FetchFailure {
     fn error(self) -> CliError {
-        failure(match self {
+        let message = match self {
+            Self::Ineligible => return AuthorityFailure::Ineligible.error(),
             Self::Denied => "secret manager denied the request",
             Self::Uncertain => "secret provider outcome is uncertain",
             Self::Unavailable => "secret provider is unavailable",
             Self::Discarded => "secret delivery was discarded in favor of another bundle",
             Self::Rejected => "secret request was rejected",
             Self::TimedOut => "secret delivery is unavailable within the wait window",
-        })
+        };
+        failure(message)
     }
 }
 
@@ -177,28 +180,46 @@ impl Worker<'_> {
     }
 
     fn get(&mut self, reference: &str) -> Output<SecretFrame> {
-        let current = self
-            .cache
-            .get(reference)
-            .ok_or_else(|| failure("secret reference is absent from this session"))?;
-        if current.expires_at.min(current.frame.binding().expires_at) <= now()?
-            || self.target.check(current.frame.binding()).is_err()
-        {
+        let Some(current) = self.cache.get(reference) else {
+            self.catalog()?;
+            return Err(failure("secret reference is absent from this session"));
+        };
+        if current.expires_at.min(current.frame.binding().expires_at) <= now()? {
             self.cache.remove(reference);
             return Err(failure("secret authorization expired"));
+        }
+        if let Err(error) = self.target.check_authority(current.frame.binding(), false) {
+            self.cache.remove(reference);
+            if error == AuthorityFailure::Ineligible {
+                self.cache.clear();
+                self.pending.clear();
+            }
+            return Err(error.error());
         }
         Ok(current.frame.clone())
     }
 
-    fn make_request(&self, reference: &str, preemptive: bool) -> Output<SecretFrame> {
-        let catalog: Catalog = self.target.request(Request::new(
-            Method::GET,
-            format!(
-                "/tasks/{}/secrets?lease_generation={}",
-                self.ticket, self.generation
-            ),
-            None,
-        ))?;
+    fn catalog(&mut self) -> Output<Catalog> {
+        self.target
+            .checked_request(Request::new(
+                Method::GET,
+                format!(
+                    "/tasks/{}/secrets?lease_generation={}",
+                    self.ticket, self.generation
+                ),
+                None,
+            ))
+            .map_err(|error| {
+                if error == AuthorityFailure::Ineligible {
+                    self.cache.clear();
+                    self.pending.clear();
+                }
+                error.error()
+            })
+    }
+
+    fn make_request(&mut self, reference: &str, preemptive: bool) -> Output<SecretFrame> {
+        let catalog = self.catalog()?;
         let entry = catalog
             .catalog
             .into_iter()
@@ -249,7 +270,7 @@ impl Worker<'_> {
     fn fetch(&mut self, reference: &str, refresh: bool, preemptive: bool) -> Output<()> {
         if refresh {
             self.pending.remove(reference);
-        } else if self.get(reference).is_ok() {
+        } else if self.cache.contains_key(reference) && self.get(reference).is_ok() {
             return Ok(());
         }
         if self.cache.len() + self.pending.len() >= MAX_ENTRIES
@@ -264,6 +285,9 @@ impl Worker<'_> {
         };
         let limit = Instant::now() + duration;
         loop {
+            if self.pending.contains_key(reference) {
+                self.catalog()?;
+            }
             let request = self.pending_request(reference, preemptive)?;
             match self.wait_for_delivery(&request, limit)? {
                 None => {
@@ -279,7 +303,10 @@ impl Worker<'_> {
                     self.pending.remove(reference);
                 }
                 Some(outcome) => {
-                    if outcome == FetchFailure::Rejected {
+                    if outcome == FetchFailure::Ineligible {
+                        self.cache.clear();
+                        self.pending.clear();
+                    } else if outcome == FetchFailure::Rejected {
                         self.pending.remove(reference);
                     }
                     return Err(outcome.error());
@@ -342,10 +369,14 @@ impl Worker<'_> {
         struct Status {
             state: String,
         }
-        let status: Status = self
-            .target
-            .post("/secrets/status", json!({ "binding": binding }))
-            .ok()?;
+        let status: Status = match self.target.checked_request(Request::post(
+            "/secrets/status",
+            json!({ "binding": binding }),
+        )) {
+            Ok(status) => status,
+            Err(AuthorityFailure::Ineligible) => return Some(FetchFailure::Ineligible),
+            Err(_) => return None,
+        };
         match status.state.as_str() {
             "denied" => Some(FetchFailure::Denied),
             "uncertain" => Some(FetchFailure::Uncertain),
@@ -736,27 +767,46 @@ pub(super) fn execute(
     names: &[String],
     command: &[OsString],
 ) -> Output<()> {
-    let LocalResponse::Delivery { frame } = local(
+    let frame = match local(
         target,
         Action::Get {
             reference: reference.clone(),
         },
-    )?
-    else {
-        return Err(failure("secret is unavailable in this session"));
+    )? {
+        LocalResponse::Delivery { frame } => frame,
+        LocalResponse::Unavailable {
+            reason: Some(reason),
+        } => return Err(failure(reason)),
+        _ => return Err(failure("secret is unavailable in this session")),
     };
+    execute_delivery(target, &reference, names, command, &frame)
+}
+
+fn execute_delivery(
+    target: &Target<'_>,
+    reference: &str,
+    names: &[String],
+    command: &[OsString],
+    frame: &SecretFrame,
+) -> Output<()> {
     if frame.binding().reference != reference {
         return Err(failure(
             "worker secret session returned a different reference",
         ));
     }
-    let plain = open(target, &frame)?;
+    let plain = open(target, frame)?;
     if !consumer_env_matches(&plain.bundle, names) {
         return Err(input_error(
             "name every allowed secret bundle variable with --env",
         ));
     }
-    let deadline = plain.expires_at.min(target.check(&plain.binding)?);
+    let authority = target
+        .check_authority(&plain.binding, false)
+        .map_err(|error| {
+            let _ = evict(target);
+            error.error()
+        })?;
+    let deadline = plain.expires_at.min(authority.expires_at);
     if deadline <= now()? {
         return Err(failure("secret credential expired"));
     }
@@ -939,6 +989,110 @@ mod tests {
             .unwrap();
         let winning = open(&target, &worker.cache["deploy"].frame).unwrap();
         assert!(matches!(&winning.bundle, Bundle::Value { value } if value == "long-request"));
+    }
+
+    #[test]
+    fn consumer_receives_no_bundle_when_the_final_check_fails() {
+        use crate::secrets_runtime::bundle::{Envelope, seal};
+        use std::io::BufRead;
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let expires_at = now().unwrap() + 60;
+        let server = thread::spawn(move || {
+            let success = json!({"expires_at":expires_at}).to_string();
+            let denial =
+                json!({"code":WORKER_INELIGIBLE,"error":"synthetic private server detail"})
+                    .to_string();
+            for (status, body) in [
+                ("200 OK", success.as_str()),
+                ("403 Forbidden", denial.as_str()),
+                ("200 OK", "unverifiable authority"),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                request.read_line(&mut line).unwrap();
+                assert!(line.starts_with("POST /projects/fixture/secrets/check "));
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    request.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':')
+                        && name.eq_ignore_ascii_case("content-length")
+                    {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut bytes = vec![0; length];
+                request.read_exact(&mut bytes).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let manager_credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 2)));
+        let worker_credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 3)));
+        let manager = Target::new(&origin, "fixture", &manager_credentials).unwrap();
+        let target = Target::new(&origin, "fixture", &worker_credentials).unwrap();
+        let binding = SecretBinding {
+            deployment: target.deployment.clone(),
+            ticket: "build".into(),
+            worker: target.key.clone(),
+            lease_generation: "a".repeat(64),
+            reference: "fixture".into(),
+            manager: manager.key.clone(),
+            checkout_generation: "b".repeat(64),
+            request_id: "fixture".into(),
+            expires_at,
+        };
+        let envelope = Envelope {
+            binding: binding.clone(),
+            recipe_version: "v1".into(),
+            expires_at,
+            bundle: Bundle::Value {
+                value: "synthetic credential".into(),
+            },
+        };
+        let event = manager
+            .sign(&binding, &seal(&manager, &envelope).unwrap())
+            .unwrap();
+        let frame = SecretFrame::Delivery {
+            binding,
+            event,
+            recipe_version: "v1".into(),
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("consumer");
+        let command = [
+            OsString::from("/bin/sh"),
+            OsString::from("-c"),
+            OsString::from(r#"/bin/cat > "$1""#),
+            OsString::from("consumer"),
+            marker.as_os_str().to_owned(),
+        ];
+        execute_delivery(&target, "fixture", &[], &command, &frame).unwrap();
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "synthetic credential");
+        fs::remove_file(&marker).unwrap();
+        for expected in [
+            WORKER_INELIGIBLE,
+            "secret authority could not be established",
+        ] {
+            let (_, error) =
+                execute_delivery(&target, "fixture", &[], &command, &frame).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("synthetic private server detail"));
+            assert!(!marker.exists());
+        }
+        server.join().unwrap();
     }
 
     #[test]

@@ -289,6 +289,7 @@ impl std::error::Error for SchemaRecheck {}
 #[derive(Debug)]
 pub(super) struct HttpFailure {
     pub(super) status: StatusCode,
+    pub(super) worker_ineligible: bool,
     diagnostic: String,
 }
 
@@ -396,7 +397,7 @@ fn http_result(
     let parsed = body
         .as_ref()
         .ok()
-        .filter(|_| matches!(status.as_u16(), 409 | 428))
+        .filter(|_| matches!(status.as_u16(), 403 | 409 | 428))
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
     let retained_revision = if status == http::StatusCode::CONFLICT {
         parsed
@@ -442,7 +443,14 @@ fn http_result(
             ),
         })
     } else {
-        failure(HttpFailure { status, diagnostic })
+        failure(HttpFailure {
+            status,
+            worker_ineligible: status == StatusCode::FORBIDDEN
+                && parsed.as_ref().is_some_and(|body| {
+                    body["code"] == tixology::secret_authorization::WORKER_INELIGIBLE
+                }),
+            diagnostic,
+        })
     };
     Err(AttemptFailure::Terminal {
         error,

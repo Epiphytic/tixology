@@ -351,6 +351,7 @@ impl Supervision {
                 }
                 None => checkout.request(target, "checkout", None),
             }.map_err(|error| match error {
+                AuthorityFailure::Ineligible => error.error(),
                 AuthorityFailure::Denied => failure(format!(
                     "checkout unavailable for {}; verify its designation, scope and current manager", checkout.reference
                 )),

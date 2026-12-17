@@ -90,7 +90,14 @@ def exercise(origin, signer):
     assert offered["task"]["status"] == "ready"
     assert offered["task"]["assignee"] == worker
     send("POST", "/tasks/child/claim", {"lease_seconds": 60}, actor=3)
+    catalog = "/tasks/build/secrets?lease_generation=" + claim["generation"]
+    assert send("GET", catalog, actor=3) == {"catalog": []}
+    send("GET", catalog, actor=2, expect=403)
     send("POST", route + "/revoke")
+    denial = send("GET", catalog, actor=3, expect=403)
+    assert denial["code"] == "WORKER_INELIGIBLE", denial
+    assert send("GET", catalog, actor=2, expect=403) == {"error": "permission denied"}
+
     send("POST", checkpoint_route, checkpoint, actor=3, expect=409)
     assert send("POST", "/tasks/handoff", handoff, expect=201)["task"]["status"] == "blocked"
     send("POST", "/tasks/build/heartbeat", {"token": claim["token"], "lease_seconds": 60}, actor=3, expect=409)
@@ -114,7 +121,10 @@ def exercise(origin, signer):
              "previous_generation": claim["generation"]}}
     acquired = send("POST", "/tasks/build/claim", exact, actor=5)
     assert send("POST", "/tasks/build/claim", exact, actor=5) == acquired
+    active_catalog = "/tasks/build/secrets?lease_generation=" + acquired["generation"]
+    assert send("GET", active_catalog, actor=5) == {"catalog": []}
     send("POST", "/grants/worker/revoke")
+    assert send("GET", active_catalog, actor=5, expect=403)["code"] == "WORKER_INELIGIBLE"
     send("POST", "/tasks/build/claim", exact, actor=5, expect=409)
     send("POST", "/tasks/build/heartbeat", {"token": acquired["token"], "lease_seconds": 60},
          actor=5, expect=409)
@@ -159,6 +169,44 @@ def exercise_limits(origin, signer):
     for _ in range(20):
         assert [row["id"] for row in send("GET", "/tasks/ready", actor=3)] == ["limit"]
     print(f"20 signed ready scans at 32 fields and 16 alternatives: {(perf_counter() - start) * 1000:.1f} ms")
+    claim = send("POST", "/tasks/limit/claim", {"lease_seconds": 60}, actor=3)
+    catalog = "/tasks/limit/secrets?lease_generation=" + claim["generation"]
+    start = perf_counter()
+    for _ in range(20):
+        assert send("GET", catalog, actor=3) == {"catalog": []}
+    print(f"20 signed delivery-catalog checks at 32 fields and 16 alternatives: {(perf_counter() - start) * 1000:.1f} ms")
+    for field, original, replacement in (("llm", 4, 6), ("host.os", 5, 7)):
+        ticket = field.replace(".", "-")
+        scoped = f"/task/{ticket}/"
+        send("POST", "/nodes", {"id": ticket, "path": scoped, "title": field,
+                                 "document": {"execution_requirements": {field: alternatives[0]}}},
+             expect=201)
+
+        def attest(actor, capability):
+            identity = public(signer, actor)
+            send("POST", "/grants", {"id": f"session-{actor}", "recipient": identity,
+                                    "parent_id": "root-task", "branch": scoped,
+                                    "actions": ["read", "claim"]}, expect=201)
+            route = "/eligibility-policy/sessions/" + identity
+            send("PUT", route, {"worker": worker, "branch": scoped, "policy_revision": 1,
+                                "capabilities": {field: capability}, "ttl_seconds": 60})
+            return route
+
+        route = attest(original, alternatives[0])
+        claim = send("POST", f"/tasks/{ticket}/claim", {"lease_seconds": 30}, actor=original)
+        catalog = f"/tasks/{ticket}/secrets?lease_generation=" + claim["generation"]
+        assert send("GET", catalog, actor=original) == {"catalog": []}
+        # A replacement environment has a different attested model or host.
+        send("POST", route + "/revoke")
+        attest(replacement, alternatives[1])
+        assert send("GET", catalog, actor=original, expect=403)["code"] == "WORKER_INELIGIBLE"
+        send("POST", f"/tasks/{ticket}/claim", {
+            "lease_seconds": 30, "worker_selection": {
+                "version": 1, "capabilities": {field: alternatives[0]}, "ignore_preferences": True,
+            },
+        }, actor=replacement, expect=409)
+        assert send("GET", catalog, actor=replacement, expect=403) == {"error": "permission denied"}
+
 
 
 def main():
