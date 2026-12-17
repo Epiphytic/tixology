@@ -689,8 +689,8 @@ def local(args):
                 and os.environ.get("DBUS_SESSION_BUS_ADDRESS")
                 and {name for _, name in socket.if_nameindex()} == {"lo"},
                 "start a disposable Linux Secret Service in a loopback-only namespace")
-    results = {}
-    revision = managed.REVISION
+    revision = managed.local_revision()
+    results = {"revision": revision}
     cli, variant = args.cli.resolve(strict=True), args.fault_cli.resolve(strict=True)
     for armed in (False, True):
         with ExitStack() as stack:

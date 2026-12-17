@@ -1879,7 +1879,9 @@ tx:history tx:includes tx:claimSecretReadinessChange .
 
 tx:claimSecretReadinessChange a tx:PullRequest ;
     rdfs:label "feat(secrets): check readiness for a live claim revision" ;
-    tx:number 502 ; tx:state "open" ;
+    tx:number 502 ; tx:state "merged" ;
+    tx:mergeCommit commit:b9c855e9e3785ee55b6bcec06b699dac4717e991 ;
+    tx:mergedAt "2026-12-17T20:20:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/502> ;
     tx:workItem "finding-093e05ab8c6c4b06096710ae4af7ce6830ab961cd93abc50471585f64424d813" ;
     tx:follows tx:protectedSecretDeliveryChange ;
