@@ -1822,6 +1822,29 @@ tx:devWorkerRelease a tx:PullRequest ;
         "tixology-rvt",
         "tixology-wcp" .
 
+tx:history tx:includes tx:supervisedSecretProviderChange .
+
+tx:supervisedSecretProviderChange a tx:Change ;
+    rdfs:label "Supervise secret providers and check task readiness" ;
+    tx:workItem "finding-92c358c9569193920a4e6e39d13487e7d138673a1f8889e4a7282b9f41abbb20" ;
+    tx:follows tx:executionRequirementsChange ;
+    tx:affects tx:authority, tx:scopedSecretManagement, tx:secretDelivery, tx:workerCredentialLifecycle, tx:repositoryOntologies ;
+    rdfs:comment "Add a signed task readiness check for a worker and effective revision. Supervise explicit scoped checkouts. Bind reuse to the recipe contents and checkout configuration. Check relay liveness and allow a fresh reconnect window after each disconnect. Document operator checks, restart and shutdown. Update both graphs." ;
+    tx:verification "Project and deployment root checks passed on SQLite and local workerd. They covered relay liveness, supervisor reuse, checkout renewal and recovery after an abrupt stop. All 10 CLI runtime tests and six native secret tests passed. CLI and domain Clippy checks passed. In 20 signed checks at each of one and 64 references, median latency was 52.7 and 52.9 ms on SQLite and 6.8 and 6.6 ms on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/deployment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/provider_supervision.py> .
+
+tx:requireLocalProviderEvidence a tx:Decision ;
+    rdfs:label "Check provider liveness separately from checkout authority" ;
+    rdfs:comment "A live checkout can outlast the process or remain valid while the provider is paused. A recipe can change at the same path. Check the local relay, recipient and generation before reporting readiness. Keep the claim and credential delivery checks independent." ;
+    tx:recordedIn tx:supervisedSecretProviderChange ;
+    tx:affects tx:scopedSecretManagement, tx:secretDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/scoped-secrets.md#supervise-a-provider> .
+
 tx:cliTransientRecoveryChange a tx:PullRequest ;
     rdfs:label "feat(cli): recover transient errors and review them after execution" ;
     rdfs:comment "PR 40 uses feat/cli-error-recovery and targets feat/build32-review-recovery at the reviewed stack base 7228f69. Adds bounded interruption handling, isolated recovery reporting and supervisor guidance, integrates native approval reconciliation with the existing review helper, and reconciles both repository ontologies. GitHub and the stacked bases confirm that PRs 36, 37 and 39 are open. PR 32 remains recorded at its confirmed merge. The initial recovery implementation is at 7884d86 and the integrated deadline and native approval changes are at 7080cb3. The follow-ups preserve protocol progress and confirmed task outcomes at 84236a3, finalize receipt and journal behavior at 1a73ff9, and bound federated reads and hook delivery contention at f7e7827." ;
