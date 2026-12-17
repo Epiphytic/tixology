@@ -1,5 +1,6 @@
 """Validate release runner routing, build baselines, and checkout trust."""
 
+import json
 from pathlib import Path
 import os
 import re
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
 import yaml
 
@@ -469,8 +471,21 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertLess(commands.index('export PATH="$scratch/python/bin:$PATH"'),
                         commands.index("qa/test_assignment_upgrade.py"))
         self.assert_native_assignment_invocation(commands)
-        self.assertIn("0.177.4", commands)
+        self.assertEqual(native["strategy"]["matrix"]["codex"], ["0.177.4", "0.178.0"])
+        self.assertIn('@openai/codex@${{ matrix.codex }}', commands)
+        self.assertIn("'codex-cli ${{ matrix.codex }}'", commands)
         self.assertIn("qa/codex_release_launch_native.py", commands)
+        self.assertIn("qa/codex_release_registry_native.py", commands)
+
+        root = WORKFLOWS.parents[1]
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+        with tempfile.TemporaryDirectory() as temp:
+            archive = Path(temp) / "bundle.zip"
+            subprocess.run([sys.executable, "-B", ".github/scripts/bundle_codex_release.py",
+                            "v1.2.3", revision, archive], cwd=root, check=True)
+            with ZipFile(archive) as zipped:
+                versions = json.loads(zipped.read("manifest.json"))["codex_versions"]
+        self.assertEqual(versions, ["0.177.1", *native["strategy"]["matrix"]["codex"]])
         self.assertNotIn("CODEX_API_KEY", commands)
 
     def assert_native_assignment_invocation(self, commands):

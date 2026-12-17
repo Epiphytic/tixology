@@ -176,6 +176,9 @@ elif argv[:4] == ["claim-exact", "--operation", "-", "--state-dir"]:
         with os.fdopen(os.open(directory / name, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600), "w") as stream:
             json.dump(row, stream)
     print(json.dumps({"generation": "6" * 64}))
+elif argv == ["claim-next", "--capabilities"]:
+    assert binding
+    print(json.dumps({"protocols": ["bound-claim-next-v1"]}))
 elif argv == ["read", "exact-ticket"]:
     assert binding
 elif argv[:2] == ["request", "GET"]:
@@ -227,7 +230,11 @@ subprocess.run([sys.executable, "-B", hook], input=json.dumps({
         self.assertEqual(receipt["exit_status"], 0)
         self.assertEqual(startup["binding"]["claim"], BINDING["claim"])
         calls = (self.fixture.destination / "calls").read_text()
-        self.assertNotIn("claim-next", calls)
+        # The local protocol probe cannot acquire another task.
+        commands = [json.loads(line) for line in calls.splitlines()]
+        self.assertEqual([args for args in commands if "claim-next" in args or "next-task" in args],
+                         [["claim-next", "--capabilities"]])
+        self.assertEqual(sum("claim-exact" in args for args in commands), 1)
         self.assertNotIn("fixture-channel", calls)
 
     def test_empty_exact_ready_stays_fenced(self):

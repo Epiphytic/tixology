@@ -56,7 +56,7 @@ def install_bundle(fixture, tag, commit):
     return bundle
 
 
-def advance_fixture_pending(fixture):
+def advance_fixture_pending(fixture, host_version):
     # The successor writes a witness only if the existing host executes its code.
     new = fixture.root / "v1.2.4.zip"
     successor = "e" * 40
@@ -75,7 +75,7 @@ def advance_fixture_pending(fixture):
                 data = updated
             after.writestr(entry, data)
     subprocess.run([sys.executable, "-B", ROOT / ".github/scripts/stage_codex_release.py",
-                    fixture.home / "tixology-releases", new, "v1.2.4", successor, "0.177.4"],
+                    fixture.home / "tixology-releases", new, "v1.2.4", successor, host_version],
                    check=True, stdout=subprocess.DEVNULL)
     return successor
 
@@ -157,13 +157,14 @@ def exercise(root):
     fixture.publish(NEXT)
 
     command = ["codex", "exec", "--json", "Run pwd"]
+    host_version = launcher.running_version(command, fixture.env)
     before = perf_counter()
     hold = launcher.select_launch(command, fixture.env, scope)
     wait_ms = (perf_counter() - before) * 1000
     assert hold.selection is None
     assert canonical.read_bytes() == original
     assert fixture.inventory(fixture.old.parent.parent) == old_cache
-    candidate = registry.reserve(fixture.home, scope=scope, codex_version="0.177.4")
+    candidate = registry.reserve(fixture.home, scope=scope, codex_version=host_version)
     # Populate only this test home's native trust entries from native inventory.
     with client(fixture, "http://127.0.0.1:1/v1", overrides=[*hold.flags, *candidate.options]) as (send, _):
         hooks = inventory(send, fixture, candidate.plugin_id)
@@ -217,7 +218,7 @@ def exercise(root):
     with patch.dict(fixture.env, selected.env, clear=True):
         with native_host(fixture, overrides=selected.flags, persistent=True, observe_thread=recorded.append) as turn:
             require_turn(turn(), selected.selection.hook_path)
-            successor = advance_fixture_pending(fixture)
+            successor = advance_fixture_pending(fixture, host_version)
             start = perf_counter()
             require_turn(turn(), selected.selection.hook_path)
             witness = fixture.root / "successor-hooks"
@@ -242,7 +243,7 @@ def exercise(root):
     assert witness.read_text().splitlines() == ["comments", "stop"]
     assert trusted_config == canonical.read_bytes()
     assert fixture.inventory(fixture.old.parent.parent) == old_cache
-    failed = registry.reserve(fixture.home, scope=scope, codex_version="0.177.4")
+    failed = registry.reserve(fixture.home, scope=scope, codex_version=host_version)
     assert failed.receipt["commit"] == successor
     holds, _ = launcher.marketplace_guard(fixture.home)
     assert not launcher.review_native(command, fixture.env, scope, failed, hold_options=holds)
@@ -281,7 +282,7 @@ def exercise(root):
     assert all(before_tui.get(key) == after_tui.get(key) for key in fields)
     assert not list(selected.selection.hook_path.parents[1].rglob("__pycache__"))
     print(f"Retained release state: {before_cleanup} bytes before collection, {after_cleanup} bytes after")
-    print(f"Codex 0.177.4 native holds/review {wait_ms:.2f} ms / {trusted_ms:.2f} ms; "
+    print(f"Codex {host_version} native holds/review {wait_ms:.2f} ms / {trusted_ms:.2f} ms; "
           "fresh and exact resumed hooks completed; canonical Git source and cache preserved")
 
 
