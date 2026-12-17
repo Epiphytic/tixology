@@ -616,3 +616,25 @@ tx:retainOriginAndReplaceDashboardAssetsAsAUnit a tx:Decision ;
     tx:recordedIn tx:browserDashboardUpgradeQualificationChange ;
     tx:affects tx:browserDashboardUpgradeQualification, tx:authenticatedBrowserDashboard ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/2bb4132e28814d0b5aad43148c6cfbb7d756782a/qa/dashboard-web/upgrade.md#rollout-and-recovery> .
+
+tx:history tx:includes tx:dashboardB2RuntimeQualificationChange .
+
+tx:dashboardB2RuntimeQualificationChange a tx:Change ;
+    rdfs:label "Qualify local B2 startup with the committed plugin and verified execution brief" ;
+    tx:workItem "finding-c4e87d752d2660fa6947a86e7167aac36b31d0d4a73a5c522ced007c368739e9" ;
+    tx:follows tx:dashboardCombinedB2QualificationChange ;
+    tx:affects tx:agentActivityDashboardQualification, tx:dashboardManagedB2LocalQualification, tx:dashboardCombinedB2Qualification, tx:repositoryOntologies ;
+    rdfs:comment "The local Debian check installed agent-turn 0.13.9 from 2f917801 while checking hooks for 0.29.0. Select and report the local fixture checkout commit in both drivers. Verify execution brief bytes and receipt generation and revision while retaining legacy intake checks. Preserve the live Dev gates. Update both graphs and record the merge of PR 502." ;
+    tx:verification "An isolated Debian 13 VM used a private Secret Service, loopback traffic, Codex 0.178.0 and agent-turn 0.29.0 from b9c855e9. The five test_b2_managed_startup.py tests passed in 38.249 seconds with TIX_B2_CLI and TIX_B2_NATIVE set. Both SQLite and local workerd ran all seven modes, including release and postcommit recovery. The combined local driver passed on both hosts. SQLite control and armed runs took 6501 and 8601 ms with 1864 ms recovery. Local workerd took 5796 and 7740 ms with 1853 ms recovery. Each armed run lost one response, retained one command, completed review and retired three grants." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/b2_managed_startup.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_b2_managed_startup.py>,
+        commit:b9c855e9e3785ee55b6bcec06b699dac4717e991 .
+
+tx:alignLocalB2PluginAndVerifier a tx:Decision ;
+    rdfs:label "Use one committed source for local plugin installation and hook checks" ;
+    rdfs:comment "A fixed historical plugin can diverge from the verifier in the checkout. Select the local commit once and require clean plugin and marketplace paths. Live Dev qualification still requires its reviewed revision and private scope manifest." ;
+    tx:recordedIn tx:dashboardB2RuntimeQualificationChange ;
+    tx:affects tx:dashboardManagedB2LocalQualification, tx:dashboardCombinedB2Qualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/b2_managed_startup.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/b2_dashboard_driver.py> .
