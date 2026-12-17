@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Schema 124 stores the revision and policy for project task secret references." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0124_task_secret_authoring.sql> ;
     rdfs:seeAlso tx:completionSuggestions ;
     rdfs:comment "Schema 123 stores opt-in ordinary completion suggestion receipts. Rewind fixtures for schemas 25, 117, 118 and 120 remove this table before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0123_completion_suggestions.sql> ;

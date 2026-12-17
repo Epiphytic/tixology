@@ -71,14 +71,16 @@ tx:nostr a tx:Capability ;
 
 tx:scopedSecretManagement a tx:Capability ;
     rdfs:label "Scoped designations and renewable secret checkout" ;
-    rdfs:comment "Delegable secrets-manage authority controls designations and inheritance blocks at task, project and deployment scopes. Each reference resolves independently to its nearest designation, including unavailable managers. At one scope a single renewable checkout serves a reference. Checkout acquisition changes its generation. Grant, designation or key revocation invalidates dependent authority. A stale designation may be replaced under a live grant and requires a fresh checkout. The redacted catalog and issuance require current worker claim and recipient policy." ;
+    rdfs:comment "Delegable secrets-manage authority controls designations and inheritance blocks at task, project and deployment scopes. Each reference resolves independently to its nearest designation, including unavailable managers. At one scope a single renewable checkout serves a reference. Checkout acquisition changes its generation. Grant, designation or key revocation invalidates dependent authority. A stale designation may be replaced under a live grant and requires a fresh checkout. The redacted catalog and issuance require current worker claim and recipient policy.\n\nUse tix secrets authoring-policy to read or replace the project policy. Require a Nostr principal with delegable secrets-manage authority at /task/. The policy starts disabled at revision zero. Check the expected revision before replacement. Accept up to 64 logical references with nonblank purposes of at most 256 bytes and defaults for up to 128 canonical task paths. Use tix secrets authoring-preview with a permitted task path or writable, readable ticket. Return the policy revision and resolved references without creating a task. The authoring policy does not change delivery authority." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/secret_authoring.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/secrets.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/scoped-secrets.md>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0012_secret_routing.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:partOf tx:authority ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/task_secret_authoring.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
 
 tx:spiffe a tx:Capability ;
