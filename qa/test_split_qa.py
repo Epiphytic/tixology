@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import deployment
 import run
@@ -163,8 +163,13 @@ class SplitQA(unittest.TestCase):
     def test_deployment_uses_the_selected_build_directory(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, CARGO_TARGET_DIR=temp), \
                 patch.object(subprocess, "check_output", return_value="key") as key, \
+                patch("provider_supervision.exercise") as provider, \
                 patch.object(subprocess, "run") as command:
             deployment.exercise(lambda *a, **kw: nullcontext("host"), profile=False)
             self.assertEqual(key.call_args.args[0][0], Path(temp).resolve() / "debug/tixology-sign")
+            target = Path(temp).resolve() / "debug"
+            provider.assert_called_once_with(
+                "host", target / "tixology-sign", target / "tixology", ANY, deployment_root=True
+            )
             self.assertEqual(command.call_count, 6)
             self.assertEqual(command.call_args.kwargs["env"]["TIXOLOGY_TEST_CLI"], str(Path(temp).resolve() / "debug/tixology"))
