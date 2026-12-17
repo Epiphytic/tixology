@@ -1243,7 +1243,9 @@ tx:history tx:includes tx:attestedClaimEligibilityChange .
 
 tx:attestedClaimEligibilityChange a tx:PullRequest ;
     rdfs:label "feat(tasks): require attested sessions for protected claims" ;
-    tx:number 500 ; tx:state "open" ;
+    tx:number 500 ; tx:state "merged" ;
+    tx:mergeCommit commit:c536449ec9c35ee7cc5224e3d11ca4020a32d4bb ;
+    tx:mergedAt "2026-12-17T19:43:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/500> ;
     tx:workItem "finding-a946f2b89ef206c17cecc933ea12bcb4deb03527984ebf2f00e70065aed74152" ;
     tx:follows tx:advisoryWorkerSelectionChange ;

@@ -1843,6 +1843,33 @@ tx:supervisedSecretProviderChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/qa/deployment.py>,
         <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/qa/provider_supervision.py> .
 
+tx:history tx:includes tx:protectedSecretDeliveryChange .
+
+tx:protectedSecretDeliveryChange a tx:Change ;
+    rdfs:label "Stop secret delivery when a protected claim loses eligibility" ;
+    tx:workItem "finding-0885552324e40f7416dd3a16293cd63853ac111828eb0d914c6d11a38c2bb710" ;
+    tx:follows tx:attestedClaimEligibilityChange ;
+    tx:affects tx:secretDelivery, tx:workerCredentialLifecycle, tx:scopedSecretManagement, tx:attestedClaimEligibility, tx:repositoryOntologies ;
+    rdfs:comment "Limit secret delivery to current claim eligibility. Report lost eligibility to the session owner, invalidate local deliveries and recheck authority before releasing credentials. Update both graphs and record the merge of PR 500." ;
+    tx:verification "All seven secrets.rs checks passed on each of SQLite and local workerd. The signed claim fixtures covered attestation and worker grant revocation, replacement model and host mismatches and the policy limits. Twenty signed cache authority checks took 839.5 ms on SQLite and 234.7 ms on local workerd. Twenty catalog calls with 32 mandatory fields and 16 alternatives per field took 471.7 and 135.8 ms respectively. Both CLI binaries and test targets compiled in default and workflow preview configurations. All 11 CLI unit checks and seven split QA tests passed. A synthetic consumer received no credential when the final authority check failed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/cli/src/secrets_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/qa/tests/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/cli/src/secrets_runtime/worker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/qa/claim_eligibility.py> .
+
+tx:restrictEligibilityDiagnostics a tx:Decision ;
+    rdfs:label "Limit claim eligibility diagnostics to the session owner" ;
+    rdfs:comment "A revocation can delete a lease before the worker checks a cached delivery. Use the protected acquisition record to identify the caller for a denial. Require a live lease to release a credential." ;
+    tx:recordedIn tx:protectedSecretDeliveryChange ;
+    tx:affects tx:scopedSecretManagement, tx:secretDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/src/lib.rs> .
+
 tx:requireLocalProviderEvidence a tx:Decision ;
     rdfs:label "Check provider liveness separately from checkout authority" ;
     rdfs:comment "A live checkout can outlast the process or remain valid while the provider is paused. A recipe can change at the same path. Check the local relay, recipient and generation before reporting readiness. Keep the claim and credential delivery checks independent." ;
