@@ -195,6 +195,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn authoring_does_not_treat_failed_policy_reads_as_unconfigured() {
+        struct Unavailable;
+        impl crate::Db for Unavailable {
+            fn query(&self, _sql: &str, _args: &[Value]) -> Result<Vec<Value>, String> {
+                Err("fixture unavailable".into())
+            }
+        }
+        let request = crate::Request {
+            method: "POST".into(),
+            route: "/nodes".into(),
+            body: Vec::new(),
+            principal: "fixture".into(),
+            event_id: String::new(),
+            valid_until: 1,
+            now: 1,
+            operator: "fixture".into(),
+        };
+        let op = Operation::new(&Unavailable, &request, "fixture", 1);
+        let result =
+            op.validate_task_eligibility(&json!({REQUIREMENTS_FIELD:{"project.custom":"fixture"}}));
+        assert_eq!(result.unwrap_err().status, 503);
+    }
+
+    #[test]
     fn policy_rejects_duplicate_fields_before_interpreting_the_mode() {
         let duplicate = r#"{"version":1,"expected_revision":0,"fields":{
             "host.os":{"type":"label","matching":"any","mode":"mandatory","allowed_values":["macos"]},
