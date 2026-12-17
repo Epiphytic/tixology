@@ -572,6 +572,12 @@ impl Operation<'_> {
                 if let Some(patch) = ticket_fields {
                     let document = task_document(&node.document)?;
                     ticket_fields::validate_patch(&document, patch)?;
+                    let field = tixology::execution_capabilities::REQUIREMENTS_FIELD;
+                    if let Some(requirements) = patch.get(field)
+                        && document.get(field) != Some(requirements)
+                    {
+                        self.validate_task_eligibility(&json!({field:requirements}))?;
+                    }
                     if let Some(references) = patch.get(crate::secret_authoring::FIELD) {
                         let mut proposed = json!({crate::secret_authoring::FIELD:references});
                         self.author_secret_references(&node.path, &mut proposed, Some(&document))?;
@@ -613,6 +619,10 @@ impl Operation<'_> {
                 }
                 if let Some(patch) = ticket_fields {
                     ticket_fields::validate_patch(&Value::Null, patch)?;
+                    let field = tixology::execution_capabilities::REQUIREMENTS_FIELD;
+                    if let Some(requirements) = patch.get(field) {
+                        self.validate_task_eligibility(&json!({field:requirements}))?;
+                    }
                     if let Some(references) = patch.get(crate::secret_authoring::FIELD) {
                         let mut proposed = json!({crate::secret_authoring::FIELD:references});
                         self.author_secret_references(&child.path, &mut proposed, None)?;

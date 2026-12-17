@@ -45,6 +45,7 @@ impl Replay {
             | ["memory-eligibility"]
             | ["tasks", "add", "preview"]
             | ["secrets", "authoring-preview"]
+            | ["eligibility-policy", "validate"]
             | ["imports", "rdf-stage", "version" | "read"]
             | ["imports", "rdf-mirror", "status"]
             | ["registry", "read" | "payload" | "discover" | "receipt"]

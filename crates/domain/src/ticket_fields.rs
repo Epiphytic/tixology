@@ -153,17 +153,3 @@ pub(crate) fn validate_patch(document: &Value, patch: &Map<String, Value>) -> Re
     }
     Ok(())
 }
-
-pub(super) fn validate_execution_requirements(document: &Value) -> Result<(), Failure> {
-    if let Some(value) = document.get(REQUIREMENTS_FIELD) {
-        if !value.is_object() {
-            return Err(Failure::bad_request(
-                "execution_requirements must be an object",
-            ));
-        }
-        ExecutionRequirements::deserialize(value).map_err(|error| {
-            Failure::bad_request(format!("invalid execution_requirements: {error}"))
-        })?;
-    }
-    Ok(())
-}

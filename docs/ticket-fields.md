@@ -85,6 +85,55 @@ Use only public labels in worker capability configuration. Keep
 credentials, private host identifiers and environment data out of
 that configuration.
 
+## Publish the eligibility vocabulary
+
+Run `tix eligibility-policy` to read the project vocabulary and revision.
+Add `--rdf` to get the same vocabulary as Turtle in the
+response's `turtle` field. Task readers can use both forms.
+
+An administrator can replace the vocabulary with
+`tix eligibility-policy FILE`. Use the current revision in
+`expected_revision`. Each successful replacement makes a new revision.
+
+```json
+{
+  "version": 1,
+  "expected_revision": 0,
+  "fields": {
+    "project.renderer": {
+      "type": "label",
+      "matching": "any",
+      "mode": "preference",
+      "allowed_values": ["cpu", "metal"]
+    }
+  }
+}
+```
+
+The standard fields are `llm`, `harness`, `sandbox`, `network`,
+`host.os` and `host.arch`. They accept any valid label by default.
+An administrator can supply an allowed-value list for a standard field.
+A custom field requires an allowed-value list. Use up to 32 fields
+including the standard fields. Use up to 16 allowed values in one field.
+Value matching is exact and case-sensitive. An array lists alternatives
+for one field. Keep credentials and secret material out of the vocabulary.
+
+A project at revision 0 continues to accept custom labels.
+After configuration, new and changed requirements use the current
+vocabulary. Existing documents keep their saved requirements.
+A phase preview records the vocabulary revision used for its requirements.
+Run the preview again after a policy revision changes.
+
+Use `tix eligibility-policy --validate FILE` to check a label map
+before you use it. Put the map in `labels` and set `kind` to
+`requirements` or `capabilities`. A successful check returns the
+revision that it applied. A failed policy read prevents validation.
+
+A preference helps select a worker. A mandatory condition requires
+matching labels from trusted session evidence. The service rejects
+activation of mandatory fields until claim paths can enforce them.
+Discovery and validation cannot authorize a claim.
+
 ## Set logical secret references
 
 Use `tix secrets authoring-policy` to read the current project policy.
