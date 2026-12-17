@@ -146,7 +146,9 @@ impl Operation<'_> {
             .map_or(Some(0), |row| row["revision"].as_u64())
             .ok_or_else(unavailable)?;
         if input.expected_revision != current || current >= MAX_REVISION {
-            return Err(Failure::new(409, "eligibility policy revision conflict"));
+            let mut failure = Failure::new(409, "eligibility policy revision conflict");
+            failure.body["current_revision"] = json!(current);
+            return Err(failure);
         }
         let next = Policy::new(current + 1, input.fields).map_err(Failure::bad_request)?;
         if next.has_mandatory_fields() {

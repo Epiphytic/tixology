@@ -2170,13 +2170,14 @@ fn eligibility_policy_admin_can_replace_an_unavailable_revision() {
         json!({"version":1,"expected_revision":1,"fields":{}}),
         403,
     );
-    host.invoke(
+    let conflict = host.invoke(
         ROOT,
         "PUT",
         route,
         json!({"version":1,"expected_revision":0,"fields":{}}),
         409,
     );
+    assert_eq!(conflict["current_revision"], 1);
     let restored = host.invoke(
         ROOT,
         "PUT",

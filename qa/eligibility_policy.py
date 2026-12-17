@@ -45,7 +45,7 @@ def exercise(origin, signer, cli, directory):
     assert configured["revision"] == 1
     assert configured["fields"]["project.renderer"] == field | {"allowed_values": ["cpu", "metal"]}
     assert send("GET", route, actor=2) == configured
-    send("PUT", route, policy, expect=409)
+    assert send("PUT", route, policy, expect=409)["current_revision"] == 1
     send("PUT", route, policy | {"expected_revision": 1, "fields": {
         "project.renderer": field | {"mode": "mandatory"}}}, expect=409)
     assert send("GET", route) == configured
