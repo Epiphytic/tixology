@@ -1120,15 +1120,19 @@ tx:scopedAgentQueueGuidanceChange a tx:PullRequest ;
 
 tx:history tx:includes tx:executionRequirementsChange .
 
-tx:executionRequirementsChange a tx:Change ;
-    rdfs:label "Describe task execution requirements and logical secret references" ;
+tx:executionRequirementsChange a tx:PullRequest ;
+    rdfs:label "feat(tasks): author worker requirements and logical secret references" ;
+    tx:number 493 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/493> ;
     tx:workItem "finding-ad76f58fdb6deab969eb0a7679d39de8e9c6fb144b47af0472a46e14f8f00222",
         "finding-db5fa4cde6d822100f9a22b156660dde40c96fcbb053fe9131a3908c5efe30bb" ;
     tx:follows tx:typedTicketFieldsChange ;
     tx:affects tx:tasks, tx:typedTicketFields, tx:ticketTemplatesAndLint, tx:scopedFindingCapture, tx:atomicPhasePlans, tx:signedTaskLifecyclePolicy, tx:scopedSecretManagement, tx:migrations, tx:repositoryOntologies ;
     rdfs:comment "Add a shared matcher and public worker labels. Validate optional execution requirements for task documents, templates, findings, proposals and phase plans. Add the offline worker-capabilities command. Require a nonempty map when project lint or admission rules require this field. Add a revisioned project policy and signed previews for logical secret references. Resolve explicit names and inherited defaults during task authoring. Update both graphs and record the merge of PR 490." ;
-    tx:verification "All 77 library tests, five typed field checks and six CLI capability and finding tests passed. Signed secret authoring checks passed on SQLite and local workerd. Both HTTP execution requirement tests passed on SQLite and local workerd. All 15 native phase plan and proposal tests passed. The profile_execution_capability_matching test measured 250000 matches in each case. Five keys with two 16-byte values took 18.31 ms. At the limits of 32 keys and 16 values of 64 bytes, the same count took 4.832 seconds." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md#set-execution-requirements>,
+    tx:verification "All 77 library tests, five typed field checks and six CLI capability and finding tests passed. Signed secret authoring checks passed on SQLite and local workerd. The fixture checks both fields together in templates, finding capture, phase plans and active revisions. Both HTTP execution requirement tests passed on SQLite and local workerd. All 15 native phase plan and proposal tests passed. The profile_execution_capability_matching test measured 250000 matches in each case. Five keys with two 16-byte values took 18.31 ms. At the limits of 32 keys and 16 values of 64 bytes, the same count took 4.832 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/493/files>,
+        commit:ad2bc7e62a5d722c1d3fb9ec32843369d8a5d147,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md#set-execution-requirements>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-fields.md#set-logical-secret-references>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_secret_authoring.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
