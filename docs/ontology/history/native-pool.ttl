@@ -3478,14 +3478,18 @@ tx:nativePool028QualificationQuickStartChange a tx:PullRequest ;
 
 tx:history tx:includes tx:retainedPoolSourceQualificationChange .
 
-tx:retainedPoolSourceQualificationChange a tx:Change ;
-    rdfs:label "Qualify retained checkout recovery with installed or candidate sources" ;
+tx:retainedPoolSourceQualificationChange a tx:PullRequest ;
+    rdfs:label "fix(qa): distinguish installed and candidate pool recovery" ;
+    tx:number 494 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/494> ;
     tx:workItem "pool-expired-reassigned-checkout-recovery" ;
     tx:follows tx:nativePoolExpiredReassignedCheckoutChange ;
     tx:affects tx:observeRetainedNativeCheckoutHost, tx:recoverExpiredReassignedNativeCheckout, tx:settleAcknowledgedSelectorArchive, tx:repositoryOntologies ;
     rdfs:comment "Include optional roster and provider modules in the two disposable fixtures. Add an explicit source option and digest report to the expiry fixture. Test conflicting claim operations, different owners, ordinary review, malformed payloads and missing enrollment. Document both test procedures. Keep the runtime unchanged. Update both graphs and record the merge of PR 490." ;
     tx:verification "All three retained checkout tests passed. The installed module with SHA-256 prefix e8241c33 failed the positive archive case. The repository module with SHA-256 a70692b035729c27bd029e13f6ce71d75cf1a85b89e388486ee8000deca245cc passed all 15 candidate tests on each host. Native SQLite took 27.708 seconds and local workerd took 57.702 seconds. The new checks detected altered copies that accepted conflicting operations or missing enrollment. No slot changed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_expired_reassignment.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/494/files>,
+        commit:f1e90901a17f91d348dd8c1eb0103ef1d257913e,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_expired_reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_checkout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md#qualify-recovery-after-lease-expiry-and-reassignment> .
 
