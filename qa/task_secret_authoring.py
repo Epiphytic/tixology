@@ -4,11 +4,14 @@ import argparse
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from run import native, suite_worker
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/native/scripts"))
+
 from signing import OPERATOR, SECRET, build_signer
 from slot2_exact_claim import BUILDER, signed
 
@@ -197,6 +200,8 @@ def exercise(origin, signer, cli, directory):
 
 
 def main():
+    from run import native, suite_worker
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True, choices=("sqlite", "workerd"))
     parser.add_argument("--native-bin", type=Path)
