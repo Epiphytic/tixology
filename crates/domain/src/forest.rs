@@ -1,11 +1,12 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
-use tixology::Node;
+use tixology::{Node, execution_capabilities::REQUIREMENTS_FIELD};
 
 use crate::{
     Failure, Operation,
     authority::{APPEND, READ, WRITE},
     external_references::validate_document,
+    ticket_fields::validate_execution_requirements,
     validate_id,
 };
 
@@ -243,6 +244,9 @@ impl Operation<'_> {
         acceptance: NewTaskAcceptance,
     ) -> Result<Value, Failure> {
         validate_document(&document)?;
+        if tree(&node.path) == "task" {
+            validate_execution_requirements(&document)?;
+        }
         self.author_secret_references(&node.path, &mut document, None)?;
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
         let duplicates = if tree(&node.path) == "task" {
@@ -336,6 +340,11 @@ impl Operation<'_> {
                         {
                             validate_document(&document)?;
                         }
+                        if document.get(REQUIREMENTS_FIELD)
+                            != content["document"].get(REQUIREMENTS_FIELD)
+                        {
+                            validate_execution_requirements(&document)?;
+                        }
                         self.strip_task_dependency_fields(id, &current.path, &mut document)?;
                         self.author_secret_references(
                             &current.path,
@@ -390,6 +399,11 @@ impl Operation<'_> {
                 && previous.get("externalReferences") != Some(references)
             {
                 validate_document(&document)?;
+            }
+            if tree(&node.path) == "task"
+                && document.get(REQUIREMENTS_FIELD) != previous.get(REQUIREMENTS_FIELD)
+            {
+                validate_execution_requirements(&document)?;
             }
             self.strip_task_dependency_fields(id, &node.path, &mut document)?;
             self.author_secret_references(&node.path, &mut document, Some(&previous))?;

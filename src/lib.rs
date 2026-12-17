@@ -3,6 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub mod execution_capabilities;
 #[cfg(feature = "rdf")]
 pub mod rdf;
 pub mod redaction;

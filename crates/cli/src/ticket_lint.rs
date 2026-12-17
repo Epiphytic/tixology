@@ -4,7 +4,10 @@ use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use tixology::ticket_lint::Format;
+use tixology::{
+    execution_capabilities::{ExecutionRequirements, REQUIREMENTS_FIELD},
+    ticket_lint::Format,
+};
 
 use crate::{CliError, failure, input_error, knowledge::Connection, read_json, validate_id};
 
@@ -38,6 +41,9 @@ pub(crate) struct Template {
     /// Add a named logical secret reference. Can be repeated.
     #[arg(long, requires = "path")]
     secret_reference: Vec<String>,
+    /// Set the execution requirements in the draft document
+    #[arg(long, value_name = "JSON", value_parser = crate::parse_capability_map::<ExecutionRequirements>)]
+    execution_requirements: Option<ExecutionRequirements>,
     /// Read project rule overrides from this JSON file
     #[arg(long, value_name = "FILE")]
     rules: Option<PathBuf>,
@@ -167,11 +173,17 @@ pub(crate) fn template(
         ("draft".to_owned(), json!(true)),
     ]);
     for rule in rules.get(&args.kind).into_iter().flatten() {
+        if rule.field == REQUIREMENTS_FIELD {
+            continue;
+        }
         let placeholder = match rule.format {
             Format::Text => json!(""),
             Format::TextOrItems => json!([]),
         };
         document.insert(rule.field.clone(), placeholder);
+    }
+    if let Some(requirements) = &args.execution_requirements {
+        document.insert(REQUIREMENTS_FIELD.to_owned(), json!(requirements));
     }
     if let Some(path) = &args.path {
         let connection =
@@ -195,11 +207,18 @@ pub(crate) fn template(
     writeln!(std::io::stdout().lock(), "{}", Value::Object(document)).map_err(failure)
 }
 
-fn problem(value: Option<&Value>, format: Format) -> Option<&'static str> {
+fn problem(value: Option<&Value>, rule: &Rule) -> Option<&'static str> {
+    if rule.field == REQUIREMENTS_FIELD {
+        return match value.map(ExecutionRequirements::deserialize) {
+            None => Some("missing"),
+            Some(Ok(requirements)) => requirements.is_empty().then_some("empty"),
+            Some(Err(_)) => Some("malformed"),
+        };
+    }
     match value {
         None => Some("missing"),
         Some(Value::String(text)) => text.trim().is_empty().then_some("empty"),
-        Some(Value::Array(items)) if matches!(format, Format::TextOrItems) => {
+        Some(Value::Array(items)) if matches!(rule.format, Format::TextOrItems) => {
             if items.iter().any(|item| !item.is_string()) {
                 Some("malformed")
             } else if items.is_empty()
@@ -259,7 +278,7 @@ impl Report {
             return Ok(());
         };
         for rule in rules.get(&kind).into_iter().flatten() {
-            if let Some(code) = problem(document.get(&rule.field), rule.format) {
+            if let Some(code) = problem(document.get(&rule.field), rule) {
                 self.findings.push(Finding {
                     ticket: ticket.into(),
                     kind: Some(kind),

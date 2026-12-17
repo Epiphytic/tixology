@@ -20,6 +20,8 @@ The original JSON remains available in both cases.
 | `reproduction` | Text or a list of reproduction steps. |
 | `expected_behavior`, `actual_behavior`, `design` | Text. |
 | `required_skills`, `files` | Lists of text items. File entries are path descriptions. |
+| `execution_requirements` | Optional map of required worker capabilities. |
+| `secret_references` | Optional list of explicit names and the calculated list of references for this revision. |
 | `externalReferences` | The existing list of [external reference objects](task-loop.md#what-workers-receive). |
 | `external_ref` | A source tracker reference in a legacy record. It is text. |
 | `discovery` | Text or a list of findings. |
@@ -40,6 +42,96 @@ Dates, relation fields, and resolution are descriptive in this schema.
 The fields do not add dependency edges, validate other ticket IDs, change
 queue eligibility, or change completion. Use the current operations for
 those effects.
+
+## Set execution requirements
+
+Add `execution_requirements` to a task document to specify which worker
+capabilities the task requires. Use a string for one value. Use a list
+of strings for alternatives. The worker must report a matching value
+for each key. Comparison is case-sensitive. A missing key does not
+match. An empty map or an absent field adds no constraint.
+
+Each map can have up to 32 keys. Each key can have up to 16 distinct
+values. Use 1 to 64 ASCII letters, digits, periods, underscores or
+hyphens for each key and value. Start each key and value with a letter
+or digit.
+
+```sh
+tix add "Build the macOS package" --parent release \
+  --execution-requirements '{"host.os":"macos","harness":["codex","claude"]}'
+tix template task --execution-requirements '{"host.os":"macos"}'
+```
+
+When you use `tix add -`, put `execution_requirements` in the input
+JSON object. In a phase plan, put it in each applicable task's
+`document`. In a proposal, put it in `ticket_fields`. Set the field
+to `{}` to clear the requirements in a proposal. A project lint rule
+for this field requires a nonempty map.
+
+Use `tix worker-capabilities` to print the OS and architecture of the
+running Tix binary. For example, a native Apple Silicon build reports
+`host.os` as `macos` and `host.arch` as `aarch64`. Use
+`--capabilities JSON` to supply public worker labels. Explicit values
+for `host.os` and `host.arch` replace the defaults. Specify the harness,
+model, sandbox, network access and project-specific capabilities that
+the worker can supply.
+
+```sh
+tix worker-capabilities --capabilities \
+  '{"harness":"codex","llm":"gpt-6","sandbox":"workspace-write","network":"restricted","project.renderer":"metal"}'
+```
+
+Use only public labels in worker capability configuration. Keep
+credentials, private host identifiers and environment data out of
+that configuration.
+
+## Set logical secret references
+
+Use `tix secrets authoring-policy` to read the current project policy.
+The command requires permission to manage secrets at the project root.
+To replace the policy, put the current `revision` in `expected_revision`
+in a JSON file. An unconfigured project has revision `0`.
+
+```json
+{
+  "expected_revision": 0,
+  "enabled": true,
+  "references": {"package-signing": "Sign the build output"},
+  "defaults": {"/task/release/": ["package-signing"]}
+}
+```
+
+Run `tix secrets authoring-policy FILE` to save the policy. Each key in
+`defaults` is a task path with a trailing slash. A task uses the names
+from all matching paths. Use public names and purposes. Keep secret
+values, private recipes and credentials out of this policy and task
+documents. The policy describes requirements. Delivery uses its own
+permissions and configuration.
+
+```sh
+tix template task --path /task/release/pack/
+tix add "Sign the package" --parent release --secret-reference package-signing --dry-run
+tix secrets authoring-preview FILE
+```
+
+For `authoring-preview`, supply a JSON object with `path` for a new task
+or `ticket` for an existing task. Put the proposed task fields in
+`document`. The command prints the policy revision and the calculated
+references. `tix phase preview` shows the references by task local ID.
+If the calculated references change, run preview again before you
+apply the phase plan.
+
+Set `document.secret_references.explicit` to a list of additional
+names. In a proposal, use `ticket_fields.secret_references.explicit`.
+This list replaces the previous explicit list. Use an empty list to clear
+it. Omit the field to keep the previous explicit names that the current
+policy permits. The service calculates `secret_references.effective`.
+It stores one entry for each name and its public purpose.
+
+A change to the policy applies to a new task or the next document edit.
+The service keeps the saved references for existing revisions.
+A document edit removes names that the current policy no longer permits.
+A title-only edit keeps the saved references.
 
 ## Propose an edit
 

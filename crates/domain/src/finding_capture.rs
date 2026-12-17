@@ -1,7 +1,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tixology::Node;
+use tixology::{
+    Node,
+    execution_capabilities::{
+        ExecutionRequirements, REQUIREMENTS_FIELD, deserialize_optional_requirements,
+    },
+};
 
 use crate::{
     Failure, Operation,
@@ -19,6 +24,12 @@ const MAX_DESCRIPTION: usize = 16 * 1024;
 struct Input {
     title: String,
     description: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_requirements"
+    )]
+    execution_requirements: Option<ExecutionRequirements>,
     kind: Option<String>,
     parent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -146,9 +157,10 @@ impl Operation<'_> {
             || input.priority.is_some()
             || input.kind.is_some()
             || input.secret_references.is_some()
+            || input.execution_requirements.is_some()
         {
             return Err(Failure::bad_request(
-                "attach_to does not take a parent, priority, kind or secret references",
+                "attach_to does not take a parent, priority, kind, secret references or execution requirements",
             ));
         }
         let node = self.capture_task(target)?;
@@ -205,10 +217,14 @@ impl Operation<'_> {
             return Ok(receipt);
         }
         let kind = input.kind.as_deref().unwrap_or("task");
-        let mut ticket = json!({"issue_type":kind});
-        if !matches!(read(&ticket, "issue_type"), Some(Field::Kind(_))) {
+        let mut ticket_fields = json!({"issue_type":kind});
+        if !matches!(read(&ticket_fields, "issue_type"), Some(Field::Kind(_))) {
             return Err(Failure::bad_request("unsupported finding kind"));
         }
+        if let Some(requirements) = &input.execution_requirements {
+            ticket_fields[REQUIREMENTS_FIELD] = json!(requirements);
+        }
+        let mut ticket = ticket_fields.clone();
         if let Some(description) = input.description.as_deref() {
             if description.len() > MAX_DESCRIPTION {
                 return Err(Failure::new(413, "finding description exceeds 16 KiB"));
@@ -320,7 +336,6 @@ impl Operation<'_> {
             receipt["preview"] = json!(true);
         }
         metadata.document(&mut ticket);
-        let mut ticket_fields = json!({"issue_type":kind});
         let field = crate::secret_authoring::FIELD;
         if let Some(references) = input.secret_references {
             ticket_fields[field] = json!({"explicit":references});

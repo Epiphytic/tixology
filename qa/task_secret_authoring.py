@@ -10,7 +10,7 @@ from time import perf_counter
 
 from run import native, suite_worker
 from signing import OPERATOR, SECRET, build_signer
-from slot2_exact_claim import signed
+from slot2_exact_claim import BUILDER, signed
 
 
 def exercise(origin, signer, cli, directory):
@@ -54,6 +54,7 @@ def exercise(origin, signer, cli, directory):
     path = "/task/build/mixed/"
     draft = {"secret_references": {"explicit": ["publish", "compile", "publish"]}}
     mixed = effective(["compile", "publish"], ["compile", "publish"])
+    requirements = {"harness": ["claude", "codex"], "host.os": "macos"}
     assert send("POST", preview, {"path": path, "document": draft})["secret_references"] == mixed
     send("GET", "/nodes/mixed", expect=404)
     assert create("mixed", path, draft)["document"]["secret_references"] == mixed
@@ -74,25 +75,48 @@ def exercise(origin, signer, cli, directory):
         assert tix("secrets", "authoring-policy") == send("GET", policy_route)
         assert tix("secrets", "authoring-preview", "-", body={"path": path, "document": draft})[
             "secret_references"] == mixed
-        template = tix("template", "task", "--path", path, "--secret-reference", "publish")
+        template = tix("template", "task", "--path", path, "--secret-reference", "publish",
+                       "--execution-requirements", json.dumps(requirements))
         assert template["secret_references"] == effective(["publish"], ["compile", "publish"])
+        assert template["execution_requirements"] == requirements
         assert "secret_references" not in tix("template", "task")
         assert create("templated", "/task/build/templated/", template)["document"] == template
         capture_args = ("add", "Capture fixture", "--parent", "mixed", "--secret-reference", "publish",
-                        "--key", "secret-authoring-capture")
+                        "--execution-requirements", json.dumps(requirements), "--key", "secret-authoring-capture")
         capture_preview = tix(*capture_args, "--dry-run")
         assert capture_preview["secret_references"] == effective(["publish"], ["compile", "publish"])
         send("GET", "/nodes/" + capture_preview["id"], expect=404)
         captured = tix(*capture_args)
         assert captured["secret_references"] == capture_preview["secret_references"]
-        assert send("GET", "/nodes/" + captured["id"])["document"]["secret_references"] == captured["secret_references"]
+        captured_document = send("GET", "/nodes/" + captured["id"])["document"]
+        assert captured_document["secret_references"] == captured["secret_references"]
+        assert captured_document["execution_requirements"] == requirements
+
+    send("POST", "/grants", {"id": "fixture-suggest", "parent_id": "root-task", "recipient": BUILDER,
+                            "branch": path, "actions": ["read", "suggest"]}, expect=201)
+    proposed = send("POST", "/tasks/add", {"parent": "mixed", "title": "Suggest fixture capture",
+                                           "secret_references": ["publish"], "execution_requirements": requirements},
+                    actor=2, expect=201)
+    assert proposed["mode"] == "suggest"
+    proposal_path = "/proposals/" + proposed["proposal_id"]
+    proposal = send("GET", proposal_path)
+    assert proposal["change"]["ticket_fields"]["execution_requirements"] == requirements
+    assert proposal["change"]["ticket_fields"]["secret_references"] == {"explicit": ["publish"]}
+    send("POST", proposal_path + "/approve")
+    proposed_document = send("GET", "/nodes/" + proposed["id"])["document"]
+    assert proposed_document["execution_requirements"] == requirements
+    assert proposed_document["secret_references"] == effective(["publish"], ["compile", "publish"])
 
     beads = {"destination": "/task/build/imported/", "source": "external", "format": "beads"}
     bead = {"id": "bead-1", "title": "Imported fixture", "status": "open"}
     send("POST", "/imports", beads | {"content": json.dumps(bead | malformed)}, expect=400)
-    imported = send("POST", "/imports", beads | {"content": json.dumps(bead)}, expect=200)
+    invalid_bead = bead | {"execution_requirements": {"harness": []}}
+    send("POST", "/imports", beads | {"content": json.dumps(invalid_bead)}, expect=400)
+    imported = send("POST", "/imports", beads | {"content": json.dumps(bead | {
+        "execution_requirements": requirements})}, expect=200)
     assert imported["created"] == 1
-    assert send("POST", "/imports", beads | {"content": json.dumps(bead)})["skipped"] == 1
+    assert send("POST", "/imports", beads | {"content": json.dumps(bead | {
+        "execution_requirements": requirements})})["skipped"] == 1
 
     plan = {
         "version": 1, "operation_key": "secrets-for-build", "phase": {"id": "new-build", "path": "/task/build/new/"},
@@ -101,7 +125,7 @@ def exercise(origin, signer, cli, directory):
                 "issue_type": "task", "description": "Build the flight fixture.", "acceptance_criteria": ["Fixture builds."]}},
             {"local_id": "extra", "title": "Apply extra references", "document": {
                 "issue_type": "task", "description": "Publish the flight fixture.", "acceptance_criteria": ["Fixture is published."],
-                "secret_references": {"explicit": ["publish"]}}},
+                "secret_references": {"explicit": ["publish"]}, "execution_requirements": requirements}},
         ],
     }
     plan_preview = send("POST", "/phases/plan/preview", plan)
@@ -116,8 +140,9 @@ def exercise(origin, signer, cli, directory):
     plan_preview = send("POST", "/phases/plan/preview", plan)
     plan_reply = send("POST", "/phases/plan", plan | {"expected_digest": plan_preview["digest"]}, expect=201)
     assert plan_reply == plan_preview
-    assert send("GET", "/nodes/" + plan_reply["task_ids"]["extra"])["document"][
-        "secret_references"] == effective(["publish"], ["publish"])
+    planned_document = send("GET", "/nodes/" + plan_reply["task_ids"]["extra"])["document"]
+    assert planned_document["secret_references"] == effective(["publish"], ["publish"])
+    assert planned_document["execution_requirements"] == requirements
 
     assert send("GET", "/nodes/inherited")["document"]["secret_references"] == effective([], ["compile"])
     update = {"expected_version": inherited["version"], "document": inherited["document"]}
@@ -133,13 +158,29 @@ def exercise(origin, signer, cli, directory):
     claimed = create("claimed", "/task/build/claimed/", draft)
     lease = send("POST", "/tasks/claimed/claim", {"lease_seconds": 60})
     changed = send("PUT", "/nodes/claimed", {"revision": lease["revision"], "lease_token": lease["token"],
-                                            "document": {"description": "Revised under an active lease"}})
+                                            "document": {"description": "Revised under an active lease",
+                                                         "execution_requirements": requirements}})
     assert changed["revision"] > lease["revision"]
     assert changed["document"]["secret_references"] == mixed
+    assert changed["document"]["execution_requirements"] == requirements
+    rejected = {"revision": changed["revision"], "lease_token": lease["token"],
+                "document": {"execution_requirements": {"harness": []},
+                             "secret_references": {"explicit": ["publish"]}}}
+    send("PUT", "/nodes/claimed", rejected, expect=400)
+    assert send("GET", "/nodes/claimed")["document"] == changed["document"]
     send("PUT", policy_route, policy | {"expected_revision": 2, "enabled": False})
     create("disabled", path + "disabled/", draft, expect=400)
     assert create("disabled-plain", "/task/build/plain/")["document"] is None
-    assert send("GET", "/nodes/mixed")["document"]["secret_references"] == mixed
+    node = send("GET", "/nodes/mixed")
+    assert node["document"]["secret_references"] == mixed
+    edited = send("PUT", "/nodes/mixed", {"expected_version": node["version"], "document": node["document"]})
+    assert "secret_references" not in edited["document"]
+    revised = send("POST", "/nodes/claimed/external-references", {
+        "revision": changed["revision"], "leaseToken": lease["token"],
+        "reference": {"relation": "trackedAs", "target": "https://example.test/build-fixture", "label": "Build fixture"},
+    })
+    assert revised["revision"] > changed["revision"]
+    assert "secret_references" not in send("GET", "/nodes/claimed")["document"]
 
     references = {f"ref-{index:02}": f"Fixture purpose {index:02}" for index in range(64)}
     paths = {f"/task/limit-{index:03}/": ["ref-00"] for index in range(128)}

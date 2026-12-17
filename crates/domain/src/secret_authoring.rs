@@ -50,7 +50,7 @@ pub(super) fn validate_patch(value: &Value) -> Result<(), Failure> {
         explicit: Vec<String>,
     }
     let patch = Patch::deserialize(value)
-        .map_err(|_| Failure::bad_request("invalid task secret reference additions"))?;
+        .map_err(|_| Failure::bad_request("invalid explicit task secret references"))?;
     if patch.explicit.len() > MAX_REFERENCES {
         return Err(Failure::bad_request("too many task secret references"));
     }
@@ -136,7 +136,7 @@ impl Policy {
         } = match submitted {
             Some(value) => parse(value)?,
             None => References {
-                explicit: previous.explicit,
+                explicit: previous.explicit.clone(),
                 effective: Vec::new(),
             },
         };
@@ -145,27 +145,33 @@ impl Policy {
         }
         explicit.sort_unstable();
         explicit.dedup();
-        let mut resolved = Vec::new();
+        for reference in &explicit {
+            if previous.explicit.contains(reference) {
+                continue;
+            }
+            if !self.enabled {
+                return Err(Failure::bad_request("project secret authoring is disabled"));
+            }
+            if !self.references.contains_key(reference) {
+                return Err(Failure::bad_request("unknown task secret reference"));
+            }
+        }
+        explicit.retain(|reference| self.enabled && self.references.contains_key(reference));
+        let mut names: BTreeSet<&String> = explicit.iter().collect();
         if self.enabled {
-            let mut names: BTreeSet<&String> = explicit.iter().collect();
             for (branch, references) in &self.defaults {
                 if path.starts_with(branch) {
                     names.extend(references);
                 }
             }
-            for name in names {
-                let purpose = self
-                    .references
-                    .get(name)
-                    .ok_or_else(|| Failure::bad_request("unknown task secret reference"))?;
-                resolved.push(Reference {
-                    reference: name.clone(),
-                    purpose: purpose.clone(),
-                });
-            }
-        } else if !explicit.is_empty() {
-            return Err(Failure::bad_request("project secret authoring is disabled"));
         }
+        let resolved: Vec<_> = names
+            .into_iter()
+            .map(|name| Reference {
+                reference: name.clone(),
+                purpose: self.references[name].clone(),
+            })
+            .collect();
         if !effective.is_empty() && effective != resolved && effective != previous.effective {
             return Err(Failure::bad_request(
                 "effective secret references do not match the server result",

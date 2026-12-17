@@ -11,6 +11,7 @@ use crate::{
     forest::{DEFAULT_TASK_PRIORITY, EdgeKind, not_found, tree, validate_task_priority, validated},
     graph_check::guard::guard_planned_graph,
     phase_acceptance::AcceptTask,
+    ticket_fields::validate_execution_requirements,
     validate_id,
 };
 
@@ -162,6 +163,12 @@ fn lint(task: &Task) -> Result<(), Failure> {
             ),
         ));
     }
+    validate_execution_requirements(document).map_err(|_| {
+        Failure::new(
+            422,
+            format!("{} has invalid execution_requirements", task.local_id),
+        )
+    })?;
     let kind = document
         .get("issue_type")
         .map_or(Some("task"), Value::as_str);

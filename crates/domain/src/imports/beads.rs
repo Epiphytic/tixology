@@ -14,6 +14,7 @@ use crate::{
     Failure, Operation,
     authority::READ,
     forest::{StoredNode, not_found, tree},
+    ticket_fields::validate_execution_requirements,
 };
 
 const MAX_ISSUES: usize = 512;
@@ -317,6 +318,7 @@ impl Operation<'_> {
                     "Beads documents cannot set Tix secret references",
                 ));
             }
+            validate_execution_requirements(&issue.document)?;
             let current = self.imported_task(&input, &issue.id)?;
             let id = import_id(self.project, &input.destination, &input.source, &issue.id);
             let path = format!("{}{id}/", input.destination);
