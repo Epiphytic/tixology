@@ -23,6 +23,7 @@ pub use deployment::{
     require_legacy_authority,
 };
 mod dispatch_explanation;
+mod eligibility_policy;
 mod execution_brief;
 mod export;
 mod external_references;
@@ -290,6 +291,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0122_phase_plan_receipts.sql"),
     include_str!("../../../migrations/0123_completion_suggestions.sql"),
     include_str!("../../../migrations/0124_task_secret_authoring.sql"),
+    include_str!("../../../migrations/0125_project_eligibility_policy.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -690,6 +692,17 @@ fn dispatch_route(
                 .get_secret_catalog(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["eligibility-policy"] | ["eligibility-policy", "rdf"]) if req.route == path => {
+            return operation
+                .read_eligibility_policy(parts.len() == 2)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["eligibility-policy", "validate"]) if req.route == path => {
+            return operation
+                .validate_eligibility_labels()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("PUT", ["eligibility-policy"]) if req.route == path => false,
         ("GET", ["secrets", "authoring-policy"]) if req.route == path => {
             return operation
                 .get_secret_authoring_policy()
@@ -1519,6 +1532,7 @@ fn dispatch_route(
     }
     let body = match parts {
         ["proposals"] => operation.propose(),
+        ["eligibility-policy"] => operation.replace_eligibility_policy(),
         ["secrets", "authoring-policy"] => operation.put_secret_authoring_policy(),
         ["secrets", action] => operation.manage_secrets(action),
         #[cfg(feature = "workflow-role-preview")]

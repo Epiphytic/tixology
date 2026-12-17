@@ -11,7 +11,6 @@ use crate::{
     forest::{DEFAULT_TASK_PRIORITY, EdgeKind, not_found, tree, validate_task_priority, validated},
     graph_check::guard::guard_planned_graph,
     phase_acceptance::AcceptTask,
-    ticket_fields::validate_execution_requirements,
     validate_id,
 };
 
@@ -163,12 +162,6 @@ fn lint(task: &Task) -> Result<(), Failure> {
             ),
         ));
     }
-    validate_execution_requirements(document).map_err(|_| {
-        Failure::new(
-            422,
-            format!("{} has invalid execution_requirements", task.local_id),
-        )
-    })?;
     let kind = document
         .get("issue_type")
         .map_or(Some("task"), Value::as_str);
@@ -356,6 +349,17 @@ impl Operation<'_> {
         }
         for task in &plan.tasks {
             lint(task)?;
+            self.validate_task_eligibility(&task.document)
+                .map_err(|error| {
+                    if error.status == 400 {
+                        Failure::new(
+                            422,
+                            format!("{} has invalid execution_requirements", task.local_id),
+                        )
+                    } else {
+                        error
+                    }
+                })?;
         }
         let context = self.phase_plan_context(&plan, true)?;
         let body = guard_planned_graph(
@@ -377,6 +381,9 @@ impl Operation<'_> {
                             error
                         })?;
                     result["admissions"][local]["policy"] = json!(policy);
+                }
+                if let Some(revision) = context.get("eligibility_policy_revision") {
+                    result["eligibility_policy_revision"] = revision.clone();
                 }
                 let observed = digest(&(input_digest.as_str(), context, &result))?;
                 result["digest"] = json!(observed);
@@ -447,7 +454,21 @@ impl Operation<'_> {
             self.require_plan_read(path)?;
             self.require_workflow_approval(path)?;
         }
-        Ok(json!({"external":external,"milestones":milestones,"ancestors":ancestors}))
+        let mut context =
+            json!({"external":external,"milestones":milestones,"ancestors":ancestors});
+        if check_versions
+            && plan.tasks.iter().any(|task| {
+                task.document
+                    .get(tixology::execution_capabilities::REQUIREMENTS_FIELD)
+                    .is_some()
+            })
+        {
+            let revision = self.eligibility_policy()?.revision;
+            if revision > 0 {
+                context["eligibility_policy_revision"] = json!(revision);
+            }
+        }
+        Ok(context)
     }
 
     fn apply_phase_plan(

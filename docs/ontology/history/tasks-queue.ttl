@@ -1160,3 +1160,41 @@ tx:resolveLogicalReferencesAtAuthoring a tx:Decision ;
     tx:affects tx:typedTicketFields, tx:scopedSecretManagement ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/secret_authoring.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_secret_authoring.py> .
+
+tx:history tx:includes tx:projectEligibilityPolicyChange .
+
+tx:projectEligibilityPolicyChange a tx:PullRequest ;
+    rdfs:label "feat(tasks): publish and validate project eligibility policies" ;
+    tx:number 497 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/497> ;
+    tx:workItem "finding-bef7cb4742dff3b286ad00140f0d51a725e3943fedf84c5f07dd5ee3a28ed592" ;
+    tx:follows tx:executionRequirementsChange ;
+    tx:affects tx:projectEligibilityPolicy, tx:typedTicketFields, tx:tasks, tx:scopedFindingCapture, tx:atomicPhasePlans, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add versioned project policy discovery in JSON and Turtle, label validation and administrator replacement. Store immutable revisions with the policy schema version. Report the current revision on a stale replacement or unsupported stored policy. Let an administrator repair the policy by appending a supported replacement at the exact expected revision. Check new and changed requirements at authoring time. Bind previews of plans with requirements to the configured policy revision. Fix the rewind fixtures for schemas 25, 117, 118 and 120 by dropping the policy tables from migrations 124 and 125 when present. Update both graphs and record the merge of PR 496." ;
+    tx:verification "Before the repair change, 176 authority tests passed and two were ignored. Task authoring and both HTTP execution_requirements tests passed on SQLite and local workerd. The shared mandatory eligibility verdict test and 11 CLI and domain regression tests passed. After the repair change, all four domain policy tests and the focused administrator repair test passed. These checks covered failed reads, stale revision reporting, denial without authority and recovery from an unsupported format. At aebb684f the signed eligibility suite passed on SQLite and local workerd. Twenty validations of two labels against seven definitions took 603.1 ms on SQLite and 280.8 ms on local workerd. Twenty RDF reads of 32 definitions with 416 allowed values took 682.2 ms on SQLite and 264.7 ms on local workerd. All seven split QA tests passed after integration. Release run 50124454620 failed before tagging v1.41.0. In job 154555580021, test_shared_worker_rewind_recreates_working_ledger found the schema 124 task_secret_authoring_policy table after rewind. Local checks reproduced the failure at schemas 124 and 125. Before the fixes, migration replay also failed from schemas 120, 118 and 117. All 15 working role schema tests passed locally after the fixes. Replay from each intermediate version restored the latest catalog and passed the foreign key check. Replay from schema 25 recreated both seeded policy tables empty." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/497/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50124454620/job/154555580021>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_task_deferral_schema_120.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_ticket_duplicate_schema_118.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_knowledge_memory_schema_117.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/f6e1374ba84f393066df7bfaa6463c3a17b12f7b/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/60ce68d8bd513e091a17b706aec4632dee91a015/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/aebb684fb5b7a59e37b01c60453bb97410caeb17/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/aebb684fb5b7a59e37b01c60453bb97410caeb17/crates/domain/src/eligibility_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/qa/tests/execution_requirements.rs>,
+        <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/qa/task_secret_authoring.py>,
+        <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/crates/domain/src/phase_plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3e80d04942c181d9535fb21037caa5742d526a6/migrations/0125_project_eligibility_policy.sql>,
+        <https://github.com/Epiphytic/tixology/blob/aebb684fb5b7a59e37b01c60453bb97410caeb17/docs/ticket-fields.md#publish-the-eligibility-vocabulary>,
+        <https://github.com/Epiphytic/tixology/blob/60ce68d8bd513e091a17b706aec4632dee91a015/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/aebb684fb5b7a59e37b01c60453bb97410caeb17/qa/eligibility_policy.py> .
+
+tx:deferMandatoryEligibility a tx:Decision ;
+    rdfs:label "Keep mandatory eligibility inactive until trusted enforcement is available" ;
+    rdfs:comment "A worker can report preferences without proving its capabilities. The shared evaluator requires trusted evidence and a matching policy revision for protected requirements. Reject mandatory activation while acquisition cannot enforce those checks. Keep queue selection and claims unchanged." ;
+    tx:recordedIn tx:projectEligibilityPolicyChange ;
+    tx:affects tx:projectEligibilityPolicy, tx:tasks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/src/execution_capabilities/eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/224c4dcdc0029fec86911f09d10069cd37b9ebee/crates/domain/src/eligibility_policy.rs> .

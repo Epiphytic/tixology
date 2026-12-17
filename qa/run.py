@@ -227,6 +227,7 @@ def main(argv=None):
                               "XDG_STATE_HOME": str(state / "client-state")}
                 if not args.workflow_role_preview:
                     from composable_trial import exercise as exercise_composable
+                    from eligibility_policy import exercise as exercise_eligibility_policy
                     from provider_supervision import exercise as exercise_provider_supervision
                     from task_secret_authoring import exercise as exercise_task_secret_authoring
 
@@ -234,6 +235,9 @@ def main(argv=None):
                     authoring_client = state / "task-secret-authoring-client"
                     authoring_client.mkdir()
                     exercise_task_secret_authoring(url, signer, Path(cli), authoring_client)
+                    eligibility_client = state / "eligibility-policy-client"
+                    eligibility_client.mkdir()
+                    exercise_eligibility_policy(url, signer, Path(cli), eligibility_client)
                     provider_client = state / "provider-supervision-client"
                     provider_client.mkdir()
                     exercise_provider_supervision(url, signer, Path(cli), provider_client)

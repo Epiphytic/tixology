@@ -405,6 +405,18 @@ enum Command {
         #[arg(long, value_name = "JSON", value_parser = parse_capability_map::<WorkerCapabilities>)]
         capabilities: Option<WorkerCapabilities>,
     },
+    /// Read, validate against, or replace the project eligibility vocabulary
+    EligibilityPolicy {
+        /// Replacement policy JSON file or - for standard input
+        #[arg(conflicts_with_all = ["rdf", "validate"])]
+        file: Option<std::path::PathBuf>,
+        /// Include the current vocabulary as Turtle in the JSON response
+        #[arg(long, conflicts_with = "validate")]
+        rdf: bool,
+        /// Validate a JSON file with kind and labels fields for requirements or capabilities
+        #[arg(long, value_name = "FILE")]
+        validate: Option<std::path::PathBuf>,
+    },
     /// Preview or apply a phase plan and inspect phase status
     #[command(subcommand)]
     Phase(PhaseCommand),
@@ -954,6 +966,22 @@ impl Command {
                 Request::new(Method::POST, "/proposals", Some(read_json(&file)?))
             }
             Self::Secrets(cmd) => cmd.request()?,
+            Self::EligibilityPolicy {
+                file,
+                rdf,
+                validate,
+            } => match (file, rdf, validate) {
+                (Some(file), _, _) => {
+                    Request::new(Method::PUT, "/eligibility-policy", Some(read_json(&file)?))
+                }
+                (_, true, _) => Request::new(Method::GET, "/eligibility-policy/rdf", None),
+                (_, _, Some(file)) => Request::new(
+                    Method::POST,
+                    "/eligibility-policy/validate",
+                    Some(read_json(&file)?),
+                ),
+                _ => Request::new(Method::GET, "/eligibility-policy", None),
+            },
             Self::Phase(PhaseCommand::Status { id }) => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/phases/{id}/status"), None)

@@ -80,6 +80,27 @@ class WorkingRoleSchema(unittest.TestCase):
     def apply_working_migration(self):
         self.db.executescript(WORKING_MIGRATION.read_text())
 
+    def test_recent_rewinds_replay_all_later_migrations(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures"
+        migrations = sorted(MIGRATIONS.glob("[0-9]*.sql"))
+        catalog = "SELECT type, name, tbl_name FROM sqlite_schema"
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("PRAGMA foreign_keys = ON")
+            for migration in migrations:
+                db.executescript(migration.read_text())
+            latest = db.execute(catalog).fetchall()
+            for version, name in [(120, "task_deferral"), (118, "ticket_duplicate"),
+                                  (117, "knowledge_memory")]:
+                db.executescript((fixtures / f"restore_{name}_schema_{version}.sql").read_text())
+                with self.subTest(version=version), closing(sqlite3.connect(":memory:")) as replay:
+                    db.backup(replay)
+                    replay.execute("PRAGMA foreign_keys = ON")
+                    for migration in migrations:
+                        if int(migration.name[:4]) > version:
+                            replay.executescript(migration.read_text())
+                    self.assertCountEqual(replay.execute(catalog).fetchall(), latest)
+                    self.assertEqual(replay.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_shared_worker_rewind_recreates_working_ledger(self):
         fixture = Path(__file__).resolve().parent / "fixtures/restore_workflow_schema_25.sql"
         migrations = sorted(MIGRATIONS.glob("[0-9]*.sql"))
@@ -97,6 +118,8 @@ class WorkingRoleSchema(unittest.TestCase):
             db.executescript("""
                 INSERT INTO nodes (id, path, title, document)
                     VALUES ('retained', '/task/retained/', 'Retained', '{"error_signature":"retained-error"}');
+                INSERT INTO task_secret_authoring_policy VALUES (1, 1, '{}');
+                INSERT INTO project_eligibility_policy_revisions VALUES (1, 1, '{}', 'actor', 'policy-event', 1);
                 INSERT INTO task_completion_suggestions VALUES ('retained', 'actor', 'claim', 1, 'scope', '{}');
                 INSERT INTO phase_plan_receipts VALUES ('actor', 'fixture-plan', 'digest', '{}');
                 INSERT INTO task_deferral_events VALUES ('retained', 1, 'actor', 'defer', 'digest', 2, 'fixture', 1);
@@ -150,7 +173,8 @@ class WorkingRoleSchema(unittest.TestCase):
             for table in ("workflow_root_budgets", "workflow_budget_finding_evidence", "registry_revocations",
                           "task_progress_handoffs", "knowledge_policy_revisions", "knowledge_memory",
                           "knowledge_memory_lifecycle", "task_lifecycle_pins", "task_lifecycle_review_evidence",
-                          "task_deferral_events", "task_deferrals", "task_completion_suggestions"):
+                          "task_deferral_events", "task_deferrals", "task_completion_suggestions",
+                          "task_secret_authoring_policy", "project_eligibility_policy_revisions"):
                 self.assertEqual(db.execute(f"SELECT count(*) FROM {table}").fetchone(), (0,))
             self.assertEqual(db.execute("""
                 SELECT title FROM knowledge_search_fts WHERE knowledge_search_fts MATCH 'Retained OR Discarded'

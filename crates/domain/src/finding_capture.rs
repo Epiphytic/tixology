@@ -342,6 +342,7 @@ impl Operation<'_> {
             ticket[field] = ticket_fields[field].clone();
         }
         if preview || !direct {
+            self.validate_task_eligibility(&ticket)?;
             self.author_secret_references(&child.path, &mut ticket, None)?;
             if let Some(references) = ticket.get(field) {
                 receipt[field] = references.clone();

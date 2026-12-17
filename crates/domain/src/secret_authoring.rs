@@ -277,6 +277,10 @@ impl Operation<'_> {
             }
             _ => return Err(Failure::bad_request("select a task path or a ticket")),
         };
+        let field = tixology::execution_capabilities::REQUIREMENTS_FIELD;
+        if document.get(field) != previous.as_ref().and_then(|prior| prior.get(field)) {
+            self.validate_task_eligibility(&document)?;
+        }
         let (revision, policy) = self.authoring_policy()?;
         Self::apply_authoring_policy(&policy, &path, &mut document, previous.as_ref())?;
         Ok(json!({"policy_revision":revision, FIELD:document[FIELD]}))

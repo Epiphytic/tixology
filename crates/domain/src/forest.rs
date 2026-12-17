@@ -6,7 +6,6 @@ use crate::{
     Failure, Operation,
     authority::{APPEND, READ, WRITE},
     external_references::validate_document,
-    ticket_fields::validate_execution_requirements,
     validate_id,
 };
 
@@ -245,7 +244,7 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         validate_document(&document)?;
         if tree(&node.path) == "task" {
-            validate_execution_requirements(&document)?;
+            self.validate_task_eligibility(&document)?;
         }
         self.author_secret_references(&node.path, &mut document, None)?;
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
@@ -343,7 +342,7 @@ impl Operation<'_> {
                         if document.get(REQUIREMENTS_FIELD)
                             != content["document"].get(REQUIREMENTS_FIELD)
                         {
-                            validate_execution_requirements(&document)?;
+                            self.validate_task_eligibility(&document)?;
                         }
                         self.strip_task_dependency_fields(id, &current.path, &mut document)?;
                         self.author_secret_references(
@@ -403,7 +402,7 @@ impl Operation<'_> {
             if tree(&node.path) == "task"
                 && document.get(REQUIREMENTS_FIELD) != previous.get(REQUIREMENTS_FIELD)
             {
-                validate_execution_requirements(&document)?;
+                self.validate_task_eligibility(&document)?;
             }
             self.strip_task_dependency_fields(id, &node.path, &mut document)?;
             self.author_secret_references(&node.path, &mut document, Some(&previous))?;
