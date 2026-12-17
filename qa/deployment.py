@@ -1,5 +1,6 @@
 """Exercise the deployment authority against fresh and restarted native/workerd hosts."""
 import os
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,14 @@ def exercise(host, profile):
                     env={**os.environ, "TIXOLOGY_TEST_URL": origin,
                          "TIXOLOGY_TEST_CLI": str(cli)}, check=True,
                 )
+    if not profile:
+        from provider_supervision import exercise as exercise_provider_supervision
+
+        signer = run.cargo_target(run.ROOT / "crates/identity/Cargo.toml") / "debug/tixology-sign"
+        with tempfile.TemporaryDirectory(prefix="tixology-deployment-provider-") as state:
+            directory = Path(state)
+            with host(directory / "host", cold_root=public_key(11)) as origin:
+                exercise_provider_supervision(origin, signer, cli, directory, deployment_root=True)
 
 
 if __name__ == "__main__":

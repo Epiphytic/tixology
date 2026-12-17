@@ -65,3 +65,69 @@ tix secrets evict
 ```
 
 The consumer receives a scalar on standard input or a bundle through its environment. For environment bundles, explicitly allow each name, for example `tix secrets exec registry-read --env REGISTRY_TOKEN -- /absolute/path/to/consumer`. A worker may pass `--prefetch registry-read` to `secrets session` when the private recipe allows it with `r:preemptive true`. The worker session holds ciphertext in memory. Before releasing plaintext, the CLI rechecks both generations and their current authority with the server. An unreachable server prevents local release. Force takeover makes old deliveries unusable, including a late delivery with a longer expiry. Within one valid generation, the later expiry wins and an equal expiry leaves the cached bundle intact. Credentials already passed to a running consumer remain subject to provider revocation and expiry.
+
+## Supervise a provider
+
+Use a separate manager identity for the provider. Designate that manager
+before you start supervision. Supervision uses existing designations and
+never grants authority.
+
+Put the selected checkout scopes in a JSON file. Set the file mode to
+0600. Use a TTL from 12 to 3600 seconds. Select up to 64 checkouts.
+
+```json
+[
+  {"scope_kind":"project","scope_path":"","reference":"registry-read","ttl":120}
+]
+```
+
+For a task scope, use its root tix ID as `scope_path`. For a deployment
+root scope, set `scope_kind` to `root` and `deployment_wide` to `true`.
+The manager uses the authority endpoint for that checkout and serves its
+project relay. An empty checkout list returns `not_required`.
+
+Start the manager on the supervisor host outside the supervisor signing
+session. Use the same state directory for the manager and the readiness
+check.
+
+```sh
+tix --profile registry-manager secrets supervise \
+  --checkouts checkouts.json --recipes /private/registry.ttl
+```
+
+Wait for `{"status":"ready"}`. The process renews its checkouts and
+checks its relay connection. If the same provider is ready on this host,
+a second invocation returns `{"status":"reused"}`. Use one provider
+process per manager identity and project. Keep all its recipes in one
+graph. The local process lock applies to `secrets serve` and
+`secrets supervise`. Do not run the same manager identity for the same
+project on another host.
+
+Check the selected task and worker before dispatch. Use a supervisor
+identity with read and `secrets-manage` authority for the task branch.
+The worker does not need that authority or access to the manager's files.
+
+```sh
+tix --profile lead secrets task-readiness TICKET --worker WORKER_PUBLIC_KEY \
+  --expected-revision WORK_REVISION
+```
+
+Dispatch when the command exits with status 0. The result is `ready`
+when each effective reference has a live checkout and a ready local
+provider for that worker. A task with no requirements returns
+`not_required`. This check does not issue credentials.
+
+If a reference reports `checkout_unavailable`, check its scope,
+designation and recipient policy. Check the worker's read and claim
+authority on that task. If it reports `provider_not_ready`,
+check the manager process, its recipe and its relay connection. Run the
+check on the provider host under the same OS account. An unverified
+remote provider does not satisfy this check.
+
+Send SIGTERM or press Ctrl+C to stop the supervisor. It clears readiness
+and releases the checkout generations it acquired. After an abrupt
+stop, restart with the same checkout configuration to renew retained
+generations. If authority or the network prevents release, wait for the
+checkout to expire. If the manager stops before it records a new checkout
+generation, wait for that checkout to expire. A new supervisor does not
+take over an unrelated checkout.
