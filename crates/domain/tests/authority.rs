@@ -2152,6 +2152,7 @@ fn classifies_only_supported_post_query_routes_as_read_only() {
         "/exports/turtle",
         "/history/query",
         "/search?q=x",
+        "/secrets/authoring-preview",
         "/imports/rdf-neighborhood",
         "/imports/rdf-retrieval/find",
         "/imports/rdf-retrieval/follow",
@@ -2167,6 +2168,8 @@ fn classifies_only_supported_post_query_routes_as_read_only() {
         "/exports/jsonld/other",
         "/search/rebuild",
         "/tasks/claim-next",
+        "/secrets/authoring-preview?read=true",
+        "/secrets/authoring-policy",
         "/history",
         "/bootstrap",
     ] {

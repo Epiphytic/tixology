@@ -298,6 +298,19 @@ impl<'a> Connection<'a> {
         })
     }
 
+    pub(crate) fn preview_task_secret_references(
+        &self,
+        path: &str,
+        document: &serde_json::Map<String, Value>,
+    ) -> Output<Value> {
+        let body = serde_json::to_vec(&json!({"path": path, "document": document}))
+            .map_err(input_error)?;
+        self.exchange(
+            Request::new(Method::POST, "/secrets/authoring-preview", Some(body)),
+            false,
+        )
+    }
+
     pub(crate) fn get(&self, route: impl Into<String>) -> Output<Value> {
         self.exchange(Request::new(Method::GET, route, None), false)
     }

@@ -271,6 +271,16 @@ pub(crate) enum SecretsCommand {
     Runtime(secrets_runtime::SecretRuntimeCommand),
     #[command(flatten)]
     Admin(SecretAdmin),
+    /// Read or replace the signed project authoring policy
+    AuthoringPolicy {
+        /// Replacement policy JSON file or - for standard input
+        file: Option<PathBuf>,
+    },
+    /// Preview logical secret references for a proposed task document
+    AuthoringPreview {
+        /// Preview JSON file with path or ticket and document, or - for standard input
+        file: PathBuf,
+    },
     /// Discover permitted secret references for a claimed ticket
     Catalog {
         id: String,
@@ -284,6 +294,18 @@ impl SecretsCommand {
         match self {
             Self::Runtime(_) => unreachable!("local custody command"),
             Self::Admin(admin) => admin.request(),
+            Self::AuthoringPolicy { file } => {
+                let (method, body) = match file {
+                    Some(file) => (Method::PUT, Some(read_json(&file)?)),
+                    None => (Method::GET, None),
+                };
+                Ok(Request::new(method, "/secrets/authoring-policy", body))
+            }
+            Self::AuthoringPreview { file } => Ok(Request::new(
+                Method::POST,
+                "/secrets/authoring-preview",
+                Some(read_json(&file)?),
+            )),
             Self::Catalog { id, generation } => {
                 validate_id(&id)?;
                 let query = url::form_urlencoded::Serializer::new(String::new())

@@ -126,6 +126,10 @@ pub(crate) fn validate_patch(document: &Value, patch: &Map<String, Value>) -> Re
         ));
     }
     for (name, value) in patch {
+        if name == crate::secret_authoring::FIELD {
+            crate::secret_authoring::validate_patch(value)?;
+            continue;
+        }
         if name == VERSION_KEY {
             if value.as_u64() != Some(1) {
                 return Err(Failure::bad_request("unsupported ticket schema version"));

@@ -32,6 +32,12 @@ pub(crate) struct Template {
     /// Ticket type
     #[arg(value_enum)]
     kind: Kind,
+    /// Preview project defaults for this canonical task path
+    #[arg(long)]
+    pub(crate) path: Option<String>,
+    /// Add a named logical secret reference. Can be repeated.
+    #[arg(long, requires = "path")]
+    secret_reference: Vec<String>,
     /// Read project rule overrides from this JSON file
     #[arg(long, value_name = "FILE")]
     rules: Option<PathBuf>,
@@ -149,7 +155,11 @@ fn rules(
     Ok(rules)
 }
 
-pub(crate) fn template(args: &Template, project: Option<&str>) -> Result<(), CliError> {
+pub(crate) fn template(
+    args: &Template,
+    project: Option<&str>,
+    connection: Option<&Connection<'_>>,
+) -> Result<(), CliError> {
     let rules = rules(args.rules.as_deref(), project)?;
     let mut document = Map::from_iter([
         ("ticket_schema_version".to_owned(), json!(1)),
@@ -162,6 +172,25 @@ pub(crate) fn template(args: &Template, project: Option<&str>) -> Result<(), Cli
             Format::TextOrItems => json!([]),
         };
         document.insert(rule.field.clone(), placeholder);
+    }
+    if let Some(path) = &args.path {
+        let connection =
+            connection.ok_or_else(|| input_error("select a project for this task path"))?;
+        if !args.secret_reference.is_empty() {
+            document.insert(
+                "secret_references".into(),
+                json!({"explicit": args.secret_reference}),
+            );
+        }
+        let preview = connection.preview_task_secret_references(path, &document)?;
+        if preview["secret_references"].is_null() {
+            document.remove("secret_references");
+        } else {
+            document.insert(
+                "secret_references".into(),
+                preview["secret_references"].clone(),
+            );
+        }
     }
     writeln!(std::io::stdout().lock(), "{}", Value::Object(document)).map_err(failure)
 }

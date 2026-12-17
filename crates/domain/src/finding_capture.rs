@@ -25,6 +25,8 @@ struct Input {
     attach_to: Option<String>,
     expected_version: Option<i64>,
     priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret_references: Option<Vec<String>>,
     binding: Option<Binding>,
     idempotency_key: Option<String>,
 }
@@ -109,6 +111,17 @@ impl Operation<'_> {
         if receipt["mode"] == "attach" && !self.permitted("task", &parent.path, WRITE)? {
             return Err(Failure::forbidden());
         }
+        let field = crate::secret_authoring::FIELD;
+        if receipt.get(field).is_some() {
+            let id = receipt["id"].as_str().ok_or_else(Failure::internal)?;
+            let path = format!("{}{id}/", parent.path);
+            if !self.permitted("task", &path, READ)? && !self.permitted("task", &path, WRITE)? {
+                receipt
+                    .as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .remove(field);
+            }
+        }
         if receipt.get("duplicates").is_some() {
             let fields = receipt.as_object_mut().ok_or_else(Failure::internal)?;
             let prior = fields.remove("duplicate_scope");
@@ -129,9 +142,13 @@ impl Operation<'_> {
         preview: bool,
     ) -> Result<Value, Failure> {
         validate_id(target)?;
-        if input.parent.is_some() || input.priority.is_some() || input.kind.is_some() {
+        if input.parent.is_some()
+            || input.priority.is_some()
+            || input.kind.is_some()
+            || input.secret_references.is_some()
+        {
             return Err(Failure::bad_request(
-                "attach_to does not take a parent, priority or kind",
+                "attach_to does not take a parent, priority, kind or secret references",
             ));
         }
         let node = self.capture_task(target)?;
@@ -303,6 +320,18 @@ impl Operation<'_> {
             receipt["preview"] = json!(true);
         }
         metadata.document(&mut ticket);
+        let mut ticket_fields = json!({"issue_type":kind});
+        let field = crate::secret_authoring::FIELD;
+        if let Some(references) = input.secret_references {
+            ticket_fields[field] = json!({"explicit":references});
+            ticket[field] = ticket_fields[field].clone();
+        }
+        if preview || !direct {
+            self.author_secret_references(&child.path, &mut ticket, None)?;
+            if let Some(references) = ticket.get(field) {
+                receipt[field] = references.clone();
+            }
+        }
         if (preview || !direct)
             && let Some(report) = self.check_proposed_duplicates(&child, &ticket, preview)?
         {
@@ -319,6 +348,9 @@ impl Operation<'_> {
             if let Some(report) = created.get("duplicates") {
                 receipt["duplicates"] = report.clone();
             }
+            if let Some(references) = created["document"].get(field) {
+                receipt[field] = references.clone();
+            }
             if let Some(owner) = &owner {
                 self.assign(&child.id, owner)?;
             }
@@ -327,7 +359,7 @@ impl Operation<'_> {
                 json!({
                     "kind":"follow_up","parent_id":parent.id,"expected_version":parent.version,
                     "id":child.id,"title":child.title,"description":input.description,
-                    "ticket_fields":{"issue_type":kind},"capture":metadata
+                    "ticket_fields":ticket_fields,"capture":metadata
                 }),
                 preview,
             )?;

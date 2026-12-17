@@ -462,12 +462,16 @@ impl Operation<'_> {
             return Err(conflict("phase plan destination is unavailable"));
         }
         let phase = self.create_workflow_phase_at(&plan.phase.id, path)?;
+        let mut secret_references = BTreeMap::new();
         for task in &plan.tasks {
-            self.insert_phase_plan_task(
+            let inserted = self.insert_phase_plan_task(
                 task.document.clone(),
                 nodes[&task.local_id].clone(),
                 task.priority.unwrap_or(DEFAULT_TASK_PRIORITY),
             )?;
+            if let Some(references) = inserted["document"].get(crate::secret_authoring::FIELD) {
+                secret_references.insert(&task.local_id, references.clone());
+            }
         }
         let mut relationships = Vec::new();
         for edge in &plan.relationships {
@@ -505,10 +509,12 @@ impl Operation<'_> {
             .iter()
             .map(|(local, node)| (local, &node.id))
             .collect();
-        Ok(
-            json!({"version":1,"phase":phase,"task_ids":task_ids,"relationships":relationships,
-            "milestones":milestones,"admissions":admissions}),
-        )
+        let mut response = json!({"version":1,"phase":phase,"task_ids":task_ids,"relationships":relationships,
+            "milestones":milestones,"admissions":admissions});
+        if !secret_references.is_empty() {
+            response[crate::secret_authoring::FIELD] = json!(secret_references);
+        }
+        Ok(response)
     }
 }
 

@@ -20,7 +20,7 @@ pub(crate) struct CaptureArgs {
     #[arg(long)]
     parent: Option<String>,
     /// Attach evidence to an existing writable tix
-    #[arg(long, conflicts_with_all = ["parent", "priority", "kind"])]
+    #[arg(long, conflicts_with_all = ["parent", "priority", "kind", "secret_reference"])]
     attach: Option<String>,
     /// Commit only if the parent or attachment target still has this version
     #[arg(long)]
@@ -37,6 +37,9 @@ pub(crate) struct CaptureArgs {
     /// Priority. Defaults to the authorized parent priority
     #[arg(long)]
     priority: Option<u8>,
+    /// Add a named logical secret reference. Can be repeated.
+    #[arg(long)]
+    secret_reference: Vec<String>,
     /// Repeat with the same key and inputs to recover an existing capture
     #[arg(long, visible_alias = "key")]
     idempotency_key: Option<String>,
@@ -60,6 +63,8 @@ struct Finding {
     issue_kind: Option<String>,
     description: Option<String>,
     priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret_references: Option<Vec<String>>,
 }
 
 impl CaptureArgs {
@@ -71,7 +76,8 @@ impl CaptureArgs {
                 || self.kind.is_some()
                 || self.description.is_some()
                 || self.stdin
-                || self.priority.is_some())
+                || self.priority.is_some()
+                || !self.secret_reference.is_empty())
         {
             return Err(input_error(
                 "JSON stdin cannot be combined with finding field flags",
@@ -105,6 +111,8 @@ impl Finding {
                 issue_kind: args.kind.clone(),
                 description,
                 priority: args.priority,
+                secret_references: (!args.secret_reference.is_empty())
+                    .then(|| args.secret_reference.clone()),
             }
         };
         finding.validate()?;

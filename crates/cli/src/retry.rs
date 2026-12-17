@@ -44,6 +44,7 @@ impl Replay {
             ["graph", "check"]
             | ["memory-eligibility"]
             | ["tasks", "add", "preview"]
+            | ["secrets", "authoring-preview"]
             | ["imports", "rdf-stage", "version" | "read"]
             | ["imports", "rdf-mirror", "status"]
             | ["registry", "read" | "payload" | "discover" | "receipt"]

@@ -137,7 +137,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
             && (route == "/imports/rdf-mirror/status"
                 || route == "/imports/validate"
                 || matches!(route, "/graph/check" | "/graph/dependencies")
-                || route == "/tasks/add/preview"
+                || matches!(route, "/tasks/add/preview" | "/secrets/authoring-preview")
                 || route == "/memory-eligibility"
                 || matches!(route, "/tasks/list" | "/tasks/duplicates")
                 || route == "/workflow/stale"

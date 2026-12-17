@@ -2017,8 +2017,10 @@ fn run(
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }
-    if let Command::Template(args) = &options.command {
-        return ticket_lint::template(args, options.project.as_deref());
+    if let Command::Template(args) = &options.command
+        && args.path.is_none()
+    {
+        return ticket_lint::template(args, options.project.as_deref(), None);
     }
     let import = prepare_import(&options.command).map_err(|error| {
         if matches!(error.downcast_ref::<PackError>(), Some(PackError::Sink(_))) {
@@ -2354,6 +2356,10 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Template(args) = &options.command {
+        let connection = knowledge::Connection::new(&origin, &project, &credentials);
+        return ticket_lint::template(args, Some(&project), Some(&connection));
+    }
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
         let site_profile = site.as_ref().map(|site| site.profile(false));
         return secrets_runtime::run(
