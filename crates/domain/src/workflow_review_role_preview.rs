@@ -190,6 +190,7 @@ impl PreviewReviewStep {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeaseClaim {
+    worker_selection: Option<tixology::execution_capabilities::WorkerSelection>,
     workflow_digest: String,
     expected_revision: i64,
     expected_state: String,
@@ -598,6 +599,7 @@ impl Operation<'_> {
             return Ok(row);
         }
         self.require_task_not_deferred(id)?;
+        self.require_worker_selection(&node, input.worker_selection.clone())?;
 
         if input.expected_state != stage.state() {
             return Err(stale());

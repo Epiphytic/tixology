@@ -97,12 +97,14 @@ class SplitQA(unittest.TestCase):
                 patch.object(run, "worker", return_value=nullcontext("workerd")) as worker, \
                 patch("rdf_semantic_revisions.build_signer") as signer, \
                 patch("workflow_role_matching.profile", side_effect=read_host) as profile, \
+                patch("worker_selection.exercise_dispatch") as worker_dispatch, \
                 patch.object(subprocess, "run") as execute:
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
                 run.main(["--host", "native", "--suggestion-pool-parity"])
             self.assertEqual(error.exception.code, 2)
             execute.assert_not_called()
             profile.assert_not_called()
+            worker_dispatch.assert_not_called()
             run.main(["--suggestion-pool-parity"])
             parity, cli_build = execute.call_args_list
             self.assertIn("suggestion_pool_signed_replay_matches_both_hosts", parity.args[0])
@@ -110,6 +112,8 @@ class SplitQA(unittest.TestCase):
             env = parity.kwargs["env"]
             self.assertEqual((env["TIXOLOGY_TEST_URL"], env["TIXOLOGY_TEST_WORKER_URL"]), ("sqlite", "workerd"))
             self.assertEqual(matched_hosts, [("sqlite", "sqlite"), ("workerd", "workerd")])
+            self.assertEqual([call.args[0] for call in worker_dispatch.call_args_list],
+                             ["sqlite", "workerd"])
             signer.assert_called_once_with()
             for host in (native, worker):
                 self.assertEqual(host.call_count, 2)

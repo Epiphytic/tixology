@@ -184,6 +184,7 @@ struct AuthorizeIntegration {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaimIntegration {
+    worker_selection: Option<tixology::execution_capabilities::WorkerSelection>,
     workflow_digest: String,
     expected_revision: i64,
     grant_id: String,
@@ -1124,6 +1125,7 @@ impl Operation<'_> {
             return Ok(lease_receipt(row));
         }
         self.require_task_not_deferred(task)?;
+        self.require_worker_selection(&node, input.worker_selection.clone())?;
         let context =
             self.fresh_forward_integration_context(task, attempt, &input.workflow_digest)?;
         if context["work_revision"] != input.expected_revision {

@@ -21,6 +21,8 @@ struct ClaimRequest {
     lease_seconds: u64,
     exact: Exact,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_selection: Option<tixology::execution_capabilities::WorkerSelection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     execution_brief: Option<execution_brief::Format>,
 }
 

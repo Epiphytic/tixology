@@ -32,6 +32,7 @@ mod ticket_lint;
 mod trace_report;
 mod trace_store;
 mod watch_runtime;
+mod worker_selection;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_build;
 mod workflow_catalog;
@@ -593,6 +594,8 @@ enum Command {
         explain: bool,
         #[command(flatten)]
         selection: workflow_dispatch::Selection,
+        #[command(flatten)]
+        worker: worker_selection::Args,
     },
     /// List readable tasks that cannot be dispatched
     Blocked {
@@ -601,12 +604,16 @@ enum Command {
         after: Option<String>,
         #[command(flatten)]
         selection: workflow_dispatch::Selection,
+        #[command(flatten)]
+        worker: worker_selection::Args,
     },
     /// Explain why a task can or cannot be dispatched
     Why {
         id: String,
         #[command(flatten)]
         selection: workflow_dispatch::Selection,
+        #[command(flatten)]
+        worker: worker_selection::Args,
     },
     /// Read a task's current status
     Status { id: String },
@@ -637,7 +644,7 @@ enum Command {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "ignore_worker_requirements", "eligibility_revision"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
         #[arg(long, conflicts_with_all = ["stage", "stages"])]
@@ -658,6 +665,8 @@ enum Command {
         /// Supply fresh provider evidence for a gated integration task
         #[arg(long, requires_all = ["stage", "task"])]
         provider_observation: Option<std::path::PathBuf>,
+        #[command(flatten)]
+        worker: worker_selection::Args,
     },
     #[command(flatten)]
     Ticket(claim_commands::TicketCommand),
@@ -681,6 +690,8 @@ enum Command {
         turn_binding: Option<std::path::PathBuf>,
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
+        #[command(flatten)]
+        worker: worker_selection::Args,
     },
     /// Bind a coordinator-authorized exact claim in a managed signing session
     ClaimExact {
@@ -1260,36 +1271,54 @@ impl Command {
                 after,
                 explain,
                 selection,
+                worker,
             } => {
-                if selection.stage.is_some() {
-                    return if explain {
-                        selection.explain("explain", None)
+                let mut request = if selection.stage.is_some() {
+                    if explain {
+                        selection.explain("explain", None)?
                     } else {
-                        selection.ready()
-                    };
-                }
-                Request::new(
-                    Method::GET,
-                    task_queue_route("ready", after, explain)?,
-                    None,
-                )
+                        selection.ready()?
+                    }
+                } else {
+                    Request::new(
+                        Method::GET,
+                        task_queue_route("ready", after, explain)?,
+                        None,
+                    )
+                };
+                request.route = worker.route(request.route)?;
+                request
             }
-            Self::Blocked { after, selection } => {
-                if selection.stage.is_some() {
-                    return selection.explain("blocked", None);
-                }
-                Request::new(
-                    Method::GET,
-                    task_queue_route("blocked", after, false)?,
-                    None,
-                )
+            Self::Blocked {
+                after,
+                selection,
+                worker,
+            } => {
+                let mut request = if selection.stage.is_some() {
+                    selection.explain("blocked", None)?
+                } else {
+                    Request::new(
+                        Method::GET,
+                        task_queue_route("blocked", after, false)?,
+                        None,
+                    )
+                };
+                request.route = worker.route(request.route)?;
+                request
             }
-            Self::Why { id, selection } => {
+            Self::Why {
+                id,
+                selection,
+                worker,
+            } => {
                 validate_id(&id)?;
-                if selection.stage.is_some() {
-                    return selection.explain("why", Some(&id));
-                }
-                Request::new(Method::GET, format!("/tasks/{id}/why"), None)
+                let mut request = if selection.stage.is_some() {
+                    selection.explain("why", Some(&id))?
+                } else {
+                    Request::new(Method::GET, format!("/tasks/{id}/why"), None)
+                };
+                request.route = worker.route(request.route)?;
+                request
             }
             Self::Status { id } => {
                 validate_id(&id)?;
@@ -1324,11 +1353,14 @@ impl Command {
                 id,
                 lease_seconds,
                 force,
+                worker,
                 ..
             } => {
                 validate_id(&id)?;
                 let action = if force { "force" } else { "claim" };
-                Request::lease(format!("/tasks/{id}/{action}"), None, Some(lease_seconds))?
+                let mut body = json!({"lease_seconds":lease_seconds});
+                worker.apply(&mut body);
+                worker_selection::claim_request(format!("/tasks/{id}/{action}"), body)?
             }
             Self::ClaimExact { .. } => unreachable!("exact claim handled by the binding lifecycle"),
             Self::Heartbeat {
@@ -2461,6 +2493,14 @@ fn run(
         None => {}
     }
     match &options.command {
+        Command::Ready { worker, .. }
+        | Command::Blocked { worker, .. }
+        | Command::Why { worker, .. }
+        | Command::Claim { worker, .. }
+        | Command::ClaimNext { worker, .. } => worker.verify(&origin, &project, &credentials)?,
+        _ => {}
+    }
+    match &options.command {
         Command::Watch {
             stage: Some(stage),
             phase: Some(phase),
@@ -2484,6 +2524,7 @@ fn run(
             lease_seconds,
             operation_key,
             provider_observation,
+            worker,
             ..
         } if selection.is_dispatch() => {
             return workflow_dispatch::claim(
@@ -2491,7 +2532,7 @@ fn run(
                 *wait,
                 *lease_seconds,
                 operation_key.as_deref(),
-                provider_observation.as_deref(),
+                (provider_observation.as_deref(), worker),
                 workflow_dispatch::Connection::new(&origin, &project, &credentials),
             );
         }

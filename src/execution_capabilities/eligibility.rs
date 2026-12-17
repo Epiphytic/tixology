@@ -150,6 +150,39 @@ impl Policy {
         Ok(())
     }
 
+    /// Report advisory mismatches. Unrelated advertised keys do not affect a task.
+    pub fn preference_mismatches<'a>(
+        &self,
+        requirements: &'a ExecutionRequirements,
+        capabilities: &WorkerCapabilities,
+    ) -> Vec<super::Mismatch<'a>> {
+        requirements
+            .0
+            .entries
+            .iter()
+            .filter_map(|(key, expected)| {
+                let reported = capabilities.0.entries.get(key).filter(|reported| {
+                    self.fields
+                        .get(key)
+                        .is_none_or(|field| field.allows(reported.as_slice()))
+                });
+                let reason = match reported {
+                    None => super::MismatchReason::Missing,
+                    Some(values)
+                        if expected
+                            .as_slice()
+                            .iter()
+                            .any(|label| values.as_slice().contains(label)) =>
+                    {
+                        return None;
+                    }
+                    Some(_) => super::MismatchReason::NoMatchingValue,
+                };
+                Some(super::Mismatch { key, reason })
+            })
+            .collect()
+    }
+
     /// Check protected requirements using authenticated session evidence supplied by the caller.
     /// A worker's selection preferences or self-reported labels must never be passed as evidence.
     pub fn evaluate(

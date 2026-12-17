@@ -195,6 +195,7 @@ impl Operation<'_> {
             return Ok(prior);
         }
         self.require_task_not_deferred(&node.id)?;
+        self.require_worker_selection(node, input.worker_selection.clone())?;
         self.enforce_lifecycle_claim(&node.id)?;
         let grant_deadline = grant.expires_at;
         let enrollment = self.enrollment_evidence(&binding, node, grant)?;

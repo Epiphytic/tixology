@@ -41,6 +41,7 @@ const MAX_ATTEMPT_PATCH_BYTES: i64 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LeaseClaim {
+    worker_selection: Option<tixology::execution_capabilities::WorkerSelection>,
     workflow_digest: String,
     expected_revision: i64,
     expected_state: String,
@@ -539,6 +540,7 @@ impl Operation<'_> {
             return replay(prior, &request_digest);
         }
         self.require_unused_preview_key(&key)?;
+        self.require_worker_selection(&node, input.worker_selection.clone())?;
         self.enforce_lifecycle_claim(id)?;
         let lease = self.fresh_builder_lease(
             &node,

@@ -1,11 +1,13 @@
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tixology::execution_capabilities::WorkerSelection;
 
 use crate::{
     Failure, Operation,
     authority::READ,
     forest::{StoredNode, not_found, tree},
     watch::{DispatchScope, DispatchStage, task_readable},
+    worker_selection::{Filter, query_selection},
     workflow_registry::{StagedProfile, hex_digest},
     workflow_schedule::ScheduleStage,
 };
@@ -14,10 +16,36 @@ const REPLAY_WINDOW: i64 = 2_048;
 const PAGE_SIZE: i64 = 64;
 const STATE_BASE: &str = "https://tixology.dev/workflows/reviewed-build#";
 
+fn dispatch_query(query: &str) -> Result<(String, Option<WorkerSelection>), Failure> {
+    let mut parameters = Vec::new();
+    let mut selection = None;
+    for parameter in query.split('&') {
+        if let Some(value) = parameter.strip_prefix("worker_selection=") {
+            if selection.is_some() {
+                return Err(Failure::bad_request("duplicate worker selection query"));
+            }
+            selection = Some(query_selection(value)?);
+        } else {
+            parameters.push(parameter);
+        }
+    }
+    Ok((parameters.join("&"), selection))
+}
+
 struct CursorScope([u8; 32]);
 
 impl CursorScope {
     fn new(project: &str, actor: &str, scope: &DispatchScope) -> Self {
+        Self::with_selection(project, actor, scope, None, None)
+    }
+
+    fn with_selection(
+        project: &str,
+        actor: &str,
+        scope: &DispatchScope,
+        selection: Option<&WorkerSelection>,
+        revision: Option<u64>,
+    ) -> Self {
         let mut hash = Sha256::new();
         hash.update(b"tixology-workflow-dispatch-v1\0");
         for part in [
@@ -29,6 +57,9 @@ impl CursorScope {
         ] {
             hash.update(part.as_bytes());
             hash.update(b"\0");
+        }
+        if let Some(selection) = selection {
+            hash.update(json!([selection, revision]).to_string());
         }
         Self(hash.finalize().into())
     }
@@ -119,7 +150,7 @@ impl Operation<'_> {
                 stage,
                 task: None,
             };
-            for row in self.dispatch_snapshot(&scope)?.0 {
+            for row in self.dispatch_snapshot(&scope, &Filter::new(self, None)?)?.0 {
                 let id = row["task_id"].as_str().ok_or_else(Failure::internal)?;
                 ready.insert((id.into(), stage.name()));
             }
@@ -135,10 +166,22 @@ impl Operation<'_> {
             .split_once('?')
             .ok_or_else(|| Failure::bad_request("workflow dispatch requires phase and stage"))?
             .1;
-        let (scope, cursor) = DispatchScope::parse(query, true)?;
+        let (query, selection) = dispatch_query(query)?;
+        let (scope, cursor) = DispatchScope::parse(&query, true)?;
         let phase_path =
             scope.authorize(self.db, &self.req.principal, self.req.now, self.evidence)?;
-        let binding = CursorScope::new(self.project, &self.req.principal, &scope);
+        let filter = Filter::new(self, selection.clone())?;
+        let binding = if selection.is_some() {
+            CursorScope::with_selection(
+                self.project,
+                &self.req.principal,
+                &scope,
+                selection.as_ref(),
+                filter.policy_revision(self),
+            )
+        } else {
+            CursorScope::new(self.project, &self.req.principal, &scope)
+        };
         let current = self
             .query(
                 "SELECT COALESCE(MAX(sequence),0) AS sequence FROM workflow_handoff_notifications",
@@ -200,7 +243,7 @@ impl Operation<'_> {
             }));
         }
 
-        let (tasks, expiry_alerts) = self.dispatch_snapshot(&scope)?;
+        let (tasks, expiry_alerts) = self.dispatch_snapshot(&scope, &filter)?;
         let live = self.dispatch_live(&scope)?;
         Ok(json!({
             "type": if previous.is_none() { "snapshot" } else { "resync_required" },
@@ -217,7 +260,8 @@ impl Operation<'_> {
             .split_once('?')
             .ok_or_else(|| Failure::bad_request("workflow dispatch requires phase and stage"))?
             .1;
-        let (scope, _) = DispatchScope::parse(query, false)?;
+        let (query, selection) = dispatch_query(query)?;
+        let (scope, _) = DispatchScope::parse(&query, false)?;
         if view == "why" && scope.task.is_none() {
             return Err(Failure::bad_request("workflow why requires a task"));
         }
@@ -226,7 +270,8 @@ impl Operation<'_> {
                 Err(failure) if view == "why" && failure.status == 403 => return Err(not_found()),
                 result => result?,
             };
-        let (ready, expiries) = self.dispatch_snapshot(&scope)?;
+        let filter = Filter::new(self, selection)?;
+        let (ready, expiries) = self.dispatch_snapshot(&scope, &filter)?;
         let live = self.dispatch_live(&scope)?;
         if view == "explain" {
             let mut tasks = Vec::with_capacity(ready.len());
@@ -235,13 +280,13 @@ impl Operation<'_> {
                     .as_str()
                     .ok_or_else(Failure::internal)?;
                 tasks.push(json!({"task":candidate,"explanation":
-                    self.explain_dispatch_task(&scope,id,Some(candidate),None,false)?}));
+                    self.explain_dispatch_task(&scope,id,Some(candidate),None,false,&filter)?}));
             }
             let mut resumable = Vec::with_capacity(live.len());
             for lease in &live {
                 let id = lease["task_id"].as_str().ok_or_else(Failure::internal)?;
                 resumable.push(json!({"task":lease,"explanation":
-                    self.explain_dispatch_task(&scope,id,None,Some(lease),false)?}));
+                    self.explain_dispatch_task(&scope,id,None,Some(lease),false,&filter)?}));
             }
             return Ok(json!({"tasks":tasks,"live":resumable,"expiry_alerts":expiries}));
         }
@@ -252,6 +297,7 @@ impl Operation<'_> {
                 ready.iter().find(|row| row["task_id"] == task),
                 live.iter().find(|row| row["task_id"] == task),
                 expiries.iter().any(|row| row["task_id"] == task),
+                &filter,
             )?;
             return if view == "why" {
                 Ok(explanation)
@@ -293,6 +339,7 @@ impl Operation<'_> {
                 None,
                 None,
                 expiries.iter().any(|row| row["task_id"] == task),
+                &filter,
             )?);
         }
         Ok(json!({"tasks":tasks,"truncated":truncated}))
@@ -305,6 +352,7 @@ impl Operation<'_> {
         ready: Option<&Value>,
         live: Option<&Value>,
         expired: bool,
+        filter: &Filter,
     ) -> Result<Value, Failure> {
         use crate::dispatch_explanation::blocker;
         let node = self.load_node(id)?;
@@ -358,6 +406,7 @@ impl Operation<'_> {
             live.map(|row| json!({"expires_at_micros":row["expires_at"],"held_by_caller":true}));
         let mut reasons = Vec::new();
         if pending {
+            reasons.extend(filter.reason(self, &node.document));
             reasons.extend(self.dispatch_deferral_blocker(id)?);
             if matches!(scope.stage, DispatchStage::Build) {
                 reasons.extend(self.dispatch_policy_blocker(id)?);
@@ -439,9 +488,11 @@ impl Operation<'_> {
     fn dispatch_snapshot(
         &self,
         scope: &DispatchScope,
+        filter: &Filter,
     ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
         self.require_preview_signed_body()?;
-        let (candidates, alerts) = self.dispatch_candidates(scope, &[scope.stage], true)?;
+        let (candidates, alerts) =
+            self.dispatch_candidates(scope, &[scope.stage], true, Some(filter))?;
         let mut ready = Vec::with_capacity(candidates.len());
         for candidate in candidates {
             if !self.yield_dispatch_slot(scope.stage, &candidate)? {
@@ -456,9 +507,14 @@ impl Operation<'_> {
         scope: &DispatchScope,
         stages: &[DispatchStage],
         require_capacity: bool,
+        filter: Option<&Filter>,
     ) -> Result<(Vec<Value>, Vec<Value>), Failure> {
-        let mut schedule =
-            self.scoped_phase_candidates(&scope.phase, scope.task.as_deref(), require_capacity)?;
+        let mut schedule = self.scoped_phase_candidates(
+            &scope.phase,
+            scope.task.as_deref(),
+            require_capacity,
+            filter,
+        )?;
         let scoped = |snapshot: &mut Value, key: &str| -> Result<Vec<Value>, Failure> {
             let rows = snapshot
                 .get_mut(key)
@@ -522,6 +578,7 @@ struct ClaimRequest {
     lease_seconds: i64,
     operation_key: String,
     provider_observation: Option<Value>,
+    worker_selection: Option<WorkerSelection>,
 }
 
 impl ClaimRequest {
@@ -811,7 +868,7 @@ impl Operation<'_> {
             let body = entry["adapter_body"]
                 .as_str()
                 .ok_or_else(Failure::internal)?;
-            return self.apply_dispatch_claim(&entry, stage, body.as_bytes());
+            return self.apply_dispatch_claim(&entry, stage, body.as_bytes(), None);
         }
 
         if stages.len() > 1 {
@@ -833,7 +890,8 @@ impl Operation<'_> {
                 return Ok(receipt);
             }
         }
-        let (candidates, _) = self.dispatch_candidates(&scope, &stages, true)?;
+        let filter = Filter::new(self, input.worker_selection.clone())?;
+        let (candidates, _) = self.dispatch_candidates(&scope, &stages, true, Some(&filter))?;
         let mut tasks = Vec::new();
         for candidate in candidates {
             let task = candidate["task_id"]
@@ -873,14 +931,14 @@ impl Operation<'_> {
                     "the selected integration task requires fresh provider observation",
                 ));
             }
-            self.record_dispatch_waiter(&scope, &stages, input.lease_seconds as u64)?;
+            self.record_dispatch_waiter(&scope, &stages, input.lease_seconds as u64, &filter)?;
             return Ok(json!({"task_id": null, "lease": null}));
         };
         let stage = selected_stage(&row, &stages)?;
         let body = claim_payload(&row, &input, stage);
         let bytes = serde_json::to_string(&body).map_err(|_| Failure::internal())?;
         let entry = json!({"task_id": row["task_id"], "role": row["claim_role"]});
-        let response = self.apply_dispatch_claim(&entry, stage, bytes.as_bytes())?;
+        let response = self.apply_dispatch_claim(&entry, stage, bytes.as_bytes(), Some(&filter))?;
         self.record_dispatch_claim(&input, &digest, &entry, stage, Some(&bytes), None)?;
         Ok(response)
     }
@@ -892,11 +950,12 @@ impl Operation<'_> {
         scope: &DispatchScope,
         stages: &[DispatchStage],
         lease_seconds: u64,
+        filter: &Filter,
     ) -> Result<(), Failure> {
         if stages.len() == 1 {
             self.clear_dispatch_waiter(scope, false)?;
         }
-        let (candidates, _) = self.dispatch_candidates(scope, stages, false)?;
+        let (candidates, _) = self.dispatch_candidates(scope, stages, false, Some(filter))?;
         // One signed poll represents demand for one role. Provider evidence
         // cannot establish demand before the claim adapter validates it.
         let mut row = None;
@@ -937,6 +996,20 @@ impl Operation<'_> {
               row["task_id"].clone(), row["step"]["grant_id"].clone(),
               row["step"]["expected_sequence"].clone(), row["queued_at"].clone(), json!(expires_at)],
         )?;
+        if let Some(revision) = filter.policy_revision(self) {
+            self.query(
+                "INSERT INTO workflow_dispatch_waiter_eligibility
+                   (actor, phase_id, stage, eligibility_revision, work_revision)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                &[
+                    json!(self.req.principal),
+                    json!(scope.phase),
+                    row["stage"].clone(),
+                    json!(revision),
+                    row["work_revision"].clone(),
+                ],
+            )?;
+        }
         Ok(())
     }
 
@@ -962,11 +1035,15 @@ impl Operation<'_> {
     fn yield_dispatch_slot(&self, stage: DispatchStage, row: &Value) -> Result<bool, Failure> {
         let waiters = self.query(
             "SELECT DISTINCT waiter.actor, waiter.phase_id, waiter.stage, waiter.task_id,
-                             waiter.grant_id, waiter.expected_sequence, waiter.queued_at
+                             waiter.grant_id, waiter.expected_sequence, waiter.queued_at,
+                             eligibility.eligibility_revision, eligibility.work_revision
                FROM workflow_phase_members member
                JOIN workflow_phase_schedule_policy policy USING (phase_id)
                JOIN workflow_phase_members peer ON peer.phase_id = policy.phase_id
                JOIN workflow_dispatch_waiters waiter ON waiter.task_id = peer.task_id
+               LEFT JOIN workflow_dispatch_waiter_eligibility eligibility
+                   ON (eligibility.actor, eligibility.phase_id, eligibility.stage) =
+                      (waiter.actor, waiter.phase_id, waiter.stage)
               WHERE member.task_id = ?1 AND waiter.stage <> ?2 AND waiter.actor <> ?3
                 AND waiter.expires_at > ?4 AND waiter.queued_at < ?5
                 AND waiter.queued_at <= ?4 - policy.aging_seconds * 1000000
@@ -1034,9 +1111,20 @@ impl Operation<'_> {
             Err(err) if matches!(err.status, 403 | 404) => return Ok(false),
             Err(err) => return Err(err),
         }
-        let (candidates, _) = operation.dispatch_candidates(&scope, &[scope.stage], true)?;
+        let filter = Filter::new(&operation, None)?;
+        let pinned = waiter["eligibility_revision"].as_u64();
+        if pinned.is_some() && pinned != filter.policy_revision(&operation) {
+            return Ok(false);
+        }
+        let (candidates, _) = operation.dispatch_candidates(
+            &scope,
+            &[scope.stage],
+            true,
+            pinned.is_none().then_some(&filter),
+        )?;
         Ok(candidates.iter().any(|candidate| {
-            candidate["requires_provider_observation"] != true
+            (pinned.is_none() || candidate["work_revision"] == waiter["work_revision"])
+                && candidate["requires_provider_observation"] != true
                 && candidate["step"]["grant_id"] == waiter["grant_id"]
                 && candidate["step"]["expected_sequence"] == waiter["expected_sequence"]
                 && candidate["queued_at"] == waiter["queued_at"]
@@ -1070,6 +1158,7 @@ impl Operation<'_> {
         entry: &Value,
         stage: DispatchStage,
         bytes: &[u8],
+        filter: Option<&Filter>,
     ) -> Result<Value, Failure> {
         let task = entry["task_id"].as_str().ok_or_else(Failure::internal)?;
         let suffix = match stage {
@@ -1091,6 +1180,9 @@ impl Operation<'_> {
         operation.evidence = self.evidence;
         operation.mechanism = self.mechanism;
         operation.credential_expires_at = self.credential_expires_at;
+        // Keep worker labels in this authenticated operation only. The adapter
+        // body is recorded and replayed exactly, independent of these labels.
+        operation.dispatch_selection = filter;
         let lease = match stage {
             DispatchStage::Build => operation.claim_preview_lease(task)?,
             DispatchStage::Review => operation.claim_preview_review_lease(task)?,
@@ -1180,6 +1272,7 @@ mod tests {
             lease_seconds: 30,
             operation_key: "fixture".into(),
             provider_observation: Some(witness.clone()),
+            worker_selection: None,
         };
         let row = json!({
             "workflow_digest": "incoming-digest", "work_revision": 42,

@@ -76,6 +76,7 @@ mod task_deferral_tests;
 mod task_deferrals;
 mod tasks;
 mod watch;
+mod worker_selection;
 mod workflow_activations;
 mod workflow_artifacts;
 #[cfg(feature = "workflow-role-preview")]
@@ -292,6 +293,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0123_completion_suggestions.sql"),
     include_str!("../../../migrations/0124_task_secret_authoring.sql"),
     include_str!("../../../migrations/0125_project_eligibility_policy.sql"),
+    include_str!("../../../migrations/0126_dispatch_waiter_eligibility.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1206,6 +1208,11 @@ fn dispatch_route(
                 .get_claim_context(id, *view == "intake")
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", "worker-selection"]) if req.route == path => {
+            return operation
+                .worker_selection_protocol()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", "ready"]) => {
             return operation
                 .ready_tasks()
@@ -1216,9 +1223,13 @@ fn dispatch_route(
                 .blocked_tasks()
                 .map(|body| Reply { status: 200, body });
         }
-        ("GET", ["tasks", id, "why"]) if req.route == path => {
+        ("GET", ["tasks", id, "why"]) => {
+            let (after, _, selection) = dispatch_explanation::queue_arguments(&req.route, false)?;
+            if !after.is_empty() {
+                return Err(Failure::bad_request("why does not accept a queue cursor"));
+            }
             return operation
-                .explain_ordinary_task(id)
+                .explain_ordinary_selection(id, selection)
                 .map(|body| Reply { status: 200, body });
         }
         ("GET", ["tasks", "queue-summary"]) if req.route == path => {
@@ -1867,6 +1878,8 @@ struct Operation<'a> {
     evidence: Option<&'a PoolEvidence>,
     mechanism: Option<&'static str>,
     credential_expires_at: Option<i64>,
+    #[cfg(feature = "workflow-role-preview")]
+    dispatch_selection: Option<&'a worker_selection::Filter>,
     audited_mutations: RefCell<BTreeSet<(&'static str, String, String)>>,
 }
 
@@ -1880,6 +1893,8 @@ impl<'a> Operation<'a> {
             evidence: None,
             mechanism: None,
             credential_expires_at: None,
+            #[cfg(feature = "workflow-role-preview")]
+            dispatch_selection: None,
             audited_mutations: RefCell::default(),
         }
     }

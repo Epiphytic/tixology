@@ -17,6 +17,17 @@ pub fn is_loopback(url: &Url) -> bool {
     }
 }
 
+/// Decode one query component using the HTTP form encoding.
+pub fn decode_query_component(component: &str) -> Option<String> {
+    if component.contains(['&', '=']) {
+        return None;
+    }
+    let query = format!("value={component}");
+    url::form_urlencoded::parse(query.as_bytes())
+        .next()
+        .map(|(_, value)| value.into_owned())
+}
+
 pub fn canonical_origin(origin: &str) -> Result<(&str, Url), &'static str> {
     let origin = origin.strip_suffix('/').unwrap_or(origin);
     let parsed = Url::parse(origin).map_err(|_| "expected an HTTP(S) origin")?;

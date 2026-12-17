@@ -251,7 +251,7 @@ impl Operation<'_> {
         task_filter: Option<&str>,
     ) -> Result<Value, Failure> {
         self.require_preview_signed_body()?;
-        self.scoped_phase_candidates(phase, task_filter, true)
+        self.scoped_phase_candidates(phase, task_filter, true, None)
     }
 
     pub(crate) fn scoped_phase_candidates(
@@ -259,6 +259,7 @@ impl Operation<'_> {
         phase: &str,
         task_filter: Option<&str>,
         require_capacity: bool,
+        worker_filter: Option<&crate::worker_selection::Filter>,
     ) -> Result<Value, Failure> {
         let policy = self.schedule_policy(phase)?;
         let aging = policy["aging_seconds"]
@@ -267,14 +268,13 @@ impl Operation<'_> {
             * MICROS;
         let mut candidates = Vec::new();
         let mut alerts = Vec::new();
-        let rows = self.schedule_candidate_rows(phase, task_filter, false)?;
+        let rows = self.schedule_candidate_rows(phase, task_filter, worker_filter.is_some())?;
         for row in rows {
             let task = row["id"].as_str().ok_or_else(Failure::internal)?;
             let path = row["path"].as_str().ok_or_else(Failure::internal)?;
             if !self.permitted("task", path, READ)? || !self.workflow_phase_ready(task)? {
                 continue;
             }
-            let projection = self.read_workflow(task)?;
             let mut blocked_stages = Vec::new();
             for role in self.query(
                 "SELECT DISTINCT role FROM workflow_working_role_leases WHERE task_id = ?1",
@@ -292,6 +292,14 @@ impl Operation<'_> {
                 alerts.push(json!({"task_id": task, "stage": stage.name(), "role": role, "expired_leases": expiries}));
                 blocked_stages.push(role.to_owned());
             }
+            if worker_filter.is_some_and(|filter| {
+                row["document"]
+                    .as_str()
+                    .is_none_or(|document| filter.reason(self, document).is_some())
+            }) {
+                continue;
+            }
+            let projection = self.read_workflow(task)?;
             for step in projection["steps"].as_array().into_iter().flatten() {
                 let Some(stage) = ScheduleStage::from_step(step) else {
                     continue;

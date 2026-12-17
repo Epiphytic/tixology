@@ -315,3 +315,48 @@ Use `--profile 120` to check a project with more than one list page.
 cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
 python3 qa/ticket_lint_hosts.py --cli crates/cli/target/debug/tix
 ```
+
+### Select work for a worker
+
+Ready and claim operations compare task requirements with the public
+capability labels supplied for that invocation. A missing label excludes
+a task that requires that label. Tasks with no requirements are eligible
+for selection. To see the backlog, use `tix list`.
+
+```sh
+labels=$(tix worker-capabilities --capabilities '{"harness":"codex","llm":"gpt-6"}')
+tix ready --worker-capabilities "$labels"
+tix why TICKET --worker-capabilities "$labels"
+tix claim-next --worker-capabilities "$labels"
+```
+
+Use the same labels with `tix ready --stage build --phase PHASE` and
+`tix claim-next --stage build --phase PHASE`. Use
+`--eligibility-revision REVISION` with the revision from
+`tix eligibility-policy` to check the same vocabulary on later
+pages or on a claim. Refresh the vocabulary if its revision changes.
+Use public labels only.
+
+Use `--ignore-worker-requirements` for one ready, why, blocked or
+claim command that must omit advisory matching. This option cannot
+change grants, active leases, holds, dependencies, workflow policy,
+provider readiness or secret delivery authority. Revise requirements
+that are outside the current vocabulary before you claim the task. Current leases and
+identical claim receipts remain available for recovery. A new claim
+checks the current task before it acquires a lease.
+
+Explicit selection options require host support for worker selection
+version 1. The CLI checks that support before it sends the operation.
+Clients that send no selection supply no capability labels. Use
+`tix why` to see which keys are missing or do not match on a readable
+ticket. If a requirement is outside the current vocabulary, revise
+the requirement or update the project vocabulary.
+
+Signed clients use `GET /tasks/worker-selection` to discover the
+selection version. Send `worker_selection` as a JSON object in the
+claim request body or as a URL-encoded JSON query parameter for ready,
+blocked and why. Use `version: 1`, an optional `capabilities` map,
+an optional `ignore_preferences` boolean and an optional
+`policy_revision`. Keep that object with a coordinated exact claim when
+you retry the operation. A dispatch cursor for explicit selection also
+requires the same selection and vocabulary revision.
