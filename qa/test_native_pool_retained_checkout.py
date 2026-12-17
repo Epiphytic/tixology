@@ -37,6 +37,9 @@ class RetainedCheckout(unittest.TestCase):
             for name in ("guardian.py", "rollover.py", "expired_reassignment.py",
                          "recovery-common.py", "detached_release.py"):
                 shutil.copyfile(options.runtime / name, native / name)
+            for name in ("builder_roster.py", "provider_capacity.py"):
+                if (options.runtime / name).is_file():
+                    shutil.copyfile(options.runtime / name, native / name)
             test = Path(__file__).resolve()
             installer = test.parents[1] / "deploy/hourly-build-check/install.py"
             prior = {}
@@ -171,6 +174,8 @@ def exercise(state, phase):
             assert row["active_claim"] and not row["host_pids"] and "operation" not in row, row
             assert supervision.classify(row, now, set(), set()) == "claimed_without_host"
             assert pool.retained_occupied(2, path) is False
+            with patch.object(observer, "enrolled_checkout", return_value=None):
+                assert guardian.retained_custody(2, [path], identity) is False
             guardian.tick(2, now + 10)
             assert not (slot / "guardian-slot.json").exists()
             assert custody == {file: file.read_bytes() for file in protected_files}
