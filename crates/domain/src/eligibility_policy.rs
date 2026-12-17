@@ -60,21 +60,31 @@ fn unavailable() -> Failure {
 
 impl Operation<'_> {
     pub(super) fn eligibility_policy(&self) -> Result<Policy, Failure> {
-        let row = self.query(
-            "SELECT revision, fields FROM project_eligibility_policy_revisions ORDER BY revision DESC LIMIT 1",
-            &[],
-        ).map_err(|_| unavailable())?.pop();
-        let (revision, fields) = match row {
-            None => (0, BTreeMap::new()),
-            Some(row) => (
-                row["revision"].as_u64().ok_or_else(unavailable)?,
-                serde_json::from_str(row["fields"].as_str().ok_or_else(unavailable)?)
-                    .map_err(|_| unavailable())?,
-            ),
+        let row = self
+            .query(
+                "SELECT revision, schema_version, fields FROM project_eligibility_policy_revisions
+             ORDER BY revision DESC LIMIT 1",
+                &[],
+            )
+            .map_err(|_| unavailable())?
+            .pop();
+        let Some(row) = row else {
+            return Policy::new(0, BTreeMap::new()).map_err(|_| unavailable());
         };
-        let policy = Policy::new(revision, fields).map_err(|_| unavailable())?;
+        let revision = row["revision"].as_u64().ok_or_else(unavailable)?;
+        let unavailable_revision = || {
+            let mut failure = unavailable();
+            failure.body["current_revision"] = json!(revision);
+            failure
+        };
+        if row["schema_version"].as_u64() != Some(u64::from(VERSION)) {
+            return Err(unavailable_revision());
+        }
+        let fields = serde_json::from_str(row["fields"].as_str().ok_or_else(unavailable_revision)?)
+            .map_err(|_| unavailable_revision())?;
+        let policy = Policy::new(revision, fields).map_err(|_| unavailable_revision())?;
         if policy.has_mandatory_fields() {
-            return Err(unavailable());
+            return Err(unavailable_revision());
         }
         Ok(policy)
     }
@@ -128,11 +138,17 @@ impl Operation<'_> {
                 "unsupported eligibility policy version",
             ));
         }
-        let current = self.eligibility_policy()?;
-        if input.expected_revision != current.revision || current.revision >= MAX_REVISION {
+        // Recover an unavailable catalog by replacing it at its exact revision.
+        let current = self.query(
+            "SELECT revision FROM project_eligibility_policy_revisions ORDER BY revision DESC LIMIT 1",
+            &[],
+        ).map_err(|_| unavailable())?.pop()
+            .map_or(Some(0), |row| row["revision"].as_u64())
+            .ok_or_else(unavailable)?;
+        if input.expected_revision != current || current >= MAX_REVISION {
             return Err(Failure::new(409, "eligibility policy revision conflict"));
         }
-        let next = Policy::new(current.revision + 1, input.fields).map_err(Failure::bad_request)?;
+        let next = Policy::new(current + 1, input.fields).map_err(Failure::bad_request)?;
         if next.has_mandatory_fields() {
             return Err(Failure::new(
                 409,
@@ -140,9 +156,9 @@ impl Operation<'_> {
             ));
         }
         self.query(
-            "INSERT INTO project_eligibility_policy_revisions(revision,fields,actor,event_id,recorded_at)
-             VALUES (?1,?2,?3,?4,?5)",
-            &[json!(next.revision), json!(json!(next.fields()).to_string()), json!(self.req.principal),
+            "INSERT INTO project_eligibility_policy_revisions(revision,schema_version,fields,actor,event_id,recorded_at)
+             VALUES (?1,?2,?3,?4,?5,?6)",
+            &[json!(next.revision), json!(VERSION), json!(json!(next.fields()).to_string()), json!(self.req.principal),
               json!(self.req.event_id), json!(self.now_micros)],
         )?;
         Ok(json!(next))
@@ -152,6 +168,11 @@ impl Operation<'_> {
         let Some(value) = document.get(REQUIREMENTS_FIELD) else {
             return Ok(());
         };
+        if !value.is_object() {
+            return Err(Failure::bad_request(
+                "execution_requirements must be an object",
+            ));
+        }
         let requirements = ExecutionRequirements::deserialize(value)
             .map_err(|_| Failure::bad_request("invalid execution_requirements"))?;
         self.eligibility_policy()?
@@ -230,7 +251,11 @@ mod tests {
     #[test]
     fn migration_preserves_old_tasks_and_keeps_policy_revisions_immutable() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
-        let (previous, migrations) = crate::MIGRATIONS.split_at(124);
+        let index = crate::MIGRATIONS
+            .iter()
+            .position(|sql| sql.contains("CREATE TABLE project_eligibility_policy_revisions"))
+            .unwrap();
+        let (previous, migrations) = crate::MIGRATIONS.split_at(index);
         let migration = migrations[0];
         for sql in previous {
             db.execute_batch(sql).unwrap();
@@ -258,7 +283,7 @@ mod tests {
             .unwrap(),
             0
         );
-        db.execute_batch("INSERT INTO project_eligibility_policy_revisions VALUES (1, '{}', 'actor', 'event', 1)").unwrap();
+        db.execute_batch("INSERT INTO project_eligibility_policy_revisions VALUES (1, 1, '{}', 'actor', 'event', 1)").unwrap();
         assert!(
             db.execute_batch("UPDATE project_eligibility_policy_revisions SET fields = '{}'")
                 .is_err()
@@ -295,6 +320,10 @@ mod tests {
         };
         let root = "urn:tixology:project:fixture:eligibility";
         assert_eq!(
+            objects(root, "eligibilityVersion"),
+            [r#""1"^^<http://www.w3.org/2001/XMLSchema#integer>"#]
+        );
+        assert_eq!(
             objects(root, "eligibilityRevision"),
             ["\"3\"^^<http://www.w3.org/2001/XMLSchema#integer>"]
         );
@@ -319,6 +348,13 @@ mod tests {
                 .map(Value::to_string)
                 .collect::<Vec<_>>();
             assert_eq!(objects(&subject, "eligibilityAllowedValue"), allowed);
+            let open = field["allowed_values"].is_null();
+            assert_eq!(
+                objects(&subject, "eligibilityOpen"),
+                [format!(
+                    r#""{open}"^^<http://www.w3.org/2001/XMLSchema#boolean>"#
+                )]
+            );
         }
     }
 }

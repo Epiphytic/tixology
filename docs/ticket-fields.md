@@ -128,6 +128,9 @@ Use `tix eligibility-policy --validate FILE` to check a label map
 before you use it. Put the map in `labels` and set `kind` to
 `requirements` or `capabilities`. A successful check returns the
 revision that it applied. A failed policy read prevents validation.
+If a saved revision has an unsupported policy format, the reader
+returns its number as `current_revision`. An administrator can use
+that number to replace the policy with a supported revision.
 
 A preference helps select a worker. A mandatory condition requires
 matching labels from trusted session evidence. The service rejects

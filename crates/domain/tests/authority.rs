@@ -2144,6 +2144,51 @@ fn accepts_namespaced_jwt_principals_in_delegation_reassignment_and_revocation()
 }
 
 #[test]
+fn eligibility_policy_admin_can_replace_an_unavailable_revision() {
+    let mut host = Host::new();
+    let route = "/eligibility-policy";
+    host.invoke(OP, "POST", "/bootstrap", json!({"recipient":ROOT}), 201);
+    host.conn
+        .execute_batch(
+            "INSERT INTO project_eligibility_policy_revisions
+         VALUES (1, 2, '{}', 'fixture', 'fixture-event', 1)",
+        )
+        .unwrap();
+    let reply = host.invoke(ROOT, "GET", route, Value::Null, 503);
+    assert_eq!(reply["current_revision"], 1);
+    host.invoke(
+        ROOT,
+        "POST",
+        "/eligibility-policy/validate",
+        json!({"kind":"requirements","labels":{"llm":"fixture"}}),
+        503,
+    );
+    host.invoke(
+        CHILD,
+        "PUT",
+        route,
+        json!({"version":1,"expected_revision":1,"fields":{}}),
+        403,
+    );
+    host.invoke(
+        ROOT,
+        "PUT",
+        route,
+        json!({"version":1,"expected_revision":0,"fields":{}}),
+        409,
+    );
+    let restored = host.invoke(
+        ROOT,
+        "PUT",
+        route,
+        json!({"version":1,"expected_revision":1,"fields":{}}),
+        200,
+    );
+    assert_eq!(restored["revision"], 2);
+    assert_eq!(host.invoke(ROOT, "GET", route, Value::Null, 200), restored);
+}
+
+#[test]
 fn classifies_only_supported_post_query_routes_as_read_only() {
     use tixology_domain::is_read_only;
     for route in [

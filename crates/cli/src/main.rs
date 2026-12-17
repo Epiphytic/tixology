@@ -413,7 +413,7 @@ enum Command {
         /// Include the current vocabulary as Turtle in the JSON response
         #[arg(long, conflicts_with = "validate")]
         rdf: bool,
-        /// Validate a capability or requirement label map from a JSON file
+        /// Validate a JSON file with kind and labels fields for requirements or capabilities
         #[arg(long, value_name = "FILE")]
         validate: Option<std::path::PathBuf>,
     },
