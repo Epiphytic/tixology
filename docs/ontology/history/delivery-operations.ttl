@@ -1826,7 +1826,9 @@ tx:history tx:includes tx:supervisedSecretProviderChange .
 
 tx:supervisedSecretProviderChange a tx:PullRequest ;
     rdfs:label "feat(secrets): supervise scoped providers before dispatch" ;
-    tx:number 495 ; tx:state "open" ;
+    tx:number 495 ; tx:state "merged" ;
+    tx:mergeCommit commit:05485e88530b8d22be640f20e0ce1de0305baa34 ;
+    tx:mergedAt "2026-12-17T18:12:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/495> ;
     tx:workItem "finding-92c358c9569193920a4e6e39d13487e7d138673a1f8889e4a7282b9f41abbb20" ;
     tx:follows tx:executionRequirementsChange ;
@@ -3536,3 +3538,18 @@ tx:signLocalCopyAfterAttestation a tx:Decision ;
     tx:affects tx:cliInstaller, tx:scheduledStableUpdates ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py> .
+
+tx:history tx:includes tx:phaseRelease1410 .
+
+tx:phaseRelease1410 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.41.0" ;
+    tx:number 496 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/496> ;
+    tx:follows tx:supervisedSecretProviderChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.41.0 release notes for PRs 491 through 495. The features in PRs 491, 493 and 495 set the minor version increment. Link the candidate to the specification and record the merge of PR 495." ;
+    tx:verification "Preparation run 50123253924 succeeded at 05485e88. All five entries match the first-parent commits and subjects in order since v1.40.0. The 982-byte file has SHA-256 9e7ae0a97d185c0be720079f46004538bef20779ee3270ce1edabc867b9df2ab." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/496/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50123253924>,
+        <https://github.com/Epiphytic/tixology/blob/09630066624ebe11ccde85ea0c2da955c91ce94f/releases/v1.41.0.md>,
+        commit:09630066624ebe11ccde85ea0c2da955c91ce94f .
