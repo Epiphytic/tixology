@@ -55,6 +55,7 @@ pub use pools::PoolEvidence;
 mod proposals;
 mod provision;
 mod search;
+mod secret_authoring;
 mod secrets;
 mod task_claim_review;
 mod task_detached_review;
@@ -288,6 +289,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0121_task_deferrals.sql"),
     include_str!("../../../migrations/0122_phase_plan_receipts.sql"),
     include_str!("../../../migrations/0123_completion_suggestions.sql"),
+    include_str!("../../../migrations/0124_task_secret_authoring.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -688,6 +690,17 @@ fn dispatch_route(
                 .get_secret_catalog(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["secrets", "authoring-policy"]) if req.route == path => {
+            return operation
+                .get_secret_authoring_policy()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["secrets", "authoring-preview"]) if req.route == path => {
+            return operation
+                .preview_secret_authoring()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("PUT", ["secrets", "authoring-policy"]) if req.route == path => false,
         ("GET", ["secrets", "relay"]) => {
             return operation
                 .authorize_secret_relay()
@@ -1501,6 +1514,7 @@ fn dispatch_route(
     }
     let body = match parts {
         ["proposals"] => operation.propose(),
+        ["secrets", "authoring-policy"] => operation.put_secret_authoring_policy(),
         ["secrets", action] => operation.manage_secrets(action),
         #[cfg(feature = "workflow-role-preview")]
         ["proposals", id, "staged", "approve"] => operation.approve_staged_follow_up(id),

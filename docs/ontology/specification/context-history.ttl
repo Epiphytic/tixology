@@ -361,14 +361,15 @@ tx:taskProgressHandoffs a tx:Capability ;
 
 tx:signedTaskLifecyclePolicy a tx:Capability ;
     rdfs:label "Enforce signed rule checks at task lifecycle transitions" ;
-    rdfs:comment "A signed lifecycle rule can specify admission fields, solvability, prerequisite tix, builder skills and qualifications, independent review criteria and completion outcomes. Submission reports warnings. Acceptance checks current policy and pins applicable signed rule revisions. Batch phase admission rolls back on failure. When solvability is required, feasible and conditional outcomes permit admission.",
+    rdfs:comment "A signed lifecycle rule can specify admission fields, solvability, prerequisite tix, builder skills and qualifications, independent review criteria and completion outcomes. If an admission rule requires execution_requirements, only a valid nonempty map satisfies that field. Submission reports warnings. Acceptance checks current policy and pins applicable signed rule revisions. Batch phase admission rolls back on failure. When solvability is required, feasible and conditional outcomes permit admission.",
         "Claim and dispatch check admission, completed prerequisites and the exact authenticated builder principal's qualifications. Authorized reacceptance can replace or clear a pin with the expected policy fingerprint. A valid lease survives reacceptance. Required review evidence must bind the current policy and exact review. Managed criterion evidence uses attempt-specific technical approval. All applicable completion outcome lists must permit the action." ;
     tx:partOf tx:effectiveTicketPolicy ;
     rdfs:seeAlso tx:phaseAcceptanceGates, tx:transactionalGraphSolvabilityGuard, tx:signedTaskLifecyclePolicyChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-policy.md#require-checks-at-task-transitions> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0120_task_lifecycle_policy.sql> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/task_lifecycle_policy.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/knowledge_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/task_lifecycle_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/lifecycle_policy_closeouts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 

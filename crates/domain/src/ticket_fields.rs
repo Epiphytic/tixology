@@ -3,6 +3,7 @@
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use tixology::execution_capabilities::{ExecutionRequirements, REQUIREMENTS_FIELD};
 
 use crate::{Failure, external_references::validate_references};
 
@@ -39,6 +40,7 @@ pub enum Field<'a> {
     Date(NaiveDate),
     Timestamp(DateTime<FixedOffset>),
     ExternalReferences(&'a [Value]),
+    ExecutionRequirements(ExecutionRequirements),
 }
 
 pub fn schema(document: &Value) -> Schema<'_> {
@@ -89,6 +91,11 @@ fn decode<'a>(name: &str, value: Option<&'a Value>) -> Option<Field<'a>> {
         | "supersedes" | "superseded_by" | "resolution" => |value| value.as_str().map(Field::Text),
         "required_skills" | "files" => |value| strings(value).map(Field::Items),
         "defer_until" | "due_date" => date,
+        REQUIREMENTS_FIELD => |value| {
+            ExecutionRequirements::deserialize(value)
+                .ok()
+                .map(Field::ExecutionRequirements)
+        },
         EXTERNAL_REFERENCES => {
             return Some(match value {
                 None => Field::Missing,
@@ -126,6 +133,10 @@ pub(crate) fn validate_patch(document: &Value, patch: &Map<String, Value>) -> Re
         ));
     }
     for (name, value) in patch {
+        if name == crate::secret_authoring::FIELD {
+            crate::secret_authoring::validate_patch(value)?;
+            continue;
+        }
         if name == VERSION_KEY {
             if value.as_u64() != Some(1) {
                 return Err(Failure::bad_request("unsupported ticket schema version"));
@@ -139,6 +150,20 @@ pub(crate) fn validate_patch(document: &Value, patch: &Map<String, Value>) -> Re
             }
             Some(_) => {}
         }
+    }
+    Ok(())
+}
+
+pub(super) fn validate_execution_requirements(document: &Value) -> Result<(), Failure> {
+    if let Some(value) = document.get(REQUIREMENTS_FIELD) {
+        if !value.is_object() {
+            return Err(Failure::bad_request(
+                "execution_requirements must be an object",
+            ));
+        }
+        ExecutionRequirements::deserialize(value).map_err(|error| {
+            Failure::bad_request(format!("invalid execution_requirements: {error}"))
+        })?;
     }
     Ok(())
 }

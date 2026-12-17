@@ -165,6 +165,20 @@ impl Operation<'_> {
         Ok(self.claim_lineage(ancestor)? == json!(saved[index..]))
     }
 
+    pub(super) fn secret_authoring_revision_document(
+        &self,
+        node: &StoredNode,
+    ) -> Result<Value, Failure> {
+        let document = match self.work_state(&node.id)? {
+            Some(state) => {
+                let head = state.pending_revision.unwrap_or(state.effective_revision);
+                self.revision_content(&self.revision_row(&node.id, head)?)?
+            }
+            None => node.response()?,
+        };
+        Ok(document["document"].clone())
+    }
+
     fn current_work_content(&self, node: &StoredNode) -> Result<Value, Failure> {
         let assignee = self
             .query(

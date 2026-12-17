@@ -3,6 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+pub mod execution_capabilities;
 #[cfg(feature = "rdf")]
 pub mod rdf;
 pub mod redaction;
@@ -137,7 +138,7 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
             && (route == "/imports/rdf-mirror/status"
                 || route == "/imports/validate"
                 || matches!(route, "/graph/check" | "/graph/dependencies")
-                || route == "/tasks/add/preview"
+                || matches!(route, "/tasks/add/preview" | "/secrets/authoring-preview")
                 || route == "/memory-eligibility"
                 || matches!(route, "/tasks/list" | "/tasks/duplicates")
                 || route == "/workflow/stale"

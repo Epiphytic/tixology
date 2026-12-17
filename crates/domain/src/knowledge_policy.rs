@@ -1309,6 +1309,7 @@ fn admission_field_present(document: &Value, field: &str) -> bool {
             !items.is_empty() && items.iter().all(|item| !item.trim().is_empty())
         }
         Some(Field::ExternalReferences(items)) => !items.is_empty(),
+        Some(Field::ExecutionRequirements(requirements)) => !requirements.is_empty(),
         Some(Field::Missing | Field::Malformed(_)) => false,
         Some(_) => true,
         None => match document.get(field) {
@@ -1318,5 +1319,20 @@ fn admission_field_present(document: &Value, field: &str) -> bool {
             Some(Value::Bool(_) | Value::Number(_)) => true,
             _ => false,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_execution_requirements_do_not_satisfy_admission() {
+        let field = tixology::execution_capabilities::REQUIREMENTS_FIELD;
+        assert!(!admission_field_present(&json!({field:{}}), field));
+        assert!(admission_field_present(
+            &json!({field:{"host.os":"linux"}}),
+            field
+        ));
     }
 }

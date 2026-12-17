@@ -4,7 +4,10 @@ use clap::{Args, ValueEnum};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use tixology::ticket_lint::Format;
+use tixology::{
+    execution_capabilities::{ExecutionRequirements, REQUIREMENTS_FIELD},
+    ticket_lint::Format,
+};
 
 use crate::{CliError, failure, input_error, knowledge::Connection, read_json, validate_id};
 
@@ -32,6 +35,15 @@ pub(crate) struct Template {
     /// Ticket type
     #[arg(value_enum)]
     kind: Kind,
+    /// Preview project defaults for this canonical task path
+    #[arg(long)]
+    pub(crate) path: Option<String>,
+    /// Add a named logical secret reference. Can be repeated.
+    #[arg(long, requires = "path")]
+    secret_reference: Vec<String>,
+    /// Set the execution requirements in the draft document
+    #[arg(long, value_name = "JSON", value_parser = crate::parse_capability_map::<ExecutionRequirements>)]
+    execution_requirements: Option<ExecutionRequirements>,
     /// Read project rule overrides from this JSON file
     #[arg(long, value_name = "FILE")]
     rules: Option<PathBuf>,
@@ -149,7 +161,11 @@ fn rules(
     Ok(rules)
 }
 
-pub(crate) fn template(args: &Template, project: Option<&str>) -> Result<(), CliError> {
+pub(crate) fn template(
+    args: &Template,
+    project: Option<&str>,
+    connection: Option<&Connection<'_>>,
+) -> Result<(), CliError> {
     let rules = rules(args.rules.as_deref(), project)?;
     let mut document = Map::from_iter([
         ("ticket_schema_version".to_owned(), json!(1)),
@@ -157,20 +173,52 @@ pub(crate) fn template(args: &Template, project: Option<&str>) -> Result<(), Cli
         ("draft".to_owned(), json!(true)),
     ]);
     for rule in rules.get(&args.kind).into_iter().flatten() {
+        if rule.field == REQUIREMENTS_FIELD {
+            continue;
+        }
         let placeholder = match rule.format {
             Format::Text => json!(""),
             Format::TextOrItems => json!([]),
         };
         document.insert(rule.field.clone(), placeholder);
     }
+    if let Some(requirements) = &args.execution_requirements {
+        document.insert(REQUIREMENTS_FIELD.to_owned(), json!(requirements));
+    }
+    if let Some(path) = &args.path {
+        let connection =
+            connection.ok_or_else(|| input_error("select a project for this task path"))?;
+        if !args.secret_reference.is_empty() {
+            document.insert(
+                "secret_references".into(),
+                json!({"explicit": args.secret_reference}),
+            );
+        }
+        let preview = connection.preview_task_secret_references(path, &document)?;
+        if preview["secret_references"].is_null() {
+            document.remove("secret_references");
+        } else {
+            document.insert(
+                "secret_references".into(),
+                preview["secret_references"].clone(),
+            );
+        }
+    }
     writeln!(std::io::stdout().lock(), "{}", Value::Object(document)).map_err(failure)
 }
 
-fn problem(value: Option<&Value>, format: Format) -> Option<&'static str> {
+fn problem(value: Option<&Value>, rule: &Rule) -> Option<&'static str> {
+    if rule.field == REQUIREMENTS_FIELD {
+        return match value.map(ExecutionRequirements::deserialize) {
+            None => Some("missing"),
+            Some(Ok(requirements)) => requirements.is_empty().then_some("empty"),
+            Some(Err(_)) => Some("malformed"),
+        };
+    }
     match value {
         None => Some("missing"),
         Some(Value::String(text)) => text.trim().is_empty().then_some("empty"),
-        Some(Value::Array(items)) if matches!(format, Format::TextOrItems) => {
+        Some(Value::Array(items)) if matches!(rule.format, Format::TextOrItems) => {
             if items.iter().any(|item| !item.is_string()) {
                 Some("malformed")
             } else if items.is_empty()
@@ -230,7 +278,7 @@ impl Report {
             return Ok(());
         };
         for rule in rules.get(&kind).into_iter().flatten() {
-            if let Some(code) = problem(document.get(&rule.field), rule.format) {
+            if let Some(code) = problem(document.get(&rule.field), rule) {
                 self.findings.push(Finding {
                     ticket: ticket.into(),
                     kind: Some(kind),

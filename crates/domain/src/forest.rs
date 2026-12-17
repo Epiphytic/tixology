@@ -1,11 +1,12 @@
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
-use tixology::Node;
+use tixology::{Node, execution_capabilities::REQUIREMENTS_FIELD};
 
 use crate::{
     Failure, Operation,
     authority::{APPEND, READ, WRITE},
     external_references::validate_document,
+    ticket_fields::validate_execution_requirements,
     validate_id,
 };
 
@@ -222,7 +223,7 @@ impl Operation<'_> {
         document: Value,
         node: Node,
         priority: u8,
-    ) -> Result<(), Failure> {
+    ) -> Result<Value, Failure> {
         self.insert_validated_node_with_acceptance(
             document,
             node,
@@ -230,13 +231,12 @@ impl Operation<'_> {
             None,
             None,
             NewTaskAcceptance::Plan,
-        )?;
-        Ok(())
+        )
     }
 
     fn insert_validated_node_with_acceptance(
         &self,
-        document: Value,
+        mut document: Value,
         node: Node,
         priority: u8,
         task_id: Option<String>,
@@ -244,6 +244,10 @@ impl Operation<'_> {
         acceptance: NewTaskAcceptance,
     ) -> Result<Value, Failure> {
         validate_document(&document)?;
+        if tree(&node.path) == "task" {
+            validate_execution_requirements(&document)?;
+        }
+        self.author_secret_references(&node.path, &mut document, None)?;
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
         let duplicates = if tree(&node.path) == "task" {
             self.check_proposed_duplicates(&node, &document, false)?
@@ -330,12 +334,23 @@ impl Operation<'_> {
                         content["title"] = json!(title);
                     }
                     if let Some(mut document) = input.document {
+                        let previous = &content["document"];
                         if document.get("externalReferences")
                             != content["document"].get("externalReferences")
                         {
                             validate_document(&document)?;
                         }
+                        if document.get(REQUIREMENTS_FIELD)
+                            != content["document"].get(REQUIREMENTS_FIELD)
+                        {
+                            validate_execution_requirements(&document)?;
+                        }
                         self.strip_task_dependency_fields(id, &current.path, &mut document)?;
+                        self.author_secret_references(
+                            &current.path,
+                            &mut document,
+                            Some(previous),
+                        )?;
                         content["document"] = document;
                     }
                     Ok(())
@@ -377,19 +392,24 @@ impl Operation<'_> {
         };
         validated(&node)?;
 
-        let document = match input.document {
-            Some(mut document) => {
-                if let Some(references) = document.get("externalReferences") {
-                    let previous: Value =
-                        serde_json::from_str(&current.document).map_err(|_| Failure::internal())?;
-                    if previous.get("externalReferences") != Some(references) {
-                        validate_document(&document)?;
-                    }
-                }
-                self.strip_task_dependency_fields(id, &node.path, &mut document)?;
-                document.to_string()
+        let document = if let Some(mut document) = input.document {
+            let previous: Value =
+                serde_json::from_str(&current.document).map_err(|_| Failure::internal())?;
+            if let Some(references) = document.get("externalReferences")
+                && previous.get("externalReferences") != Some(references)
+            {
+                validate_document(&document)?;
             }
-            None => current.document.clone(),
+            if tree(&node.path) == "task"
+                && document.get(REQUIREMENTS_FIELD) != previous.get(REQUIREMENTS_FIELD)
+            {
+                validate_execution_requirements(&document)?;
+            }
+            self.strip_task_dependency_fields(id, &node.path, &mut document)?;
+            self.author_secret_references(&node.path, &mut document, Some(&previous))?;
+            document.to_string()
+        } else {
+            current.document.clone()
         };
         let rows = self.query(
             "UPDATE nodes SET title = ?2, document = ?3, priority = coalesce(?5, priority), version = version + 1

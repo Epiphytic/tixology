@@ -90,3 +90,129 @@ fn typed_values_keep_document_representation_and_reuse_external_references() {
     );
     assert_eq!(document, before);
 }
+
+#[test]
+fn execution_requirements_are_optional_typed_ticket_fields() {
+    for version in [json!({}), json!({"ticket_schema_version": 1})] {
+        assert_eq!(
+            read(&version, "execution_requirements"),
+            Some(Field::Missing)
+        );
+        let mut document = version.clone();
+        document["execution_requirements"] = json!({
+            "llm": ["opus", "gpt-6"],
+            "host.os": "macos",
+            "project.renderer": "metal"
+        });
+        let value = &document["execution_requirements"];
+        assert!(!matches!(
+            read(&document, "execution_requirements"),
+            None | Some(Field::Malformed(_))
+        ));
+        assert_eq!(document["execution_requirements"], *value);
+        document["execution_requirements"] = json!({"llm": []});
+        assert_eq!(
+            read(&document, "execution_requirements"),
+            Some(Field::Malformed(&document["execution_requirements"]))
+        );
+    }
+}
+
+#[test]
+fn requirements_match_all_keys_with_any_explicit_value_and_report_mismatches() {
+    use tixology::execution_capabilities::{
+        ExecutionRequirements, MismatchReason, WorkerCapabilities,
+    };
+
+    let fields =
+        json!({"llm":["opus","gpt-6"],"sandbox":"workspace-write","project.renderer":"metal"});
+    let requirements: ExecutionRequirements = serde_json::from_value(fields.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&requirements).unwrap(), fields);
+    let capabilities: WorkerCapabilities = serde_json::from_value(json!({
+        "llm":"gpt-6","sandbox":["workspace-write","read-only"],"project.renderer":"metal","network":"restricted"
+    })).unwrap();
+    assert!(requirements.matches(&capabilities));
+    assert!(ExecutionRequirements::default().matches(&WorkerCapabilities::default()));
+
+    let partial: WorkerCapabilities = serde_json::from_value(json!({
+        "llm":"gpt-6", "sandbox":"WORKSPACE-WRITE"
+    }))
+    .unwrap();
+    assert!(!requirements.matches(&partial));
+    assert_eq!(
+        requirements
+            .mismatches(&partial)
+            .map(|item| (item.key, item.reason))
+            .collect::<Vec<_>>(),
+        [
+            ("project.renderer", MismatchReason::Missing),
+            ("sandbox", MismatchReason::NoMatchingValue)
+        ]
+    );
+
+    for value in [
+        json!(null),
+        json!([]),
+        json!({"": "value"}),
+        json!({"test":[]}),
+        json!({"test":null}),
+        json!({"test":{"enabled":true}}),
+        json!({"test":true}),
+        json!({"test":" "}),
+        json!({"test":"https://private.host/secret"}),
+        json!({"test":"a".repeat(65)}),
+        json!({"test":vec!["value";17]}),
+        Value::Object(
+            (0..33)
+                .map(|item| (format!("key-{item}"), json!("value")))
+                .collect(),
+        ),
+    ] {
+        assert!(
+            serde_json::from_value::<ExecutionRequirements>(value.clone()).is_err(),
+            "{value}"
+        );
+        assert!(
+            serde_json::from_value::<WorkerCapabilities>(value.clone()).is_err(),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "run explicitly to profile capability matching"]
+fn profile_execution_capability_matching() {
+    use std::{hint::black_box, time::Instant};
+    use tixology::execution_capabilities::{
+        ExecutionRequirements, MAX_ALTERNATIVES, MAX_KEYS, MAX_LABEL_BYTES, WorkerCapabilities,
+    };
+
+    const ITERATIONS: usize = 250_000;
+    for (key_count, alternative_count, label_bytes) in
+        [(5, 2, 16), (MAX_KEYS, MAX_ALTERNATIVES, MAX_LABEL_BYTES)]
+    {
+        let make_map = |offset| {
+            Value::Object(
+                (0..key_count)
+                    .map(|key| {
+                        let alternatives: Vec<_> = (offset..offset + alternative_count)
+                            .map(|value| format!("{value:0label_bytes$}"))
+                            .collect();
+                        (format!("key-{key}"), json!(alternatives))
+                    })
+                    .collect(),
+            )
+        };
+        let requirements: ExecutionRequirements = serde_json::from_value(make_map(0)).unwrap();
+        let capabilities: WorkerCapabilities =
+            serde_json::from_value(make_map(alternative_count - 1)).unwrap();
+        let start = Instant::now();
+        for _ in 0..ITERATIONS {
+            assert!(black_box(&requirements).matches(black_box(&capabilities)));
+        }
+        eprintln!(
+            "{ITERATIONS} matches, {key_count} keys, {alternative_count} values/key, {label_bytes} bytes/value: {:?}",
+            start.elapsed()
+        );
+    }
+}

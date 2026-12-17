@@ -192,8 +192,14 @@ impl Operation<'_> {
                 Some(revision),
                 input.lease_token.as_deref(),
                 |content| {
+                    let previous = content["document"].clone();
                     append(&mut content["document"], reference)?;
-                    validate_document(&content["document"])
+                    validate_document(&content["document"])?;
+                    self.author_secret_references(
+                        &current.path,
+                        &mut content["document"],
+                        Some(&previous),
+                    )
                 },
             )?
         } else {

@@ -63,6 +63,7 @@ use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tixology::{
+    execution_capabilities::WorkerCapabilities,
     rdf::{packing::PackError, raw_sha256},
     validate_id, validate_path,
 };
@@ -127,6 +128,15 @@ const CLI_VERSION: &str = match option_env!("TIX_RELEASE_VERSION") {
     Some(version) if !version.is_empty() => version,
     _ => env!("CARGO_PKG_VERSION"),
 };
+
+fn parse_capability_map<T: serde::de::DeserializeOwned>(
+    json: &str,
+) -> std::result::Result<T, String> {
+    if !json.trim_start().starts_with('{') {
+        return Err("expected a JSON object of public capability labels".into());
+    }
+    serde_json::from_str(json).map_err(|error| error.to_string())
+}
 
 #[derive(Parser)]
 #[command(
@@ -389,6 +399,12 @@ enum Command {
     Lint(ticket_lint::Lint),
     /// Print a draft document for an issue type
     Template(ticket_lint::Template),
+    /// Print public worker capabilities for the local execution environment
+    WorkerCapabilities {
+        /// Add or override public labels with an explicit JSON capability map
+        #[arg(long, value_name = "JSON", value_parser = parse_capability_map::<WorkerCapabilities>)]
+        capabilities: Option<WorkerCapabilities>,
+    },
     /// Preview or apply a phase plan and inspect phase status
     #[command(subcommand)]
     Phase(PhaseCommand),
@@ -911,6 +927,7 @@ impl Command {
             | Self::Duplicates(_)
             | Self::Lint(_)
             | Self::Template(_)
+            | Self::WorkerCapabilities { .. }
             | Self::History(_)
             | Self::Decisions(_)
             | Self::Learn(_) => {
@@ -1815,6 +1832,19 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Command::WorkerCapabilities { capabilities } = options.command {
+        let capabilities = match capabilities.unwrap_or_default().with_local_platform() {
+            Ok(capabilities) => capabilities,
+            Err(error) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                return ExitCode::from(2);
+            }
+        };
+        return match writeln!(io::stdout().lock(), "{}", json!(capabilities)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
+    }
     if let Some(capabilities) = command_capabilities(&options.command) {
         return match writeln!(io::stdout().lock(), "{capabilities}") {
             Ok(()) => ExitCode::SUCCESS,
@@ -2017,8 +2047,10 @@ fn run(
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }
-    if let Command::Template(args) = &options.command {
-        return ticket_lint::template(args, options.project.as_deref());
+    if let Command::Template(args) = &options.command
+        && args.path.is_none()
+    {
+        return ticket_lint::template(args, options.project.as_deref(), None);
     }
     let import = prepare_import(&options.command).map_err(|error| {
         if matches!(error.downcast_ref::<PackError>(), Some(PackError::Sink(_))) {
@@ -2354,6 +2386,10 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Template(args) = &options.command {
+        let connection = knowledge::Connection::new(&origin, &project, &credentials);
+        return ticket_lint::template(args, Some(&project), Some(&connection));
+    }
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
         let site_profile = site.as_ref().map(|site| site.profile(false));
         return secrets_runtime::run(

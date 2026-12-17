@@ -14,7 +14,13 @@ fn add_help_advertises_capture_and_input_errors_are_local() {
         String::from_utf8_lossy(&help.stderr)
     );
     let help = String::from_utf8(help.stdout).unwrap();
-    for flag in ["--stdin", "--dry-run", "--ids-only", "--parent"] {
+    for flag in [
+        "--stdin",
+        "--dry-run",
+        "--ids-only",
+        "--parent",
+        "--execution-requirements",
+    ] {
         assert!(help.contains(flag), "{flag}");
     }
     let conflict = cli()
@@ -82,6 +88,10 @@ fn add_sends_bounded_stdin_to_dry_run_and_prints_only_the_planned_identity() {
         assert_eq!(body["title"], "Observe repeated error");
         assert_eq!(body["kind"], "bug");
         assert_eq!(body["parent"], "root");
+        assert_eq!(
+            body["execution_requirements"],
+            serde_json::json!({"sandbox":"workspace-write","harness":["codex","claude"]})
+        );
         assert_eq!(body["idempotency_key"], "preview-one");
         let result = r#"{"version":1,"mode":"suggest","id":"finding-example","preview":true}"#;
         write!(
@@ -115,7 +125,7 @@ fn add_sends_bounded_stdin_to_dry_run_and_prints_only_the_planned_identity() {
         .stdin
         .take()
         .unwrap()
-        .write_all(br#"{"title":"Observe repeated error","kind":"bug","parent":"root"}"#)
+        .write_all(br#"{"title":"Observe repeated error","kind":"bug","parent":"root","execution_requirements":{"sandbox":"workspace-write","harness":["codex","claude"]}}"#)
         .unwrap();
     let output = child.wait_with_output().unwrap();
     worker.join().unwrap();

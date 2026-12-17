@@ -560,7 +560,7 @@ impl Operation<'_> {
                 if let Some(title) = title {
                     validated(&Node {
                         id: node.id,
-                        path: node.path,
+                        path: node.path.clone(),
                         title: title.clone(),
                     })?;
                     before["title"] = json!(node.title);
@@ -572,6 +572,10 @@ impl Operation<'_> {
                 if let Some(patch) = ticket_fields {
                     let document = task_document(&node.document)?;
                     ticket_fields::validate_patch(&document, patch)?;
+                    if let Some(references) = patch.get(crate::secret_authoring::FIELD) {
+                        let mut proposed = json!({crate::secret_authoring::FIELD:references});
+                        self.author_secret_references(&node.path, &mut proposed, Some(&document))?;
+                    }
                     let previous: Map<_, _> = patch
                         .keys()
                         .filter_map(|name| {
@@ -603,12 +607,16 @@ impl Operation<'_> {
                 }
                 self.require_suggestion(&scopes)?;
                 check_base(*expected_version, parent.version)?;
-                child_of(&parent, id, title)?;
+                let child = child_of(&parent, id, title)?;
                 if let Some(description) = description {
                     check_description(description)?;
                 }
                 if let Some(patch) = ticket_fields {
                     ticket_fields::validate_patch(&Value::Null, patch)?;
+                    if let Some(references) = patch.get(crate::secret_authoring::FIELD) {
+                        let mut proposed = json!({crate::secret_authoring::FIELD:references});
+                        self.author_secret_references(&child.path, &mut proposed, None)?;
+                    }
                 }
                 Ok((scopes, Value::Null))
             }

@@ -1,5 +1,6 @@
 use super::*;
 use serde::Serialize;
+use tixology::execution_capabilities::{ExecutionRequirements, deserialize_optional_requirements};
 
 const MAX_DESCRIPTION: usize = 16 * 1024;
 const KINDS: [&str; 7] = [
@@ -20,7 +21,7 @@ pub(crate) struct CaptureArgs {
     #[arg(long)]
     parent: Option<String>,
     /// Attach evidence to an existing writable tix
-    #[arg(long, conflicts_with_all = ["parent", "priority", "kind"])]
+    #[arg(long, conflicts_with_all = ["parent", "priority", "kind", "secret_reference", "execution_requirements"])]
     attach: Option<String>,
     /// Commit only if the parent or attachment target still has this version
     #[arg(long)]
@@ -28,6 +29,9 @@ pub(crate) struct CaptureArgs {
     /// Finding type
     #[arg(long = "kind", value_parser = clap::builder::PossibleValuesParser::new(KINDS))]
     kind: Option<String>,
+    /// Set the execution requirements for the new ticket
+    #[arg(long, value_name = "JSON", value_parser = crate::parse_capability_map::<ExecutionRequirements>)]
+    execution_requirements: Option<ExecutionRequirements>,
     /// Description text
     #[arg(long, conflicts_with = "stdin")]
     description: Option<String>,
@@ -37,6 +41,9 @@ pub(crate) struct CaptureArgs {
     /// Priority. Defaults to the authorized parent priority
     #[arg(long)]
     priority: Option<u8>,
+    /// Add a named logical secret reference. Can be repeated.
+    #[arg(long)]
+    secret_reference: Vec<String>,
     /// Repeat with the same key and inputs to recover an existing capture
     #[arg(long, visible_alias = "key")]
     idempotency_key: Option<String>,
@@ -59,7 +66,15 @@ struct Finding {
     #[serde(rename = "kind")]
     issue_kind: Option<String>,
     description: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_optional_requirements"
+    )]
+    execution_requirements: Option<ExecutionRequirements>,
     priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret_references: Option<Vec<String>>,
 }
 
 impl CaptureArgs {
@@ -70,8 +85,10 @@ impl CaptureArgs {
                 || self.expected_version.is_some()
                 || self.kind.is_some()
                 || self.description.is_some()
+                || self.execution_requirements.is_some()
                 || self.stdin
-                || self.priority.is_some())
+                || self.priority.is_some()
+                || !self.secret_reference.is_empty())
         {
             return Err(input_error(
                 "JSON stdin cannot be combined with finding field flags",
@@ -103,8 +120,11 @@ impl Finding {
                 attach_to: args.attach.clone(),
                 expected_version: args.expected_version,
                 issue_kind: args.kind.clone(),
+                execution_requirements: args.execution_requirements.clone(),
                 description,
                 priority: args.priority,
+                secret_references: (!args.secret_reference.is_empty())
+                    .then(|| args.secret_reference.clone()),
             }
         };
         finding.validate()?;
@@ -114,6 +134,11 @@ impl Finding {
     fn validate(&self) -> Output<()> {
         if self.title.trim().is_empty() {
             return Err(input_error("finding title is required"));
+        }
+        if self.attach_to.is_some() && self.execution_requirements.is_some() {
+            return Err(input_error(
+                "attachment does not take execution requirements",
+            ));
         }
         if self.expected_version.is_some_and(|version| version < 1) {
             return Err(input_error("expected version must be positive"));

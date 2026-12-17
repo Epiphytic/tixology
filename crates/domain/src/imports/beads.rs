@@ -14,6 +14,7 @@ use crate::{
     Failure, Operation,
     authority::READ,
     forest::{StoredNode, not_found, tree},
+    ticket_fields::validate_execution_requirements,
 };
 
 const MAX_ISSUES: usize = 512;
@@ -242,6 +243,7 @@ fn projection(mut document: Value) -> Value {
     if let Some(fields) = document.as_object_mut() {
         fields.remove("title");
         fields.remove("updated_at");
+        fields.remove(crate::secret_authoring::FIELD);
         if let Some(Value::String(timestamp)) = fields.get_mut("closed_at")
             && let Ok(instant) = parse_time(timestamp)
         {
@@ -311,6 +313,12 @@ impl Operation<'_> {
         let mut batch = BTreeMap::new();
         let mut candidates = Vec::with_capacity(issues.len());
         for issue in issues {
+            if issue.document.get(crate::secret_authoring::FIELD).is_some() {
+                return Err(Failure::bad_request(
+                    "Beads documents cannot set Tix secret references",
+                ));
+            }
+            validate_execution_requirements(&issue.document)?;
             let current = self.imported_task(&input, &issue.id)?;
             let id = import_id(self.project, &input.destination, &input.source, &issue.id);
             let path = format!("{}{id}/", input.destination);
@@ -527,6 +535,13 @@ impl Operation<'_> {
                 "pinned workflow controls task completion",
             ));
         }
+        let previous = candidate
+            .current
+            .as_ref()
+            .map(|current| serde_json::from_str(&current.document).map_err(|_| Failure::internal()))
+            .transpose()?;
+        let mut document = issue.document.clone();
+        self.author_secret_references(&candidate.path, &mut document, previous.as_ref())?;
         let rows = self.query(
             "INSERT INTO nodes (id, path, title, document, task_open) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, document = excluded.document,
@@ -536,7 +551,7 @@ impl Operation<'_> {
                 json!(candidate.id),
                 json!(candidate.path),
                 json!(issue.title),
-                json!(issue.document.to_string()),
+                json!(document.to_string()),
                 json!(u8::from(completion.is_none())),
             ],
         )?;
