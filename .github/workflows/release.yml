@@ -28,7 +28,19 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
       pull: ${{ steps.version.outputs.pull }}
+      developer_id: ${{ steps.apple.outputs.fingerprint }}
     steps:
+      - name: Select macOS signing identity
+        id: apple
+        env:
+          IDENTITY: ${{ vars.TIX_MACOS_DEVELOPER_ID_SHA1 }}
+        run: |
+          if [[ -n "$IDENTITY" && ! "$IDENTITY" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+            echo "::error::Invalid Developer ID Application fingerprint"
+            exit 1
+          fi
+          fingerprint=$(printf '%s' "$IDENTITY" | tr 'a-f' 'A-F')
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
       - name: Install release tooling dependencies
         run: |
           apt-get update -qq
@@ -80,7 +92,9 @@ jobs:
             labels: [self-hosted, macOS, ARM64, laptop-ci]
     runs-on:
       group: epiphytic-ci
-      labels: ${{ matrix.labels }}
+      labels: >-
+        ${{ endsWith(matrix.target, '-apple-darwin') && needs.select.outputs.developer_id != '' &&
+            fromJSON('["self-hosted","macOS","ARM64","tix-developer-id"]') || matrix.labels }}
     # The native Linux container keeps the previous glibc 2.35 baseline.
     container: ${{ matrix.image || '' }}
     timeout-minutes: 45
@@ -103,6 +117,7 @@ jobs:
         id: compile
         env:
           TARGET: ${{ matrix.target }}
+          TIX_MACOS_DEVELOPER_ID_SHA1: ${{ needs.select.outputs.developer_id }}
           TAG: ${{ needs.select.outputs.tag }}
         shell: bash
         run: |
@@ -120,6 +135,7 @@ jobs:
               mac_arch=arm64
             fi
             xcrun lipo -verify_arch "$mac_arch" "$asset"
+            bash .github/scripts/sign-macos.sh "$asset"
             if [[ "$TARGET" == x86_64-apple-darwin ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
               echo "Rosetta is unavailable; verified the Intel Mach-O architecture."
               exit 0

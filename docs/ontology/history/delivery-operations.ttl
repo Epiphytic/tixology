@@ -3430,7 +3430,9 @@ tx:history tx:includes tx:phaseRelease1400 .
 
 tx:phaseRelease1400 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.40.0" ;
-    tx:number 490 ; tx:state "open" ;
+    tx:number 490 ; tx:state "merged" ;
+    tx:mergeCommit commit:a9847a806c21c002e2c39e7fddcc521208b3ae0a ;
+    tx:mergedAt "2026-12-16T18:34:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/490> ;
     tx:follows tx:codexLiveReleaseUpdatesChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -3440,3 +3442,24 @@ tx:phaseRelease1400 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49850742808>,
         <https://github.com/Epiphytic/tixology/blob/1250e235309f5afb05a386e65429f36f824c1978/releases/v1.40.0.md>,
         commit:1250e235309f5afb05a386e65429f36f824c1978 .
+
+tx:history tx:includes tx:macOSDeveloperIDChange .
+
+tx:macOSDeveloperIDChange a tx:Change ;
+    rdfs:label "Add optional Developer ID signing to macOS CLI releases" ;
+    tx:workItem "finding-ccf338e2c620d9b6f9e073e68a138383baf4afae84027d7e981a42b9e9f1eb9b" ;
+    tx:follows tx:phaseRelease1400 ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Check the configured certificate fingerprint before runner selection. Sign and verify both Mac binaries before GitHub attestation. Document runner provisioning and signing session reuse in a shell. Update both graphs and record the merge of PR 490." ;
+    tx:verification "The three DeveloperID tests check workflow order, fingerprint validation and the signing policy. The signing test uses a simulated codesign command." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
+
+tx:signMacBeforeAttestation a tx:Decision ;
+    rdfs:label "Keep the Developer ID key on an isolated release runner" ;
+    rdfs:comment "Select the certificate by fingerprint. Keep the Apple designated requirement across renewals. Check the exact certificate separately before GitHub attests the signed bytes. Keep the existing runner selection when signing is disabled." ;
+    tx:recordedIn tx:macOSDeveloperIDChange ;
+    tx:affects tx:cliReleasePublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/sign-macos.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md#sign-macos-releases-with-developer-id> .

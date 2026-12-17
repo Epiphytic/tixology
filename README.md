@@ -58,3 +58,32 @@ See [optional sync to Beads](integrations/beads-sync/README.md) to copy task tit
 ## Verification
 
 Run `make check` to test the native server and local workerd. Run `make profile` to measure signed reads and writes on both. The [conformance guide](qa/README.md) lists the tools, commands, and baseline measurements. The [delivery plan](docs/plan.md) records completed milestones.
+
+### Sign macOS releases with Developer ID
+
+By default, the release workflow uses the existing build runners and GitHub
+attestations. To sign both Mac binaries, first prepare an isolated Apple
+Silicon runner in the `epiphytic-ci` group. Use the labels `self-hosted`,
+`macOS`, `ARM64`, and `tix-developer-id`. Restrict access to the release
+workflow on `main` in the runner provisioning policy. Labels alone do not
+restrict access. Do not put the signing identity on shared build or PR runners.
+
+1. Provision a Developer ID Application identity in the release runner's
+   `~/Library/Keychains/tix-release.keychain-db`. Keep the private key on
+   the signer. Permit unattended signing only for the approved release job.
+2. Check the identity with
+   `security find-identity -v -p codesigning ~/Library/Keychains/tix-release.keychain-db`.
+   Verify access to Apple's timestamp service.
+3. Set the GitHub repository variable `TIX_MACOS_DEVELOPER_ID_SHA1` to the
+   certificate's 40 hexadecimal digits. Set it only after runner admission
+   works. Otherwise, the Mac jobs will wait for a matching runner.
+
+Each Mac build uses the identifier `org.epiphytic.tix`, a secure timestamp,
+and the hardened runtime. The workflow checks the certificate and signature
+before GitHub attests the final bytes. A signing failure stops publication.
+This step does not notarize the release. For a publication retry, rerun only
+failed jobs to reuse the original signed artifacts.
+
+Keep the same Apple team and identifier across updates. Keychain can request
+access again for each profile on the first signed release. See the
+[CLI guide](crates/cli/README.md) to reuse a signing session.
