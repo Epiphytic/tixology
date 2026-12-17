@@ -3480,7 +3480,9 @@ tx:history tx:includes tx:retainedPoolSourceQualificationChange .
 
 tx:retainedPoolSourceQualificationChange a tx:PullRequest ;
     rdfs:label "fix(qa): distinguish installed and candidate pool recovery" ;
-    tx:number 494 ; tx:state "open" ;
+    tx:number 494 ; tx:state "merged" ;
+    tx:mergeCommit commit:69632b8a4ca68fd3b87ef3696b4b306fdc070c74 ;
+    tx:mergedAt "2026-12-17T18:04:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/494> ;
     tx:workItem "pool-expired-reassigned-checkout-recovery" ;
     tx:follows tx:nativePoolExpiredReassignedCheckoutChange ;

@@ -979,7 +979,6 @@ extern "C" fn handle_signal(signal: libc::c_int, info: *mut libc::siginfo_t, _: 
 pub(crate) struct SignalHandler(Vec<(libc::c_int, libc::sigaction)>);
 
 impl SignalHandler {
-    #[cfg(not(test))]
     pub(crate) fn interrupted() -> bool {
         STOP_SIGNAL.load(Ordering::Relaxed) != 0
     }
