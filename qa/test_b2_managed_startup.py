@@ -4,8 +4,43 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+
+
+class PluginRevisionTests(unittest.TestCase):
+    def test_only_the_committed_fixture_plugin_can_be_installed(self):
+        import b2_managed_startup as managed
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+        }, clear=True):
+            repo = Path(tmp)
+            plugin = repo / "integrations/agent-turn"
+            plugin.mkdir(parents=True)
+            manifest = plugin / "plugin.json"
+            manifest.write_text("{}")
+            def git(*args):
+                return subprocess.check_output(["git", *args], cwd=repo, text=True).strip()
+
+            git("init", "-q", "--template=")
+            git("add", ".")
+            git("-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "plugin")
+            with patch.object(managed, "__file__", str(repo / "qa/b2_managed_startup.py")):
+                self.assertEqual(managed.local_revision(), git("rev-parse", "HEAD"))
+                with patch.dict(os.environ, GIT_DIR=str(repo / ".git")):
+                    with self.assertRaisesRegex(ValueError, "Git overrides"):
+                        managed.local_revision()
+                (plugin / "extra.py").touch()
+                with self.assertRaisesRegex(ValueError, "clean"):
+                    managed.local_revision()
+                (plugin / "extra.py").unlink()
+                manifest.write_text("changed")
+                git("add", ".")
+                with self.assertRaisesRegex(ValueError, "clean"):
+                    managed.local_revision()
 
 
 class StartupEvidenceTests(unittest.TestCase):
@@ -43,6 +78,43 @@ class StartupEvidenceTests(unittest.TestCase):
                 startup_witness(binding_file, context, thread, status, effective)
             session_receipt(binding_file).write_text(json.dumps(receipt))
             self.assertEqual(startup_witness(binding_file, context, thread, status, effective)["digest"], digest)
+
+
+    def test_startup_checks_the_brief_digest_and_receipt_generation(self):
+        from b2_managed_startup import startup_witness
+        from intake import session_receipt, startup_marker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "binding.json"
+            context = path.with_name("context.json")
+            fixture = Path(__file__).parent / "fixtures/execution-brief-v1.json"
+            payload = json.loads(fixture.read_bytes())["fresh"]["payload"]
+            payload["generation"] = "a" * 64
+            payload["policy"] = {"ready": True, "requirements": [], "conflicts": [], "missing_permissions": []}
+            wire = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            digest = hashlib.sha256(wire).hexdigest()
+            scope = {"project": payload["project"], "ticket": payload["task"]["id"], "claim": "claim"}
+            pin = {"generation": payload["generation"], "revision": payload["revision"]}
+            path.write_text(json.dumps(dict(scope, generation=pin["generation"], signer="worker")))
+            effective = {"task": {"id": scope["ticket"]}, "revision": pin["revision"]}
+            snapshot = dict(effective, execution_brief={"payload": payload, "sha256": digest})
+            context.write_text(json.dumps(snapshot))
+            startup_marker(context).touch(mode=0o600)
+            thread = "12345678-1234-1234-1234-123456789abc"
+            status = {"generation": pin["generation"], "claimant": "worker", "status": "claimed"}
+            receipt = dict(host="codex", session=thread, binding=scope, digest=digest, execution_brief=pin)
+            proof = session_receipt(path)
+            proof.touch(mode=0o600)
+            proof.write_text(json.dumps(receipt))
+            self.assertEqual(startup_witness(path, context, thread, status, effective)["digest"], digest)
+            proof.write_text(json.dumps(dict(receipt, execution_brief=dict(pin, generation="b" * 64))))
+            with self.assertRaisesRegex(AssertionError, "session receipt"):
+                startup_witness(path, context, thread, status, effective)
+            proof.write_text(json.dumps(receipt))
+            payload["task"]["title"] = "tampered"
+            context.write_text(json.dumps(snapshot))
+            with self.assertRaisesRegex(ValueError, "digest"):
+                startup_witness(path, context, thread, status, effective)
 
 
 class ReleaseEvidenceTests(unittest.TestCase):

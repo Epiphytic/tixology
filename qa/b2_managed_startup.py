@@ -34,13 +34,13 @@ from urllib.parse import urlsplit
 from codex_startup_receipt import exchange, fixture_app_server, verify_worker_hooks
 from detached_recovery_upgrade import extract_snapshot
 from dev_command_history import fixture_environment, kill_group, provider, serving, session_command
+from execution_brief import verify_envelope
 from intake import session_id, session_receipt, startup_marker
 from lease_heartbeat import exit_receipt
 from macos_keychain import fixture_keychain, require_isolated_vm
 from run import native, worker
 
 
-REVISION = "2f917801d83c35c93ce0a5ac957c4456cd8efc47"
 PROJECT = "b2-managed-fixture"
 TASK = "/tasks/b2"
 REVIEW = TASK + "/detached-review"
@@ -74,11 +74,19 @@ def startup_witness(binding_file, context, thread, status, effective):
     match_claim(binding, status)
     exact(effective, {"revision": snapshot["revision"]}, "signed effective revision")
     assert effective["task"]["id"] == snapshot["task"]["id"] == binding["ticket"]
-    context_digest = digest(json.dumps([snapshot["context"], snapshot["intake"]], sort_keys=True).encode())
+    expected = {"host": "codex", "session": thread, "binding": scope}
+    if "execution_brief" in snapshot:
+        pin = {"generation": binding["generation"], "revision": effective["revision"]}
+        wire = verify_envelope(snapshot["execution_brief"], project=binding["project"],
+                               ticket=binding["ticket"], **pin)
+        context_digest = digest(wire)
+        expected["execution_brief"] = pin
+    else:
+        context_digest = digest(json.dumps([snapshot["context"], snapshot["intake"]], sort_keys=True).encode())
     receipt = session_receipt(binding_file)
     assert receipt.is_file() and receipt.stat().st_mode & 0o077 == 0, "missing private session receipt"
     assert session_id(thread), "missing fresh Codex thread"
-    exact(load(receipt), {"host": "codex", "session": thread, "binding": scope, "digest": context_digest},
+    exact(load(receipt), dict(expected, digest=context_digest),
           "session receipt differs from the current signed claim or startup context")
     return {"session": thread, "digest": context_digest, "claim": binding["claim"],
             "generation": binding["generation"], "revision": effective["revision"]}
@@ -238,7 +246,22 @@ def repository(root, env):
     return checkout, base, git(env, checkout, "rev-parse", "HEAD")
 
 
-def install(root, env, cwd, codex, *, revision=REVISION):
+def local_revision():
+    """Pin both local drivers to the checkout that supplies the hook verifier."""
+    if any(key.startswith("GIT_") for key in os.environ):
+        raise ValueError("clear inherited Git overrides before selecting the local plugin")
+    source = Path(__file__).resolve().parents[1]
+    flags = ("--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false")
+    revision = git(None, source, *flags, "rev-parse", "--verify", "HEAD^{commit}")
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("expected a full Git commit ID")
+    if git(None, source, *flags, "status", "--porcelain", "--untracked-files=all", "--",
+           ".agents/plugins", "integrations/agent-turn"):
+        raise ValueError("local qualification requires a clean marketplace and plugin")
+    return revision
+
+
+def install(root, env, cwd, codex, *, revision):
     snapshot = root / "market"
     if hasattr(tarfile, "data_filter"):
         extract_snapshot(snapshot, revision=revision)
@@ -679,6 +702,7 @@ def qualify(cli, executable=None, worker_config=None, *, modes=MODES):
     codex = shutil.which("codex")
     assert codex, "install Codex to run the managed fixture"
     cli = cli.resolve(strict=True)
+    revision = local_revision()
     version = None
     cases = {}
     for mode in modes:
@@ -696,7 +720,7 @@ def qualify(cli, executable=None, worker_config=None, *, modes=MODES):
             version = run([codex, "--version"], env, root).strip()
             checkout, base, head = repository(root, env)
             review_cwd = private_dir(root / "review")
-            plugin = install(root, env, checkout, codex)
+            plugin = install(root, env, checkout, codex, revision=revision)
             trusted_hooks = trust_installation(codex, env, checkout, plugin) if mode != "preflight" else 0
             wire = Wire()
             wire.deny_intake = mode == "intake"
@@ -727,7 +751,7 @@ def qualify(cli, executable=None, worker_config=None, *, modes=MODES):
                     revoked = retire(issuer, roles)
                     cases[mode] = report | {"trusted_hooks": trusted_hooks, "scope_denials": len(roles),
                                             "revoked_grants": revoked, "local_http_requests": sum(wire.counts.values())}
-    return {"revision": REVISION, "codex": version, "host": "native" if executable else "workerd", "cases": cases}
+    return {"revision": revision, "codex": version, "host": "native" if executable else "workerd", "cases": cases}
 
 
 def main():
