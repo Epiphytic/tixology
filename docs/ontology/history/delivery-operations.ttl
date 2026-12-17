@@ -3445,15 +3445,19 @@ tx:phaseRelease1400 a tx:PullRequest ;
 
 tx:history tx:includes tx:codex01780QualificationChange .
 
-tx:codex01780QualificationChange a tx:Change ;
-    rdfs:label "Qualify Codex CLI 0.178.0 for plugin upgrades" ;
+tx:codex01780QualificationChange a tx:PullRequest ;
+    rdfs:label "fix(codex): qualify agent-turn on Codex CLI 0.178.0" ;
+    tx:number 492 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/492> ;
     tx:workItem "finding-5a880fa20241384a764c62952d33d34e27f8d7074e211a6aa82f72380459b983" ;
     tx:follows tx:phaseRelease1400 ;
     tx:affects tx:codexStablePluginStaging, tx:codexPluginReleaseSelectionQualification,
         tx:codexRetainedUpgradeQualification, tx:codexManagedReleaseRetention, tx:qualifySlotTwoReservedAdmission, tx:repositoryOntologies ;
     rdfs:comment "Add Codex CLI 0.178.0 to new plugin manifests. Check 0.177.4 and 0.178.0 in separate macOS jobs. Use the installed version in the native registry and launcher fixtures. Distinguish a local protocol check from a queue acquisition in the Slot 2 broker fixture. Update both graphs and record the merge of PR 490." ;
     tx:verification "The 65 release script tests and 41 release selection, staging, registry, live update and installer tests passed. On each of Codex CLI 0.177.4 and 0.178.0, the native launch and registry fixtures passed. All three native assignment upgrade cases passed without skips on each version. All 14 Slot 2 operator checks passed. The signing session check passed before and after tix codex --version." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/492/files>,
+        commit:8da19d9d728b0ee7e16a84a2f00dac51b156082e,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_registry_native.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot2_operator.py>,
