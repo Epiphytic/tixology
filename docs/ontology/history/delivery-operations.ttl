@@ -3551,7 +3551,27 @@ tx:phaseRelease1410 a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare the v1.41.0 release notes for PRs 491 through 495. The features in PRs 491, 493 and 495 set the minor version increment. Link the candidate to the specification and record the merge of PR 495." ;
     tx:verification "Preparation run 50123253924 succeeded at 05485e88. All five entries match the first-parent commits and subjects in order since v1.40.0. The 982-byte file has SHA-256 9e7ae0a97d185c0be720079f46004538bef20779ee3270ce1edabc867b9df2ab." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/496/files>,
+    tx:verification "Release run 50124454620 stopped before tagging. The unit tests and Worker conformance jobs failed. Eight jobs were cancelled and one was skipped." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50124454620>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50124454620/job/154555580021>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50124454620/job/154555579887>,
+        <https://github.com/Epiphytic/tixology/pull/496/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/50123253924>,
         <https://github.com/Epiphytic/tixology/blob/09630066624ebe11ccde85ea0c2da955c91ce94f/releases/v1.41.0.md>,
         commit:09630066624ebe11ccde85ea0c2da955c91ce94f .
+
+tx:history tx:includes tx:phaseRelease1410AfterRewindFix .
+
+tx:phaseRelease1410AfterRewindFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.41.0" ;
+    tx:number 498 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/498> ;
+    tx:follows tx:projectEligibilityPolicyChange ;
+    tx:supersedes tx:phaseRelease1410 ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare a replacement v1.41.0 candidate after PR 497 repaired the schema rewind fixtures. Keep the unpublished minor version. Extend the notes through PRs 496 and 497 and point the comparison at the new base. Update both graphs and record the merge of PR 497." ;
+    tx:verification "Preparation run 50128985037 succeeded at 94c44df3. All seven entries match the first-parent commits and subjects in order since v1.40.0. The 1298-byte file has SHA-256 b3df53c3958f03e39a22699a5807435389417372b9833e81556587e73614b735." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/498/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50128985037>,
+        <https://github.com/Epiphytic/tixology/blob/043f27e15d32b058f188667f8ce9eaa7a87e0588/releases/v1.41.0.md>,
+        commit:043f27e15d32b058f188667f8ce9eaa7a87e0588 .

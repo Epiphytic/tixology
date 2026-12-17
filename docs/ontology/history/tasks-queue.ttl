@@ -1165,7 +1165,9 @@ tx:history tx:includes tx:projectEligibilityPolicyChange .
 
 tx:projectEligibilityPolicyChange a tx:PullRequest ;
     rdfs:label "feat(tasks): publish and validate project eligibility policies" ;
-    tx:number 497 ; tx:state "open" ;
+    tx:number 497 ; tx:state "merged" ;
+    tx:mergeCommit commit:94c44df3f8fa4a4718941029a4a9b5d6baec0a5c ;
+    tx:mergedAt "2026-12-17T18:40:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/497> ;
     tx:workItem "finding-bef7cb4742dff3b286ad00140f0d51a725e3943fedf84c5f07dd5ee3a28ed592" ;
     tx:follows tx:executionRequirementsChange ;
