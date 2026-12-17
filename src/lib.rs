@@ -207,3 +207,10 @@ fn memory_eligibility_is_an_exact_read_route() {
     assert!(!is_read_only("POST", "/memory-eligibility?override=1"));
     assert!(!is_read_only("POST", "/memory-eligibility/other"));
 }
+
+/// Public diagnostics for scoped secret delivery.
+pub mod secret_authorization {
+    pub const WORKER_INELIGIBLE: &str = "WORKER_INELIGIBLE";
+    pub const WORKER_INELIGIBLE_MESSAGE: &str =
+        "Secret delivery denied. This model or host is not eligible for this task.";
+}

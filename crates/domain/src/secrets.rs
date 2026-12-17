@@ -404,31 +404,69 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
-        let lease = self
-            .query(
-                "SELECT n.path, n.document, l.expires_at FROM task_leases l JOIN nodes n ON n.id = l.task_id
+        let report_ineligibility = self.mechanism == Some("nostr") && self.req.principal == worker;
+        let lease = self.query(
+            "SELECT n.path, n.document, l.expires_at FROM task_leases l JOIN nodes n ON n.id = l.task_id
              WHERE l.task_id = ?1 AND l.owner = ?2 AND l.generation = ?3 AND l.expires_at > ?4",
-                &[
-                    json!(ticket),
-                    json!(worker),
-                    json!(generation),
-                    json!(self.req.now),
-                ],
-            )?
-            .pop()
-            .ok_or_else(Failure::forbidden)?;
-        let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
+            &[json!(ticket), json!(worker), json!(generation), json!(self.req.now)],
+        )?.pop();
+        let context = match lease {
+            Some(lease) => lease,
+            None if report_ineligibility => {
+                // A revocation can delete the lease before the worker checks its cache.
+                // Only inspect a proven acquisition belonging to this caller.
+                self.query(
+                    "SELECT n.path, n.document
+                     FROM task_claim_acquisitions a
+                     JOIN claim_eligibility_acquisitions e ON e.generation = a.generation
+                     JOIN claim_eligibility_sessions s ON s.session = e.session
+                     JOIN nodes n ON n.id = a.task_id
+                     WHERE a.generation = ?3 AND a.task_id = ?1 AND a.owner = ?2
+                       AND e.session = ?2 AND s.expires_at > ?4
+                       AND NOT EXISTS (SELECT 1 FROM task_leases WHERE task_id = a.task_id)",
+                    &[
+                        json!(ticket),
+                        json!(worker),
+                        json!(generation),
+                        json!(self.req.now),
+                    ],
+                )?
+                .pop()
+                .ok_or_else(Failure::forbidden)?
+            }
+            None => return Err(Failure::forbidden()),
+        };
+        let path = context["path"].as_str().ok_or_else(Failure::internal)?;
         if !self.permitted_for(worker, "task", path, READ)?
             || !self.permitted_for(worker, "task", path, CLAIM)?
         {
             return Err(Failure::forbidden());
         }
-        let document = lease["document"].as_str().ok_or_else(Failure::internal)?;
-        self.retained_claim_eligibility(path, document, worker, &json!(generation))
-            .map_err(|_| Failure::forbidden())?;
+        let document = context["document"].as_str().ok_or_else(Failure::internal)?;
+        let eligibility_expiry = self
+            .retained_claim_eligibility(path, document, worker, &json!(generation))
+            .map_err(|error| {
+                if report_ineligibility && error.status == 409 {
+                    Failure {
+                        status: 403,
+                        body: json!({
+                            "code": tixology::secret_authorization::WORKER_INELIGIBLE,
+                            "error": tixology::secret_authorization::WORKER_INELIGIBLE_MESSAGE,
+                        }),
+                    }
+                } else if error.status >= 500 {
+                    error
+                } else {
+                    Failure::forbidden()
+                }
+            })?;
+        // Acquisition provenance can explain a denial. Delivery always requires a live lease.
+        let lease_expiry = context["expires_at"]
+            .as_i64()
+            .ok_or_else(Failure::forbidden)?;
         Ok((
             path.to_owned(),
-            lease["expires_at"].as_i64().ok_or_else(Failure::internal)?,
+            lease_expiry.min(eligibility_expiry.unwrap_or(i64::MAX)),
         ))
     }
 

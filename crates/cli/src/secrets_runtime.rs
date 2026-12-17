@@ -6,6 +6,7 @@ use std::{
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
+use tixology::secret_authorization::{WORKER_INELIGIBLE, WORKER_INELIGIBLE_MESSAGE};
 use tixology_identity::{SecretBinding, SecretFrame, sign_secret_event};
 
 mod bundle;
@@ -108,9 +109,24 @@ pub(crate) fn evict_active(origin: &str, project: &str, credentials: &Credential
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum AuthorityFailure {
+    Ineligible,
     Denied,
     Unavailable,
+}
+
+impl AuthorityFailure {
+    fn error(self) -> CliError {
+        match self {
+            Self::Ineligible => failure(format!(
+                "{WORKER_INELIGIBLE}: {WORKER_INELIGIBLE_MESSAGE}"
+            )),
+            Self::Denied | Self::Unavailable => {
+                failure("secret authority could not be established")
+            }
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -166,7 +182,7 @@ impl<'a> Target<'a> {
 
     fn request<T: serde::de::DeserializeOwned>(&self, request: Request) -> Output<T> {
         self.checked_request(request)
-            .map_err(|_| failure("secret authority could not be established"))
+            .map_err(AuthorityFailure::error)
     }
 
     fn post<T: serde::de::DeserializeOwned>(&self, route: &str, data: Value) -> Output<T> {
@@ -197,13 +213,13 @@ impl<'a> Target<'a> {
     fn check(&self, binding: &SecretBinding) -> Output<i64> {
         self.check_authority(binding, false)
             .map(|authority| authority.expires_at)
-            .map_err(|_| failure("secret authority could not be established"))
+            .map_err(AuthorityFailure::error)
     }
 
     fn check_manager(&self, binding: &SecretBinding) -> Output<i64> {
         self.check_authority(binding, true)
             .map(|authority| authority.expires_at)
-            .map_err(|_| failure("secret authority could not be established"))
+            .map_err(AuthorityFailure::error)
     }
 
     fn connect(&self) -> Output<WatchSocket> {
@@ -250,23 +266,13 @@ fn checked_request_at<T: serde::de::DeserializeOwned>(
     request: Request,
     url: Url,
 ) -> std::result::Result<T, AuthorityFailure> {
-    let mut response = response(request, url, credentials).map_err(|(code, error)| {
-        // `response` builds this prefix from the HTTP status line, before any body text.
-        let message = error.to_string();
-        if code == 1
-            && [
-                "HTTP 401 ",
-                "HTTP 403 ",
-                "HTTP 404 ",
-                "HTTP 409 ",
-                "HTTP 410 ",
-            ]
-            .iter()
-            .any(|prefix| message.starts_with(prefix))
-        {
-            AuthorityFailure::Denied
-        } else {
-            AuthorityFailure::Unavailable
+    let mut response = response(request, url, credentials).map_err(|(_, error)| {
+        match error.downcast_ref::<retry::HttpFailure>() {
+            Some(error) if error.worker_ineligible => AuthorityFailure::Ineligible,
+            Some(error) if matches!(error.status.as_u16(), 401 | 403 | 404 | 409 | 410) => {
+                AuthorityFailure::Denied
+            }
+            _ => AuthorityFailure::Unavailable,
         }
     })?;
     let bytes = response

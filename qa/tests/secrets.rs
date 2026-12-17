@@ -195,6 +195,179 @@ fn authenticated_secret_relay_upgrade_reports_ready() {
 }
 
 #[test]
+fn protected_delivery_rejects_a_cached_generation_and_relay_replay() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use common::key;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tixology_identity::{SecretBinding, SecretFrame, sign_secret_event};
+    use tungstenite::Message;
+
+    let p = Project::new();
+    p.bootstrap();
+    for (name, actor) in [("stable-worker", 3), ("worker-session", 4)] {
+        p.check(
+            1,
+            "POST",
+            "/grants",
+            Some(json!({
+                "id":name,"parent_id":"root-task","recipient":pubkey(actor),
+                "branch":"/task/build/","actions":["read","claim"]
+            })),
+            201,
+        );
+    }
+    let policy = |revision| {
+        json!({
+            "version":1,"expected_revision":revision,"fields":{
+                "project.renderer":{"type":"label","matching":"any","mode":"mandatory","allowed_values":["cpu","metal"]}
+            }
+        })
+    };
+    p.check(1, "PUT", "/eligibility-policy", Some(policy(0)), 200);
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({
+            "id":"build","path":"/task/build/","title":"Build fixture",
+            "document":{"execution_requirements":{"project.renderer":"metal"}}
+        })),
+        201,
+    );
+    let session_route = format!("/eligibility-policy/sessions/{}", pubkey(4));
+    p.check(
+        1,
+        "PUT",
+        &session_route,
+        Some(json!({
+            "worker":pubkey(3),"branch":"/task/build/","policy_revision":1,
+            "capabilities":{"project.renderer":"metal"},"ttl_seconds":300
+        })),
+        200,
+    );
+    let lease = p.check(4, "POST", "/tasks/build/claim", Some(json!({
+        "lease_seconds":60,
+        "worker_selection":{"version":1,"capabilities":{"project.renderer":"cpu"},"ignore_preferences":true}
+    })), 200);
+    let scope = json!({"scope_kind":"project","scope_path":"","reference":"fixture"});
+    let mut designation = scope.clone();
+    designation["manager"] = json!(pubkey(2));
+    designation["purpose"] = json!("Test delivery");
+    designation["max_ttl"] = json!(60);
+    designation["recipients"] = json!([pubkey(4)]);
+    manage(&p, 1, "designate", designation, 200);
+    let checkout = manage(&p, 2, "checkout", scope, 200);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let binding = SecretBinding {
+        deployment: p.0.clone(),
+        ticket: "build".into(),
+        worker: pubkey(4),
+        manager: pubkey(2),
+        lease_generation: lease["generation"].as_str().unwrap().into(),
+        checkout_generation: checkout["checkout_generation"].as_str().unwrap().into(),
+        request_id: "protected-issuance".into(),
+        reference: "fixture".into(),
+        expires_at: now + 55,
+    };
+    let request = SecretFrame::Request {
+        binding: binding.clone(),
+        event: sign_secret_event(
+            &key(4),
+            false,
+            &pubkey(2),
+            &serde_json::to_vec(&binding).unwrap(),
+            "",
+            now,
+        )
+        .unwrap(),
+    };
+    let mut ciphertext = [0; 99];
+    ciphertext[0] = 2;
+    let delivery = SecretFrame::Delivery {
+        binding: binding.clone(),
+        recipe_version: "v1".into(),
+        event: sign_secret_event(
+            &key(2),
+            true,
+            &pubkey(4),
+            &serde_json::to_vec(&binding).unwrap(),
+            &STANDARD.encode(ciphertext),
+            now,
+        )
+        .unwrap(),
+    };
+    let mut worker = relay(&p, 4);
+    let mut manager = relay(&p, 2);
+    assert_eq!(receive(&mut worker)["type"], "ready");
+    assert_eq!(receive(&mut manager)["type"], "ready");
+    let send = |socket: &mut Relay, frame: &SecretFrame| {
+        socket
+            .send(Message::Text(serde_json::to_string(frame).unwrap().into()))
+            .unwrap();
+    };
+    send(&mut worker, &request);
+    assert_eq!(receive(&mut worker)["forwarded"], true);
+    assert_eq!(receive(&mut manager)["type"], "request");
+    manage(
+        &p,
+        2,
+        "begin",
+        json!({"binding":binding,"recipe_version":"v1"}),
+        200,
+    );
+    send(&mut manager, &delivery);
+    assert_eq!(receive(&mut manager)["forwarded"], true);
+    assert_eq!(receive(&mut worker)["type"], "delivery");
+
+    let check = json!({"binding":binding});
+    manage(&p, 4, "check", check.clone(), 200);
+    let mut unknown = binding.clone();
+    unknown.lease_generation = "a".repeat(64);
+    assert_eq!(
+        manage(&p, 4, "check", json!({"binding":unknown}), 403),
+        json!({"error":"permission denied"})
+    );
+    let mut expired = binding.clone();
+    expired.expires_at = now - 1;
+    assert_eq!(
+        manage(&p, 4, "check", json!({"binding":expired}), 403),
+        json!({"error":"permission denied"})
+    );
+    let start = std::time::Instant::now();
+    for _ in 0..20 {
+        manage(&p, 4, "check", check.clone(), 200);
+    }
+    eprintln!(
+        "20 signed protected cache authority checks: {:?}",
+        start.elapsed()
+    );
+    p.check(1, "PUT", "/eligibility-policy", Some(policy(1)), 200);
+    assert_eq!(
+        manage(&p, 4, "check", check.clone(), 403)["code"],
+        "WORKER_INELIGIBLE"
+    );
+    assert_eq!(
+        manage(&p, 2, "check", check.clone(), 403),
+        json!({"error":"permission denied"})
+    );
+    assert_eq!(
+        manage(&p, 3, "check", check.clone(), 403),
+        json!({"error":"permission denied"})
+    );
+    send(&mut manager, &delivery);
+    assert_eq!(receive(&mut manager)["status"], 403);
+    send(&mut worker, &request);
+    let mut rejection = receive(&mut worker);
+    assert_eq!(rejection["status"], 403, "{rejection}");
+    p.check(1, "POST", &format!("{session_route}/revoke"), None, 200);
+    rejection = manage(&p, 4, "status", check, 403);
+    assert_eq!(rejection["code"], "WORKER_INELIGIBLE");
+}
+
+#[test]
 fn relay_drops_provider_result_after_checkout_handoff() {
     verify_delayed_delivery(false);
 }
