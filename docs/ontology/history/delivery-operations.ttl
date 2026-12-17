@@ -3451,12 +3451,14 @@ tx:macOSDeveloperIDChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/491> ;
     tx:workItem "finding-ccf338e2c620d9b6f9e073e68a138383baf4afae84027d7e981a42b9e9f1eb9b" ;
     tx:follows tx:phaseRelease1400 ;
-    tx:affects tx:release, tx:cliReleasePublication, tx:signingSession, tx:repositoryOntologies ;
-    rdfs:comment "Check the configured certificate fingerprint before runner selection. Sign and verify both Mac binaries before GitHub attestation. Document runner provisioning and signing session reuse in a shell. Update both graphs and record the merge of PR 490." ;
-    tx:verification "The three DeveloperID tests check workflow order, fingerprint validation and the signing policy. The signing test uses a simulated codesign command." ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:scheduledStableUpdates, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Check the configured certificate fingerprint before runner selection. Sign and verify both Mac binaries before GitHub attestation. Support optional local signing after the installer verifies the stable GitHub download. Save the public fingerprint for scheduled installations. Document runner provisioning and signing session reuse in a shell. Update both graphs and record the merge of PR 490." ;
+    tx:verification "The three DeveloperID tests check workflow order, fingerprint validation and the signing policy. Six LocalSigning tests check schedule configuration, platform and source restrictions, verification order, matching signatures and preservation of the previous installation on failure. The repair test skips an older release, restores the current version from a new attested download and skips the next download. The signing tests simulate codesign." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/491/files>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
 
 tx:signMacBeforeAttestation a tx:Decision ;
@@ -3466,3 +3468,11 @@ tx:signMacBeforeAttestation a tx:Decision ;
     tx:affects tx:cliReleasePublication ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/sign-macos.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/README.md#sign-macos-releases-with-developer-id> .
+
+tx:signLocalCopyAfterAttestation a tx:Decision ;
+    rdfs:label "Verify the GitHub download before optional local signing" ;
+    rdfs:comment "Keep matching signatures. For a missing or different signature, use a new attested download. Never sign the installed executable in place. Verify the local signature before replacement. Keep the private key in Keychain." ;
+    tx:recordedIn tx:macOSDeveloperIDChange ;
+    tx:affects tx:cliInstaller, tx:scheduledStableUpdates ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py> .

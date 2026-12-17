@@ -35,6 +35,25 @@ Local builds execute code from that checkout without GitHub attestation.
 To stop the checks, run `bash setup.sh --disable-auto-updates`.
 See [automatic updates and live Codex hooks](docs/workflow/codex-plugin-release-selection.md#automatic-updates).
 
+On macOS, you can sign the CLI locally after GitHub attestation verification.
+Get the public fingerprint from `security find-identity -v -p codesigning`.
+Select a Developer ID Application identity. Replace `FINGERPRINT` with its
+40 hexadecimal digits.
+
+```sh
+TIX_LOCAL_DEVELOPER_ID_SHA1=FINGERPRINT bash setup.sh --enable-auto-updates 15
+```
+
+The timer saves the fingerprint. The private key stays in Keychain. For a
+manual install, set the same variable when you run `bash setup.sh`.
+This option applies only to stable GitHub releases. If the installed version is current but the signature does not match,
+the timer downloads and verifies that release again. A matching signature
+on the download keeps the original bytes. Otherwise, the installer signs a local copy.
+The GitHub attestation covers the download before local signing.
+Keychain can request approval. If signing or verification fails, the
+installer keeps the previous CLI. The timer tries again at the next check.
+To stop local signing, configure the timer again without the variable.
+
 Before you replace the native plugin cache with `--codex-plugin`, [finish the active turns and close the Codex sessions that use it](integrations/agent-turn/README.md#update-or-recover-the-codex-plugin). For an enrolled Codex home, ordinary setup stages the verified bundled plugin from the stable release for review and a supported fresh launch. CLI-only users can opt in with `bash setup.sh --enroll-codex-updates`. See [published candidate staging and holds](docs/workflow/codex-plugin-release-selection.md#stage-the-published-candidate-with-setup). To install or update the Codex plugin with the CLI, use `bash setup.sh --codex-plugin "$tix_repo"`. Set `tix_repo` to the absolute path of a clean checkout of the latest Tixology release. Install `lsof` before you update an existing plugin cache with setup. Only one setup process can update a Codex home at a time. Setup checks for open Codex files in an existing plugin home before download and again immediately before marketplace registration. Setup defers the update if it finds an active session or cannot complete the check. The setup lock only controls setup processes. Native Codex can start after the last check. Keep sessions that use this home closed until the plugin update finishes. Setup verifies the CLI attestation and checks the marketplace and plugin files against the release commit before it registers the marketplace. Setup checks the same files again after review. Add `--review-codex-hooks` to open Codex for review during setup. Exit Codex when done so setup can check the result.
 
 Setup keeps the verified CLI if the plugin fails its readiness check. Rerun the combined install command after review to verify the release again. To check the trust status of an existing plugin, run `bash setup.sh --check-codex-hooks` from the directory where you start the worker. Run `bash setup.sh --review-codex-hooks` in a terminal to open Codex for pending review and check again after exit. See the [agent plugin install guide](integrations/agent-turn/README.md#install).

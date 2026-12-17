@@ -144,3 +144,103 @@ chmod +x "$CARGO_TARGET_DIR/release/tix"
         self.install("--update-if-newer")
         self.assertFalse((self.state / "local.json").exists())
         self.assertEqual(json.loads((self.state / "pending.json").read_text())["tag"], "v1.2.3")
+
+
+class LocalSigning(unittest.TestCase):
+    setUp = fixture.InstallerStage.setUp
+    fingerprint = "AB" * 20
+
+    def configure(self):
+        for name, script in {
+            "uname": 'if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi',
+            "launchctl": 'exit 0',
+            "codesign": """
+echo "$@" >> "$HOME/sign.log"
+case "$1" in
+    --verify) test -f "$HOME/signed" && test "$FAIL" != verify ;;
+    --force) test "$FAIL" != sign && touch "$HOME/signed" ;;
+    *) exit 2 ;;
+esac""",
+        }.items():
+            tool = self.root / name
+            tool.write_text("#!/bin/sh\n" + script + "\n")
+            tool.chmod(0o700)
+        # Change only the disposable installer. Never access the real signing keychain.
+        self.script = self.root / "setup.sh"
+        self.script.write_text((fixture.ROOT / "setup.sh").read_text().replace(
+            "/usr/bin/codesign", str(self.root / "codesign")))
+        self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = self.fingerprint
+        self.log = self.root / "sign.log"
+
+    def invoke(self, *args):
+        return subprocess.run(["bash", self.script, *args], env=self.env,
+                              capture_output=True, text=True, timeout=10)
+
+    def test_schedule_persists_only_public_identity(self):
+        self.configure()
+        self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = "invalid"
+        self.assertNotEqual(self.invoke("--enable-auto-updates").returncode, 0)
+        self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = self.fingerprint
+        self.assertEqual(self.invoke("--enable-auto-updates", "15").returncode, 0)
+        runner = (self.root / ".local/share/tixology/updates/check").read_text()
+        self.assertIn("export TIX_LOCAL_DEVELOPER_ID_SHA1=" + self.fingerprint, runner)
+
+    def test_sign_and_verify_after_attestation(self):
+        self.configure()
+        result = self.invoke("--update-if-newer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before, sign, after = self.log.read_text().splitlines()
+        self.assertEqual(before, after)
+        self.assertIn("--sign " + self.fingerprint, sign)
+        self.assertIn("org.epiphytic.tix", sign)
+        self.assertIn(self.fingerprint, after)
+        self.assertIn("1.2.840.113635.100.6.1.13", after)
+        self.log.unlink()
+        self.assertEqual(self.invoke().returncode, 0)
+        self.assertEqual(len(self.log.read_text().splitlines()), 1)
+
+    def test_failure_keeps_original_install(self):
+        self.configure()
+        binary = self.root / "bin/tix"
+        binary.parent.mkdir()
+        binary.write_text("original")
+        for failure in ("sign", "verify"):
+            self.env["FAIL"] = failure
+            self.assertNotEqual(self.invoke().returncode, 0)
+            self.assertEqual(binary.read_text(), "original")
+            self.assertFalse(binary.with_name("tixology").exists())
+
+    def test_no_signing_before_verification(self):
+        self.configure()
+        gh = self.root / "gh"
+        gh.write_text(gh.read_text().replace('if bundle and case in', 'if not bundle or case in'))
+        self.assertNotEqual(self.invoke().returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_excludes_linux_and_local_builds(self):
+        self.configure()
+        local = self.invoke("--enable-auto-updates", "--local-repo", str(fixture.ROOT))
+        self.assertIn("macOS GitHub release", local.stderr)
+        (self.root / "uname").write_text("#!/bin/sh\necho Linux\n")
+        self.assertNotEqual(self.invoke("--enable-auto-updates").returncode, 0)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_repair_same_version_from_download_but_never_downgrade(self):
+        self.configure()
+        self.assertEqual(self.invoke().returncode, 0)
+        (self.root / "signed").unlink()
+        self.log.unlink()
+        self.calls.write_text("")
+        self.env["FIXTURE_RELEASE_TAG"] = "v1.1.1"
+        self.assertEqual(self.invoke("--update-if-newer").returncode, 0)
+        self.assertFalse(self.log.exists())
+        self.assertNotIn("release download", self.calls.read_text())
+        self.env["FIXTURE_RELEASE_TAG"] = "v1.2.3"
+        self.calls.write_text("")
+        self.assertEqual(self.invoke("--update-if-newer").returncode, 0)
+        self.assertIn("attestation verify", self.calls.read_text())
+        self.assertIn("--force", self.log.read_text())
+        self.calls.write_text("")
+        self.assertEqual(self.invoke("--update-if-newer").returncode, 0)
+        self.assertNotIn("release download", self.calls.read_text())

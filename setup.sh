@@ -512,6 +512,33 @@ PYTHON
     fi
 }
 
+local_signature() {
+    python3 -I -B - "$1" "$2" "$local_identity" <<'PYTHON'
+import subprocess
+import sys
+
+operation, asset, fingerprint = sys.argv[1:]
+identifier = "org.epiphytic.tix"
+requirement = (
+    f'anchor apple generic and identifier "{identifier}"'
+    ' and certificate 1[field.1.2.840.113635.100.6.2.6] exists'
+    ' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+    f' and certificate leaf = H"{fingerprint}"'
+)
+tool = "/usr/bin/codesign"
+verify = [tool, "--verify", "--strict", "-R=" + requirement, asset]
+try:
+    if subprocess.run(verify, timeout=30, stderr=subprocess.DEVNULL).returncode:
+        if operation != "sign-download":
+            sys.exit(1)
+        subprocess.run([tool, "--force", "--sign", fingerprint, "--identifier", identifier,
+                        "--timestamp", "--options", "runtime", asset], timeout=90, check=True)
+        subprocess.run(verify, timeout=30, check=True)
+except (OSError, subprocess.SubprocessError) as error:
+    sys.exit(f"Local Developer ID signing failed: {error}")
+PYTHON
+}
+
 install_binary() {
     mkdir -p "$install_dir" || fail "Cannot create $install_dir. Choose a writable TIX_INSTALL_DIR."
     # Stage the verified binary on the destination filesystem for replacement.
@@ -615,6 +642,15 @@ main() {
             set -- "${@:1:$#-2}"
         fi
     fi
+    local local_identity="${TIX_LOCAL_DEVELOPER_ID_SHA1:-}"
+    if [[ -n "$local_identity" && "${1:-}" != --disable-auto-updates ]]; then
+        [[ "$(uname -s)" == Darwin && -z "$local_repo" ]] ||
+            fail "Local Developer ID signing requires a macOS GitHub release."
+        [[ "$local_identity" =~ ^[0-9A-Fa-f]{40}$ ]] ||
+            fail "Expected a 40-digit hexadecimal Developer ID Application fingerprint."
+        local_identity=$(printf '%s' "$local_identity" | tr 'a-f' 'A-F')
+        export TIX_LOCAL_DEVELOPER_ID_SHA1="$local_identity"
+    fi
     case "${1:-}" in
         --enable-auto-updates|--disable-auto-updates)
             [[ "$#" == 1 || ( "$1" == --enable-auto-updates && "$#" == 2 ) ]] ||
@@ -662,6 +698,8 @@ def configure(platform, installer, destination, local_repo, operation, minutes="
         env = {"PATH": os.pathsep.join(paths), "TIX_INSTALL_DIR": os.path.abspath(destination),
                "CODEX_HOME": os.path.abspath(os.environ.get("CODEX_HOME") or home / ".codex"),
                "GH_PROMPT_DISABLED": "1"}
+        if os.environ.get("TIX_LOCAL_DEVELOPER_ID_SHA1"):
+            env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = os.environ["TIX_LOCAL_DEVELOPER_ID_SHA1"]
         exports = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
         publish(script, Path(installer).read_bytes())
         source = " --local-repo " + shlex.quote(local_repo) if local_repo else ""
@@ -805,6 +843,11 @@ else:
     print("upgrade")
 PYTHON
         ) || fail "Cannot determine update status."
+        # Repair only from a fresh attested download. Never sign the existing file.
+        if [[ -n "$local_identity" && "$installed" == "tix ${tag#v}" ]] &&
+            ! local_signature check "$install_dir/tix"; then
+            decision=upgrade
+        fi
         if [[ "$decision" == skip ]] ||
             [[ "$decision" == check-plugin && "$(codex_release_enrollment)" != stage:* ]]; then
             printf 'No newer Tix release available (%s).\n' "$installed"
@@ -856,6 +899,11 @@ PYTHON
     # Require the runner environment from a verified signing certificate.
     verify_release_attestation "$download_stage/$asset" ||
         fail "Attestation verification failed for $asset at $tag ($object_sha). Require the release workflow and a verified self-hosted runner."
+
+    if [[ -n "$local_identity" ]]; then
+        local_signature sign-download "$download_stage/$asset" ||
+            fail "Cannot verify the local signature. Kept the existing installation."
+    fi
 
     if [[ -n "$codex_checkout" ]]; then
         installed_plugin=$(install_codex_plugin "$codex_checkout" "$object_sha") || exit 1
