@@ -282,8 +282,8 @@ python3 -I -B integrations/agent-turn/scripts/codex_release_registry.py collect 
 
 Reproduce staging, retention and native Codex discovery with disposable
 homes. The native fixture checks exact release discovery across a real
-startup refresh of the canonical marketplace on Codex CLI 0.177.4. It does
-not write native trust.
+startup refresh of the canonical marketplace on Codex CLI 0.177.4 and 0.178.0.
+It does not write native trust.
 
 ```sh
 PYTHONPATH=qa python3 -B -m unittest test_codex_release_stage test_codex_release_installer test_codex_release_registry
@@ -346,7 +346,7 @@ python3 -B -m unittest discover -s qa -p test_codex_release_launch.py
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_native.py
 ```
 
-The native fixture runs Codex 0.177.4 against a loopback model. It moves the
+The native fixture uses the installed Codex CLI with a loopback model. It moves the
 fixture's canonical Git source forward, verifies that the original cache
 stays byte-identical, and uses only the fixture's local trust. It checks
 fresh hook completion and pinned exact resume after a simulated stable successor
@@ -402,7 +402,7 @@ the fixture CLI. The simulated v1.38.0 installer is separate from the
 attested v1.38.0 binary exercised in the [cross-host upgrade
 matrix](../../qa/upgrade-matrix.md).
 
-The macOS ARM64 release check runs Codex CLI 0.177.4 in disposable homes.
+The macOS ARM64 release checks run Codex CLI 0.177.4 and 0.178.0 in separate disposable homes.
 The assigned-host lanes use these exact predecessor snapshots.
 
 | Plugin | Source |
@@ -434,8 +434,8 @@ reviewed release. Collection reduced retained state from 2,907,910 to
 marketplace, plugin enrollment and hook trust entries remain unchanged
 except for the fixture's explicit native-trust setup.
 
-Run locally with Codex CLI 0.177.4 on PATH. The Mac release job provisions
-that version in a temporary npm prefix. The scripts use disposable Codex
+For a local test, put Codex CLI 0.177.4 or 0.178.0 on PATH.
+Each Mac release job installs one version in a temporary npm prefix. The scripts use disposable Codex
 state and a loopback model. They do not use a user API key.
 
 ```sh
