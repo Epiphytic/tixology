@@ -66,6 +66,27 @@ tix secrets evict
 
 The consumer receives a scalar on standard input or a bundle through its environment. For environment bundles, explicitly allow each name, for example `tix secrets exec registry-read --env REGISTRY_TOKEN -- /absolute/path/to/consumer`. A worker may pass `--prefetch registry-read` to `secrets session` when the private recipe allows it with `r:preemptive true`. The worker session holds ciphertext in memory. Before releasing plaintext, the CLI rechecks both generations and their current authority with the server. An unreachable server prevents local release. Force takeover makes old deliveries unusable, including a late delivery with a longer expiry. Within one valid generation, the later expiry wins and an equal expiry leaves the cached bundle intact.
 
+A worker can check provider readiness for the task’s current effective work
+revision under its live claim without manager authority:
+
+```sh
+tix secrets claim-readiness ticket --generation "$LEASE_GENERATION" --revision "$WORK_REVISION"
+```
+
+The check reports `ready`, `not_required`, or `unavailable`. It exits unsuccessfully
+for an unavailable provider, a stale or foreign claim, a revision mismatch, or
+an unverifiable response. A positive result requires a matching receipt from the
+local supervised provider and more than two seconds before claim expiry. The check does not fetch credentials.
+
+The managed Codex launcher uses a signing-only broker. It cannot currently
+consume credentials through a native secret session, including one started
+before the launcher. The broker can sign the readiness request, but the
+existing consumer command needs native custody to decrypt the selected
+credential. Keep using standalone `tix secrets session` with a native profile
+for explicitly authorized consumers outside managed Codex. Automatic Codex
+delivery requires a custody path that preserves the worker's sandbox and the
+broker's signing-only boundary.
+
 For tasks with mandatory eligibility, the server also checks the trusted claim session before listing the claim's catalog, authorizing a prefetch or delivery, and releasing a cached bundle. Configure any model or host replacement as a new trusted session and revoke the prior session when it stops meeting the task's requirements. Policy changes can also invalidate existing evidence. The worker may see `WORKER_INELIGIBLE` with a generic message. Claim-selection flags such as `--ignore-worker-requirements` only skip optional preferences. Recovery requires a currently eligible session and a current claim. Credentials already passed to a running consumer remain subject to provider revocation and expiry.
 
 ## Supervise a provider

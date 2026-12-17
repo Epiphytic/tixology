@@ -12,7 +12,7 @@ use tixology_identity::{SecretBinding, SecretFrame, sign_secret_event};
 mod bundle;
 mod manager;
 mod supervision;
-pub(crate) use supervision::task_readiness;
+pub(crate) use supervision::{claim_readiness, task_readiness};
 mod worker;
 
 type Output<T> = std::result::Result<T, CliError>;

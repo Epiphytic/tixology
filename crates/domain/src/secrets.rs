@@ -592,7 +592,48 @@ impl Operation<'_> {
             .split_once('?')
             .and_then(|(_, query)| query.strip_prefix("lease_generation="))
             .ok_or_else(|| Failure::bad_request("lease_generation is required"))?;
-        Ok(json!({"catalog": self.claim_secret_catalog(ticket, generation)?}))
+        let Some((generation, revision)) = generation.split_once("&revision=") else {
+            return Ok(json!({"catalog": self.claim_secret_catalog(ticket, generation)?}));
+        };
+        let revision = revision
+            .parse::<i64>()
+            .ok()
+            .filter(|revision| *revision > 0)
+            .ok_or_else(|| Failure::bad_request("invalid expected work revision"))?;
+        if self.mechanism != Some("nostr") {
+            return Err(Failure::forbidden());
+        }
+        let (path, expires_at) = self.live_worker(ticket, &self.req.principal, generation)?;
+        if self.effective_work_revision(ticket)? != Some(revision) {
+            return Err(Failure::new(409, "task work revision changed"));
+        }
+        let task = self.work_revision_content(ticket, revision)?;
+        let required = Self::secret_names(Self::effective_secret_entries(&task)?)?;
+        let catalog: Vec<_> = self
+            .secret_catalog(&path, &self.req.principal, Some(&required))?
+            .into_values()
+            .map(CatalogEntry::public)
+            .collect();
+        Ok(
+            json!({"revision":revision,"expires_at":expires_at,"required":required,"catalog":catalog}),
+        )
+    }
+
+    fn effective_secret_entries(task: &Value) -> Result<&[Value], Failure> {
+        let Some(requirements) = task["document"].get(crate::secret_authoring::FIELD) else {
+            return Ok(&[]);
+        };
+        requirements["effective"]
+            .as_array()
+            .map(Vec::as_slice)
+            .ok_or_else(|| Failure::new(409, "task secret references require authoring review"))
+    }
+
+    fn secret_names(entries: &[Value]) -> Result<Vec<&str>, Failure> {
+        entries
+            .iter()
+            .map(|entry| entry["reference"].as_str().ok_or_else(Failure::internal))
+            .collect()
     }
 
     pub(super) fn task_secret_readiness(&self, ticket: &str) -> Result<Value, Failure> {
@@ -620,13 +661,8 @@ impl Operation<'_> {
             Some(revision) => self.work_revision_content(ticket, revision)?,
             None => node.response()?,
         };
-        let Some(requirements) = task["document"].get(crate::secret_authoring::FIELD) else {
-            return Ok(json!({"task":ticket,"revision":revision,"references":[]}));
-        };
-        let names = requirements["effective"]
-            .as_array()
-            .ok_or_else(|| Failure::new(409, "task secret references require authoring review"))?;
-        if names.is_empty() {
+        let entries = Self::effective_secret_entries(&task)?;
+        if entries.is_empty() {
             return Ok(json!({"task":ticket,"revision":revision,"references":[]}));
         }
         if !is_nostr_principal(&self.req.principal)
@@ -634,10 +670,7 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
-        let names = names
-            .iter()
-            .map(|entry| entry["reference"].as_str().ok_or_else(Failure::internal))
-            .collect::<Result<Vec<_>, _>>()?;
+        let names = Self::secret_names(entries)?;
         let can_claim = is_nostr_principal(&input.worker)
             && !self.key_revoked(&input.worker)?
             && self.permitted_for(&input.worker, "task", &node.path, READ)?

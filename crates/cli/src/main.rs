@@ -2465,6 +2465,21 @@ fn run(
             expected_revision,
         );
     }
+    if let Command::Secrets(claim_commands::SecretsCommand::ClaimReadiness {
+        ticket,
+        generation,
+        revision,
+    }) = options.command
+    {
+        return secrets_runtime::claim_readiness(
+            &origin,
+            &project,
+            &credentials,
+            &ticket,
+            &generation,
+            revision,
+        );
+    }
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
         let site_profile = site.as_ref().map(|site| site.profile(false));
         return secrets_runtime::run(

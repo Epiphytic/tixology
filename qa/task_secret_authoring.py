@@ -160,9 +160,17 @@ def exercise(origin, signer, cli, directory):
         assert reply["document"]["secret_references"] == mixed
     claimed = create("claimed", "/task/build/claimed/", draft)
     lease = send("POST", "/tasks/claimed/claim", {"lease_seconds": 60})
+    scoped_catalog = "/tasks/claimed/secrets?lease_generation=" + lease["generation"]
+    pinned = scoped_catalog + "&revision=" + str(lease["revision"])
+    assert send("GET", pinned) == {"revision": lease["revision"], "expires_at": lease["expires_at"],
+                                   "required": ["compile", "publish"], "catalog": []}
+    send("GET", pinned, actor=2, expect=403)
+    for invalid_revision in ("0", "-1", "unknown", "1&revision=1"):
+        send("GET", scoped_catalog + "&revision=" + invalid_revision, expect=400)
     changed = send("PUT", "/nodes/claimed", {"revision": lease["revision"], "lease_token": lease["token"],
                                             "document": {"description": "Revised under an active lease",
                                                          "execution_requirements": requirements}})
+    send("GET", pinned, expect=409)
     assert changed["revision"] > lease["revision"]
     assert changed["document"]["secret_references"] == mixed
     assert changed["document"]["execution_requirements"] == requirements

@@ -475,7 +475,7 @@ struct Predispatch {
 #[derive(Deserialize)]
 struct Selection {
     reference: String,
-    status: String,
+    status: Option<String>,
     manager: Option<String>,
     checkout_generation: Option<String>,
     checkout_expires_at: Option<i64>,
@@ -518,6 +518,78 @@ fn lowercase_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
+#[derive(Deserialize)]
+struct ClaimCatalog {
+    revision: i64,
+    expires_at: i64,
+    required: Vec<String>,
+    catalog: Vec<ClaimSelection>,
+}
+
+#[derive(Deserialize)]
+struct ClaimSelection {
+    available: bool,
+    #[serde(flatten)]
+    selection: Selection,
+}
+
+pub(crate) fn claim_readiness(
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+    ticket: &str,
+    generation: &str,
+    revision: i64,
+) -> Output<()> {
+    validate_id(ticket).map_err(input_error)?;
+    if revision < 1 || !lowercase_key(generation) || !credentials.is_nostr() {
+        return Err(input_error(
+            "claim readiness requires a signed claim generation and pinned work revision",
+        ));
+    }
+    let worker = credentials.public_key().map_err(input_error)?;
+    let request = Request::new(
+        Method::GET,
+        format!("/tasks/{ticket}/secrets?lease_generation={generation}&revision={revision}"),
+        None,
+    );
+    let url = request.url(origin, project).map_err(input_error)?;
+    let catalog: ClaimCatalog =
+        checked_request_at(credentials, request, url).map_err(|error| match error {
+            AuthorityFailure::Ineligible => error.error(),
+            _ => failure("could not verify the signed claim and its pinned secret references"),
+        })?;
+    if catalog.revision != revision {
+        return Err(failure(
+            "secret catalog did not match the pinned work revision",
+        ));
+    }
+    let deployment = deployment(origin, project)?;
+    let current = now()?;
+    let status = if catalog.required.is_empty() {
+        "not_required"
+    } else if catalog.expires_at.saturating_sub(EXPIRY_MARGIN) > current
+        && catalog.required.iter().all(|reference| {
+            catalog.catalog.iter().any(|entry| {
+                entry.available
+                    && &entry.selection.reference == reference
+                    && entry.selection.live(&deployment, &worker, current)
+            })
+        })
+    {
+        "ready"
+    } else {
+        "unavailable"
+    };
+    print_status(status)?;
+    if status == "unavailable" {
+        return Err(failure(
+            "required task secrets are unavailable; verify recipient policy and the supervised provider",
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn task_readiness(
     origin: &str,
     project: &str,
@@ -551,10 +623,10 @@ pub(crate) fn task_readiness(
     let mut all_ready = true;
     let mut references = Vec::new();
     for entry in result.references {
-        let status = match entry.status.as_str() {
-            "checked_out" if entry.live(&deployment, worker, current) => "ready",
-            "checked_out" => "provider_not_ready",
-            "checkout_unavailable" => "checkout_unavailable",
+        let status = match entry.status.as_deref() {
+            Some("checked_out") if entry.live(&deployment, worker, current) => "ready",
+            Some("checked_out") => "provider_not_ready",
+            Some("checkout_unavailable") => "checkout_unavailable",
             _ => return Err(failure("invalid task secret readiness response")),
         };
         all_ready &= status == "ready";

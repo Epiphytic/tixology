@@ -1847,7 +1847,9 @@ tx:history tx:includes tx:protectedSecretDeliveryChange .
 
 tx:protectedSecretDeliveryChange a tx:PullRequest ;
     rdfs:label "fix(secrets): deny delivery when worker eligibility changes" ;
-    tx:number 501 ; tx:state "open" ;
+    tx:number 501 ; tx:state "merged" ;
+    tx:mergeCommit commit:7afa47eecb373ae629c52cbd0abeb5a922784aee ;
+    tx:mergedAt "2026-12-17T19:57:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/501> ;
     tx:workItem "finding-0885552324e40f7416dd3a16293cd63853ac111828eb0d914c6d11a38c2bb710" ;
     tx:follows tx:attestedClaimEligibilityChange ;
@@ -1872,6 +1874,33 @@ tx:restrictEligibilityDiagnostics a tx:Decision ;
     tx:affects tx:scopedSecretManagement, tx:secretDelivery ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/crates/domain/src/secrets.rs>,
         <https://github.com/Epiphytic/tixology/blob/5cea86e5506e4fcf3d555ded58b57420cdde3ee0/src/lib.rs> .
+
+tx:history tx:includes tx:claimSecretReadinessChange .
+
+tx:claimSecretReadinessChange a tx:PullRequest ;
+    rdfs:label "feat(secrets): check readiness for a live claim revision" ;
+    tx:number 502 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/502> ;
+    tx:workItem "finding-093e05ab8c6c4b06096710ae4af7ce6830ab961cd93abc50471585f64424d813" ;
+    tx:follows tx:protectedSecretDeliveryChange ;
+    tx:affects tx:claimSecretReadiness, tx:secretDelivery, tx:scopedSecretManagement, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Add a revision parameter to the signed claim catalog. Check the pinned references against the supervised provider state for the claim owner. Document the signing broker limits. Combine adjacent comments on the same agent host capability to save 13 statements while preserving their text and evidence. Update both graphs and record the merge of PR 501." ;
+    tx:verification "Signed provider and task authoring fixtures passed on SQLite and local workerd. They covered the effective revision, the two-second margin, stale generations after takeover, recipient restrictions, empty requirements and provider restart. The synthetic signing broker permitted readiness and refused secrets exec before the consumer created a marker. In 20 calls with one live provider, median and maximum latency were 29.6 and 47.7 ms on SQLite and 14.2 and 15.0 ms on local workerd. With 64 unavailable references, 20 calls measured 35.1 and 69.6 ms on SQLite and 18.8 and 20.8 ms on local workerd. Default and workflow preview test targets compiled. All seven split QA checks passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/502/files>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/crates/cli/src/claim_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/qa/provider_supervision.py>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/qa/task_secret_authoring.py> .
+
+tx:separateClaimReadinessFromCustody a tx:Decision ;
+    rdfs:label "Keep claim readiness independent of credential custody" ;
+    rdfs:comment "Use the existing claim signature and local provider evidence to check readiness. The managed Codex broker handles signing only. Credential decryption and authorized consumption still require a native profile outside managed Codex." ;
+    tx:recordedIn tx:claimSecretReadinessChange ;
+    tx:affects tx:claimSecretReadiness, tx:signingSession ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/8855ce3c8746df59ef1520dfc54cd15904bbecb7/crates/cli/src/secrets_runtime/supervision.rs> .
 
 tx:requireLocalProviderEvidence a tx:Decision ;
     rdfs:label "Check provider liveness separately from checkout authority" ;
