@@ -3430,7 +3430,9 @@ tx:history tx:includes tx:phaseRelease1400 .
 
 tx:phaseRelease1400 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.40.0" ;
-    tx:number 490 ; tx:state "open" ;
+    tx:number 490 ; tx:state "merged" ;
+    tx:mergeCommit commit:a9847a806c21c002e2c39e7fddcc521208b3ae0a ;
+    tx:mergedAt "2026-12-16T18:34:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/490> ;
     tx:follows tx:codexLiveReleaseUpdatesChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -3440,3 +3442,37 @@ tx:phaseRelease1400 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/49850742808>,
         <https://github.com/Epiphytic/tixology/blob/1250e235309f5afb05a386e65429f36f824c1978/releases/v1.40.0.md>,
         commit:1250e235309f5afb05a386e65429f36f824c1978 .
+
+tx:history tx:includes tx:macOSDeveloperIDChange .
+
+tx:macOSDeveloperIDChange a tx:PullRequest ;
+    rdfs:label "feat(release): sign macOS binaries with an optional Developer ID identity" ;
+    tx:number 491 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/491> ;
+    tx:workItem "finding-ccf338e2c620d9b6f9e073e68a138383baf4afae84027d7e981a42b9e9f1eb9b" ;
+    tx:follows tx:phaseRelease1400 ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:cliInstaller, tx:scheduledStableUpdates, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Check the configured certificate fingerprint before runner selection. Sign and verify both Mac binaries before GitHub attestation. Support optional local signing after the installer verifies the stable GitHub download. Save the public fingerprint for scheduled installations. Document runner provisioning and signing session reuse in a shell. Update both graphs and record the merge of PR 490." ;
+    tx:verification "The three DeveloperID tests check workflow order, fingerprint validation and the signing policy. Six LocalSigning tests check schedule configuration, platform and source restrictions, verification order, matching signatures and preservation of the previous installation on failure. The repair test skips an older release, restores the current version from a new attested download and skips the next download. The signing tests simulate codesign." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/491/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
+
+tx:signMacBeforeAttestation a tx:Decision ;
+    rdfs:label "Keep the Developer ID key on an isolated release runner" ;
+    rdfs:comment "Select the certificate by fingerprint. Keep the Apple designated requirement across renewals. Check the exact certificate separately before GitHub attests the signed bytes. Keep the existing runner selection when signing is disabled." ;
+    tx:recordedIn tx:macOSDeveloperIDChange ;
+    tx:affects tx:cliReleasePublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/sign-macos.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/README.md#sign-macos-releases-with-developer-id> .
+
+tx:signLocalCopyAfterAttestation a tx:Decision ;
+    rdfs:label "Verify the GitHub download before optional local signing" ;
+    rdfs:comment "Keep matching signatures. For a missing or different signature, use a new attested download. Never sign the installed executable in place. Verify the local signature before replacement. Keep the private key in Keychain." ;
+    tx:recordedIn tx:macOSDeveloperIDChange ;
+    tx:affects tx:cliInstaller, tx:scheduledStableUpdates ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py> .

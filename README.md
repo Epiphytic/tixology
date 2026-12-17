@@ -35,6 +35,25 @@ Local builds execute code from that checkout without GitHub attestation.
 To stop the checks, run `bash setup.sh --disable-auto-updates`.
 See [automatic updates and live Codex hooks](docs/workflow/codex-plugin-release-selection.md#automatic-updates).
 
+On macOS, you can sign the CLI locally after GitHub attestation verification.
+Get the public fingerprint from `security find-identity -v -p codesigning`.
+Select a Developer ID Application identity. Replace `FINGERPRINT` with its
+40 hexadecimal digits.
+
+```sh
+TIX_LOCAL_DEVELOPER_ID_SHA1=FINGERPRINT bash setup.sh --enable-auto-updates 15
+```
+
+The timer saves the fingerprint. The private key stays in Keychain. For a
+manual install, set the same variable when you run `bash setup.sh`.
+This option applies only to stable GitHub releases. If the installed version is current but the signature does not match,
+the timer downloads and verifies that release again. A matching signature
+on the download keeps the original bytes. Otherwise, the installer signs a local copy.
+The GitHub attestation covers the download before local signing.
+Keychain can request approval. If signing or verification fails, the
+installer keeps the previous CLI. The timer tries again at the next check.
+To stop local signing, configure the timer again without the variable.
+
 Before you replace the native plugin cache with `--codex-plugin`, [finish the active turns and close the Codex sessions that use it](integrations/agent-turn/README.md#update-or-recover-the-codex-plugin). For an enrolled Codex home, ordinary setup stages the verified bundled plugin from the stable release for review and a supported fresh launch. CLI-only users can opt in with `bash setup.sh --enroll-codex-updates`. See [published candidate staging and holds](docs/workflow/codex-plugin-release-selection.md#stage-the-published-candidate-with-setup). To install or update the Codex plugin with the CLI, use `bash setup.sh --codex-plugin "$tix_repo"`. Set `tix_repo` to the absolute path of a clean checkout of the latest Tixology release. Install `lsof` before you update an existing plugin cache with setup. Only one setup process can update a Codex home at a time. Setup checks for open Codex files in an existing plugin home before download and again immediately before marketplace registration. Setup defers the update if it finds an active session or cannot complete the check. The setup lock only controls setup processes. Native Codex can start after the last check. Keep sessions that use this home closed until the plugin update finishes. Setup verifies the CLI attestation and checks the marketplace and plugin files against the release commit before it registers the marketplace. Setup checks the same files again after review. Add `--review-codex-hooks` to open Codex for review during setup. Exit Codex when done so setup can check the result.
 
 Setup keeps the verified CLI if the plugin fails its readiness check. Rerun the combined install command after review to verify the release again. To check the trust status of an existing plugin, run `bash setup.sh --check-codex-hooks` from the directory where you start the worker. Run `bash setup.sh --review-codex-hooks` in a terminal to open Codex for pending review and check again after exit. See the [agent plugin install guide](integrations/agent-turn/README.md#install).
@@ -58,3 +77,32 @@ See [optional sync to Beads](integrations/beads-sync/README.md) to copy task tit
 ## Verification
 
 Run `make check` to test the native server and local workerd. Run `make profile` to measure signed reads and writes on both. The [conformance guide](qa/README.md) lists the tools, commands, and baseline measurements. The [delivery plan](docs/plan.md) records completed milestones.
+
+### Sign macOS releases with Developer ID
+
+By default, the release workflow uses the existing build runners and GitHub
+attestations. To sign both Mac binaries, first prepare an isolated Apple
+Silicon runner in the `epiphytic-ci` group. Use the labels `self-hosted`,
+`macOS`, `ARM64`, and `tix-developer-id`. Restrict access to the release
+workflow on `main` in the runner provisioning policy. Labels alone do not
+restrict access. Do not put the signing identity on shared build or PR runners.
+
+1. Provision a Developer ID Application identity in the release runner's
+   `~/Library/Keychains/tix-release.keychain-db`. Keep the private key on
+   the signer. Permit unattended signing only for the approved release job.
+2. Check the identity with
+   `security find-identity -v -p codesigning ~/Library/Keychains/tix-release.keychain-db`.
+   Verify access to Apple's timestamp service.
+3. Set the GitHub repository variable `TIX_MACOS_DEVELOPER_ID_SHA1` to the
+   certificate's 40 hexadecimal digits. Set it only after runner admission
+   works. Otherwise, the Mac jobs will wait for a matching runner.
+
+Each Mac build uses the identifier `org.epiphytic.tix`, a secure timestamp,
+and the hardened runtime. The workflow checks the certificate and signature
+before GitHub attests the final bytes. A signing failure stops publication.
+This step does not notarize the release. For a publication retry, rerun only
+failed jobs to reuse the original signed artifacts.
+
+Keep the same Apple team and identifier across updates. Keychain can request
+access again for each profile on the first signed release. See the
+[CLI guide](crates/cli/README.md) to reuse a signing session.

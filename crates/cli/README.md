@@ -351,6 +351,20 @@ Incomplete or expired sessions stop startup. For a ticket with a managed
 turn binding, use the [bound launcher](../../integrations/agent-turn/README.md#claim-and-launch)
 so the claim, hooks and heartbeat stay together.
 
+To use one signing session for multiple Codex launches, start a shell in the
+enrolled checkout.
+
+```sh
+tix session run -- "$SHELL"
+tix session check
+tix codex
+```
+
+After Codex exits, run `tix codex` again in the same shell. The broker
+keeps the same profile and project until you exit the shell. Use a separate
+session for each enrolled worktree. Apple code signing identifies the CLI
+to Keychain. The Tix broker signs requests to the selected project.
+
 On older CLIs, launch `tix session run -- codex`. Starting plain `codex`
 outside Tix leaves it unmanaged. An already-running host cannot inherit a
 signer started later. Restart through the launcher when needed.
