@@ -1122,7 +1122,9 @@ tx:history tx:includes tx:executionRequirementsChange .
 
 tx:executionRequirementsChange a tx:PullRequest ;
     rdfs:label "feat(tasks): author worker requirements and logical secret references" ;
-    tx:number 493 ; tx:state "open" ;
+    tx:number 493 ; tx:state "merged" ;
+    tx:mergeCommit commit:6c360741b58496dfb3ea5a1452f2ebf8c8ad98ea ;
+    tx:mergedAt "2026-12-17T17:59:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/493> ;
     tx:workItem "finding-ad76f58fdb6deab969eb0a7679d39de8e9c6fb144b47af0472a46e14f8f00222",
         "finding-db5fa4cde6d822100f9a22b156660dde40c96fcbb053fe9131a3908c5efe30bb" ;
