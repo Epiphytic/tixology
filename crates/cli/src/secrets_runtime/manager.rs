@@ -1,5 +1,6 @@
 use super::{
     bundle::{Bundle, Envelope, MAX_SECRET, seal},
+    supervision::{self, Supervision},
     *,
 };
 use nostr::{PublicKey, SecretKey, nips::nip44};
@@ -61,7 +62,7 @@ fn invalid_recipe() -> CliError {
     input_error("invalid private secret recipe graph")
 }
 
-fn recipes(path: &Path) -> Output<BTreeMap<String, Recipe>> {
+fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -147,7 +148,7 @@ fn recipes(path: &Path) -> Output<BTreeMap<String, Recipe>> {
             return Err(invalid_recipe());
         }
     }
-    Ok(recipes)
+    Ok((recipes, Sha256::digest(bytes.as_slice()).into()))
 }
 
 fn one(fields: &mut Properties, key: &str) -> Output<Option<String>> {
@@ -566,28 +567,127 @@ fn revocations<'a>(
 }
 
 pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
-    let recipes = recipes(path)?;
+    let (recipes, _) = recipes(path)?;
+    let _guard = supervision::lock_legacy(target)?;
+    serve_relay(target, &recipes, None)
+}
+
+pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Path>) -> Output<()> {
+    let checkouts = supervision::configuration(checkouts)?;
+    if checkouts.is_empty() {
+        return supervision::print_status("not_required");
+    }
+    let path = path.ok_or_else(|| input_error("supply --recipes to serve configured checkouts"))?;
+    let (recipes, recipe_digest) = recipes(path)?;
+    let mut recipients = BTreeMap::new();
+    for checkout in &checkouts {
+        let recipe = recipes.get(&checkout.reference).ok_or_else(|| {
+            input_error(format!("missing private recipe for {}", checkout.reference))
+        })?;
+        recipients.insert(checkout.reference.clone(), recipe.recipients.clone());
+    }
+    let _signals = crate::session::SignalHandler::install()?;
+    let Some(mut managed) = Supervision::start(target, checkouts, recipe_digest, recipients)?
+    else {
+        return Ok(());
+    };
+    let running = serve_relay(target, &recipes, Some(&mut managed));
+    managed.finish(target)?;
+    running
+}
+
+fn serve_relay(
+    target: &Target<'_>,
+    recipes: &BTreeMap<String, Recipe>,
+    mut managed: Option<&mut Supervision>,
+) -> Output<()> {
     let mut issued = HashMap::new();
     let mut last_sweep = now()?;
+    let mut retry_until = Instant::now() + Duration::from_secs(10);
+    let mut announced = false;
     loop {
+        if let Some(control) = managed.as_deref_mut() {
+            if crate::session::SignalHandler::interrupted() {
+                return Ok(());
+            }
+            control.renew_due(target, now()?)?;
+        }
         if let Ok(mut socket) = target.connect() {
-            while let Ok(message) = receive(&mut socket) {
-                let current = now()?;
-                if current - last_sweep >= 5 {
-                    prune(target, &recipes, &mut issued, current);
-                    last_sweep = current;
-                }
-                if let Incoming::Frame(frame) = message
-                    && let Ok(Some(delivery)) = issue(target, *frame, &recipes, &mut issued)
-                    && transmit(&mut socket, &delivery).is_err()
-                {
-                    break;
+            let mut last_pong = Instant::now();
+            let mut pending_probe = None;
+            if let Some(control) = managed.as_deref_mut() {
+                control.ready(now()?)?;
+                if !announced {
+                    supervision::print_status("ready")?;
+                    announced = true;
                 }
             }
+            loop {
+                if let Some(control) = managed.as_deref_mut() {
+                    if crate::session::SignalHandler::interrupted() {
+                        return Ok(());
+                    }
+                    if last_pong.elapsed() >= supervision::PROBE_TIMEOUT {
+                        break;
+                    }
+                    control.renew_due(target, now()?)?;
+                    if pending_probe.is_none() && last_pong.elapsed() >= supervision::PROBE_INTERVAL
+                    {
+                        let token = random_id()?;
+                        if socket.send(Message::Ping(token.clone().into())).is_err() {
+                            break;
+                        }
+                        pending_probe = Some(token);
+                    }
+                }
+                let Ok(message) = receive(&mut socket) else {
+                    break;
+                };
+                let current = now()?;
+                if current - last_sweep >= 5 {
+                    prune(target, recipes, &mut issued, current);
+                    last_sweep = current;
+                }
+                match message {
+                    Incoming::Pong(bytes) => {
+                        if let Some(control) = managed.as_deref_mut()
+                            && pending_probe
+                                .as_ref()
+                                .is_some_and(|token: &String| token.as_bytes() == bytes)
+                        {
+                            last_pong = Instant::now();
+                            pending_probe = None;
+                            control.ready(current)?;
+                        }
+                    }
+                    Incoming::Frame(frame) => {
+                        if let Some(control) = managed.as_deref()
+                            && !control.serves(frame.binding())
+                        {
+                            continue;
+                        }
+                        if let Ok(Some(delivery)) = issue(target, *frame, recipes, &mut issued)
+                            && transmit(&mut socket, &delivery).is_err()
+                        {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(control) = managed.as_deref_mut() {
+                control.disconnected()?;
+                retry_until = Instant::now() + Duration::from_secs(10);
+            }
+        }
+        if managed.is_some() && Instant::now() >= retry_until {
+            return Err(failure(
+                "secret relay is unavailable; check the manager connection and designation",
+            ));
         }
         let current = now()?;
         if current - last_sweep >= 5 {
-            prune(target, &recipes, &mut issued, current);
+            prune(target, recipes, &mut issued, current);
             last_sweep = current;
         }
         thread::sleep(Duration::from_secs(1));

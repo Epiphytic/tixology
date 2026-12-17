@@ -1822,6 +1822,35 @@ tx:devWorkerRelease a tx:PullRequest ;
         "tixology-rvt",
         "tixology-wcp" .
 
+tx:history tx:includes tx:supervisedSecretProviderChange .
+
+tx:supervisedSecretProviderChange a tx:PullRequest ;
+    rdfs:label "feat(secrets): supervise scoped providers before dispatch" ;
+    tx:number 495 ; tx:state "merged" ;
+    tx:mergeCommit commit:05485e88530b8d22be640f20e0ce1de0305baa34 ;
+    tx:mergedAt "2026-12-17T18:12:51Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/495> ;
+    tx:workItem "finding-92c358c9569193920a4e6e39d13487e7d138673a1f8889e4a7282b9f41abbb20" ;
+    tx:follows tx:executionRequirementsChange ;
+    tx:affects tx:authority, tx:scopedSecretManagement, tx:secretDelivery, tx:workerCredentialLifecycle, tx:repositoryOntologies ;
+    rdfs:comment "Add a signed task readiness check for a worker and effective revision. Supervise explicit scoped checkouts. Bind reuse to the recipe contents and checkout configuration. Check relay liveness and allow a fresh reconnect window after each disconnect. Document operator checks, restart and shutdown. Verify that deployment QA passes the selected signer and CLI builds to the provider fixture. Update both graphs and record the merges of PRs 491 to 494." ;
+    tx:verification "Project and deployment root checks passed on SQLite and local workerd. An 11-second pause during a 24-second project checkout cleared readiness. The relay recovered with the same generation. A changed recipe prevented reuse. Tests also covered renewal and recovery after an abrupt stop. All 10 CLI runtime tests and six SQLite HTTP secret tests passed. One benchmark was ignored. CLI and domain Clippy checks passed. For 20 signed checks at each of one and 64 references, median latency was 54.3 and 56.3 ms on SQLite and 10.7 ms at both sizes on local workerd. All seven split QA tests and two composable plan tests passed. The repository ontology suite passed after the rebase." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/495/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/qa/deployment.py>,
+        <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/qa/provider_supervision.py> .
+
+tx:requireLocalProviderEvidence a tx:Decision ;
+    rdfs:label "Check provider liveness separately from checkout authority" ;
+    rdfs:comment "A live checkout can outlast the process or remain valid while the provider is paused. A recipe can change at the same path. Check the local relay, recipient and generation before reporting readiness. Keep the claim and credential delivery checks independent." ;
+    tx:recordedIn tx:supervisedSecretProviderChange ;
+    tx:affects tx:scopedSecretManagement, tx:secretDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/crates/cli/src/secrets_runtime/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3976c48907366997a1ca246674dece886ba62ea0/docs/scoped-secrets.md#supervise-a-provider> .
+
 tx:cliTransientRecoveryChange a tx:PullRequest ;
     rdfs:label "feat(cli): recover transient errors and review them after execution" ;
     rdfs:comment "PR 40 uses feat/cli-error-recovery and targets feat/build32-review-recovery at the reviewed stack base 7228f69. Adds bounded interruption handling, isolated recovery reporting and supervisor guidance, integrates native approval reconciliation with the existing review helper, and reconciles both repository ontologies. GitHub and the stacked bases confirm that PRs 36, 37 and 39 are open. PR 32 remains recorded at its confirmed merge. The initial recovery implementation is at 7884d86 and the integrated deadline and native approval changes are at 7080cb3. The follow-ups preserve protocol progress and confirmed task outcomes at 84236a3, finalize receipt and journal behavior at 1a73ff9, and bound federated reads and hook delivery contention at f7e7827." ;
@@ -3137,7 +3166,9 @@ tx:history tx:includes tx:codex01780QualificationChange .
 
 tx:codex01780QualificationChange a tx:PullRequest ;
     rdfs:label "fix(codex): qualify agent-turn on Codex CLI 0.178.0" ;
-    tx:number 492 ; tx:state "open" ;
+    tx:number 492 ; tx:state "merged" ;
+    tx:mergeCommit commit:a34d099e8107c051fcbb3250b5a4164c9e8d6ef3 ;
+    tx:mergedAt "2026-12-17T17:54:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/492> ;
     tx:workItem "finding-5a880fa20241384a764c62952d33d34e27f8d7074e211a6aa82f72380459b983" ;
     tx:follows tx:phaseRelease1400 ;
@@ -3476,7 +3507,9 @@ tx:history tx:includes tx:macOSDeveloperIDChange .
 
 tx:macOSDeveloperIDChange a tx:PullRequest ;
     rdfs:label "feat(release): sign macOS binaries with an optional Developer ID identity" ;
-    tx:number 491 ; tx:state "open" ;
+    tx:number 491 ; tx:state "merged" ;
+    tx:mergeCommit commit:16d40dd3459709aace1b7409b1ffa0566ee45058 ;
+    tx:mergedAt "2026-12-17T17:51:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/491> ;
     tx:workItem "finding-ccf338e2c620d9b6f9e073e68a138383baf4afae84027d7e981a42b9e9f1eb9b" ;
     tx:follows tx:phaseRelease1400 ;
@@ -3505,3 +3538,18 @@ tx:signLocalCopyAfterAttestation a tx:Decision ;
     tx:affects tx:cliInstaller, tx:scheduledStableUpdates ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py> .
+
+tx:history tx:includes tx:phaseRelease1410 .
+
+tx:phaseRelease1410 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.41.0" ;
+    tx:number 496 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/496> ;
+    tx:follows tx:supervisedSecretProviderChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.41.0 release notes for PRs 491 through 495. The features in PRs 491, 493 and 495 set the minor version increment. Link the candidate to the specification and record the merge of PR 495." ;
+    tx:verification "Preparation run 50123253924 succeeded at 05485e88. All five entries match the first-parent commits and subjects in order since v1.40.0. The 982-byte file has SHA-256 9e7ae0a97d185c0be720079f46004538bef20779ee3270ce1edabc867b9df2ab." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/496/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50123253924>,
+        <https://github.com/Epiphytic/tixology/blob/09630066624ebe11ccde85ea0c2da955c91ce94f/releases/v1.41.0.md>,
+        commit:09630066624ebe11ccde85ea0c2da955c91ce94f .

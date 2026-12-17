@@ -433,7 +433,7 @@ impl Operation<'_> {
         &self,
         path: &str,
         worker: &str,
-        reference: Option<&str>,
+        references: Option<&[&str]>,
     ) -> Result<BTreeMap<String, CatalogEntry>, Failure> {
         // Resolve a scope for each reference before considering availability or
         // recipient policy. A closer reservation must never leak an inherited manager.
@@ -449,11 +449,11 @@ impl Operation<'_> {
              ), scopes AS (
                  SELECT d.scope_kind,d.scope_path,d.reference,0 AS blocked FROM eligible e
                  CROSS JOIN secret_designations d USING (scope_kind,scope_path)
-                 WHERE (?2 IS NULL OR d.reference = ?2)
+                 WHERE (?2 IS NULL OR d.reference IN (SELECT value FROM json_each(?2)))
                  UNION
                  SELECT b.scope_kind,b.scope_path,b.reference,1 FROM eligible e
                  CROSS JOIN secret_blocks b USING (scope_kind,scope_path)
-                 WHERE (?2 IS NULL OR b.reference = ?2)
+                 WHERE (?2 IS NULL OR b.reference IN (SELECT value FROM json_each(?2)))
              ), selected AS (
                  SELECT *, row_number() OVER (
                      PARTITION BY reference ORDER BY scope_kind DESC, length(scope_path) DESC, blocked ASC
@@ -467,7 +467,7 @@ impl Operation<'_> {
                  AND c.expires_at > ?3
              WHERE s.priority = 1 AND s.blocked = 0
              ORDER BY s.reference, d.manager",
-            &[json!(json!(paths).to_string()),json!(reference),json!(self.req.now)],
+            &[json!(json!(paths).to_string()),json!(references.map(|names| json!(names).to_string())),json!(self.req.now)],
         )?;
         let mut entries = BTreeMap::new();
         let mut live_designations = HashMap::new();
@@ -554,6 +554,75 @@ impl Operation<'_> {
         Ok(json!({"catalog": self.claim_secret_catalog(ticket, generation)?}))
     }
 
+    pub(super) fn task_secret_readiness(&self, ticket: &str) -> Result<Value, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            worker: String,
+            expected_revision: Option<i64>,
+        }
+
+        let input: Input = self.parse()?;
+        let node = self.load_node(ticket)?;
+        if !node.path.starts_with("/task/") || !self.permitted("task", &node.path, READ)? {
+            return Err(crate::forest::not_found());
+        }
+        let effective = self.effective_work_revision(ticket)?;
+        let revision = effective.unwrap_or(node.version);
+        if input
+            .expected_revision
+            .is_some_and(|expected| expected != revision)
+        {
+            return Err(Failure::new(409, "task work revision changed"));
+        }
+        let task = match effective {
+            Some(revision) => self.work_revision_content(ticket, revision)?,
+            None => node.response()?,
+        };
+        let Some(requirements) = task["document"].get(crate::secret_authoring::FIELD) else {
+            return Ok(json!({"task":ticket,"revision":revision,"references":[]}));
+        };
+        let names = requirements["effective"]
+            .as_array()
+            .ok_or_else(|| Failure::new(409, "task secret references require authoring review"))?;
+        if names.is_empty() {
+            return Ok(json!({"task":ticket,"revision":revision,"references":[]}));
+        }
+        if !is_nostr_principal(&self.req.principal)
+            || !self.permitted("task", &node.path, SECRETS_MANAGE)?
+        {
+            return Err(Failure::forbidden());
+        }
+        let names = names
+            .iter()
+            .map(|entry| entry["reference"].as_str().ok_or_else(Failure::internal))
+            .collect::<Result<Vec<_>, _>>()?;
+        let can_claim = is_nostr_principal(&input.worker)
+            && !self.key_revoked(&input.worker)?
+            && self.permitted_for(&input.worker, "task", &node.path, READ)?
+            && self.permitted_for(&input.worker, "task", &node.path, CLAIM)?;
+        let selected = if can_claim {
+            self.secret_catalog(&node.path, &input.worker, Some(&names))?
+        } else {
+            BTreeMap::new()
+        };
+        let mut references = Vec::with_capacity(names.len());
+        for name in names {
+            let mut reference = json!({"reference": name, "status":"checkout_unavailable"});
+            if let Some(checkout) = selected.get(name).and_then(|entry| entry.selected.as_ref()) {
+                reference = json!({
+                    "reference":name,
+                    "status":"checked_out",
+                    "manager":checkout.manager,
+                    "checkout_generation":checkout.generation,
+                    "checkout_expires_at":checkout.expires_at,
+                });
+            }
+            references.push(reference);
+        }
+        Ok(json!({"task":ticket,"revision":revision,"references":references}))
+    }
+
     pub(super) fn authorize_secret_relay(&self) -> Result<Value, Failure> {
         if !is_nostr_principal(&self.req.principal)
             || self.req.route != "/secrets/relay"
@@ -588,7 +657,7 @@ impl Operation<'_> {
         let (path, lease_expiry) =
             self.live_worker(&binding.ticket, &binding.worker, &binding.lease_generation)?;
         let entry = self
-            .secret_catalog(&path, &binding.worker, Some(&binding.reference))?
+            .secret_catalog(&path, &binding.worker, Some(&[binding.reference.as_str()]))?
             .remove(&binding.reference)
             .ok_or_else(Failure::forbidden)?;
         let selected = entry.selected.ok_or_else(Failure::forbidden)?;

@@ -714,6 +714,11 @@ fn dispatch_route(
                 .map(|body| Reply { status: 200, body });
         }
         ("PUT", ["secrets", "authoring-policy"]) if req.route == path => false,
+        ("POST", ["tasks", id, "secret-readiness"]) if req.route == path => {
+            return operation
+                .task_secret_readiness(id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["secrets", "relay"]) => {
             return operation
                 .authorize_secret_relay()

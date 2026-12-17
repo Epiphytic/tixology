@@ -2418,6 +2418,21 @@ fn run(
         let connection = knowledge::Connection::new(&origin, &project, &credentials);
         return ticket_lint::template(args, Some(&project), Some(&connection));
     }
+    if let Command::Secrets(claim_commands::SecretsCommand::TaskReadiness {
+        ticket,
+        worker,
+        expected_revision,
+    }) = options.command
+    {
+        return secrets_runtime::task_readiness(
+            &origin,
+            &project,
+            &credentials,
+            &ticket,
+            &worker,
+            expected_revision,
+        );
+    }
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) = options.command {
         let site_profile = site.as_ref().map(|site| site.profile(false));
         return secrets_runtime::run(

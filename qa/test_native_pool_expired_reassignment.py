@@ -28,9 +28,10 @@ class Recovery(unittest.TestCase):
         temp = self.enterContext(tempfile.TemporaryDirectory(prefix="pool-expiry-"))
         self.root = root = Path(temp).resolve()
         for name in ("guardian.py", "rollover.py", "recovery-common.py", "detached_release.py",
-                     "expired_reassignment.py"):
+                     "builder_roster.py", "provider_capacity.py"):
             if (runtime / name).exists():
                 shutil.copyfile(runtime / name, root / name)
+        shutil.copyfile(recovery_source, root / "expired_reassignment.py")
         self.addCleanup(sys.path.remove, str(root))
         sys.path.insert(0, str(root))
         self.addCleanup(sys.modules.pop, "expired_reassignment", None)
@@ -178,6 +179,9 @@ else:
         self.guardian.signed_command = lambda identity, *args: (
             self.statuses.get(route) if args == ("request", "GET", route) else original(identity, *args)
         )
+        # Do not let the recent-write guard mask a failed receipt check.
+        for item in archive.iterdir():
+            os.utime(item, (self.now - 1000, self.now - 1000))
         return archive / journal.name
 
     def test_acknowledged_archive_allows_guardian_and_rollover(self):
@@ -192,6 +196,17 @@ else:
         self.assertEqual(self.git("rev-parse", "HEAD"), self.main)
         self.assertEqual(journal.read_bytes(), before)
 
+    def test_two_operations_for_one_claim_block_recovery(self):
+        first = self.archive()
+        earlier = first.parent.with_name("acknowledged-earlier")
+        first.parent.rename(earlier)
+        second = self.archive(payload_changes={"evidence": "Different release"})
+        journals = [earlier / first.name, second]
+        before = [path.read_bytes() for path in journals]
+        self.guardian.tick(1, self.now)
+        self.assertEqual(self.started, [])
+        self.assertEqual([path.read_bytes() for path in journals], before)
+
     def test_acknowledged_archive_fences(self):
         cases = [
             ("ordinary", dict(kind="claim", status="held")),
@@ -199,6 +214,10 @@ else:
             ("wrong payload claim", dict(payload_changes={"claim": "e" * 64})),
             ("wrong payload generation", dict(payload_changes={"generation": "e" * 64})),
             ("other signer", dict(bound_changes={"signer": "e" * 64})),
+            ("different owner", dict(bound_changes={"signer": "e" * 64},
+                                     receipt_changes={"owner": "e" * 64})),
+            ("ordinary review", dict(kind="claim", armed=1, status="reviewing")),
+            ("non-object", dict(updates="UPDATE handoff SET payload='[]';")),
             ("live", dict(status="claimed")),
             ("empty", dict(updates="DELETE FROM updates;")),
             ("state change", dict(updates="UPDATE updates SET state='completed';")),
@@ -529,6 +548,8 @@ else:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runtime", type=Path)
+    parser.add_argument("--candidate", action="store_true",
+                        help="Use the repository expired_reassignment.py in the disposable runtime")
     parser.add_argument("--host", choices=("native", "workerd"))
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--native", type=Path)
@@ -537,4 +558,8 @@ if __name__ == "__main__":
     if options.host and not options.cli:
         parser.error("--host requires --cli")
     runtime = options.runtime.resolve()
+    source = Path(__file__).resolve().parents[1] / "integrations/native-pool" if options.candidate else runtime
+    recovery_source = source / "expired_reassignment.py"
+    print(f"Recovery source: {recovery_source} SHA256 {hashlib.sha256(recovery_source.read_bytes()).hexdigest()}",
+          flush=True)
     unittest.main(argv=[sys.argv[0]])

@@ -228,6 +228,7 @@ def main(argv=None):
                 if not args.workflow_role_preview:
                     from composable_trial import exercise as exercise_composable
                     from eligibility_policy import exercise as exercise_eligibility_policy
+                    from provider_supervision import exercise as exercise_provider_supervision
                     from task_secret_authoring import exercise as exercise_task_secret_authoring
 
                     exercise_composable(url, signer)
@@ -237,6 +238,9 @@ def main(argv=None):
                     eligibility_client = state / "eligibility-policy-client"
                     eligibility_client.mkdir()
                     exercise_eligibility_policy(url, signer, Path(cli), eligibility_client)
+                    provider_client = state / "provider-supervision-client"
+                    provider_client.mkdir()
+                    exercise_provider_supervision(url, signer, Path(cli), provider_client)
                 exercise_approval_terminal(cli, url, client_env)
                 # Exercise the symlinked temporary roots used by hosts such as macOS.
                 bound_client = state / "bound-client"

@@ -10,6 +10,8 @@ use tixology_identity::{SecretBinding, SecretFrame, sign_secret_event};
 
 mod bundle;
 mod manager;
+mod supervision;
+pub(crate) use supervision::task_readiness;
 mod worker;
 
 type Output<T> = std::result::Result<T, CliError>;
@@ -20,6 +22,15 @@ pub(crate) enum SecretRuntimeCommand {
     Serve {
         #[arg(long)]
         recipes: PathBuf,
+    },
+    /// Serve and renew explicitly selected checkouts for a supervised provider
+    Supervise {
+        /// Read a JSON array of scoped checkout inputs
+        #[arg(long)]
+        checkouts: PathBuf,
+        /// Read the private Turtle recipe graph for those references
+        #[arg(long)]
+        recipes: Option<PathBuf>,
     },
     /// Start a worker process with a claim-scoped RAM cache
     Session {
@@ -61,6 +72,9 @@ pub(crate) fn run(
     let target = Target::new(origin, project, credentials)?;
     match cmd {
         SecretRuntimeCommand::Serve { recipes } => manager::serve(&target, &recipes),
+        SecretRuntimeCommand::Supervise { checkouts, recipes } => {
+            manager::supervise(&target, &checkouts, recipes.as_deref())
+        }
         SecretRuntimeCommand::Session {
             ticket,
             lease_generation,
@@ -129,12 +143,7 @@ impl<'a> Target<'a> {
         let Credentials::Nostr(secret) = credentials else {
             return Err(input_error("secret custody requires a Nostr identity"));
         };
-        let deployment = Request::new(Method::GET, "/", None)
-            .url(origin, project)
-            .map_err(input_error)?
-            .as_str()
-            .trim_end_matches('/')
-            .to_owned();
+        let deployment = deployment(origin, project)?;
         Ok(Self {
             origin,
             project,
@@ -152,30 +161,7 @@ impl<'a> Target<'a> {
         let url = request
             .url(self.origin, self.project)
             .map_err(|_| AuthorityFailure::Unavailable)?;
-        let mut response = response(request, url, self.credentials).map_err(|(code, error)| {
-            // `response` builds this prefix from the HTTP status line, before any body text.
-            let message = error.to_string();
-            if code == 1
-                && [
-                    "HTTP 401 ",
-                    "HTTP 403 ",
-                    "HTTP 404 ",
-                    "HTTP 409 ",
-                    "HTTP 410 ",
-                ]
-                .iter()
-                .any(|prefix| message.starts_with(prefix))
-            {
-                AuthorityFailure::Denied
-            } else {
-                AuthorityFailure::Unavailable
-            }
-        })?;
-        let bytes = response
-            .body_mut()
-            .read_to_vec()
-            .map_err(|_| AuthorityFailure::Unavailable)?;
-        serde_json::from_slice(&bytes).map_err(|_| AuthorityFailure::Unavailable)
+        checked_request_at(self.credentials, request, url)
     }
 
     fn request<T: serde::de::DeserializeOwned>(&self, request: Request) -> Output<T> {
@@ -259,6 +245,46 @@ impl<'a> Target<'a> {
     }
 }
 
+fn checked_request_at<T: serde::de::DeserializeOwned>(
+    credentials: &Credentials,
+    request: Request,
+    url: Url,
+) -> std::result::Result<T, AuthorityFailure> {
+    let mut response = response(request, url, credentials).map_err(|(code, error)| {
+        // `response` builds this prefix from the HTTP status line, before any body text.
+        let message = error.to_string();
+        if code == 1
+            && [
+                "HTTP 401 ",
+                "HTTP 403 ",
+                "HTTP 404 ",
+                "HTTP 409 ",
+                "HTTP 410 ",
+            ]
+            .iter()
+            .any(|prefix| message.starts_with(prefix))
+        {
+            AuthorityFailure::Denied
+        } else {
+            AuthorityFailure::Unavailable
+        }
+    })?;
+    let bytes = response
+        .body_mut()
+        .read_to_vec()
+        .map_err(|_| AuthorityFailure::Unavailable)?;
+    serde_json::from_slice(&bytes).map_err(|_| AuthorityFailure::Unavailable)
+}
+
+fn deployment(origin: &str, project: &str) -> Output<String> {
+    Ok(Request::new(Method::GET, "/", None)
+        .url(origin, project)
+        .map_err(input_error)?
+        .as_str()
+        .trim_end_matches('/')
+        .to_owned())
+}
+
 fn now() -> Output<i64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -276,6 +302,7 @@ fn random_id() -> Output<String> {
 enum Incoming {
     Ready,
     Frame(Box<SecretFrame>),
+    Pong(tungstenite::Bytes),
     Rejected,
     Accepted { forwarded: bool },
     Idle,
@@ -299,6 +326,7 @@ fn receive(socket: &mut WatchSocket) -> Output<Incoming> {
                 _ => Ok(Incoming::Other),
             }
         }
+        Ok(Message::Pong(bytes)) => Ok(Incoming::Pong(bytes)),
         Ok(Message::Ping(_)) => {
             socket
                 .flush()
