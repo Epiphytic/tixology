@@ -1205,7 +1205,9 @@ tx:history tx:includes tx:advisoryWorkerSelectionChange .
 
 tx:advisoryWorkerSelectionChange a tx:PullRequest ;
     rdfs:label "feat(tasks): apply worker preferences during task selection" ;
-    tx:number 499 ; tx:state "open" ;
+    tx:number 499 ; tx:state "merged" ;
+    tx:mergeCommit commit:df5945fac6971ddab13411c17ce19e4aa8aeb072 ;
+    tx:mergedAt "2026-12-17T19:13:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/499> ;
     tx:workItem "finding-fa7c3b0be003c2b9f78106357e551a2132613b3e78edef277f870eb14ee1a51f" ;
     tx:follows tx:projectEligibilityPolicyChange ;
@@ -1236,3 +1238,33 @@ tx:useAdvisoryWorkerPreferences a tx:Decision ;
     tx:affects tx:queue, tx:advisoryWorkerSelection, tx:scopedWorkflowDispatch ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/fdfb704fc58c6e45f9b19ac4e77f8229fca6c5d4/src/execution_capabilities/eligibility.rs> .
+
+tx:history tx:includes tx:attestedClaimEligibilityChange .
+
+tx:attestedClaimEligibilityChange a tx:Change ;
+    rdfs:label "Require independent session evidence for mandatory task claims" ;
+    tx:workItem "finding-a946f2b89ef206c17cecc933ea12bcb4deb03527984ebf2f00e70065aed74152" ;
+    tx:follows tx:advisoryWorkerSelectionChange ;
+    tx:affects tx:attestedClaimEligibility, tx:projectEligibilityPolicy, tx:advisoryWorkerSelection, tx:queue, tx:tasks, tx:handoff, tx:typedTicketFields, tx:dispatchEligibilityExplanation, tx:scopedWorkflowDispatch, tx:authority, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Enable mandatory eligibility fields for ordinary tasks. Add administrator attestation and revocation, check grants and limit lease duration. Preserve mandatory constraints on task edits. Assign protected handoffs to the stable worker and recheck the session on replay. Reject unsupported workflow operations. Update schema rewind fixtures, both graphs and the merge record for PR 499." ;
+    tx:verification "Signed parity and rewind checks passed on SQLite and local workerd. The fixture qa/claim_eligibility.py verified refusal of review_ready, stable worker assignment and blocked handoff replay after revocation. Twenty signed ready calls over two protected tasks took 454.3 ms on SQLite and 148.6 ms on local workerd. Twenty calls with one task at the limit of 32 fields and 16 alternatives per field took 532.6 and 139.9 ms respectively. All 16 schema tests passed, including rejection of a workflow pin, document edit or policy activation that would combine protected work with a managed workflow." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/claim_eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/task_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/workflow_packages.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/secrets.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/docs/ticket-fields.md#attest-an-ordinary-claim-session>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/eligibility_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/migrations/0127_claim_eligibility_sessions.sql>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/qa/run.py>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/qa/claim_eligibility.py> .
+
+tx:requireIndependentClaimEvidence a tx:Decision ;
+    rdfs:label "Separate mandatory claim evidence from worker preferences" ;
+    rdfs:comment "Self-reported preferences cannot prove mandatory capabilities. Require a separate administrator to attest a short-lived session and recheck authority during lease use. Exclude workflows that cannot enforce the same checks." ;
+    tx:supersedes tx:deferMandatoryEligibility ;
+    tx:recordedIn tx:attestedClaimEligibilityChange ;
+    tx:affects tx:attestedClaimEligibility, tx:projectEligibilityPolicy, tx:scopedWorkflowDispatch ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/src/execution_capabilities/eligibility.rs> .
