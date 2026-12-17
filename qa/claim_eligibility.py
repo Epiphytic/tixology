@@ -61,6 +61,17 @@ def exercise(origin, signer):
     assert resumed["resumed"]
 
     assert claim["expires_at"] <= approved["expires_at"]
+    checkpoint = {key: claim[key] for key in ("token", "claim_id", "generation", "revision")}
+    checkpoint.update(operation_id="protected-checkpoint", progress={
+        "expected_sequence": 0, "completed": ["Checked fixture"], "remaining": [],
+        "next_action": "Verify fixture", "failed_attempts": [], "blockers": [],
+        "verification": [], "state": {"dirty": False},
+    })
+    checkpoint_route = "/tasks/build/detached-review/checkpoint"
+    saved = send("POST", checkpoint_route, checkpoint, actor=3)
+    send("POST", checkpoint_route, checkpoint | {"token": "0" * 64}, actor=3, expect=409)
+    assert send("POST", checkpoint_route, checkpoint, actor=3) == saved
+
     denied_review = send("POST", "/tasks/build/turn", {"token": claim["token"], "claim": claim["claim_id"],
                          "turn_id": "protected-review", "comment": "Review fixture", "state": "in_progress",
                          "revision": claim["revision"], "review_ready": {"generation": claim["generation"],
@@ -80,6 +91,7 @@ def exercise(origin, signer):
     assert offered["task"]["assignee"] == worker
     send("POST", "/tasks/child/claim", {"lease_seconds": 60}, actor=3)
     send("POST", route + "/revoke")
+    send("POST", checkpoint_route, checkpoint, actor=3, expect=409)
     assert send("POST", "/tasks/handoff", handoff, expect=201)["task"]["status"] == "blocked"
     send("POST", "/tasks/build/heartbeat", {"token": claim["token"], "lease_seconds": 60}, actor=3, expect=409)
     send("POST", "/tasks/build/force", {"lease_seconds": 60}, actor=3, expect=409)
