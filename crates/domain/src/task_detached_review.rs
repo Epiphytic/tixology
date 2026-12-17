@@ -509,6 +509,7 @@ impl Operation<'_> {
 
     pub(super) fn approve_detached_recovery(&self, id: &str) -> Result<Value, Failure> {
         let node = self.detached_node(id, APPROVE)?;
+        self.require_unprotected_workflow(id)?;
         let input: RecoveryApproval = self.parse()?;
         if input.owner == self.req.principal {
             return Err(Failure::forbidden());
@@ -599,6 +600,7 @@ impl Operation<'_> {
         hold: bool,
     ) -> Result<Value, Failure> {
         let node = self.detached_node(id, CLAIM)?;
+        self.require_unprotected_workflow(id)?;
         let input: Release = self.parse()?;
         evidence(&input.evidence)?;
         check_handoff_binding(&input.claim_id, &input.generation, input.revision)?;
@@ -735,10 +737,19 @@ impl Operation<'_> {
     }
 
     pub(super) fn checkpoint_handoff(&self, id: &str) -> Result<Value, Failure> {
-        self.detached_node(id, CLAIM)?;
+        let node = self.detached_node(id, CLAIM)?;
+        let protected = self.own_claim_eligibility(&node)?.is_some();
         let input: Checkpoint = self.parse()?;
         operation_id(&input.operation_id)?;
         check_handoff_binding(&input.claim_id, &input.generation, input.revision)?;
+        if protected {
+            self.check_handoff_lease(
+                id,
+                &input.claim_id,
+                &input.generation,
+                input.token.as_deref(),
+            )?;
+        }
         let digest = request_digest(&json!([input.claim_id, input.revision, input.progress]));
         let handoff = if let Some(receipt) =
             self.checkpoint_replay(id, &input.generation, &input.operation_id, &digest)?
@@ -786,6 +797,7 @@ impl Operation<'_> {
 
     pub(super) fn acquire_detached_review(&self, id: &str) -> Result<Value, Failure> {
         let node = self.detached_node(id, APPROVE)?;
+        self.require_unprotected_workflow(id)?;
         let input: Acquire = self.parse()?;
         if !(1..=3600).contains(&input.lease_seconds) {
             return Err(Failure::bad_request(
@@ -832,6 +844,7 @@ impl Operation<'_> {
 
     pub(super) fn decide_detached_review(&self, id: &str) -> Result<Value, Failure> {
         self.detached_node(id, APPROVE)?;
+        self.require_unprotected_workflow(id)?;
         let input: Decision = self.parse()?;
         evidence(&input.evidence)?;
         let state = match input.decision.as_str() {
@@ -919,6 +932,7 @@ impl Operation<'_> {
 
     pub(super) fn resume_detached_review(&self, id: &str) -> Result<Value, Failure> {
         let node = self.detached_node(id, WRITE)?;
+        self.require_unprotected_workflow(id)?;
         let input: Resume = self.parse()?;
         evidence(&input.evidence)?;
         let exact = json!([input.handoff_operation_id, input.evidence]);
@@ -957,6 +971,7 @@ impl Operation<'_> {
 
     pub(super) fn close_detached_review(&self, id: &str) -> Result<Value, Failure> {
         let node = self.detached_node(id, WRITE)?;
+        self.require_unprotected_workflow(id)?;
         let input: Closeout = self.parse()?;
         evidence(&input.evidence)?;
         validate_revision(&input.artifact_head)?;

@@ -553,6 +553,9 @@ impl Operation<'_> {
             .map(|current| serde_json::from_str(&current.document).map_err(|_| Failure::internal()))
             .transpose()?;
         let mut document = issue.document.clone();
+        if let Some(previous) = &previous {
+            self.preserve_claim_requirements(&candidate.id, previous, &document)?;
+        }
         self.author_secret_references(&candidate.path, &mut document, previous.as_ref())?;
         let rows = self.query(
             "INSERT INTO nodes (id, path, title, document, task_open) VALUES (?1, ?2, ?3, ?4, ?5)

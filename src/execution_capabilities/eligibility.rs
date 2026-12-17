@@ -123,6 +123,33 @@ impl Policy {
             .any(|definition| definition.mode == Mode::Mandatory)
     }
 
+    pub fn protects(&self, requirements: &ExecutionRequirements) -> bool {
+        requirements.0.entries.keys().any(|key| {
+            self.fields
+                .get(key)
+                .is_some_and(|field| field.mode == Mode::Mandatory)
+        })
+    }
+
+    pub fn preserves_mandatory(
+        &self,
+        before: &ExecutionRequirements,
+        after: &ExecutionRequirements,
+    ) -> bool {
+        before.0.entries.iter().all(|(key, required)| {
+            !self
+                .fields
+                .get(key)
+                .is_some_and(|field| field.mode == Mode::Mandatory)
+                || after.0.entries.get(key).is_some_and(|values| {
+                    values
+                        .as_slice()
+                        .iter()
+                        .all(|value| required.as_slice().contains(value))
+                })
+        })
+    }
+
     pub fn validate_requirements(
         &self,
         requirements: &ExecutionRequirements,
@@ -161,6 +188,13 @@ impl Policy {
             .entries
             .iter()
             .filter_map(|(key, expected)| {
+                if self
+                    .fields
+                    .get(key)
+                    .is_some_and(|field| field.mode == Mode::Mandatory)
+                {
+                    return None;
+                }
                 let reported = capabilities.0.entries.get(key).filter(|reported| {
                     self.fields
                         .get(key)

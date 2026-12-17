@@ -1051,6 +1051,7 @@ impl Operation<'_> {
         };
         #[cfg(not(feature = "workflow-role-preview"))]
         let initial = package.initial();
+        self.require_unprotected_workflow(id)?;
         self.query(
             "INSERT INTO task_workflow_pins (task_id, digest, state, enrollment_issuer) VALUES (?1, ?2, ?3, ?4)",
             &[

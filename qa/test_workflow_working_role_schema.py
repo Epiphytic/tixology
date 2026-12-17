@@ -101,6 +101,29 @@ class WorkingRoleSchema(unittest.TestCase):
                     self.assertCountEqual(replay.execute(catalog).fetchall(), latest)
                     self.assertEqual(replay.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_protected_tasks_and_managed_claims_cannot_be_combined(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            for migration in sorted(MIGRATIONS.glob("[0-9]*.sql")):
+                db.executescript(migration.read_text())
+            document = json.dumps({"execution_requirements": {"renderer": "metal"}})
+            for task in ("managed", "protected"):
+                db.execute("INSERT INTO nodes(id,path,title,document) VALUES (?,?,?,?)",
+                           (task, f"/task/{task}/", task, document))
+            db.execute("INSERT INTO workflow_packages VALUES ('fixture', 'workflow', '1', 'fixture')")
+            pin = "INSERT INTO task_workflow_pins (task_id,digest,state) VALUES (?,'fixture','ready')"
+            db.execute(pin, ["managed"])
+            fields = json.dumps({"renderer": {"mode": "mandatory"}})
+            policy = "INSERT INTO project_eligibility_policy_revisions VALUES (1,1,?,'admin','policy',1)"
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "workflow does not support protected"):
+                db.execute(policy, [fields])
+            db.execute("UPDATE nodes SET document='{}' WHERE id='managed'")
+            db.execute(policy, [fields])
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "workflow does not support protected"):
+                db.execute(pin, ["protected"])
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "workflow does not support protected"):
+                db.execute("UPDATE nodes SET document=? WHERE id='managed'", [document])
+            self.assertEqual(db.execute("SELECT task_id FROM task_workflow_pins").fetchall(), [("managed",)])
+
     def test_shared_worker_rewind_recreates_working_ledger(self):
         fixture = Path(__file__).resolve().parent / "fixtures/restore_workflow_schema_25.sql"
         migrations = sorted(MIGRATIONS.glob("[0-9]*.sql"))
@@ -120,6 +143,8 @@ class WorkingRoleSchema(unittest.TestCase):
                     VALUES ('retained', '/task/retained/', 'Retained', '{"error_signature":"retained-error"}');
                 INSERT INTO task_secret_authoring_policy VALUES (1, 1, '{}');
                 INSERT INTO project_eligibility_policy_revisions VALUES (1, 1, '{}', 'actor', 'policy-event', 1);
+                INSERT INTO claim_eligibility_sessions VALUES
+                    ('session', 'worker', 'issuer', '/task/', 1, '{}', 20, 'attestation-event', NULL);
                 INSERT INTO task_completion_suggestions VALUES ('retained', 'actor', 'claim', 1, 'scope', '{}');
                 INSERT INTO phase_plan_receipts VALUES ('actor', 'fixture-plan', 'digest', '{}');
                 INSERT INTO task_deferral_events VALUES ('retained', 1, 'actor', 'defer', 'digest', 2, 'fixture', 1);

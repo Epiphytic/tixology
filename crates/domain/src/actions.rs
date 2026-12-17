@@ -36,6 +36,8 @@ impl Operation<'_> {
         if lease["owner"] != self.req.principal || lease["generation"] != *generation {
             return Err(stale());
         }
+        self.caller_retained_claim_eligibility(task, generation)
+            .map_err(|_| stale())?;
         if !self.permitted("task", &task.path, CLAIM)? {
             return Err(Failure::forbidden());
         }

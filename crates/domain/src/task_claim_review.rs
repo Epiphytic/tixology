@@ -247,6 +247,7 @@ impl Operation<'_> {
         if !self.permitted("task", &node.path, APPROVE)? {
             return Err(Failure::forbidden());
         }
+        self.require_unprotected_workflow(id)?;
         let input: Acquire = self.parse()?;
         if !(1..=900).contains(&input.lease_seconds)
             || input.operation_id.is_empty()
@@ -340,6 +341,7 @@ impl Operation<'_> {
         if !self.permitted("task", &node.path, APPROVE)? {
             return Err(Failure::forbidden());
         }
+        self.require_unprotected_workflow(id)?;
         let input: Disposition = self.parse()?;
         if !valid_sha256(&input.review_generation) {
             return Err(Failure::bad_request(

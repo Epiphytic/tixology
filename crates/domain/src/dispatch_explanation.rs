@@ -152,10 +152,21 @@ impl Operation<'_> {
             let policy_clear = policy.is_none();
             blockers.extend(policy);
             let claimable = self.permitted("task", &node.path, CLAIM)?;
-            let assigned_here = state
-                .assignee
-                .as_deref()
-                .is_none_or(|actor| actor == self.req.principal);
+            let trust = self.own_claim_eligibility(&node);
+            let protected_worker = if matches!(trust, Ok(Some(_))) {
+                Some(self.claim_session_worker(&self.req.principal)?)
+            } else {
+                None
+            };
+            let assigned_here = state.assignee.as_deref().is_none_or(|actor| {
+                actor == protected_worker.as_deref().unwrap_or(&self.req.principal)
+            });
+            if trust.is_err() {
+                blockers.push(blocker(
+                    "trusted_claim_eligibility",
+                    "obtain_attested_claim_session",
+                ));
+            }
             if !claimable {
                 blockers.push(blocker("claim_authority", "request_claim_grant"));
             }
@@ -200,6 +211,7 @@ impl Operation<'_> {
                 // whether a new lease would fit the current phase schedule.
                 resumable = held_by_caller
                     && claimable
+                    && trust.is_ok()
                     && assigned_here
                     && policy_clear
                     && gates["ordinary"] == 1

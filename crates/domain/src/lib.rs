@@ -22,6 +22,7 @@ pub use deployment::{
     deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
     require_legacy_authority,
 };
+mod claim_eligibility;
 mod dispatch_explanation;
 mod eligibility_policy;
 mod execution_brief;
@@ -294,6 +295,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0124_task_secret_authoring.sql"),
     include_str!("../../../migrations/0125_project_eligibility_policy.sql"),
     include_str!("../../../migrations/0126_dispatch_waiter_eligibility.sql"),
+    include_str!("../../../migrations/0127_claim_eligibility_sessions.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -703,6 +705,12 @@ fn dispatch_route(
             return operation
                 .validate_eligibility_labels()
                 .map(|body| Reply { status: 200, body });
+        }
+        ("PUT", ["eligibility-policy", "sessions", _])
+        | ("POST", ["eligibility-policy", "sessions", _, "revoke"])
+            if req.route == path =>
+        {
+            false
         }
         ("PUT", ["eligibility-policy"]) if req.route == path => false,
         ("GET", ["secrets", "authoring-policy"]) if req.route == path => {
@@ -1543,6 +1551,10 @@ fn dispatch_route(
     }
     let body = match parts {
         ["proposals"] => operation.propose(),
+        ["eligibility-policy", "sessions", session] => operation.attest_claim_session(session),
+        ["eligibility-policy", "sessions", session, "revoke"] => {
+            operation.revoke_claim_session(session)
+        }
         ["eligibility-policy"] => operation.replace_eligibility_policy(),
         ["secrets", "authoring-policy"] => operation.put_secret_authoring_policy(),
         ["secrets", action] => operation.manage_secrets(action),

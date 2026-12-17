@@ -406,7 +406,7 @@ impl Operation<'_> {
         }
         let lease = self
             .query(
-                "SELECT n.path, l.expires_at FROM task_leases l JOIN nodes n ON n.id = l.task_id
+                "SELECT n.path, n.document, l.expires_at FROM task_leases l JOIN nodes n ON n.id = l.task_id
              WHERE l.task_id = ?1 AND l.owner = ?2 AND l.generation = ?3 AND l.expires_at > ?4",
                 &[
                     json!(ticket),
@@ -423,6 +423,9 @@ impl Operation<'_> {
         {
             return Err(Failure::forbidden());
         }
+        let document = lease["document"].as_str().ok_or_else(Failure::internal)?;
+        self.retained_claim_eligibility(path, document, worker, &json!(generation))
+            .map_err(|_| Failure::forbidden())?;
         Ok((
             path.to_owned(),
             lease["expires_at"].as_i64().ok_or_else(Failure::internal)?,

@@ -62,7 +62,11 @@ FROM nodes n INDEXED BY open_task_priorities
 LEFT JOIN task_state s ON s.task_id = n.id
 WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
   AND n.priority = ?7 AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
-  AND (s.assignee IS NULL OR s.assignee = ?2)
+  AND (s.assignee IS NULL OR s.assignee = ?2 OR EXISTS (
+       SELECT 1 FROM claim_eligibility_sessions session
+       WHERE session.session = ?2 AND session.worker = s.assignee AND session.revoked_event IS NULL
+         AND session.expires_at > ?1
+  ))
   AND NOT EXISTS (
       SELECT 1 FROM task_deferrals d WHERE d.task_id = n.id AND d.deferred_until > ?1
   )
@@ -544,6 +548,17 @@ impl Operation<'_> {
             for row in page {
                 let task = row["id"].as_str().ok_or_else(Failure::internal)?;
                 if scan.can_build(self, task)?
+                    && row["path"]
+                        .as_str()
+                        .zip(row["document"].as_str())
+                        .is_some_and(|(path, document)| {
+                            self.caller_claim_eligibility(path, document)
+                                .is_ok_and(|trust| {
+                                    trust.is_some()
+                                        || row["assignee"].is_null()
+                                        || row["assignee"] == self.req.principal
+                                })
+                        })
                     && filter.is_none_or(|filter| {
                         row["document"]
                             .as_str()
@@ -617,12 +632,15 @@ impl Operation<'_> {
         let brief = BriefFormat::requested(input.execution_brief, input.linked_intake)?;
         for lease in self.query(
             concat!(
-                "SELECT l.task_id, l.token, l.generation, l.claim_grant_id, l.expires_at, n.path
+                "SELECT l.task_id, l.token, l.generation, l.claim_grant_id, l.expires_at, n.path, s.assignee
              FROM task_leases l
              JOIN nodes n ON n.id = l.task_id
              LEFT JOIN task_state s ON s.task_id = n.id
              WHERE l.owner = ?1 AND l.expires_at > ?2 AND n.task_open = 1
-               AND (s.assignee IS NULL OR s.assignee = l.owner)
+               AND (s.assignee IS NULL OR s.assignee = l.owner OR EXISTS (
+                    SELECT 1 FROM claim_eligibility_sessions session
+                    WHERE session.session = l.owner AND session.worker = s.assignee
+               ))
                AND ",
                 legacy_workflow_gate!(),
                 " AND ",
@@ -642,6 +660,10 @@ impl Operation<'_> {
                 && self.lifecycle_claim_eligible(id)?
             {
                 let node = self.load_node(id)?;
+                let Ok(trust) = self.caller_retained_claim_eligibility(&node, &lease["generation"]) else { continue };
+                if trust.is_none() && !lease["assignee"].is_null() && lease["assignee"] != self.req.principal {
+                    continue;
+                }
                 self.ensure_claim_work_revision(&node, input.linked_intake)?;
                 let task = self.task_response(id, &node, &self.task_state(id)?, "leased")?;
                 let mut reply = lease_response(task, &lease);
@@ -829,6 +851,12 @@ impl Operation<'_> {
         if exact.is_some() && !self.permitted("task", &node.path, READ)? {
             return Err(not_found());
         }
+        let mut trust = self.own_claim_eligibility(&node)?;
+        let worker = trust
+            .map(|_| self.claim_session_worker(&self.req.principal))
+            .transpose()?;
+        let assignee = worker.as_deref().unwrap_or(&self.req.principal);
+
         self.require_task_not_deferred(id)?;
         if self.detached_review_blocks_claim(id)? {
             return Err(not_ready());
@@ -845,12 +873,15 @@ impl Operation<'_> {
             if state
                 .assignee
                 .as_ref()
-                .is_some_and(|assignee| assignee != &self.req.principal)
+                .is_some_and(|current| current != assignee)
             {
                 self.require_reassignment(&node, &state)?;
                 self.ensure_claim_work_revision(&node, linked)?;
-                self.assign(id, &self.req.principal)?;
+                self.assign(id, assignee)?;
                 self.revoke_handoff_grants(id)?;
+                if trust.is_some() {
+                    trust = self.own_claim_eligibility(&node)?;
+                }
                 for action in [READ, WRITE, CLAIM] {
                     if !self.permitted("task", &node.path, action)? {
                         return Err(Failure::forbidden());
@@ -861,10 +892,7 @@ impl Operation<'_> {
         }
         if state.completed_at.is_some()
             || self.has_unsuccessful_resolution(id)?
-            || state
-                .assignee
-                .as_ref()
-                .is_some_and(|key| *key != self.req.principal)
+            || state.assignee.as_ref().is_some_and(|key| key != assignee)
         {
             return Err(not_ready());
         }
@@ -884,6 +912,7 @@ impl Operation<'_> {
         self.require_worker_selection(&node, selection)?;
         self.enforce_lifecycle_claim(id)?;
         self.require_schedule_capacity(id, crate::workflow_schedule::ScheduleStage::Build, force)?;
+        let deadline = trust.map_or(deadline, |proof| deadline.min(proof));
         let lease = self
             .query(
                 "INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at, generation, claim_grant_id, claim_lineage)
@@ -932,6 +961,12 @@ impl Operation<'_> {
             ],
         )?;
 
+        if trust.is_some() {
+            self.query(
+                "INSERT INTO claim_eligibility_acquisitions (generation, session) VALUES (?1, ?2)",
+                &[lease["generation"].clone(), json!(self.req.principal)],
+            )?;
+        }
         self.audit_mutation("claim", &node.path, &grant)?;
         if exact.is_some() {
             return self.exact_lease_response(&node, &lease, acquired_revision);
@@ -997,6 +1032,7 @@ impl Operation<'_> {
                 )?
                 .pop()
                 .ok_or_else(not_ready)?;
+            self.caller_retained_claim_eligibility(node, &lease["generation"])?;
             let revision = lease["acquired_revision"]
                 .as_i64()
                 .ok_or_else(Failure::internal)?;
@@ -1025,7 +1061,7 @@ impl Operation<'_> {
     pub(super) fn check_lease(&self, id: &str, token: &str) -> Result<StoredNode, Failure> {
         let node = self.claimable_node(id)?;
         let lease = self.query(
-            "SELECT token FROM task_leases
+            "SELECT generation FROM task_leases
              WHERE task_id = ?1 AND owner = ?2 AND token = ?3 AND expires_at > ?4",
             &[
                 json!(id),
@@ -1034,9 +1070,10 @@ impl Operation<'_> {
                 json!(self.req.now),
             ],
         )?;
-        if lease.is_empty() {
-            return Err(Failure::new(409, "lease is no longer current"));
-        }
+        let stale = || Failure::new(409, "lease is no longer current");
+        let lease = lease.first().ok_or_else(stale)?;
+        self.caller_retained_claim_eligibility(&node, &lease["generation"])
+            .map_err(|_| stale())?;
         Ok(node)
     }
 
@@ -1044,11 +1081,12 @@ impl Operation<'_> {
         let input: HeartbeatRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
         let node = self.check_lease(id, &input.token)?;
+        let trust = self.own_claim_eligibility(&node)?;
         let lease = self
             .query(
-                "UPDATE task_leases SET expires_at = max(expires_at, ?2)
+                "UPDATE task_leases SET expires_at = min(max(expires_at, ?2), coalesce(?3, max(expires_at, ?2)))
              WHERE task_id = ?1 RETURNING token, expires_at, generation, claim_grant_id",
-                &[json!(id), json!(deadline)],
+                &[json!(id), json!(deadline), json!(trust)],
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
@@ -1306,6 +1344,7 @@ impl Operation<'_> {
             json!(self.req.now),
         ]);
         if let Some(ready) = input.review_ready {
+            self.require_unprotected_workflow(id)?;
             self.check_readiness_successor(
                 id,
                 &input.claim,
@@ -1446,7 +1485,18 @@ impl Operation<'_> {
                 ));
             }
             let response = prior["response"].as_str().ok_or_else(Failure::internal)?;
-            return serde_json::from_str(response).map_err(|_| Failure::internal());
+            let mut response: Value =
+                serde_json::from_str(response).map_err(|_| Failure::internal())?;
+            if response["task"]["status"] == "ready" {
+                let node = self.load_node(&input.task.id)?;
+                if self
+                    .claim_eligibility_deadline(&node.path, &node.document, &input.assignee)
+                    .is_err()
+                {
+                    response["task"]["status"] = json!("blocked");
+                }
+            }
+            return Ok(response);
         }
 
         validate_principal(&input.assignee)?;
@@ -1465,8 +1515,6 @@ impl Operation<'_> {
         let task = self.insert_node(input.task)?;
         let id = task["id"].as_str().ok_or_else(Failure::internal)?;
         let path = task["path"].as_str().ok_or_else(Failure::internal)?;
-        self.assign(id, &input.assignee)?;
-
         let mut grants = Vec::with_capacity(input.grants.len());
         let mut grants_task_claim = false;
         for grant in input.grants {
@@ -1490,7 +1538,17 @@ impl Operation<'_> {
             ));
         }
 
+        let created = self.load_node(id)?;
+        let trust = self.claim_eligibility_deadline(path, &created.document, &input.assignee);
+        let worker = if matches!(trust, Ok(Some(_))) {
+            Some(self.claim_session_worker(&input.assignee)?)
+        } else {
+            None
+        };
+        let assignee = worker.as_deref().unwrap_or(&input.assignee);
+        self.assign(id, assignee)?;
         let status = if task.get("policy_warnings").is_some()
+            || trust.is_err()
             || !self.lifecycle_claim_eligible_for(id, &input.assignee)?
         {
             "blocked"
@@ -1498,7 +1556,7 @@ impl Operation<'_> {
             "ready"
         };
         let response = json!({
-            "task": with_state(task, json!(input.assignee), status),
+            "task": with_state(task, json!(assignee), status),
             "grants": grants
         });
         self.query(

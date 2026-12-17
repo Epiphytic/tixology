@@ -58,7 +58,7 @@ pub(super) fn permitted_for(
     Ok(applicable_grant(db, now, principal, tree, path, action)?.is_some())
 }
 
-fn applicable_grant(
+pub(super) fn applicable_grant(
     db: &dyn Db,
     now: i64,
     principal: &str,
@@ -357,7 +357,11 @@ impl Operation<'_> {
         Ok(true)
     }
 
-    fn cap_permission_deadline(&self, grant_id: &str, deadline: &mut i64) -> Result<(), Failure> {
+    pub(super) fn cap_permission_deadline(
+        &self,
+        grant_id: &str,
+        deadline: &mut i64,
+    ) -> Result<(), Failure> {
         // The grant was authorized in this transaction. Follow the same
         // bounded lineage, including projected deployment parents.
         let row = self
@@ -848,9 +852,14 @@ pub(super) fn release_unclaimable_leases(
                      JOIN grants g ON g.id = p.grant_id
                      WHERE (g.actions & ?3) != 0
                  )
-                 SELECT DISTINCT l.task_id, l.owner, n.path
-                 FROM affected a CROSS JOIN task_leases l ON l.owner = a.recipient
+                 SELECT DISTINCT l.task_id, l.owner, n.path, trust.worker
+                 FROM affected a CROSS JOIN task_leases l
+                       ON l.owner = a.recipient OR l.owner IN (
+                           SELECT session FROM claim_eligibility_sessions WHERE worker = a.recipient
+                       )
                  JOIN nodes n ON n.id = l.task_id
+                 LEFT JOIN claim_eligibility_acquisitions bound ON bound.generation = l.generation
+                 LEFT JOIN claim_eligibility_sessions trust ON trust.session = bound.session
                  WHERE l.expires_at > ?1 AND substr(n.path, 1, length(a.branch)) = a.branch"
             ),
             &[json!(now), scope, json!(CLAIM)],
@@ -859,7 +868,11 @@ pub(super) fn release_unclaimable_leases(
     for lease in candidates {
         let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
         let path = lease["path"].as_str().ok_or_else(Failure::internal)?;
-        if !permitted_for(db, now, owner, "task", path, CLAIM)? {
+        let trusted_worker = match lease["worker"].as_str() {
+            Some(worker) => permitted_for(db, now, worker, "task", path, CLAIM)?,
+            None => true,
+        };
+        if !trusted_worker || !permitted_for(db, now, owner, "task", path, CLAIM)? {
             db.query(
                 "DELETE FROM task_leases WHERE task_id = ?1",
                 &[lease["task_id"].clone()],
