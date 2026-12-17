@@ -21,7 +21,7 @@ from signing import OPERATOR, build_signer
 from slot2_exact_claim import signed
 
 
-def exercise(origin, signer, cli, directory, deployment_root=False):
+def exercise(origin, signer, cli, directory, deployment_root=False, broker_test=None):
     project = "supervised-provider"
     manager = public(signer, 2)
     recipient = public(signer, 3)
@@ -58,15 +58,20 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
     def gate(ticket, code=0, worker=recipient):
         return invoke("secrets", "task-readiness", ticket, "--worker", worker, code=code)
 
+    def claim_gate(ticket, lease, code=0, actor=3):
+        return invoke("secrets", "claim-readiness", ticket, "--generation", lease["generation"],
+                      "--revision", str(lease["revision"]), actor=actor, code=code)
+
     parent = "root-task"
     if deployment_root:
         epoch = invoke("authority", "epoch", "provider-test", OPERATOR, actor=11)
         parent = epoch["roots"]["task"]
     send("POST", "/bootstrap", None if deployment_root else {"recipient": OPERATOR}, expect=201)
     send("PUT", "/secrets/authoring-policy",
-         {"expected_revision": 0, "enabled": True, "references": {"fixture": "Build fixture"},
-          "defaults": {"/task/build/": ["fixture"]}})
-    for ticket, path in [("build", "/task/build/"), ("plain", "/task/plain/")]:
+         {"expected_revision": 0, "enabled": True, "references": {
+             "fixture": "Build fixture", "publish": "Publish fixture",
+          }, "defaults": {"/task/build/": ["fixture"], "/task/publish/": ["publish"]}})
+    for ticket, path in [("build", "/task/build/"), ("plain", "/task/plain/"), ("publish", "/task/publish/")]:
         send("POST", "/nodes", {"id": ticket, "path": path, "title": ticket}, expect=201)
     for grant, worker in [("worker-claim", recipient), ("other-worker-claim", other_worker)]:
         send("POST", "/grants", {"id": grant, "parent_id": parent,
@@ -82,6 +87,17 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
              "scope_path": "", "reference": "fixture"}
     manage("designate", scope | {"manager": manager, "max_ttl": 30,
            "purpose": "Build fixture", "recipients": [recipient, other_worker]})
+    manage("designate", scope | {"reference": "publish", "manager": manager, "max_ttl": 30,
+           "purpose": "Publish fixture", "recipients": [recipient]})
+    build_lease = send("POST", "/tasks/build/claim", {"lease_seconds": 120}, actor=3)
+    plain_lease = send("POST", "/tasks/plain/claim", {"lease_seconds": 120}, actor=3)
+    publish_lease = send("POST", "/tasks/publish/claim", {"lease_seconds": 120}, actor=4)
+    assert claim_gate("build", build_lease, 1) == {"status": "unavailable"}
+    assert claim_gate("plain", plain_lease) == {"status": "not_required"}
+    assert claim_gate("build", build_lease, 1, actor=4) is None
+    assert claim_gate("build", build_lease | {"revision": build_lease["revision"] + 1}, 1) is None
+    assert claim_gate("build", build_lease | {"generation": "a" * 64}, 1) is None
+
 
     recipe = directory / "recipes.ttl"
     recipe.write_text('@prefix r: <urn:tixology:secret-recipe:> .\n'
@@ -98,7 +114,7 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
     assert readiness("build")["references"] == [{"reference": "fixture", "status": "checkout_unavailable"}]
     assert invoke("secrets", "supervise", "--checkouts", empty, actor=2)["status"] == "not_required"
 
-    def start():
+    def start_provider():
         return subprocess.Popen(argv("secrets", "supervise", "--checkouts", configuration,
                                      "--recipes", recipe), cwd=directory, env=env(2),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -123,15 +139,49 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
             assert process.returncode == 0, (process.returncode, out, err)
 
     with ExitStack() as cleanup:
-        first = start()
+        first = start_provider()
         cleanup.callback(stop, first, True)
         initial = wait_ready(first)
         assert initial["manager"] == manager
+        durations = []
+        for _ in range(20):
+            start = perf_counter()
+            assert claim_gate("build", build_lease) == {"status": "ready"}
+            durations.append((perf_counter() - start) * 1000)
+        print(f"20 worker readiness checks with 1 live provider: median {median(durations):.1f} ms, max {max(durations):.1f} ms")
+        assert claim_gate("publish", publish_lease, 1, actor=4) == {"status": "unavailable"}
+        send("POST", "/nodes", {"id": "short", "path": "/task/build/short/", "title": "Short lease"},
+             expect=201)
+        short_lease = send("POST", "/tasks/short/claim", {"lease_seconds": 2}, actor=3)
+        assert claim_gate("short", short_lease, 1) in ({"status": "unavailable"}, None)
+
+        if broker_test is not None:
+            def broker_command(*args):
+                broker_env = {key: value for key, value in env(3).items() if key != "TIXOLOGY_SECRET_KEY"}
+                broker_env.update(TIXOLOGY_ORIGIN=origin, TIXOLOGY_PROJECT=project,
+                                  TIXOLOGY_PROFILE="fixture", TIX_TEST_SESSION_KEY="3",
+                                  TIX_TEST_SESSION_COMMAND=json.dumps(list(map(str, argv(*args)))))
+                return subprocess.run(
+                    [broker_test, "--exact", "session::tests::isolated_exact_claim_session", "--nocapture"],
+                    cwd=directory, env=broker_env, capture_output=True, text=True, timeout=15,
+                )
+
+            ready = broker_command("secrets", "claim-readiness", "build", "--generation",
+                                   build_lease["generation"], "--revision", str(build_lease["revision"]))
+            assert ready.returncode == 0 and '{"status":"ready"}' in ready.stdout
+            consumer = directory / "consumer"
+            blocked = broker_command("secrets", "exec", "fixture", "--", "/usr/bin/touch", consumer)
+            assert blocked.returncode != 0 and "this command cannot run inside a signing session" in blocked.stderr, (
+                blocked.returncode, blocked.stdout, blocked.stderr,
+            )
+            assert not consumer.exists()
+
         if not deployment_root:
             os.kill(first.pid, signal.SIGSTOP)
             try:
                 sleep(11)
                 assert gate("build", 1)["references"] == [{"reference": "fixture", "status": "provider_not_ready"}]
+                assert claim_gate("build", build_lease, 1) == {"status": "unavailable"}
             finally:
                 os.kill(first.pid, signal.SIGCONT)
             assert wait_ready(first)["checkout_generation"] == initial["checkout_generation"]
@@ -161,11 +211,13 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
         assert renewed["checkout_generation"] == initial["checkout_generation"]
         stop(first, True)
         assert gate("build", 1)["references"] == [{"reference": "fixture", "status": "provider_not_ready"}]
+        assert claim_gate("build", build_lease, 1) == {"status": "unavailable"}
 
-        second = start()
+        second = start_provider()
         cleanup.callback(stop, second, True)
         recovered = wait_ready(second)
         assert recovered["checkout_generation"] == renewed["checkout_generation"]
+        assert claim_gate("build", build_lease) == {"status": "ready"}
         stop(second, True)
 
         manage("release", scope | {"checkout_generation": recovered["checkout_generation"]}, actor=2)
@@ -174,12 +226,15 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
         assert readiness("build")["references"][0]["checkout_generation"] == outside["checkout_generation"]
         manage("release", scope | {"checkout_generation": outside["checkout_generation"]}, actor=2)
 
-        third = start()
+        third = start_provider()
         cleanup.callback(stop, third, True)
         replacement = wait_ready(third)
         assert replacement["checkout_generation"] != recovered["checkout_generation"]
         stop(third)
         assert gate("build", 1)["references"] == [{"reference": "fixture", "status": "checkout_unavailable"}]
+    takeover = send("POST", "/tasks/build/force", {"lease_seconds": 60})
+    assert takeover["generation"] != build_lease["generation"]
+    assert claim_gate("build", build_lease, 1) is None
     print(f"{origin}: {scope['scope_kind']} scope, missing provider, reuse, renewal, restart and release passed")
     if not deployment_root:
         names = [f"ref-{index:02}" for index in range(64)]
@@ -190,6 +245,13 @@ def exercise(origin, signer, cli, directory, deployment_root=False):
         })
         send("POST", "/nodes", {"id": "profile", "path": "/task/profile/", "title": "Profile"},
              expect=201)
+        profile_lease = send("POST", "/tasks/profile/claim", {"lease_seconds": 120}, actor=3)
+        durations = []
+        for _ in range(20):
+            start = perf_counter()
+            assert claim_gate("profile", profile_lease, 1) == {"status": "unavailable"}
+            durations.append((perf_counter() - start) * 1000)
+        print(f"20 worker readiness checks with 64 unavailable references: median {median(durations):.1f} ms, max {max(durations):.1f} ms")
         for ticket, count in [("build", 1), ("profile", 64)]:
             durations = []
             for _ in range(20):
@@ -204,15 +266,18 @@ def main():
     parser.add_argument("--host", choices=["native", "workerd"], required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--deployment-root", action="store_true")
+    parser.add_argument("--broker-test", type=Path,
+                        help="Optional CLI unit-test binary hosting a synthetic signing broker")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
+    broker = args.broker_test.resolve(strict=True) if args.broker_test else None
     with TemporaryDirectory(prefix="tix-provider-supervision-") as scratch:
         directory = Path(scratch)
         signer = build_signer()
         host = native if args.host == "native" else suite_worker()
         cold = public(signer, 11) if args.deployment_root else None
         with host(directory / "host", cold_root=cold) as origin:
-            exercise(origin, signer, cli, directory, args.deployment_root)
+            exercise(origin, signer, cli, directory, args.deployment_root, broker)
 
 
 if __name__ == "__main__":

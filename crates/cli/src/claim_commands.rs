@@ -291,6 +291,14 @@ pub(crate) enum SecretsCommand {
         #[arg(long)]
         expected_revision: Option<i64>,
     },
+    /// Check this signed claim’s pinned references and local supervised providers
+    ClaimReadiness {
+        ticket: String,
+        #[arg(long)]
+        generation: String,
+        #[arg(long)]
+        revision: i64,
+    },
     /// Discover permitted secret references for a claimed ticket
     Catalog {
         id: String,
@@ -302,7 +310,9 @@ pub(crate) enum SecretsCommand {
 impl SecretsCommand {
     pub(crate) fn request(self) -> Result<Request> {
         match self {
-            Self::Runtime(_) | Self::TaskReadiness { .. } => unreachable!("local custody command"),
+            Self::Runtime(_) | Self::TaskReadiness { .. } | Self::ClaimReadiness { .. } => {
+                unreachable!("local custody command")
+            }
             Self::Admin(admin) => admin.request(),
             Self::AuthoringPolicy { file } => {
                 let (method, body) = match file {
