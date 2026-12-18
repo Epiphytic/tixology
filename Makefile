@@ -162,6 +162,7 @@ conformance-native:
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_control.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py sqlite
+	python3 -B qa/turn_history_tail.py --host sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_resilience.py sqlite
 	python3 -B qa/agent_knowledge_handoff.py --host native
 	python3 -B qa/agent_knowledge_memory.py --host native
@@ -186,6 +187,7 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_control.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py workerd
+	python3 -B qa/turn_history_tail.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_resilience.py workerd
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
 	python3 -B qa/agent_knowledge_memory.py --host workerd
