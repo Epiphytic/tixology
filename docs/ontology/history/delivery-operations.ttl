@@ -4000,7 +4000,9 @@ tx:history tx:includes tx:cliReadAliasAndListHelpChange .
 
 tx:cliReadAliasAndListHelpChange a tx:PullRequest ;
     rdfs:label "fix(cli): accept get for reads and explain list pagination" ;
-    tx:number 569 ; tx:state "open" ;
+    tx:number 569 ; tx:state "merged" ;
+    tx:mergeCommit commit:246ae9cc74d285104de411510db590ddf9db6349 ;
+    tx:mergedAt "2026-12-18T14:38:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/569> ;
     tx:follows tx:queueReadsAndDependencyReviewChange ;
     tx:affects tx:cli, tx:cliRoleHelp, tx:repositoryOntologies ;
@@ -4009,3 +4011,20 @@ tx:cliReadAliasAndListHelpChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/569/files>,
         <https://github.com/Epiphytic/tixology/blob/b727aa2eb0e600f53c4e1d9e44289b893796bdee/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/b727aa2eb0e600f53c4e1d9e44289b893796bdee/crates/cli/src/ux_cli_tests.rs#L123-L149> .
+
+tx:history tx:includes tx:phaseRelease1440AfterSchemaReplay .
+
+tx:phaseRelease1440AfterSchemaReplay a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 with schema replay and ticket read fixes" ;
+    tx:number 570 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/570> ;
+    tx:follows tx:turnHistoryIndexRewindRepair, tx:cliReadAliasAndListHelpChange ;
+    tx:supersedes tx:phaseRelease1440AfterQueueUsability ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "PR 567 failed schema replay before tagging. Regenerate the unpublished v1.44.0 notes through PR 569 to include the four historical fixture repairs from PR 568, the get alias and list pagination guidance. Record the merge of PR 569 and link the replacement candidate in the specification." ;
+    tx:verification "Preparation run 50317473211 succeeded. phase.validate confirmed PR 570 and all 51 first-parent entries from v1.43.0 through 246ae9cc. The 9035-byte notes have SHA-256 81acdf33d0dfddb481551ef389f612c9c01c4a53db7d0c4ae9b6854bb1716436." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/570/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50317473211>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50311815761/job/155192358405>,
+        <https://github.com/Epiphytic/tixology/blob/07e4fb5bd9dce518f7b2acf389c868315d119435/releases/v1.44.0.md>,
+        commit:07e4fb5bd9dce518f7b2acf389c868315d119435 .
