@@ -82,9 +82,11 @@ def exercise(root, origin, executor, definition, cli, binary, harness):
         policy_path.touch(mode=0o600)
         policy_path.write_text(json.dumps(policy))
 
-    def execute(command, operation):
+    def execute(command, operation, recover=False):
         args = [binary, "--policy", root / command, "execute", operation,
                 "--executor", executor, "--state", state, "--definition", definition]
+        if recover:
+            args.append("--recover")
         return subprocess.run(
             [harness, "--exact", "session::tests::isolated_exact_claim_session", "--quiet", "--nocapture"],
             timeout=100, cwd=root, capture_output=True, env={
@@ -142,6 +144,10 @@ def exercise(root, origin, executor, definition, cli, binary, harness):
                 assert row["capture"]["stdout_truncated"]
                 assert row["capture"]["stdout_bytes"] > 65536
                 assert "private-log-marker" not in str(row)
+                cleanup = execute(command, operation, recover=True)
+                assert cleanup.returncode == 0, cleanup.stderr
+                assert b"running" not in cleanup.stderr and not containers()
+                assert api("GET", record_path) == record
 
     run("build", "compile")
     run("probe", "test")
