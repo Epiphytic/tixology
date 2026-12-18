@@ -112,7 +112,11 @@ its private directory. Releases with the Apple attachment marker accept
 one additional archive from the designated publisher. Earlier releases
 keep the local archive only. Never replace the original assets. If an
 upload is interrupted, keep the receipt and archive together. Run the
-signer again to compare the digest. Stop on a mismatch.
+signer again to compare the digest. Stop on a mismatch. If GitHub
+shows an incomplete upload, stop the agent. Confirm the release ID,
+archive name, publisher ID and incomplete status. An operator can
+remove only the incomplete archive after the upload process stops.
+Keep all five original assets. Start the agent with the same receipt.
 
 The archive contains both Mac binaries and a manifest of the original
 and signed SHA-256 digests. GitHub attests the original files. The

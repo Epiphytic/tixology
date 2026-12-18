@@ -181,10 +181,14 @@ def prepare(root, release, identity, archive, receipt):
 
 
 
+def guard(platform, argv, env):
+    require(platform == "darwin" and len(argv) == 1 and "GITHUB_ACTIONS" not in env,
+            "Run only as a local macOS service")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
-    require(sys.platform == "darwin" and len(sys.argv) == 1 and not os.getenv("GITHUB_ACTIONS"),
-            "Run only as a local macOS service")
+    guard(sys.platform, sys.argv, os.environ)
     directory = Path(__file__).resolve().parent
     require(directory.stat().st_uid == os.getuid() and directory.stat().st_mode & 0o077 == 0,
             "Use a private installation directory")

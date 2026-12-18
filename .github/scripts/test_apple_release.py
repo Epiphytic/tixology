@@ -81,6 +81,7 @@ class Signing(unittest.TestCase):
         subject = [{'name': asset['name'], 'digest': {'sha256': asset['digest'][7:]}}]
         result = dict(signature={'certificate': cert}, statement={'subject': subject})
         self.assertTrue(ar.trusted(result, asset, 10, 2))
+        self.assertFalse(ar.trusted(result, asset, 10, 0))
         for k in cert:
             with patch.dict(cert, {k: 'wrong'}):
                 self.assertFalse(ar.trusted(result, asset, 10, 2))
@@ -111,3 +112,48 @@ class Signing(unittest.TestCase):
         with self.assertRaises(ValueError):
             ar.process(self.root, 'A' * 40)
         self.sign.assert_not_called()
+
+    def test_additional_metadata_denials(self):
+        for record, change in ((self.target, {"type": "tag"}),
+                               (self.compare, {"base_commit": {"sha": "d" * 40}})):
+            with patch.dict(record, change), self.assertRaises(ValueError):
+                ar.process(self.root, "A" * 40)
+        self.sign.assert_not_called()
+
+    def test_partial_signing_never_commits(self):
+        self.sign.side_effect = [None, ValueError("second signature failed")]
+        with self.assertRaises(ValueError):
+            ar.process(self.root, 'A' * 40)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+
+class Commands(unittest.TestCase):
+    def test_guard(self):
+        for args in [("darwin", ["script", "untrusted"], {}), ("linux", ["script"], {}),
+                     ("darwin", ["script"], {"GITHUB_ACTIONS": "true"})]:
+            with self.assertRaises(ValueError):
+                ar.guard(*args)
+
+    def test_pinned_attestation(self):
+        sha = "d" * 40
+        with patch.object(ar, "run", return_value=b"[]") as run, self.assertRaises(ValueError):
+            ar.attest("asset", {}, {"sha": sha})
+        args = run.call_args.args
+        self.assertEqual(args[:4], (ar.GH, "attestation", "verify", "asset"))
+        for flag, value in {
+            "--repo": "Epiphytic/tixology", "--source-ref": "refs/heads/main",
+            "--hostname": "github.com", "--source-digest": sha, "--signer-digest": sha,
+            "--cert-identity": "https://github.com/Epiphytic/tixology/.github/workflows/release.yml@refs/heads/main",
+            "--cert-oidc-issuer": "https://token.actions.githubusercontent.com",
+        }.items():
+            self.assertEqual(args[args.index(flag) + 1], value)
+
+    def test_apple_policy(self):
+        with patch.object(ar, "run") as run:
+            ar.sign("asset", "B" * 40)
+        first, second = run.call_args_list
+        self.assertIn("--timestamp", first.args)
+        self.assertIn("runtime", first.args)
+        self.assertIn("--strict", second.args)
+        for marker in ("anchor apple generic", "org.epiphytic.tix", "1.2.840.113635.100.6.1.13", "B" * 40):
+            self.assertIn(marker, second.args[-2])
