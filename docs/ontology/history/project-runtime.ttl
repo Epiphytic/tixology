@@ -99,3 +99,17 @@ tx:fixtureOverlapPreparationChange a tx:PullRequest ;
     tx:follows tx:poolWorkerdInspectorIsolationChange ;
     tx:affects tx:localWorkerdFixtureIsolation, tx:verification, tx:repositoryOntologies ;
     tx:workItem "rdf-e1-fixture-overlap" .
+
+tx:history tx:includes tx:publicInfrastructureVision .
+
+tx:publicInfrastructureVision a tx:PullRequest ;
+    rdfs:label "docs: describe the vision for public Tixology infrastructure" ;
+    rdfs:comment "The README describes free participation in open source projects and a planned managed service. The example keeps a private release under its owner's control when a team follows a public dependency. The as-built specification links to the vision. The existing access rules and runtime behavior stay the same. The history also records the merge of PR 508." ;
+    tx:affects tx:projectPurpose, tx:repositoryOntologies ;
+    tx:follows tx:phaseRelease1420AfterLintRepair ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/509/files>,
+        <https://github.com/Epiphytic/tixology/blob/ad1fcdc27ce0b92b45240a6faf434bdb0eef9450/README.md#our-vision-for-public-infrastructure> ;
+    tx:number 509 ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/509> ;
+    tx:verification "Run cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology and check that the README describes future plans." ;
+    tx:state "open" .

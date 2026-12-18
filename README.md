@@ -12,6 +12,14 @@ The time between changes can be short even in this project. Within 46 minutes, t
 
 Today, a claim retrieves current project knowledge and retains the accepted instructions for the tix. The next step is to show which other agents have active tix on the same interface. See the [intake assessment](docs/intent-at-intake.md).
 
+## Our vision for public infrastructure
+
+We want Tixology to become shared public infrastructure for open source projects. Maintainers could publish selected tix, specifications and decisions. People and organizations could follow that work and contribute for free.
+
+For example, a team could link a private release to a public tix for a library fix. When the library maintainers close the tix, the team could get a notification. The link would give the maintainers no access to the private release. Each project would decide what to publish and who could approve changes.
+
+We also plan to offer a **managed Tixology service for individuals, teams and enterprises**. You could use your own machines and request cloud workers when you need more capacity.
+
 ## Install and initialize the CLI
 
 Sign in to the GitHub CLI. Use a version that supports `gh attestation verify --source-digest`. Run these commands to install the release and set up Tixology.
