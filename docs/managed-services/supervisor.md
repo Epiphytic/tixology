@@ -88,5 +88,17 @@ starts and finishes the operation. The fixture compares the final record
 to a direct signed read, rejects a changed revision, verifies an empty
 pending queue and checks denial
 after revocation. It submits no command to a real host. On Apple Silicon
-one such round trip took 606 ms on SQLite and 577 ms on local workerd,
+one such round trip took 630 ms on SQLite and 574 ms on local workerd,
 excluding build, setup and revocation.
+
+For the supervisor process crash, slow response, target generation and
+capacity cases, run the following after a warm build on macOS.
+
+```sh
+/usr/bin/time -lp cargo test --offline --locked \
+  --manifest-path crates/agent-supervisor/Cargo.toml --tests -- --test-threads=1
+```
+
+The nine tests took 3.64 seconds and used 54,853,632 bytes peak resident
+memory including Cargo. The bounded cases cover 256 retained events and
+two concurrent outstanding operations with eight failed reads each.
