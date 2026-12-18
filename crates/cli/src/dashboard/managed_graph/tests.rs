@@ -73,6 +73,20 @@ fn projection_rejects_prose_unknown_edges_disconnected_and_future_and_redacts_st
     let mut malformed = original.clone();
     malformed["nodes"][3]["instruction"] = json!("credential-canary-not-rendered");
     assert!(derive(&mut config(), &malformed, &author, now).is_none());
+    let oversized = config().read(
+        &mut |request| match request.route.as_str() {
+            "/nodes/obs-reader" => Ok(observation()),
+            "/tasks/obs-reader/turns?after=0" => {
+                let mut comment = row(&author, 1, now, &original);
+                comment["comment"] = json!(format!("{original}{}", " ".repeat(MAX_COMMENT_BYTES)));
+                Ok(json!({"updates":[comment],"cursor":1,"next_cursor":null}))
+            }
+            path => panic!("unexpected {path}"),
+        },
+        "/task/phase/",
+        "task",
+    );
+    assert!(oversized.is_none());
     malformed = original.clone();
     malformed["nodes"][3]["holdReason"] = json!("arbitrary prose");
     assert!(derive(&mut config(), &malformed, &author, now).is_none());
