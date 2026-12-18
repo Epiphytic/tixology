@@ -38,6 +38,7 @@ mod knowledge_memory;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 mod knowledge_policy;
 mod managed_commands;
+mod managed_status;
 mod managed_stream;
 mod manifest_registry;
 pub use imports::{mirror_delivery, schema_shapes};
@@ -302,6 +303,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0128_managed_task_streams.sql"),
     include_str!("../../../migrations/0129_managed_stream_retirement.sql"),
     include_str!("../../../migrations/0130_managed_task_commands.sql"),
+    include_str!("../../../migrations/0131_managed_task_status.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -374,6 +376,14 @@ fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
     if route.starts_with("dashboard/") {
         return 2048;
+    }
+    if method == "POST"
+        && matches!(
+            route.split('/').collect::<Vec<_>>().as_slice(),
+            ["tasks", _, "managed-status", ..]
+        )
+    {
+        return managed_status::MAX_BODY_BYTES;
     }
     if method == "POST"
         && matches!(
@@ -579,6 +589,11 @@ fn dispatch_route(
         && req.route == path
     {
         return operation.managed_commands(task, rest);
+    }
+    if let ["tasks", task, "managed-status", rest @ ..] = parts
+        && req.route == path
+    {
+        return operation.managed_status(task, rest);
     }
     match (req.method.as_str(), parts) {
         ("GET", ["tasks", task, "managed-events", "head"]) => {

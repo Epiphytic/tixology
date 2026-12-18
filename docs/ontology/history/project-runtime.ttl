@@ -155,7 +155,9 @@ tx:history tx:includes tx:managedCommandExecutionChange .
 
 tx:managedCommandExecutionChange a tx:PullRequest ;
     rdfs:label "feat(exec): run operator-approved commands in isolated Linux containers" ;
-    tx:number 530 ; tx:state "open" ;
+    tx:number 530 ; tx:state "merged" ;
+    tx:mergeCommit commit:537333f0695e0fa8f5923f374b450dff2b56c025 ;
+    tx:mergedAt "2026-12-18T07:06:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/530> ;
     tx:workItem "plan-fd0dd50f4e9c30f913914697b6698eeda76e246d9f49b5dbe14522ef79994558" ;
     tx:follows tx:managedTaskCommandsChange ;
@@ -525,3 +527,29 @@ tx:separateCommandDeliveryFromExecution a tx:Decision ;
     tx:affects tx:managedTaskCommands ;
     rdfs:comment "A routed reference prompts a lookup. Tix authenticates participants and retains decisions. A running record cannot prove an external effect occurred or stopped. Preserve uncertainty after lease loss and require independent authority and a durable journal before acting." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1dcf1abd5ec0d57de1bef39888c113d94a3a63fd/docs/managed-services/commands.md> .
+
+tx:history tx:includes tx:managedHostStatusChange .
+
+tx:managedHostStatusChange a tx:PullRequest ;
+    rdfs:label "feat(status): request scoped host observations without waking models" ;
+    tx:number 531 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/531> ;
+    tx:workItem "plan-4855e5dcba74d467be50170717d9cd0f6954f7fc9199078b7daba8f523fc4a9d" ;
+    tx:follows tx:localAgentLifecycleChange, tx:managedTaskCommandsChange ;
+    tx:affects tx:managedHostStatus, tx:runtime, tx:managedTaskCommands, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add migration 131, task-scoped observation grants, signed refresh and snapshot routes, and a dedicated reader and reporter CLI. Scope refresh limits, nonce uniqueness and expired answer cleanup to each host. Group pending command counts by host audience without exposing command contents. Include the client in tests and lint and run the signed status fixture in both conformance targets. Update both graphs and record the merge of PR 530." ;
+    tx:verification "All 17 managed domain tests including six managed status cases, six client tests, seven split QA checks and strict Clippy passed. A regression test seeded 65536 expired nonces on one host and verified that another host could still refresh. A second test used the same nonce on two hosts and verified independent pending requests, answers and expiry cleanup. With a real daemon on ARM64 macOS, a signed refresh and asynchronous follow took 1.194 seconds on SQLite and 1.187 seconds on local workerd. Each single run included a 200 ms reporter delay and a one-second follow interval. The fixture checked active, idle, held and unregistered listeners, one pending command, cached and disconnected status, missing hosts and revocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/531/files>,
+        <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/migrations/0131_managed_task_status.sql>,
+        <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/crates/domain/src/managed_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/docs/managed-services/status.md>,
+        <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/qa/managed_status.py>,
+        <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/crates/domain/tests/authority/managed_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/crates/agent-status-cli/tests/status.rs> .
+
+tx:scopeHostObservationTrust a tx:Decision ;
+    rdfs:label "Attribute host observations through the signed reporter request" ;
+    tx:recordedIn tx:managedHostStatusChange ;
+    tx:affects tx:managedHostStatus ;
+    rdfs:comment "The reader trusts Tix to identify the reporter. Individual rows carry no independently verifiable agent signatures. Use separate daemons for listeners that require different readers. Require a matching refresh nonce before treating a snapshot as an answer to a specific request." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/docs/managed-services/status.md> .

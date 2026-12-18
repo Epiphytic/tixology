@@ -55,6 +55,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-router/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-router-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-command-cli/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-status-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-exec/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-terminal/Cargo.toml
 	cargo test --locked --manifest-path crates/agentd/Cargo.toml
@@ -77,6 +78,7 @@ lint:
 	cargo fmt --manifest-path crates/agent-router/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-router-cli/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-command-cli/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-status-cli/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-exec/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-terminal/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agentd/Cargo.toml -- --check
@@ -87,6 +89,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-router/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-router-cli/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-command-cli/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-status-cli/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-exec/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-terminal/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agentd/Cargo.toml --all-targets -- -D warnings
@@ -101,6 +104,7 @@ conformance-native:
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py sqlite
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py sqlite
 	python3 -B qa/agent_knowledge_handoff.py --host native
 	python3 -B qa/agent_knowledge_memory.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native
@@ -121,6 +125,7 @@ conformance-worker:
 	python3 qa/deployment.py worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py workerd
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
 	python3 -B qa/agent_knowledge_memory.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host workerd
