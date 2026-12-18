@@ -22,6 +22,11 @@ age is seven days. A stale cursor reports the missing range. Restart and
 overflow markers identify gaps. A silent host provides no evidence that
 the worker was idle. Unknown event kinds do not imply successful delivery.
 
+Schedule `sweep_retention` for idle journals, including closed sessions.
+Age limits apply on access, recording and sweep. They require an active
+supervisor to expire data during idle periods. Accepted reads are audited.
+Denied requests cannot write journal entries or advance the sequence.
+
 The supervisor must preserve the journal and access sequence across
 restarts. A restored stale database cannot independently detect rollback.
 Use a new assignment and stream when reusing a worker. Keep the journal
@@ -44,7 +49,11 @@ protocols use pipes and have no interactive screen.
 ## Enable capture and verify it
 
 Call `ManagedSession::enable_capture` before launch and keep the returned
-monitor. Use `capture_pin` when preparing signed reads. Check monitor health
+monitor. Save the exact
+`monitor.pin()` before preparing signed reads. The numeric assignment label
+alone is insufficient. Each journal has a fresh stream identity. Retry
+`Busy` during a write. On `Closed`, use `CaptureJournal::open_for_read`
+with the saved pin to read and audit without appending a restart event. Check monitor health
 for failed writes and dropped observations. A bounded channel keeps storage
 off the turn delivery path. Coverage is limited to frames the adapter reads.
 A successful turn does not prove every event reached the journal.
