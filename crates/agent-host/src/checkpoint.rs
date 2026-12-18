@@ -63,7 +63,8 @@ impl Checkpoint {
         }
         let mut accounts = BTreeSet::new();
         let mut keys = BTreeSet::new();
-        let mut reservations = BTreeSet::new();
+        let mut reservation_revisions = BTreeSet::new();
+        let mut work_ids = BTreeSet::new();
         self.hosts.iter().all(|(id, host)| {
             validate_spec(&host.spec, &self.operator).is_ok()
                 && &host.spec.id == id
@@ -80,7 +81,8 @@ impl Checkpoint {
                     token(id)
                         && work.budget.valid_request()
                         && (1..=self.revision).contains(&work.revision)
-                        && reservations.insert(work.revision)
+                        && reservation_revisions.insert(work.revision)
+                        && work_ids.insert(id)
                 })
                 && self.valid_capacity(host)
         })

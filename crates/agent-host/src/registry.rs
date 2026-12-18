@@ -233,20 +233,26 @@ impl Registry {
         if !token(work_id) || !requirement.budget.valid_request() {
             return Err(Error::Limit);
         }
-        let host = self
-            .state
-            .hosts
-            .get_mut(host_id)
-            .ok_or(Error::MissingHost)?;
+        let host = self.host(host_id).ok_or(Error::MissingHost)?;
         if !host.matches(requirement) {
             return Err(Error::Unsupported);
         }
-        if host.work.contains_key(work_id) {
+        if self
+            .state
+            .hosts
+            .values()
+            .any(|host| host.work.contains_key(work_id))
+        {
             return Err(Error::Conflict);
         }
         if !host.available(now)?.contains(requirement.budget) {
             return Err(Error::Capacity);
         }
+        let host = self
+            .state
+            .hosts
+            .get_mut(host_id)
+            .ok_or(Error::MissingHost)?;
         host.work.insert(
             work_id.into(),
             Reservation {
