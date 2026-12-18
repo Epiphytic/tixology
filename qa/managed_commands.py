@@ -28,27 +28,7 @@ def private_cli(root, cli):
     return installed
 
 
-def exercise(root, origin, signer, cli, binary, harness):
-    cli = private_cli(root, cli)
-    api = partial(signed, origin, signer)
-    api("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
-    api("POST", PROJECT + "/nodes", {
-        "id": TASK, "path": "/task/stream-task/", "title": TASK,
-    }, expect=201)
-    api("POST", PROJECT + "/grants", {
-        "id": "worker", "parent_id": "root-task", "recipient": ONTOLOGY,
-        "branch": "/task/stream-task/", "actions": ["read", "claim"], "delegable": False,
-    }, expect=201)
-    lease = api("POST", BASE + "/claim", {"lease_seconds": 600}, actor=4)
-    pin = dict(grant="build-1", issuer=OPERATOR, target=ONTOLOGY, command="build",
-               audience="host-one", generation=lease["generation"])
-    now = lambda: int(time() * 1000)
-    expires = now() + 180000
-    grant = dict(pin, expires_at=expires + 60000)
-    api("POST", PATH + "/grants", grant, actor=4, expect=(403, 404))
-    api("POST", PATH + "/grants", grant, expect=201)
-    api("POST", PATH + "/grants", grant, expect=409)
-
+def clients(root, origin, cli, binary, harness, pin, audit=lambda *_: None):
     def private(name, text):
         path = root / name
         with path.open("x") as stream:
@@ -77,9 +57,35 @@ def exercise(root, origin, signer, cli, binary, harness):
                 "TIXOLOGY_PROJECT": "stream-test", "TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE": "1",
             },
         )
-        assert not result.returncode, (role, args, result.stderr)
+        audit(result.stdout, result.stderr)
+        assert not result.returncode, (role, args[0], result.returncode)
         return json.loads(result.stdout.removeprefix(b"\nrunning 1 test\n"))
 
+    return invoke, data, note, payload, digest
+
+
+def exercise(root, origin, signer, cli, binary, harness):
+    cli = private_cli(root, cli)
+    api = partial(signed, origin, signer)
+    api("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    api("POST", PROJECT + "/nodes", {
+        "id": TASK, "path": "/task/stream-task/", "title": TASK,
+    }, expect=201)
+    api("POST", PROJECT + "/grants", {
+        "id": "worker", "parent_id": "root-task", "recipient": ONTOLOGY,
+        "branch": "/task/stream-task/", "actions": ["read", "claim"], "delegable": False,
+    }, expect=201)
+    lease = api("POST", BASE + "/claim", {"lease_seconds": 600}, actor=4)
+    pin = dict(grant="build-1", issuer=OPERATOR, target=ONTOLOGY, command="build",
+               audience="host-one", generation=lease["generation"])
+    now = lambda: int(time() * 1000)
+    expires = now() + 180000
+    grant = dict(pin, expires_at=expires + 60000)
+    api("POST", PATH + "/grants", grant, actor=4, expect=(403, 404))
+    api("POST", PATH + "/grants", grant, expect=201)
+    api("POST", PATH + "/grants", grant, expect=409)
+
+    invoke, data, note, payload, digest = clients(root, origin, cli, binary, harness, pin)
     issue = partial(invoke, "issuer")
     worker = partial(invoke, "target")
     request = dict(pin, payload=payload, operation="async", expires_at=expires, digest=digest)
