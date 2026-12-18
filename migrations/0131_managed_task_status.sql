@@ -17,22 +17,21 @@ CREATE INDEX managed_status_reader ON managed_status_hosts(task_id,reader,host)
     WHERE revoked_at IS NULL;
 
 CREATE TABLE managed_status_refreshes (
-    serial INTEGER PRIMARY KEY,
-    nonce TEXT NOT NULL UNIQUE,
+    serial INTEGER NOT NULL CHECK (serial > 0),
+    nonce TEXT NOT NULL,
     host TEXT NOT NULL REFERENCES managed_status_hosts(host),
     requested_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     answered_at INTEGER,
     snapshot TEXT,
+    PRIMARY KEY (host,serial),
+    UNIQUE (host,nonce),
     CHECK (snapshot IS NULL OR answered_at IS NOT NULL)
-) STRICT;
+) STRICT, WITHOUT ROWID;
 
 CREATE INDEX managed_status_refresh_queue ON managed_status_refreshes(host,expires_at,nonce);
 
--- Answer bodies are held only for the fresh window. Compact rows preserve
--- consumed nonce fences without permanently retaining copies of snapshots.
-CREATE INDEX managed_status_answer_cleanup ON managed_status_refreshes(expires_at)
-    WHERE snapshot IS NOT NULL;
-
-CREATE INDEX managed_status_answer_host ON managed_status_refreshes(host)
+-- Answers are visible only during the fresh window. Later writes for the same
+-- host discard expired answer bodies while preserving its consumed nonces.
+CREATE INDEX managed_status_answer_cleanup ON managed_status_refreshes(host,expires_at)
     WHERE snapshot IS NOT NULL;

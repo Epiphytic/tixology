@@ -278,10 +278,11 @@ impl Operation<'_> {
         Ok(reply(200, json!({"items":items})))
     }
 
-    fn clear_stale_status_answers(&self, now: i64) -> Result<(), Failure> {
+    fn clear_stale_status_answers(&self, id: &str, now: i64) -> Result<(), Failure> {
         self.query(
-            "UPDATE managed_status_refreshes SET snapshot=NULL WHERE snapshot IS NOT NULL AND expires_at<=?1",
-            &[json!(now)],
+            "UPDATE managed_status_refreshes SET snapshot=NULL
+             WHERE host=?1 AND snapshot IS NOT NULL AND expires_at<=?2",
+            &[json!(id), json!(now)],
         )?;
         Ok(())
     }
@@ -294,30 +295,36 @@ impl Operation<'_> {
         }
         if !self
             .query(
-                "SELECT 1 FROM managed_status_refreshes WHERE nonce=?1",
-                &[json!(refresh.nonce)],
+                "SELECT 1 FROM managed_status_refreshes WHERE host=?1 AND nonce=?2",
+                &[json!(id), json!(refresh.nonce)],
             )?
             .is_empty()
         {
             return Err(conflict("managed status nonce already used"));
         }
         let now = self.status_now();
-        if self.status_number(
-            "SELECT count(*) AS size FROM managed_status_refreshes WHERE host=?1 AND expires_at>?2",
-            &[json!(id), json!(now)],
-        )? >= MAX_NONCES as i64
+        // Rows are never removed, so the indexed maximum is this host's
+        // permanent fence count without scanning its expired requests.
+        let serial = self.status_number(
+            "SELECT coalesce(max(serial),0) AS size FROM managed_status_refreshes WHERE host=?1",
+            &[json!(id)],
+        )?;
+        if serial >= MAX_NONCE_FENCES
             || self.status_number(
-                "SELECT coalesce(max(serial),0) AS size FROM managed_status_refreshes",
-                &[],
-            )? >= MAX_NONCE_FENCES
+                "SELECT count(*) AS size FROM managed_status_refreshes WHERE host=?1 AND expires_at>?2",
+                &[json!(id), json!(now)],
+            )? >= MAX_NONCES as i64
         {
             return Err(Failure::new(429, "managed status refresh capacity reached"));
         }
         self.consume_event()?;
-        self.clear_stale_status_answers(now)?;
+        self.clear_stale_status_answers(id, now)?;
         self.query(
-            "INSERT INTO managed_status_refreshes(nonce,host,requested_at,expires_at) VALUES(?1,?2,?3,?4)",
-            &[json!(refresh.nonce),json!(id),json!(now),json!(host.expires_at.min(now.saturating_add(TTL_MS)))],
+            "INSERT INTO managed_status_refreshes(serial,nonce,host,requested_at,expires_at) VALUES(?1,?2,?3,?4,?5)",
+            &[
+                json!(serial + 1), json!(refresh.nonce), json!(id), json!(now),
+                json!(host.expires_at.min(now.saturating_add(TTL_MS))),
+            ],
         )?;
         Ok(reply(200, json!({"nonce":refresh.nonce})))
     }
@@ -364,7 +371,7 @@ impl Operation<'_> {
             ));
         }
         self.consume_event()?;
-        self.clear_stale_status_answers(now)?;
+        self.clear_stale_status_answers(id, now)?;
         self.query(
             "UPDATE managed_status_hosts SET observed_at=?2,received_at=?3,snapshot=?4 WHERE host=?1",
             &[json!(id),json!(snapshot.observed_at),json!(now),json!(body)],

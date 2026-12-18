@@ -314,3 +314,119 @@ fn managed_status_accepts_batched_refreshes_and_bounds_the_queue() {
         .unwrap();
     assert_eq!(retained, 0);
 }
+
+#[test]
+fn managed_status_fence_capacity_is_independent_for_each_host() {
+    let mut host = setup();
+    post(&mut host, OP, "/grants", binding(), 201);
+    let mut beta = binding();
+    beta["host"] = json!("beta");
+    post(&mut host, OP, "/grants", beta, 201);
+
+    // Seed the permanent fence at its actual limit without generating 65,536
+    // signed requests. All seeded nonces are expired and consume no live slot.
+    host.conn
+        .execute_batch(
+            "WITH RECURSIVE numbers(serial) AS (
+            SELECT 1 UNION ALL SELECT serial+1 FROM numbers WHERE serial<65536
+         )
+         INSERT INTO managed_status_refreshes(serial,nonce,host,requested_at,expires_at)
+         SELECT serial,printf('%032x',serial),'alpha',1,2 FROM numbers",
+        )
+        .unwrap();
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/alpha/refresh",
+        json!({"nonce":A}),
+        429,
+    );
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/beta/refresh",
+        json!({"nonce":B}),
+        200,
+    );
+
+    let used_on_alpha = format!("{:032x}", 1);
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/beta/refresh",
+        json!({"nonce":used_on_alpha}),
+        200,
+    );
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/beta/refresh",
+        json!({"nonce":used_on_alpha}),
+        409,
+    );
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/alpha/refresh",
+        json!({"nonce":used_on_alpha}),
+        409,
+    );
+}
+
+#[test]
+fn managed_status_same_nonce_answers_are_isolated_by_host() {
+    let mut host = setup();
+    post(&mut host, OP, "/grants", binding(), 201);
+    let mut beta = binding();
+    beta["host"] = json!("beta");
+    post(&mut host, OP, "/grants", beta, 201);
+    for name in ["alpha", "beta"] {
+        post(
+            &mut host,
+            GRANDCHILD,
+            &format!("/{name}/refresh"),
+            json!({"nonce":A}),
+            200,
+        );
+    }
+
+    let first = snapshot(1000, &[A], "v1");
+    post(&mut host, CHILD, "/alpha/snapshot", first.clone(), 200);
+    assert_eq!(
+        get(&mut host, CHILD, "/alpha/requests", 200),
+        json!({"nonces":[]})
+    );
+    assert_eq!(
+        get(&mut host, CHILD, "/beta/requests", 200),
+        json!({"nonces":[A]})
+    );
+    let waiting = get(&mut host, GRANDCHILD, &format!("/beta/follow/{A}"), 200);
+    assert_eq!(waiting["status"], "unknown");
+
+    let mut second = snapshot(1000, &[A], "v2");
+    second["host"] = json!("beta");
+    post(&mut host, CHILD, "/beta/snapshot", second.clone(), 200);
+    let alpha = get(&mut host, GRANDCHILD, &format!("/alpha/follow/{A}"), 200);
+    let beta = get(&mut host, GRANDCHILD, &format!("/beta/follow/{A}"), 200);
+    assert_eq!(alpha["status"], "current");
+    assert_eq!(beta["status"], "current");
+    assert_eq!(alpha["snapshot"], first);
+    assert_eq!(beta["snapshot"], second);
+
+    host.now = 16;
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/alpha/refresh",
+        json!({"nonce":B}),
+        200,
+    );
+    let answer_present = |name: &str| {
+        host.conn.query_row(
+            "SELECT snapshot IS NOT NULL FROM managed_status_refreshes WHERE host=?1 AND nonce=?2",
+            [name,A], |row| row.get::<_, bool>(0),
+        ).unwrap()
+    };
+    assert!(!answer_present("alpha"));
+    assert!(answer_present("beta"));
+}
