@@ -308,6 +308,9 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "Run the signed managed command fixture once in each native and Worker conformance target against SQLite and local workerd respectively. The fixture builds the Tix CLI, command client and signing test harness from the checkout." ;
+    rdfs:seeAlso tx:managedTaskCommands ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_commands.py> ;
     rdfs:seeAlso tx:localAgentListenerService, tx:managedStaticHosts, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-02.md> ;
     rdfs:comment "Qualify static host restart using disposable accounts and synthetic credentials. Test process death around daemon startup and control persistence separately from journal effect and delivery crashes. Check the signed registry checkpoint against an independent anchor after reboot. Measure direct restart separately from service manager recovery. This qualification does not exercise coding processes." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py>,
