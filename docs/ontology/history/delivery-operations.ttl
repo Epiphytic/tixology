@@ -3995,3 +3995,17 @@ tx:phaseRelease1440AfterQueueUsability a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964302>,
         <https://github.com/Epiphytic/tixology/blob/31fd49967f0c351889d3e72fca88ee6fb45de8fe/releases/v1.44.0.md>,
         commit:31fd49967f0c351889d3e72fca88ee6fb45de8fe .
+
+tx:history tx:includes tx:cliReadAliasAndListHelpChange .
+
+tx:cliReadAliasAndListHelpChange a tx:PullRequest ;
+    rdfs:label "fix(cli): accept get for reads and explain list pagination" ;
+    tx:number 569 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/569> ;
+    tx:follows tx:queueReadsAndDependencyReviewChange ;
+    tx:affects tx:cli, tx:cliRoleHelp, tx:repositoryOntologies ;
+    rdfs:comment "Route get through the existing read command alongside show. Explain JSON page contents, total readable matches and cursor reuse in list help. Document the aliases and pagination contract and record the merge of PR 568." ;
+    tx:verification "Both read_help regression tests failed before the change and passed in 3.149 seconds after it. Formatting and strict Clippy passed. A signed development list response returned 26 items, total 26 and a null next_cursor." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/569/files>,
+        <https://github.com/Epiphytic/tixology/blob/b727aa2eb0e600f53c4e1d9e44289b893796bdee/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b727aa2eb0e600f53c4e1d9e44289b893796bdee/crates/cli/src/ux_cli_tests.rs#L123-L149> .

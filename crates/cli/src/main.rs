@@ -402,6 +402,9 @@ enum Command {
     /// Search readable project records by text
     Search(knowledge::Search),
     /// List readable tickets with filters
+    #[command(
+        after_help = "--json response fields:\n  items        Readable tickets on this page.\n  next_cursor  Opaque token for the next page, or null on the last page.\n  total        Count of all readable matches before pagination, across all pages.\n\nPass next_cursor to --cursor with the same filters and signer. The count can change if the matching tickets change."
+    )]
     List(knowledge::List),
     /// Find ranked duplicate ticket candidates
     Duplicates(knowledge::Duplicates),
@@ -590,7 +593,7 @@ enum Command {
     /// Read a node by ID, canonical task path, or unique task path leaf
     ///
     /// Use tix comments ID to read comments and recorded turn updates.
-    #[command(visible_alias = "show")]
+    #[command(visible_aliases = ["show", "get"])]
     Read { id: String },
     /// Attach or list references owned by a record
     #[command(subcommand)]

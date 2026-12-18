@@ -1050,7 +1050,9 @@ tx:history tx:includes tx:turnHistoryIndexRewindRepair .
 
 tx:turnHistoryIndexRewindRepair a tx:PullRequest ;
     rdfs:label "test(worker): rewind the turn history index before schema replay" ;
-    tx:number 568 ; tx:state "open" ;
+    tx:number 568 ; tx:state "merged" ;
+    tx:mergeCommit commit:652e470c4e1395120bd66069f6932f0b0dbddd9c ;
+    tx:mergedAt "2026-12-18T14:23:42Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/568> ;
     tx:follows tx:phaseRelease1440AfterQueueUsability, tx:queueReadsAndDependencyReviewChange ;
     tx:affects tx:migrations, tx:taskProgressHandoffs, tx:repositoryOntologies ;

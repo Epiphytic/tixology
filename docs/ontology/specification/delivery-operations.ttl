@@ -814,6 +814,8 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cliRoleHelp a tx:Capability ;
+    rdfs:comment "Root help lists show and get as aliases of read. List help explains that items contains the current page and total counts all readable matches before pagination. Pass the opaque next_cursor to --cursor with the same filters and signer until it is null. The count can change as matching tickets change." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs> ;
     rdfs:seeAlso tx:agentOperatorCli ;
     rdfs:comment "With a leading project option the parser handles help. The command tix --project demo help agent prints agent command usage to stdout and exits successfully with empty stderr. The same form with coordinator exits 2 with an error on stderr and empty stdout. Exact tix help agent still prints the offline role guide." ;
     rdfs:label "Find CLI commands by role" ;
@@ -886,7 +888,7 @@ tx:agentOperatorCli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_supervisor.py> .
 
 tx:cli a tx:Capability ;
-    rdfs:comment "Read and show prefer exact IDs, then resolve a readable canonical task path or unique leaf. Scan at most 32 pages of 100 records and recheck the selected task. Use exact IDs for changes. Accept renew and report aliases, explicit JSON flags for queue reads and a tasks queue selector for watches. Keep task and branch status filters separate from queue notifications." ;
+    rdfs:comment "The read command and its visible aliases show and get prefer exact IDs, then resolve a readable canonical task path or unique leaf. Scan at most 32 pages of 100 records and recheck the selected task. Use exact IDs for changes. Accept renew and report aliases, explicit JSON flags for queue reads and a tasks queue selector for watches. Keep task and branch status filters separate from queue notifications." ;
     rdfs:seeAlso tx:taskProgressHandoffs, tx:phaseStatusSnapshot, tx:advisoryWorkerSelection ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages/tests.rs>,
