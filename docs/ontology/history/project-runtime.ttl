@@ -398,7 +398,9 @@ tx:history tx:includes tx:managedStreamSubscriberChange .
 
 tx:managedStreamSubscriberChange a tx:PullRequest ;
     rdfs:label "feat(router): route signed references to a durable local inbox" ;
-    tx:number 527 ; tx:state "open" ;
+    tx:number 527 ; tx:state "merged" ;
+    tx:mergeCommit commit:a70beaedc0c0ea2316296f0f8b7a5b2ecaaf876c ;
+    tx:mergedAt "2026-12-18T06:21:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/527> ;
     tx:workItem "plan-3b3c53a8c63610c7551ffcbbc1df8acf224867a7da006bc2cd9c6fe701d5edf4" ;
     tx:follows tx:managedTaskStreamsChange ;
@@ -447,3 +449,27 @@ tx:managedReferenceReplayAuthority a tx:Decision ;
     tx:affects tx:managedTaskStreams, tx:watches ;
     rdfs:comment "A socket wake tells readers to resume scoped HTTP replay. A cursor grants no access and a command reference grants no authority to execute. The publisher supplies complete replacement state when retiring a prefix. Readers verify the snapshot and save progress with applied state." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/docs/managed-services/events.md> .
+
+tx:history tx:includes tx:managedTaskCommandsChange .
+
+tx:managedTaskCommandsChange a tx:PullRequest ;
+    rdfs:label "feat(commands): broker task-scoped commands and durable results" ;
+    tx:number 529 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/529> ;
+    tx:workItem "plan-48370e2d97f4c185e1892115c481479b70e9d6123ec2d3c5a6cf4f4104127d8a" ;
+    tx:follows tx:managedStreamSubscriberChange, tx:managedCommandAuthorityChange ;
+    tx:affects tx:managedTaskCommands, tx:managedEventContracts, tx:managedCommandAuthority, tx:cli, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add migration 130, signed task command routes, operator grants and a separate policy-pinned command client. Record versioned decisions and results without executing programs. Include client tests and lint in split QA. Update both graphs and record the merge of PR 527." ;
+    tx:verification "Six domain authority tests, ten CLI tests, seven split QA checks and strict Clippy passed. Signed fixtures checked mismatches, duplicate and stale requests, cancellation, rejection, expiry, revocation and unknown outcomes. On ARM64 macOS one asynchronous failure and one synchronous success with two 300 ms delays took 2.643 seconds on SQLite and 2.383 seconds on local workerd. With one accepted command, adding 31 requests of 2048 bytes, refusing the 33rd active request and reading all 32 took 1.765 seconds and 0.325 seconds respectively. These were single runs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/529/files>,
+        <https://github.com/Epiphytic/tixology/blob/1dcf1abd5ec0d57de1bef39888c113d94a3a63fd/docs/managed-services/commands.md>,
+        <https://github.com/Epiphytic/tixology/blob/1dcf1abd5ec0d57de1bef39888c113d94a3a63fd/qa/managed_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/1dcf1abd5ec0d57de1bef39888c113d94a3a63fd/crates/domain/tests/authority/managed_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1dcf1abd5ec0d57de1bef39888c113d94a3a63fd/crates/agent-command-cli/tests/broker.rs> .
+
+tx:separateCommandDeliveryFromExecution a tx:Decision ;
+    rdfs:label "Keep command delivery separate from local execution authority" ;
+    tx:recordedIn tx:managedTaskCommandsChange ;
+    tx:affects tx:managedTaskCommands ;
+    rdfs:comment "A routed reference prompts a lookup. Tix authenticates participants and retains decisions. A running record cannot prove an external effect occurred or stopped. Preserve uncertainty after lease loss and require independent authority and a durable journal before acting." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1dcf1abd5ec0d57de1bef39888c113d94a3a63fd/docs/managed-services/commands.md> .

@@ -274,7 +274,28 @@ tx:externalRecordReferences a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
+tx:managedTaskCommands a tx:Capability ;
+    rdfs:label "Broker task commands and retain versioned outcomes" ;
+    tx:partOf tx:managedEventContracts ;
+    rdfs:seeAlso tx:managedCommandAuthority, tx:managedOperationJournal, tx:managedStreamSubscriber, tx:cli,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/commands.md> ;
+    rdfs:comment "Use signed requests under /projects/{project}/tasks/{task}/managed-commands. The operator grants one issuer permission to send a named command to a distinct target for an audience and lease generation until a deadline. Require current task read access for both participants. Check the target's active lease, claim permission and grant lineage for submission, pending delivery and start. Keep the command deadline within the grant. Only the participants can retrieve records. Grant revocation blocks retrieval even for prior results." ;
+    rdfs:comment "Bind each transition to the grant, lease generation, SHA-256 of the exact payload and current record version. Require acceptance before running. The target can reject before starting or report success, failure or an unknown outcome after starting. Issuer cancellation before execution is final. During execution it requests cancellation. On expiry or loss of the lease, reads show expired before execution and outcome_unknown after starting while preserving the saved version and timestamp. An authorized target can still record an unknown outcome." ;
+    rdfs:comment "Limit signed bodies to 16 KiB and UTF-8 payloads and results to 2048 bytes each. Return 409 for stale versions and reused operation IDs. Return 429 at 32 active requests per target task lease, 1024 lifetime grant IDs or 4096 lifetime operation IDs per project. Completing a request releases its active slot." ;
+    rdfs:comment "Use the separate tix-agent-command client with a private policy pinning the signing profile, participants, scope and command. Send immediately or follow for a result. When polling ends before completion, return exit code 3 with the last validated record. Recover a lost reply by querying the same ID. The client records decisions without starting the requested program. External effects require separate local authorization and journaling." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0130_managed_task_commands.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_commands/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/transport.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/managed_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/tests/broker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_commands.py> .
+
 tx:managedCommandAuthority a tx:Capability ;
+    rdfs:seeAlso tx:managedTaskCommands ;
     rdfs:label "Verify signed managed grants and command requests" ;
     tx:partOf tx:managedEventContracts ;
     rdfs:comment "Enable managed-authority in the workflow crate to check a version 1 command for one locally selected project, resource and generation. Use distinct signature domains for grants and requests. Start at the configured supervisor, verify one to eight grants and reject repeated recipients. Require the parent grant to authorize delegation. Each child grant must name the parent digest, come from its recipient and stay within the parent permissions and validity period. Check issuer and recipient against local limits and revocations at every step. Reviewers may only observe status, screens and transcripts. Match the signed request to the final recipient, grant digest, host-selected permission and exact command envelope. Check the payload and refuse a command deadline later than the grant deadline. Authorize live duplicates before replay lookup. Restore trusted replay and the revocation snapshot for the same stream independently of historical grants. Limit policy membership and disabled keys to 256 each and grant revocations to 4096. Block admission on revocation overflow, including after restoration. The host supplies trusted policy, project permission checks, persistence and execution. These checks confer no access to secrets, signing keys or recovery keys." ;
@@ -344,6 +365,7 @@ tx:managedTaskStreams a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_stream.py> .
 
 tx:managedEventContracts a tx:Capability ;
+    rdfs:seeAlso tx:managedTaskCommands ;
     rdfs:seeAlso tx:managedTaskStreams ;
     rdfs:seeAlso tx:managedCommandAuthority, tx:managedOperationJournal ;
     rdfs:label "Validate managed events, replay and command receipts" ;
