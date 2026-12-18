@@ -17,7 +17,7 @@ import stop_supervisor
 from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
 from codex_release_launch import (
-    HOOK_SOURCE, REFERENCE, WORKSPACE, apply_worker_selection, codex_home, public_scope, release_registry, select_launch,
+    REFERENCE, apply_worker_selection, codex_home, public_scope, release_registry, select_launch,
 )
 from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff

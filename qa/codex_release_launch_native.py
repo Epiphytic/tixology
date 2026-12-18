@@ -146,7 +146,12 @@ def release_bytes(state):
 
 
 def exercise(root):
-    fixture = HostedFixture(root / "fixture", pinned=False)
+    # The synthetic home and its initial marketplace cache are owner-controlled.
+    previous = os.umask(0o022)
+    try:
+        fixture = HostedFixture(root / "fixture", pinned=False)
+    finally:
+        os.umask(previous)
     canonical = fixture.home / "config.toml"
     original = canonical.read_bytes()
     old_cache = fixture.inventory(fixture.old.parent.parent)
