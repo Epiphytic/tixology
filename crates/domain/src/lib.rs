@@ -299,6 +299,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0126_dispatch_waiter_eligibility.sql"),
     include_str!("../../../migrations/0127_claim_eligibility_sessions.sql"),
     include_str!("../../../migrations/0128_managed_task_streams.sql"),
+    include_str!("../../../migrations/0129_managed_stream_retirement.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -565,6 +566,12 @@ fn dispatch_route(
 ) -> Result<Reply, Failure> {
     let req = operation.req;
     match (req.method.as_str(), parts) {
+        ("GET", ["tasks", task, "managed-events", "head"]) => {
+            return operation.managed_stream_head(task);
+        }
+        ("POST", ["tasks", task, "managed-events", "retire"]) if req.route == path => {
+            return operation.retire_managed_stream(task);
+        }
         ("GET", ["tasks", task, "managed-events"]) => return operation.replay_managed_stream(task),
         ("POST", ["tasks", task, "managed-events"]) if req.route == path => {
             return operation.publish_managed_stream_event(task);

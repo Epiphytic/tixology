@@ -1,6 +1,9 @@
 //! Persistent authenticated transport for producer-signed task event references.
 
 mod replay;
+mod retirement;
+
+use retirement::retired_generation;
 
 use serde_json::json;
 use tixology_identity::{
@@ -22,6 +25,7 @@ const MAX_PROJECT_STREAMS: i64 = 128;
 #[derive(serde::Deserialize)]
 struct Head {
     generation: i64,
+    archived: i64,
     head: i64,
     floor: i64,
     checkpoint: Option<String>,
@@ -40,17 +44,33 @@ pub fn authorize_managed_stream_read(
     if !valid_principal(publisher) || !(1..=i64::MAX as u64).contains(&generation) {
         return Err(Failure::bad_request("invalid managed stream selector"));
     }
+    authorize_reader(db, principal, task, publisher, now, evidence)?;
+    let current = read_head(db, task, publisher)?;
+    let expected = match current {
+        Some(head) => head.generation,
+        None if retired_generation(db, task, publisher)?.is_some() => return Err(not_found()),
+        None => 1,
+    };
+    if expected != generation as i64 {
+        return Err(not_found());
+    }
+    Ok(())
+}
+
+fn authorize_reader(
+    db: &dyn Db,
+    principal: &str,
+    task: &str,
+    publisher: &str,
+    now: i64,
+    evidence: Option<&PoolEvidence>,
+) -> Result<(), Failure> {
     let path = task_path(db, task)?;
     if revoked(db, principal)? || !crate::watch::task_readable(db, principal, &path, now, evidence)?
     {
         return Err(not_found());
     }
-    authorize_publisher(db, publisher, &path, now)?;
-    let current = read_head(db, task, publisher)?;
-    if current.as_ref().map_or(1, |head| head.generation) != generation as i64 {
-        return Err(not_found());
-    }
-    Ok(())
+    authorize_publisher(db, publisher, &path, now)
 }
 
 fn task_path(db: &dyn Db, task: &str) -> Result<String, Failure> {
@@ -86,7 +106,7 @@ fn authorize_publisher(db: &dyn Db, publisher: &str, path: &str, now: i64) -> Re
 
 fn read_head(db: &dyn Db, task: &str, publisher: &str) -> Result<Option<Head>, Failure> {
     db.query(
-        "SELECT generation,head,floor,checkpoint,checkpoint_digest FROM managed_task_streams
+        "SELECT generation,archived,head,floor,checkpoint,checkpoint_digest FROM managed_task_streams
          WHERE task_id=?1 AND publisher=?2",
         &[json!(task), json!(publisher)],
     )
@@ -186,7 +206,13 @@ impl Operation<'_> {
             return Err(Failure::new(401, "managed stream event expired"));
         }
         let (head, floor) = match &current {
-            None if generation == 1 => (0, 0),
+            None => {
+                let prior = retired_generation(self.db, task, publisher)?.unwrap_or(0);
+                if prior.checked_add(1) != Some(generation) {
+                    return Err(conflict("managed stream generation is not available"));
+                }
+                (0, 0)
+            }
             Some(current) if generation == current.generation => (current.head, current.floor),
             Some(current)
                 if current.generation.checked_add(1) == Some(generation)
@@ -206,13 +232,20 @@ impl Operation<'_> {
                 "managed stream capacity reached; checkpoint or rotate",
             ));
         }
-        if current.is_none() {
-            let count = self.query("SELECT count(*) AS size FROM managed_task_streams", &[])?
-                .pop().and_then(|row| row["size"].as_i64()).ok_or_else(Failure::internal)?;
+        if current.as_ref().is_none_or(|head| head.archived != 0) {
+            let count = self
+                .query(
+                    "SELECT count(*) AS size FROM managed_task_streams WHERE archived=0",
+                    &[],
+                )?
+                .pop()
+                .and_then(|row| row["size"].as_i64())
+                .ok_or_else(Failure::internal)?;
             if count >= MAX_PROJECT_STREAMS {
                 return Err(Failure::new(429, "managed stream project capacity reached"));
             }
-        } else if head != 0 && !self.query(
+        }
+        if head != 0 && !self.query(
             "SELECT 1 FROM managed_task_stream_events WHERE task_id=?1 AND publisher=?2 AND operation_key=?3",
             &[json!(task), json!(publisher), json!(record.operation_key)],
         )?.is_empty() {
@@ -228,19 +261,20 @@ impl Operation<'_> {
         } else if let Some(current) = &current
             && current.generation != generation
         {
+            self.preserve_stream_checkpoint(task, publisher, current)?;
             self.query(
                 "DELETE FROM managed_task_stream_events WHERE task_id=?1 AND publisher=?2",
                 &[json!(task), json!(publisher)],
             )?;
             self.query(
-                "UPDATE managed_task_streams SET generation=?3,head=?4,floor=0,checkpoint=NULL,checkpoint_digest=NULL
+                "UPDATE managed_task_streams SET generation=?3,head=?4,floor=0,archived=0,checkpoint=NULL,checkpoint_digest=NULL
                  WHERE task_id=?1 AND publisher=?2",
                 &[json!(task), json!(publisher), json!(generation), json!(sequence)],
             )?;
             self.wake_managed_stream(task, publisher, current.generation)?;
         } else {
             self.query(
-                "UPDATE managed_task_streams SET head=?3 WHERE task_id=?1 AND publisher=?2",
+                "UPDATE managed_task_streams SET head=?3,archived=0 WHERE task_id=?1 AND publisher=?2",
                 &[json!(task), json!(publisher), json!(sequence)],
             )?;
         }

@@ -148,6 +148,9 @@ fn managed_stream_replays_only_checked_signed_events_and_fences_cursor_scope() {
     let unreadable = event(4, 1, 1);
     host.invoke(&reader, "POST", ROUTE, json!(unreadable), 404);
 
+    let mut unknown = json!(first);
+    unknown["record"]["reference"]["kind"] = json!("unknown_event_kind");
+    host.invoke(&producer, "POST", ROUTE, unknown, 400);
     let accepted = host.invoke(&producer, "POST", ROUTE, json!(first), 200);
     assert_eq!(accepted["duplicate"], false);
     let duplicate = host.invoke(&producer, "POST", ROUTE, json!(first), 200);
@@ -251,7 +254,6 @@ fn managed_stream_prunes_only_a_signed_prefix_and_fences_rotation() {
 }
 
 #[test]
-#[ignore = "opt-in release profile for the retained body ceiling"]
 fn managed_stream_profile_full_uncheckpointed_window() {
     use std::time::Instant;
 
@@ -277,4 +279,104 @@ fn managed_stream_profile_full_uncheckpointed_window() {
     eprintln!(
         "256 signed writes {writes:?}; rejected 257th uncheckpointed write {bound:?}; 64-record replay {read:?}"
     );
+}
+
+#[test]
+fn managed_stream_head_tracks_rotation_and_reclamation_keeps_fence() {
+    let mut host = setup();
+    let producer = publisher(3);
+    let reader = publisher(4);
+    let retired_route = format!("{ROUTE}/retire");
+    let head_route = format!("{ROUTE}/head?publisher={producer}");
+    let retire = json!({"publisher":producer,"generation":1});
+    let first = event(3, 1, 1);
+    host.invoke(&producer, "POST", ROUTE, json!(first), 200);
+
+    for id in 0..127 {
+        host.conn.execute(
+            "INSERT INTO managed_task_streams(task_id,publisher,generation,head,floor) VALUES(?1,?2,1,0,0)",
+            rusqlite::params![format!("fixture-{id}"), producer],
+        ).unwrap();
+    }
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"another-stream","path":"/task/another-stream/","title":"Capacity fixture"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "another-producer",
+            "root-task",
+            &producer,
+            "/task/another-stream/",
+            &["read", "write"],
+        ),
+        201,
+    );
+    let mut overflow = event(3, 1, 1).record;
+    overflow.task = "another-stream".into();
+    let overflow = sign_event(&key(3), overflow).unwrap();
+    let overflow_route = "/tasks/another-stream/managed-events";
+    host.invoke(&producer, "POST", overflow_route, json!(overflow), 429);
+    host.invoke(&reader, "POST", &retired_route, retire.clone(), 403);
+    host.invoke(OP, "POST", &retired_route, retire.clone(), 409);
+    assert_eq!(
+        host.invoke(&reader, "GET", &head_route, Value::Null, 200)["generation"],
+        1
+    );
+    checkpoint(&mut host, &first, first.verify().unwrap(), 200);
+    host.invoke(OP, "POST", &retired_route, retire, 200);
+
+    let count: i64 = host
+        .conn
+        .query_row("SELECT count(*) FROM managed_task_streams", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(count, 127);
+    let head = host.invoke(&reader, "GET", &head_route, Value::Null, 200);
+    assert_eq!(head["generation"], 2);
+    assert_eq!(head["retired"], true);
+    assert_eq!(head["prior_checkpoint"]["checkpoint"]["sequence"], 1);
+    replay(&mut host, &reader, 1, None, 404);
+    host.invoke(&producer, "POST", ROUTE, json!(first), 409);
+    host.invoke(&producer, "POST", overflow_route, json!(overflow), 200);
+    host.invoke(&producer, "POST", ROUTE, json!(event(3, 2, 1)), 429);
+    host.conn
+        .execute(
+            "DELETE FROM managed_task_streams WHERE task_id='fixture-0'",
+            [],
+        )
+        .unwrap();
+    host.invoke(&producer, "POST", ROUTE, json!(event(3, 2, 1)), 200);
+    assert_eq!(
+        host.invoke(&reader, "GET", &head_route, Value::Null, 200)["retired"],
+        false
+    );
+    host.invoke(ROOT, "POST", "/grants/producer/revoke", Value::Null, 200);
+    host.invoke(&reader, "GET", &head_route, Value::Null, 404);
+    let archived = host.invoke(
+        OP,
+        "POST",
+        &retired_route,
+        json!({"publisher":producer,"generation":2}),
+        200,
+    );
+    assert_eq!(archived["archived"], true);
+    let retained: (i64, i64) = host
+        .conn
+        .query_row(
+            "SELECT s.archived, count(e.event) FROM managed_task_streams s
+         JOIN managed_task_stream_events e USING(task_id,publisher)
+         WHERE s.task_id='stream-task' GROUP BY s.archived",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(retained, (1, 1));
 }
