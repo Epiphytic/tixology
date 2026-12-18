@@ -1,6 +1,31 @@
 use super::*;
 use std::path::PathBuf;
 
+pub(crate) mod pages;
+
+#[cfg(test)]
+mod page_options_tests {
+    use super::*;
+
+    #[test]
+    fn comments_accept_explicit_tail_and_full_history_modes() {
+        for args in [
+            &["tix", "comments", "ticket", "--latest"][..],
+            &["tix", "comments", "ticket", "--latest", "2"],
+            &["tix", "comments", "ticket", "--all", "--after", "40"],
+        ] {
+            assert!(
+                Options::try_parse_from(args.iter().copied()).is_ok(),
+                "{args:?}"
+            );
+        }
+        assert!(Options::try_parse_from(["tix", "comments", "ticket", "--latest", "0"]).is_err());
+        assert!(
+            Options::try_parse_from(["tix", "comments", "ticket", "--all", "--latest"]).is_err()
+        );
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum ReferenceCommand {
     /// Attach a reference from a JSON object
@@ -113,12 +138,14 @@ pub(crate) enum TicketCommand {
     },
     /// Append an informational comment
     Comment { id: String, comment: String },
-    /// Read one page of comments and turn updates after a sequence
-    Comments {
-        id: String,
-        #[arg(long, default_value_t = 0)]
-        after: u64,
-    },
+    /// Read comments and turn updates as JSON
+    #[command(
+        after_help = "Examples:\n  tix comments ID --latest 5 | jq '.updates[]'\n  tix comments ID --all | jq '.updates[] | select(.kind == \"turn_update\")'\n  Use the returned .cursor with --after to read subsequent updates."
+    )]
+    #[command(name = "comments")]
+    CommentsPaged(pages::Comments),
+    #[command(skip)]
+    Comments { id: String, after: u64 },
 }
 
 impl TicketCommand {
@@ -130,6 +157,7 @@ impl TicketCommand {
             | Self::Revision { id, .. }
             | Self::Comment { id, .. }
             | Self::Comments { id, .. } => id,
+            Self::CommentsPaged(args) => return args.request(),
         };
         validate_id(id)?;
         let task = format!("/tasks/{id}");
@@ -190,9 +218,8 @@ impl TicketCommand {
             Self::Comment { comment, .. } => {
                 Request::post(format!("{task}/comment"), json!({"comment":comment}))
             }
-            Self::Comments { after, .. } => {
-                Request::new(Method::GET, format!("{task}/turns?after={after}"), None)
-            }
+            Self::Comments { id, after } => pages::turns_request(&id, after),
+            Self::CommentsPaged(_) => unreachable!("comments request already constructed"),
         })
     }
 }

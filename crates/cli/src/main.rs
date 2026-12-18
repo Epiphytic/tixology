@@ -579,7 +579,10 @@ enum Command {
         format: String,
         file: std::path::PathBuf,
     },
-    /// Read a node by ID
+    /// Read a node by ID, canonical task path, or unique task path leaf
+    ///
+    /// Use tix comments ID to read comments and recorded turn updates.
+    #[command(visible_alias = "show")]
     Read { id: String },
     /// Attach or list references owned by a record
     #[command(subcommand)]
@@ -986,7 +989,8 @@ impl Command {
             | Self::WorkerCapabilities { .. }
             | Self::History(_)
             | Self::Decisions(_)
-            | Self::Learn(_) => {
+            | Self::Learn(_)
+            | Self::Phase(PhaseCommand::Status { .. }) => {
                 unreachable!("command has a signed dispatcher")
             }
             Self::Phase(PhaseCommand::Preview { file }) => Request::new(
@@ -1031,10 +1035,6 @@ impl Command {
                 ),
                 _ => Request::new(Method::GET, "/eligibility-policy", None),
             },
-            Self::Phase(PhaseCommand::Status { id }) => {
-                validate_id(&id)?;
-                Request::new(Method::GET, format!("/phases/{id}/status"), None)
-            }
             Self::Workflow(WorkflowCommand::Status { id }) => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
@@ -1297,7 +1297,7 @@ impl Command {
             ),
             Self::Read { id } => {
                 validate_id(&id)?;
-                Request::new(Method::GET, format!("/nodes/{id}"), None)
+                claim_commands::pages::node_request(&id)
             }
             Self::Delegate { file } => {
                 Request::new(Method::POST, "/grants", Some(read_json(&file)?))
@@ -2614,11 +2614,25 @@ fn run(
         }
         _ => {}
     }
+    if let Command::Ticket(claim_commands::TicketCommand::CommentsPaged(args)) = &options.command
+        && args.collect()
+    {
+        return claim_commands::pages::Connection::new(&origin, &project, &credentials)
+            .comments(args);
+    }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {
         return Ok(());
     };
     let command = match command {
+        Command::Read { id } => {
+            return claim_commands::pages::Connection::new(&origin, &project, &credentials)
+                .read(&id);
+        }
+        Command::Phase(PhaseCommand::Status { id }) => {
+            return claim_commands::pages::Connection::new(&origin, &project, &credentials)
+                .phase_status(&id);
+        }
         Command::Graph(args) => {
             return args.run(&origin, &project, &credentials);
         }
