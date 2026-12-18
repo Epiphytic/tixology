@@ -90,11 +90,35 @@ class Guard(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 exec(transform("launch.py", launch),
                      dict(slot=self.slot, number=number, LEGACY_COUNT=3))
+        self.record(self.anchor, guard.GENESIS)
+        hits = []
+        scope["dispatch"] = lambda: hits.append("tick")
+        scope["tick"](4, 0)
+        from unittest.mock import Mock
+        for number in (1, 4, 6):
+            launcher = Mock(executable="unused")
+            launcher.set_inheritable = os.set_inheritable
+            launcher.execve.side_effect = lambda *_: hits.append("launch")
+            env = dict(slot=self.slot, number=number, LEGACY_COUNT=3, os=launcher,
+                       sys=sys, command=[], env={})
+            exec(transform("launch.py", launch), env)
+            with env["lock"] as lock:
+                self.assertTrue(os.get_inheritable(lock.fileno()))
+        self.assertEqual(hits, ["tick", "launch", "launch", "launch"])
         for name, text in [("guardian.py", guardian), ("launch.py", launch)]:
             with self.assertRaises(ValueError):
                 transform(name, text + text)
             with self.assertRaises(ValueError):
                 transform(name, "pass")
+
+    def test_missing_slot_is_reported_and_symlinks_never_create_locks(self):
+        from migration_inventory import collect, classify
+        missing = self.root / "slot-3"
+        self.assertTrue(classify([collect(missing, range(1, 6))])[0]["blockers"])
+        missing.symlink_to(self.slot)
+        with self.assertRaises(PermissionError):
+            guard.lock_guardian_launch(missing)
+        self.assertFalse((self.slot / "launch.lock").exists())
 
     def test_shadow_preserves_held_slots(self):
         from migration_inventory import collect, classify
@@ -152,6 +176,8 @@ class Guard(unittest.TestCase):
             with self.assertRaises(ValueError):
                 guard.shadow(rows, n)
         self.assertEqual(snapshot(), before)
+        (self.slot / "provision-copy.json").write_bytes((self.slot / "provision.json").read_bytes())
+        self.assertIsNone(collect(self.slot, range(1, 6))["grants"])
 
 
 if __name__ == "__main__":

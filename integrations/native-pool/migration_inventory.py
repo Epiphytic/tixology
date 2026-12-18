@@ -55,8 +55,14 @@ def activity(work):
 
 def collect(slot, roster):
     number = int(slot.name.split("-")[1])
-    if slot.resolve(strict=True) != slot:
-        raise ValueError("unsafe slot")
+    try:
+        safe = slot.resolve(strict=True) == slot and slot.is_dir()
+    except (OSError, RuntimeError):
+        safe = False
+    if not safe:
+        return dict(slot=number, roster=number in roster, configured=False, claims=None,
+                    checkpoint=None, pid=None, reserved=None, grants=None, bindings=None,
+                    pending=None, overflow=None, archives=None, signer=None)
     row = dict(slot=number, roster=number in roster, configured=guardian_owns(slot),
                claims=exists(slot/"active.json"), checkpoint=exists(slot/"guardian-slot.json"),
                pid=exists(slot/"supervisor.pid"), reserved=exists(slot/"coordinator-reservation.json"),
@@ -69,9 +75,13 @@ def collect(slot, roster):
         if not re.fullmatch("[0-9a-f]{64}", signer):
             raise ValueError("invalid identity")
         row["signer"] = signer
+        found = False
         for path in slot.glob("provision*.json"):
             proof = read(path)
             if proof.get("identity", {}).get("public_key") == signer:
+                if found:
+                    raise ValueError("ambiguous provisioning receipts")
+                found = True
                 grants = proof["result"]["grants"]
                 row["grants"] = sum(g["recipient"] == signer and g["delegable"] is False
                                     and g["revoked_at"] is None for g in grants)

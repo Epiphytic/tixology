@@ -68,6 +68,8 @@ def guardian_owns(slot):
 
 
 def lock_guardian_launch(slot):
+    if slot.resolve(strict=True) != slot or slot.stat().st_uid != os.getuid():
+        raise PermissionError("invalid slot directory")
     fd = os.open(slot / "launch.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
