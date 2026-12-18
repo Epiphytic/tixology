@@ -37,13 +37,33 @@ original bundle and compare the pin. If it is missing, stop recovery.
    Registering a replacement bundle cannot change the pin in this snapshot.
 
 A timer specifies when an input becomes eligible. The caller must deliver
-that input. A retry has a bounded attempt count and a state for exhaustion.
+that input. Every entry to a state with a timer must set a deadline.
+A retry has a bounded attempt count and a state for exhaustion.
 Escalation calls for a decision. Compensation requests a separate action.
 It does not undo an external effect by itself.
 
 A child starts under the same bundle pin. Its parent waits for the child
 to finish. The evaluator supplies the child outcome to the parent.
 Reject cyclic child references before starting any instance.
+
+## Limits and examples
+
+A catalog holds up to 16 bundles. Each bundle can contain 24 definitions.
+Each definition can have 48 transitions. Limit the stack to eight frames
+and the instance to 32 participants and reviewers in total. A delay must
+be between one millisecond and one day. A retry permits at most eight attempts.
+
+The [examples](../../crates/workflow/src/managed_workflows/vectors/examples.rs)
+cover the following decisions.
+
+| Object | Behavior to check |
+| --- | --- |
+| Host | Reject a signal without the required health evidence. |
+| Service | Reject an early timer. Retry twice, escalate and request compensation. |
+| Session | Process the session signals and retain the final outcome. |
+| Deployment | Start a child and return its outcome to the parent. |
+| Release | Reject a participant's attempt to approve the work. |
+| Infrastructure | Request compensation after failure. |
 
 ## Verify host behavior
 
