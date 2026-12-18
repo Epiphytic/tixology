@@ -583,6 +583,61 @@ fn managed_enrollment_resize_and_reuse_keep_ownership_fenced() {
     ledger
         .lifecycle(&command("release", Action::Release), now)
         .unwrap();
+    let cancelled = ledger
+        .lifecycle(&make("cancel-idle", Action::Cancel), now)
+        .unwrap();
+    assert!(cancelled.cancelled);
+    assert!(ledger.plan(&demand(), now).unwrap().is_empty());
+    assert!(matches!(
+        ledger.reserve(&make("repeat-cancelled", Action::Reserve(demand())), now),
+        Err(Error::State)
+    ));
+    let fresh = fresh_demand();
+    assert!(ledger.plan(&fresh, now).unwrap().is_empty());
+    let replacement = authorize_intent(
+        &policy,
+        3,
+        Intent {
+            provider: "cloud".into(),
+            shortage: fresh.shortage.clone(),
+            nonce: "replacement".into(),
+            issued_at: now,
+            expires_at: now + 100,
+            action: Action::Reserve(fresh.clone()),
+        },
+        true,
+    );
+    assert!(matches!(
+        ledger.reserve(&replacement, now),
+        Err(Error::Capacity)
+    ));
+    ledger
+        .lifecycle(&make("drain-cancelled", Action::Drain), now)
+        .unwrap();
+    ledger
+        .reconcile(
+            &make("prove-cancelled", Action::Reconcile),
+            now,
+            &mut connector,
+        )
+        .unwrap();
+    connector.presence = Some(Presence::Absent);
+    assert_eq!(
+        ledger
+            .provision(
+                &make("destroy-cancelled", Action::Destroy),
+                now,
+                &mut connector
+            )
+            .unwrap()
+            .phase,
+        Phase::Absent
+    );
+    assert_eq!(ledger.plan(&fresh, now).unwrap(), ["cloud"]);
+    assert_eq!(
+        ledger.reserve(&replacement, now).unwrap().phase,
+        Phase::Reserved
+    );
 }
 
 struct CheckingAdapter {

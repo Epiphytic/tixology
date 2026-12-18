@@ -122,8 +122,21 @@ impl Ledger {
     pub fn plan(&self, demand: &Demand, now: u64) -> Result<Vec<String>> {
         validate_demand(demand)?;
         let data = self.read()?;
-        if now < data.clock {
+        if data.blocked || now == 0 || now < data.clock {
             return Err(Error::Authority);
+        }
+        if data.nonces.len() >= MAX_NONCES
+            && data
+                .nonces
+                .values()
+                .filter(|expires| **expires > now)
+                .count()
+                >= MAX_NONCES
+        {
+            return Err(Error::Capacity);
+        }
+        if !data.rows.contains_key(&demand.shortage) {
+            row_room(&data)?;
         }
         Ok(crate::operations::eligible(
             &self.policy,
@@ -270,7 +283,7 @@ fn validate_policy(policy: &Policy) -> Result<()> {
 }
 
 pub(crate) fn row_room(data: &Data) -> Result<()> {
-    if data.rows.len() == MAX_ROWS {
+    if data.rows.len() >= MAX_ROWS {
         return Err(Error::Capacity);
     }
     Ok(())
@@ -450,5 +463,100 @@ mod tests {
             authorize(&policy, &mut data, &old, 10),
             Err(Error::Authority)
         ));
+    }
+
+    #[test]
+    fn planning_refuses_blocked_or_full_ledgers() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let operator = format!("{:064x}", 1);
+        let controller = format!("{:064x}", 2);
+        let policy = Policy {
+            project: "test".into(),
+            operator: public_key(&operator).unwrap(),
+            generation: 1,
+            providers: [(
+                "cloud".into(),
+                Provider {
+                    kind: Kind::Managed,
+                    definition: [1; 32],
+                    features: [Feature::Create].into(),
+                    capabilities: [].into(),
+                    max_concurrency: 2,
+                    max_cost: 2,
+                    unit_cost: 1,
+                },
+            )]
+            .into(),
+            statics: vec![],
+        };
+        let directory = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(Path::new("/tmp").canonicalize().unwrap())
+            .unwrap();
+        let mut ledger =
+            Ledger::create(&directory.path().join("provider.sqlite"), &policy).unwrap();
+        let demand = Demand {
+            shortage: "fresh".into(),
+            capabilities: [].into(),
+            units: 1,
+            host_key: public_key(&controller).unwrap(),
+        };
+        let grant = sign_grant(
+            &operator,
+            Grant {
+                issuer: policy.operator.clone(),
+                recipient: public_key(&controller).unwrap(),
+                scope: provider_scope(&policy.project, "cloud", 1),
+                permissions: [Permission::Provision].into(),
+                issued_at: 1,
+                expires_at: 100,
+                parent: None,
+            },
+        )
+        .unwrap();
+        let intent = Intent {
+            provider: "cloud".into(),
+            shortage: "fresh".into(),
+            nonce: "reserve".into(),
+            issued_at: 1,
+            expires_at: 100,
+            action: Action::Reserve(demand.clone()),
+        };
+        let command = Authorization {
+            signed: sign_request(&controller, intent.request(&grant).unwrap()).unwrap(),
+            intent,
+            grant,
+        };
+        ledger
+            .mutate(|_, data| {
+                data.nonces = (0..MAX_NONCES).map(|i| (format!("{i:064x}"), 10)).collect();
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(ledger.plan(&demand, 9), Err(Error::Capacity)));
+        assert!(matches!(ledger.reserve(&command, 9), Err(Error::Capacity)));
+        assert_eq!(ledger.plan(&demand, 10).unwrap(), ["cloud"]);
+        let row = ledger.reserve(&command, 10).unwrap();
+        ledger
+            .mutate(|_, data| {
+                data.rows
+                    .extend((0..MAX_ROWS - 1).map(|i| (format!("held-{i}"), row.clone())));
+                Ok(())
+            })
+            .unwrap();
+        let next = Demand {
+            shortage: "next".into(),
+            ..demand.clone()
+        };
+        assert!(matches!(ledger.plan(&next, 10), Err(Error::Capacity)));
+        assert_eq!(ledger.plan(&demand, 10).unwrap(), ["cloud"]);
+        ledger
+            .mutate(|_, data| {
+                data.blocked = true;
+                Ok(())
+            })
+            .unwrap();
+        assert!(matches!(ledger.plan(&demand, 10), Err(Error::Authority)));
     }
 }

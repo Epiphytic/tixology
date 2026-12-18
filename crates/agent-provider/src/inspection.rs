@@ -19,6 +19,8 @@ pub(super) fn target(policy: &Policy, data: &Data, row: &Allocation) -> Result<I
         });
     }
     let shortage = reuse.strip_prefix("managed:").ok_or(Error::State)?;
+    // Existing leases must still be drainable if their owner was cancelled
+    // before the idle-selection fence excluded cancelled capacity.
     let owner = data
         .rows
         .get(shortage)
@@ -26,7 +28,6 @@ pub(super) fn target(policy: &Policy, data: &Data, row: &Allocation) -> Result<I
             owner.fence.provider == row.fence.provider
                 && owner.reused_host.is_none()
                 && owner.phase == Phase::Ready
-                && !owner.cancelled
         })
         .ok_or(Error::State)?;
     Ok(InspectionTarget::Managed {

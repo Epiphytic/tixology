@@ -32,6 +32,7 @@ fn idle(policy: &Policy, data: &Data, demand: &Demand, now: u64) -> Vec<(Idle, S
     }
     for (shortage, row) in &data.rows {
         if row.phase == Phase::Ready
+            && !row.cancelled
             && row.units >= demand.units
             && row.enrollment_expires.is_some_and(|expires| expires > now)
             && demand.capabilities.is_subset(&row.demand.capabilities)
@@ -81,7 +82,7 @@ fn room(
 
 pub(crate) fn eligible(policy: &Policy, data: &Data, demand: &Demand, now: u64) -> Vec<String> {
     if let Some(row) = data.rows.get(&demand.shortage) {
-        return if row.demand == *demand {
+        return if row.demand == *demand && active(row) && !row.cancelled {
             vec![row.fence.provider.clone()]
         } else {
             vec![]
@@ -118,7 +119,11 @@ impl Ledger {
         self.mutate(|policy, data| {
             authorize(policy, data, auth, now)?;
             if let Some(existing) = data.rows.get(&demand.shortage) {
-                if existing.demand != *demand || existing.fence.provider != auth.intent.provider {
+                if existing.demand != *demand
+                    || existing.fence.provider != auth.intent.provider
+                    || !active(existing)
+                    || existing.cancelled
+                {
                     return Err(Error::State);
                 }
                 return Ok(existing.clone());
