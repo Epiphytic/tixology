@@ -25,10 +25,15 @@ Managed resource flow:
    pinned connector definition digest, and operation idempotency key.
 3. Supply a signed enrollment from the expected host key tied to the exact
    connector-native resource identity. Verify before treating the allocation
-   as usable.
+   as usable. A new attestation from the same resource and host can extend
+   enrollment after expiry. Renewal keeps the current lifecycle state and
+   cannot revive a cancelled allocation.
 4. Drain, then reconcile authoritative proof of quiescence before resizing,
    destroying, or releasing. Release returns an enrolled managed resource
-   to the idle pool while the enrollment remains valid.
+   to the idle pool while the enrollment remains valid. Reused-host drain
+   inspection includes the borrower fence and authorized principal/grant,
+   plus the original managed owner fence and native identity or an explicit
+   static host reference.
 5. On a lost result, use a new signed `Reconcile` action. The ledger calls
    only `Adapter::observe`. Pending effects stay charged through timeout,
    cancellation, expiry, and controller restart. Cancelled late arrivals are
@@ -47,8 +52,12 @@ record or effect request. Static capacity can be acquired, drained after
 proof, and released without an external mutating operation. No production
 connectors are included in this crate.
 
-The ledger bounds retained shortages at 1,024 and accepted signatures and
-revocations at 16,384 each. It fails closed when those limits are reached.
+The ledger bounds retained shortages at 1,024 and simultaneously unexpired
+accepted requests at 16,384. Expired nonces can be reclaimed after the
+durable clock advances. Revocations are permanent and bounded at 16,384.
+Overflow durably blocks further mutations. Preserve the ledger and stop
+provisioning for operator reconciliation. Resetting the ledger would discard
+ownership and authority fences.
 Run the representative 256-reservation workload with:
 
 ```sh

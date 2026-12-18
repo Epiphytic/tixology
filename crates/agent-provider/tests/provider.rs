@@ -61,7 +61,7 @@ fn authorize_intent(policy: &Policy, actor: u64, intent: Intent, exact: bool) ->
             },
             permissions: [Permission::Provision].into(),
             issued_at: 1,
-            expires_at: 1000,
+            expires_at: 1_000.max(intent.expires_at),
             parent: None,
         },
     )
@@ -80,6 +80,13 @@ fn demand() -> Demand {
         capabilities: BTreeSet::from(["linux".into()]),
         units: 1,
         host_key: public_key(&key(4)).unwrap(),
+    }
+}
+
+fn fresh_demand() -> Demand {
+    Demand {
+        shortage: "fresh".into(),
+        ..demand()
     }
 }
 
@@ -129,6 +136,7 @@ impl Connector {
             fence: request.fence.clone(),
             operation: request.operation.clone(),
             presence: self.presence.clone()?,
+            inspection: request.inspection.clone(),
         })
     }
 }
@@ -145,6 +153,17 @@ impl Adapter for Connector {
         self.reply(request)
     }
     fn observe(&mut self, request: &EffectRequest) -> Option<Observation> {
+        if self.provider == "fleet" {
+            let proof = request.inspection.as_ref().unwrap();
+            assert_eq!(
+                proof.target,
+                InspectionTarget::Static {
+                    host: "a-host".into(),
+                    units: 1
+                }
+            );
+            assert_eq!(request.resource, Some(proof.target.native_resource()));
+        }
         self.reply(request)
     }
 }
@@ -206,7 +225,7 @@ fn lost_receipt_is_charged_through_cancellation_and_late_enrollment() {
             .unwrap()
             .cancelled
     );
-    assert!(ledger.plan(&demand(), 10).unwrap().is_empty());
+    assert!(ledger.plan(&fresh_demand(), 10).unwrap().is_empty());
     assert!(matches!(
         ledger.provision(&make("retry", Action::Create), 10, &mut connector),
         Err(Error::State)
@@ -249,7 +268,7 @@ fn lost_receipt_is_charged_through_cancellation_and_late_enrollment() {
         ledger.provision(&make("destroy", Action::Destroy), 10, &mut connector),
         Err(Error::Unknown)
     ));
-    assert!(ledger.plan(&demand(), 10).unwrap().is_empty());
+    assert!(ledger.plan(&fresh_demand(), 10).unwrap().is_empty());
     connector.presence = Some(Presence::Absent);
     assert_eq!(
         ledger
@@ -258,7 +277,7 @@ fn lost_receipt_is_charged_through_cancellation_and_late_enrollment() {
             .phase,
         Phase::Absent
     );
-    assert_eq!(ledger.plan(&demand(), 10).unwrap(), ["cloud"]);
+    assert_eq!(ledger.plan(&fresh_demand(), 10).unwrap(), ["cloud"]);
     assert_eq!(connector.dispatches.len(), 2);
 }
 
@@ -338,7 +357,7 @@ fn static_idle_first_reuse_does_not_permit_create_or_destroy() {
         )
     };
     let mut ledger = Ledger::create(&db, &policy).unwrap();
-    assert_eq!(ledger.plan(&demand(), 10).unwrap(), ["fleet", "cloud"]);
+    assert_eq!(ledger.plan(&demand(), 10).unwrap(), ["fleet"]);
     assert!(
         ledger
             .reserve(&auth(&policy, 2, "managed", Action::Reserve(demand())), 10)
@@ -420,15 +439,58 @@ fn managed_enrollment_resize_and_reuse_keep_ownership_fenced() {
             .phase,
         Phase::InUse
     );
-    ledger.lifecycle(&make("drain", Action::Drain), 10).unwrap();
+    let now = 600_000;
+    let make = |nonce: &str, action| {
+        authorize_intent(
+            &policy,
+            2,
+            Intent {
+                provider: "cloud".into(),
+                shortage: "shortage".into(),
+                nonce: nonce.into(),
+                issued_at: now,
+                expires_at: now + 100,
+                action,
+            },
+            true,
+        )
+    };
+    let renewal = Enrollment {
+        expires_at: now + 60_000,
+        ..enrollment
+    };
+    let renewed = sign_request(&key(4), renewal.request().unwrap()).unwrap();
+    let extend = authorize_intent(
+        &policy,
+        2,
+        Intent {
+            provider: "cloud".into(),
+            shortage: "shortage".into(),
+            nonce: "renew".into(),
+            issued_at: now,
+            expires_at: now + 100,
+            action: Action::Enroll,
+        },
+        true,
+    );
+    assert_eq!(
+        ledger
+            .enroll(&extend, now, &renewal, &renewed)
+            .unwrap()
+            .phase,
+        Phase::InUse
+    );
+    ledger
+        .lifecycle(&make("drain", Action::Drain), now)
+        .unwrap();
     connector.presence = Some(Presence::Drained(original.clone()));
     ledger
-        .reconcile(&make("observe", Action::Reconcile), 10, &mut connector)
+        .reconcile(&make("observe", Action::Reconcile), now, &mut connector)
         .unwrap();
     assert!(matches!(
         ledger.provision(
             &make("too-big", Action::Resize { units: 3 }),
-            10,
+            now,
             &mut connector
         ),
         Err(Error::Capacity)
@@ -441,7 +503,7 @@ fn managed_enrollment_resize_and_reuse_keep_ownership_fenced() {
         ledger
             .provision(
                 &make("resize", Action::Resize { units: 2 }),
-                10,
+                now,
                 &mut connector
             )
             .unwrap()
@@ -449,7 +511,7 @@ fn managed_enrollment_resize_and_reuse_keep_ownership_fenced() {
         2
     );
     ledger
-        .lifecycle(&make("release", Action::Release), 10)
+        .lifecycle(&make("release", Action::Release), now)
         .unwrap();
 
     let mut next = demand();
@@ -462,20 +524,111 @@ fn managed_enrollment_resize_and_reuse_keep_ownership_fenced() {
             provider: "cloud".into(),
             shortage: next.shortage.clone(),
             nonce: "new".into(),
-            issued_at: 1,
-            expires_at: 100,
+            issued_at: now,
+            expires_at: now + 100,
             action: Action::Reserve(next),
         },
         true,
     );
-    let acquired = ledger.reserve(&reserve, 10).unwrap();
+    let acquired = ledger.reserve(&reserve, now).unwrap();
     assert_eq!(acquired.reused_host.as_deref(), Some("managed:shortage"));
     assert!(
         ledger
-            .lifecycle(&make("alien-drain", Action::Drain), 10)
+            .lifecycle(&make("alien-drain", Action::Drain), now)
             .is_err()
     );
     assert_eq!(connector.dispatches.len(), 2);
+
+    let command = |nonce: &str, action| {
+        authorize_intent(
+            &policy,
+            3,
+            Intent {
+                provider: "cloud".into(),
+                shortage: "new".into(),
+                nonce: nonce.into(),
+                issued_at: now,
+                expires_at: now + 100,
+                action,
+            },
+            true,
+        )
+    };
+    ledger
+        .lifecycle(&command("drain", Action::Drain), now)
+        .unwrap();
+    let check = command("check", Action::Reconcile);
+    let mut checker = CheckingAdapter {
+        expected_owner: ledger.allocation("shortage").unwrap().unwrap().fence,
+        expected_borrower: acquired.fence,
+        actor: check.signed.request.actor.clone(),
+        grant_digest: check.signed.request.grant_digest,
+        swap_evidence: true,
+    };
+    assert!(matches!(
+        ledger.reconcile(&check, now, &mut checker),
+        Err(Error::Unknown)
+    ));
+    assert!(
+        ledger
+            .lifecycle(&command("early-release", Action::Release), now)
+            .is_err()
+    );
+    checker.swap_evidence = false;
+    let checked = ledger
+        .reconcile(&command("recheck", Action::Reconcile), now, &mut checker)
+        .unwrap();
+    assert_eq!(checked.phase, Phase::Drained);
+    assert!(checked.resource.is_none());
+    ledger
+        .lifecycle(&command("release", Action::Release), now)
+        .unwrap();
+}
+
+struct CheckingAdapter {
+    expected_owner: Fence,
+    expected_borrower: Fence,
+    actor: String,
+    grant_digest: [u8; 32],
+    swap_evidence: bool,
+}
+
+impl Adapter for CheckingAdapter {
+    fn provider(&self) -> &str {
+        "cloud"
+    }
+    fn definition(&self) -> [u8; 32] {
+        [5; 32]
+    }
+    fn apply(&mut self, _: &EffectRequest) -> Option<Observation> {
+        panic!("inspection must never mutate")
+    }
+    fn observe(&mut self, request: &EffectRequest) -> Option<Observation> {
+        assert_eq!(request.fence, self.expected_borrower);
+        let inspection = request.inspection.as_ref().unwrap();
+        assert_eq!(inspection.actor, self.actor);
+        assert_eq!(inspection.grant_digest, self.grant_digest);
+        let InspectionTarget::Managed { owner, resource } = &inspection.target else {
+            panic!("managed owner required")
+        };
+        assert_eq!(*owner, self.expected_owner);
+        assert_eq!(resource.id, "vm");
+        assert_eq!(resource.units, 2);
+        assert_eq!(request.resource.as_ref(), Some(resource));
+        let mut evidence = inspection.clone();
+        if self.swap_evidence {
+            evidence.target = InspectionTarget::Managed {
+                owner: request.fence.clone(),
+                resource: resource.clone(),
+            };
+        }
+        Some(Observation {
+            fence: request.fence.clone(),
+            operation: request.operation.clone(),
+            presence: Presence::Drained(resource.clone()),
+            inspection: Some(evidence),
+        })
+    }
 }
 
 #[test]
@@ -504,7 +657,7 @@ fn profile_256_reservations() {
             },
             true,
         );
-        ledger.reserve(&request, 10).unwrap();
+        ledger.reserve(&request, 1_000).unwrap();
     }
     assert!(ledger.plan(&demand(), 10).unwrap().is_empty());
     eprintln!(

@@ -26,7 +26,7 @@ pub(crate) struct Data {
     pub incarnation: [u8; 32],
     revoked: BTreeSet<[u8; 32]>,
     blocked: bool,
-    nonces: BTreeSet<[u8; 32]>,
+    nonces: BTreeMap<String, u64>,
     clock: u64,
 }
 
@@ -203,13 +203,15 @@ pub(crate) fn authorize(
         b"tixology/agent-provider/nonce/v1\0",
         &(&grant.recipient, &intent.nonce),
     )?;
-    if data.nonces.contains(&nonce) {
+    data.nonces.retain(|_, expires_at| *expires_at > now);
+    let nonce = hex::encode(nonce);
+    if data.nonces.contains_key(&nonce) {
         return Err(Error::Replay);
     }
     if data.nonces.len() == MAX_NONCES {
         return Err(Error::Capacity);
     }
-    data.nonces.insert(nonce);
+    data.nonces.insert(nonce, intent.expires_at);
     data.clock = now;
     Ok(())
 }
@@ -359,5 +361,94 @@ fn sql(error: rusqlite::Error) -> Error {
             Error::Busy
         }
         _ => Error::Storage,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tixology_identity::{
+        managed_authority::{sign_grant, sign_request},
+        public_key,
+    };
+
+    #[test]
+    fn nonce_capacity_recovers_after_expiry_without_accepting_rollback_clock() {
+        let operator = format!("{:064x}", 1);
+        let controller = format!("{:064x}", 2);
+        let policy = Policy {
+            project: "test".into(),
+            operator: public_key(&operator).unwrap(),
+            generation: 1,
+            providers: [(
+                "fleet".into(),
+                Provider {
+                    kind: Kind::Static,
+                    definition: [1; 32],
+                    features: [].into(),
+                    capabilities: [].into(),
+                    max_concurrency: 0,
+                    max_cost: 0,
+                    unit_cost: 0,
+                },
+            )]
+            .into(),
+            statics: vec![],
+        };
+        let grant = sign_grant(
+            &operator,
+            Grant {
+                issuer: policy.operator.clone(),
+                recipient: public_key(&controller).unwrap(),
+                scope: provider_scope(&policy.project, "fleet", 1),
+                permissions: [Permission::Provision].into(),
+                issued_at: 1,
+                expires_at: 100,
+                parent: None,
+            },
+        )
+        .unwrap();
+        let make = |nonce: &str, expires_at| {
+            let intent = Intent {
+                provider: "fleet".into(),
+                shortage: "held".into(),
+                nonce: nonce.into(),
+                issued_at: 1,
+                expires_at,
+                action: Action::Reconcile,
+            };
+            Authorization {
+                signed: sign_request(&controller, intent.request(&grant).unwrap()).unwrap(),
+                intent,
+                grant: grant.clone(),
+            }
+        };
+        let mut data = Data {
+            nonces: (0..MAX_NONCES - 1)
+                .map(|index| (format!("{index:064x}"), 10))
+                .collect(),
+            ..Data::default()
+        };
+        let old = make("old", 10);
+        authorize(&policy, &mut data, &old, 5).unwrap();
+        assert!(matches!(
+            authorize(&policy, &mut data, &old, 5),
+            Err(Error::Replay)
+        ));
+        let new = make("new", 20);
+        assert!(matches!(
+            authorize(&policy, &mut data, &new, 5),
+            Err(Error::Capacity)
+        ));
+        authorize(&policy, &mut data, &new, 10).unwrap();
+        assert_eq!(data.nonces.len(), 1);
+        assert!(matches!(
+            authorize(&policy, &mut data, &old, 9),
+            Err(Error::Authority)
+        ));
+        assert!(matches!(
+            authorize(&policy, &mut data, &old, 10),
+            Err(Error::Authority)
+        ));
     }
 }

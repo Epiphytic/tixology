@@ -1,5 +1,6 @@
 use crate::{
-    model::{digest, id},
+    inspection::target,
+    model::digest,
     store::{Data, authorize, row_room, validate_demand},
     *,
 };
@@ -79,12 +80,17 @@ fn room(
 }
 
 pub(crate) fn eligible(policy: &Policy, data: &Data, demand: &Demand, now: u64) -> Vec<String> {
-    let mut result = Vec::new();
-    for (_, provider) in idle(policy, data, demand, now) {
-        if !result.contains(&provider) {
-            result.push(provider);
-        }
+    if let Some(row) = data.rows.get(&demand.shortage) {
+        return if row.demand == *demand {
+            vec![row.fence.provider.clone()]
+        } else {
+            vec![]
+        };
     }
+    if let Some((_, provider)) = idle(policy, data, demand, now).into_iter().next() {
+        return vec![provider];
+    }
+    let mut result = Vec::new();
     for (name, spec) in &policy.providers {
         if spec.kind == Kind::Managed
             && spec.features.contains(&Feature::Create)
@@ -245,6 +251,7 @@ impl Ledger {
                 resource: row.resource.clone(),
                 operation: operation.clone(),
                 effect: effect.clone(),
+                inspection: None,
             };
             let row = scoped_row_mut(data, &auth.intent)?;
             row.phase = phase;
@@ -284,106 +291,32 @@ impl Ledger {
                     resource: row.resource.clone(),
                     operation: operation.clone(),
                     effect: effect.clone(),
+                    inspection: None,
                 });
             }
             if row.phase != Phase::Draining {
                 return Err(Error::State);
             }
+            let target = target(policy, data, row)?;
+            let resource = target.native_resource();
+            let inspection = Inspection {
+                target,
+                actor: auth.signed.request.actor.clone(),
+                grant_digest: auth.signed.request.grant_digest,
+            };
             let row = scoped_row_mut(data, &auth.intent)?;
             let operation = operation_key(auth)?;
             row.probe = Some(operation.clone());
             Ok(EffectRequest {
                 fence: row.fence.clone(),
-                resource: row.resource.clone(),
+                resource: Some(resource),
                 operation,
                 effect: Effect::Inspect,
+                inspection: Some(inspection),
             })
         })?;
         let observation = adapter.observe(&request).ok_or(Error::Unknown)?;
         self.observe_result(&request, observation)
-    }
-
-    fn observe_result(
-        &mut self,
-        request: &EffectRequest,
-        observation: Observation,
-    ) -> Result<Allocation> {
-        if observation.fence != request.fence || observation.operation != request.operation {
-            return Err(Error::Unknown);
-        }
-        self.mutate(|_, data| {
-            let row = data.rows.get(&request.fence.shortage).ok_or(Error::State)?;
-            let pending = row.pending.as_ref().is_some_and(|(operation, effect)| {
-                *operation == request.operation && *effect == request.effect
-            });
-            let inspection = request.effect == Effect::Inspect
-                && row.phase == Phase::Draining
-                && row.probe.as_deref() == Some(&request.operation);
-            if row.fence != request.fence
-                || row.resource != request.resource
-                || !(pending || inspection)
-            {
-                return Err(Error::State);
-            }
-            let (phase, resource) = match (&request.effect, observation.presence) {
-                (Effect::Create { units }, Presence::Present(resource))
-                    if id(&resource.id) && resource.units == *units =>
-                {
-                    if data.rows.values().any(|other| {
-                        other.fence.provider == row.fence.provider
-                            && other
-                                .resource
-                                .as_ref()
-                                .is_some_and(|previous| previous.id == resource.id)
-                    }) {
-                        return Err(Error::Unknown);
-                    }
-                    (Phase::Created, Some(resource))
-                }
-                (Effect::Resize { units }, Presence::Drained(resource))
-                    if request.resource.as_ref().is_some_and(|prior| {
-                        prior.id == resource.id
-                            && (resource.units == *units || resource.units == prior.units)
-                    }) =>
-                {
-                    (Phase::Drained, Some(resource))
-                }
-                (Effect::Inspect, Presence::Drained(resource))
-                    if request.resource.as_ref() == Some(&resource)
-                        || row.reused_host.as_ref().is_some_and(|host| {
-                            host.strip_prefix("static:") == Some(resource.id.as_str())
-                                || host.strip_prefix("managed:").is_some_and(|owner| {
-                                    data.rows.get(owner).and_then(|row| row.resource.as_ref())
-                                        == Some(&resource)
-                                })
-                        }) =>
-                {
-                    (Phase::Drained, Some(resource))
-                }
-                (Effect::Destroy, Presence::Drained(resource))
-                    if request.resource.as_ref() == Some(&resource) =>
-                {
-                    (Phase::Drained, Some(resource))
-                }
-                (Effect::Destroy | Effect::Create { .. }, Presence::Absent) => {
-                    (Phase::Absent, None)
-                }
-                _ => return Err(Error::Unknown),
-            };
-            let row = data
-                .rows
-                .get_mut(&request.fence.shortage)
-                .ok_or(Error::State)?;
-            row.pending = None;
-            row.probe = None;
-            row.phase = phase;
-            row.units = resource.as_ref().map_or(0, |resource| resource.units);
-            // Preserve a tombstone of the last native identity to prevent ABA reuse.
-            if resource.is_some() {
-                row.resource = resource;
-            }
-            Ok(row.clone())
-        })
     }
 
     pub fn enroll(
@@ -399,8 +332,20 @@ impl Ledger {
         self.mutate(|policy, data| {
             authorize(policy, data, auth, now)?;
             let row = scoped_row_mut(data, &auth.intent)?;
-            if row.phase != Phase::Created
+            if !matches!(
+                row.phase,
+                Phase::Created
+                    | Phase::Enrolled
+                    | Phase::InUse
+                    | Phase::Ready
+                    | Phase::Draining
+                    | Phase::Drained
+            ) || row.reused_host.is_some()
+                || row.pending.is_some()
                 || row.cancelled
+                || row
+                    .enrollment_expires
+                    .is_some_and(|prior| enrollment.expires_at <= prior)
                 || row.fence != enrollment.fence
                 || row.resource.as_ref().map(|r| &r.id) != Some(&enrollment.resource_id)
                 || enrollment.capabilities != row.demand.capabilities
@@ -411,7 +356,9 @@ impl Ledger {
                 return Err(Error::Authority);
             }
             signed.verify().map_err(|_| Error::Authority)?;
-            row.phase = Phase::Enrolled;
+            if row.phase == Phase::Created {
+                row.phase = Phase::Enrolled;
+            }
             row.enrollment_expires = Some(enrollment.expires_at);
             Ok(row.clone())
         })

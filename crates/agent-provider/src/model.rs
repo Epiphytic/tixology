@@ -189,12 +189,38 @@ pub enum Effect {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum InspectionTarget {
+    Managed { owner: Fence, resource: Resource },
+    Static { host: String, units: u32 },
+}
+
+impl InspectionTarget {
+    pub fn native_resource(&self) -> Resource {
+        match self {
+            Self::Managed { resource, .. } => resource.clone(),
+            Self::Static { host, units } => Resource {
+                id: host.clone(),
+                units: *units,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Inspection {
+    pub target: InspectionTarget,
+    pub actor: String,
+    pub grant_digest: [u8; 32],
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EffectRequest {
     pub fence: Fence,
     pub resource: Option<Resource>,
     /// Stable idempotency/polling key for this one external operation.
     pub operation: String,
     pub effect: Effect,
+    pub inspection: Option<Inspection>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -209,6 +235,7 @@ pub struct Observation {
     pub fence: Fence,
     pub operation: String,
     pub presence: Presence,
+    pub inspection: Option<Inspection>,
 }
 
 /// Trusted connector tied to one provider. An observation of absence must be

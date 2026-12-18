@@ -28,4 +28,5 @@ pub use model::*;
 mod store;
 pub use store::Ledger;
 
+mod inspection;
 mod operations;
