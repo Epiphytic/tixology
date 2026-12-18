@@ -130,3 +130,26 @@ After a lease change or deadline, a read reports the effective expired or
 unknown state. Its version and timestamp identify the last saved transition.
 An authorized target can record an uncertain outcome after starting,
 including after loss of its lease. This cannot start a new attempt.
+
+## Reproduce signed delivery
+
+Run from the repository root with the local Worker build prerequisites.
+The fixture uses two disposable broker sessions and a test project.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tixology
+cargo build --locked --manifest-path crates/agent-command-cli/Cargo.toml
+harness=$(cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology --no-run --message-format=json | jq -r 'select(.executable != null)|.executable')
+for engine in sqlite workerd
+do
+  PYTHONPATH=crates/native/scripts PYTHONDONTWRITEBYTECODE=1 WRANGLER_SEND_METRICS=false uv run --with rdflib==7.4.0 --with cryptography python -B qa/managed_commands.py "$engine" crates/cli/target/debug/tixology crates/agent-command-cli/target/debug/tix-agent-command "$harness"
+done
+```
+
+On macOS ARM64, one asynchronous failure and one synchronous success
+including two 300 ms delays took 2.643 s on SQLite and 2.383 s on local
+workerd. With one accepted command, the fixture queued 31 more requests
+of 2048 bytes, checked refusal of the next submission and read all 32.
+This took 1.765 s on SQLite and 0.325 s on workerd. Each number describes
+one run. The same test checks duplicate and stale requests, mismatches,
+cancellation, expiry, revocation and uncertain outcomes.
