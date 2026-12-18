@@ -17,7 +17,7 @@ import stop_supervisor
 from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
 from codex_release_launch import (
-    HOOK_SOURCE, REFERENCE, WORKSPACE, codex_home, public_scope, release_registry, select_launch,
+    HOOK_SOURCE, REFERENCE, WORKSPACE, apply_worker_selection, codex_home, public_scope, release_registry, select_launch,
 )
 from command_activity import Capture as CommandCapture, enabled as capture_commands
 from detached_handoff import load as load_handoff
@@ -383,8 +383,7 @@ def main(arguments):
             if pending is not None:
                 invocation = [invocation[0], *pending.flags, *invocation[1:]]
             if release is not None:
-                for key in (REFERENCE, HOOK_SOURCE, WORKSPACE, "PYTHONDONTWRITEBYTECODE"):
-                    env[key] = pending.env[key]
+                apply_worker_selection(env, pending)
             signing_preflight(binary, invocation, env, worker_hooks=True, expected_signer=options.expected_signer,
                               verified_brief=brief, release=release)
             if host_name in HOSTS:

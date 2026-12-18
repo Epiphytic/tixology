@@ -312,6 +312,15 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     return reviewed
 
 
+def apply_worker_selection(env, pending):
+    """Transfer the reviewed release without replacing the new ticket's binding."""
+    env.pop("TIXOLOGY_CODEX_RELEASE_PIN", None)
+    for key in (REFERENCE, HOOK_SOURCE, WORKSPACE, HOST_VERSION, "PYTHONDONTWRITEBYTECODE"):
+        env[key] = pending.env[key]
+    if pending.env.get("TIXOLOGY_CODEX_PIN") == "1":
+        env["TIXOLOGY_CODEX_PIN"] = "1"
+
+
 def note_startup(event, env, *, registry=None, source=None):
     reference = env.get(REFERENCE)
     if not reference or event.get("hook_event_name") != "SessionStart":

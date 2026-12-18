@@ -83,6 +83,16 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.assertFalse(self.registry.reserve.call_args.kwargs.get("follow"))
         self.assertNotIn(self.launch.PREVIOUS, selected.env)
 
+    def test_worker_keeps_selected_hook_pin_without_inheriting_fresh_selector(self):
+        self.env["TIXOLOGY_CODEX_RELEASE_PIN"] = "a" * 40 + ":" + "b" * 64
+        pending = self.choose(["exec", "test"])
+        child = dict(self.env, TIXOLOGY_TURN_BINDING="assigned")
+        self.launch.apply_worker_selection(child, pending)
+        self.assertNotIn("TIXOLOGY_CODEX_RELEASE_PIN", child)
+        self.assertEqual(child["TIXOLOGY_CODEX_PIN"], "1")
+        self.assertEqual(child[self.launch.REFERENCE], self.reference)
+        self.assertEqual(child["TIXOLOGY_TURN_BINDING"], "assigned")
+
     def test_explicit_pin_keeps_recorded_selection(self):
         self.env["TIXOLOGY_CODEX_PIN"] = "1"
         self.choose(["resume", self.session])
