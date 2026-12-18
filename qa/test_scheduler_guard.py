@@ -54,15 +54,27 @@ class Guard(unittest.TestCase):
         self.record(self.anchor, owner)
         self.assertFalse(guard.guardian_owns(self.slot))
         self.anchor.unlink()
-        saved = dict(owner, epoch=2, owner="guardian", digest="2"*64)
+        current = {"value": {"target": "guardian", "epoch": 2}, "authorization": "x"*1200}
+        encoded = json.dumps(current, separators=(",", ":")).encode()
+        digest = sha256(b"tixology/agent-pool/scheduler-anchor/v1\0" + encoded).hexdigest()
+        saved = dict(owner, epoch=2, owner="guardian", digest=digest)
         self.record(self.anchor, saved)
-        (self.slot / "scheduler-owner.json").touch()
+        state = self.slot / "scheduler-owner.json"
+        self.record(state, {"current": current, "staged": None})
         rollback = self.slot / "guardian-owner.json"
         self.record(rollback, dict(saved, epoch=0))
         self.assertFalse(guard.guardian_owns(self.slot))
         rollback.unlink()
         self.record(rollback, saved)
         self.assertTrue(guard.guardian_owns(self.slot))
+        for unsafe in ({"current": current, "staged": {"next": "rust"}},
+                       {"current": dict(current, authorization="edited"), "staged": None}, {}, None):
+            state.unlink()
+            self.record(state, unsafe)
+            with self.assertRaises(PermissionError):
+                guard.lock_guardian_launch(self.slot)
+        state.unlink()
+        self.record(state, {"current": current, "staged": None})
         self.anchor.chmod(0o644)
         self.assertFalse(guard.guardian_owns(self.slot))
 

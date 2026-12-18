@@ -67,7 +67,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-capture/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-screen-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-rollout/Cargo.toml
-	cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
+	TIX_MS06_PYTHON_GUARD="$(CURDIR)/integrations/native-pool/scheduler_guard.py" cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-provider/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-supervisor/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml

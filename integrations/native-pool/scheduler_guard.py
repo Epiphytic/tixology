@@ -1,6 +1,7 @@
 """Fail-closed legacy dispatch gate for a stopped-pool scheduler migration."""
 import fcntl
 import json
+from hashlib import sha256
 import os
 import re
 import stat
@@ -16,15 +17,15 @@ def unique(pairs):
     return value
 
 
-def private_json(path):
+def private_json(path, limit=1024):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
             raise ValueError("expected a private anchor")
-        data = stream.read(1025)
-        if len(data) > 1024:
+        data = stream.read(limit + 1)
+        if len(data) > limit:
             raise ValueError("oversized anchor")
         return json.loads(data.decode(), object_pairs_hook=unique)
 
@@ -61,8 +62,14 @@ def guardian_owns(slot):
         if anchor["epoch"] == 0:
             return anchor == GENESIS and not exists(state) and not exists(rollback)
         receipt = private_json(rollback)
+        record = private_json(state, 32 * 1024)
+        if (type(record) is not dict or set(record) != {"current", "staged"}
+                or record["staged"] is not None or type(record["current"]) is not dict):
+            return False
+        encoded = json.dumps(record["current"], ensure_ascii=False, separators=(",", ":")).encode()
+        digest = sha256(b"tixology/agent-pool/scheduler-anchor/v1\0" + encoded).hexdigest()
         return (valid(receipt) and receipt == anchor and anchor["digest"] != GENESIS["digest"]
-                and stat.S_ISREG(state.lstat().st_mode))
+                and digest == anchor["digest"])
     except (OSError, TypeError, ValueError, RuntimeError):
         return False
 
