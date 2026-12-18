@@ -7,12 +7,14 @@ from time import perf_counter
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/native/scripts"))
 
+from host_placement import race_hosts
 from manifest_registry import public
 from signing import OPERATOR, build_signer
 from slot2_exact_claim import signed
 
 
 def exercise(origin, signer):
+    race_hosts(origin, signer)
     project = "/projects/claim-eligibility"
     worker = public(signer, 2)
     session = public(signer, 3)

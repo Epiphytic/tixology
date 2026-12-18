@@ -427,3 +427,6 @@ mod profile;
 
 #[path = "registration/reservation.rs"]
 mod reservation;
+
+#[path = "registration/placement.rs"]
+mod placement;
