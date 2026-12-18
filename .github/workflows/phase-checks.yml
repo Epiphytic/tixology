@@ -100,7 +100,7 @@ jobs:
         run: |
           umask 0002
           python3 -B -m unittest test_workflows test_phase test_release \
-            test_release_inputs test_publish test_ci_images test_post_release_codex_adoption
+            test_release_inputs test_publish test_ci_images test_post_release_codex_adoption test_apple_release
       - name: Check agent-turn fixtures
         if: steps.changed.outputs.plugin == 'true'
         run: |

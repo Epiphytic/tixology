@@ -31,6 +31,7 @@ expected=$(
 )
 body=$(cat "releases/$TAG.md")
 body+=$'\n\n'"Release PR #$PULL · [Verification results](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+body+=$'\n\n<!-- tixology-apple-attachment-v1 -->'
 intent_body="$body"$'\n\n<!-- tixology-release-intent-v1\n'"$expected"$'\n-->'
 
 repo="repos/$GITHUB_REPOSITORY"
@@ -103,7 +104,15 @@ check_assets() {
 draft=$(jq -er '.draft | tostring' <<< "$release")
 if [[ "$draft" == false ]]; then
   check_release "$release" false true
-  observed=$(read_assets)
+  # The independent signer can append one archive after publication.
+  # Keep all original digest, count and upload checks for the five build assets.
+  observed=$(read_assets | jq -ce '
+    [ .[] | select(.name == "tix-macos-developer-id.zip") ] as $apple |
+    if (($apple | length) <= 1 and all($apple[];
+       .uploader.id == 62965078 and .state == "uploaded" and .size > 0 and
+       (.digest | test("^sha256:[a-f0-9]{64}$"))))
+    then map(select(.name != "tix-macos-developer-id.zip"))
+    else error("Invalid Developer ID attachment") end')
   check_assets "$observed" true
   echo "Release $TAG is already published"
   exit 0
