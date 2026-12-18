@@ -100,20 +100,34 @@ pub(super) struct Doctor {
     pub journal: Option<tixology_agent_journal::JournalInspection>,
 }
 
+impl Doctor {
+    pub fn offline(&self) -> bool {
+        matches!(self.daemon, DaemonState::Stopped | DaemonState::StaleSocket)
+    }
+}
+
 pub(super) fn diagnose(root: &Root, stopped: bool) -> Result<Doctor> {
     let socket = existing(&root.socket())?;
     let paused = recovery_guard::paused(root)?;
-    let locked = !stopped && recovery_guard::daemon_held(root)?;
     let daemon = match socket {
         Some(metadata) if crate::files::verify_socket(&metadata).is_err() => {
             DaemonState::ConflictingSocket
         }
-        Some(_) if locked => match runtime()?.block_on(client(root, Request::RecoveryStatus)) {
+        Some(_) if stopped => DaemonState::StaleSocket,
+        Some(_) => match runtime()?.block_on(client(root, Request::RecoveryStatus)) {
             Ok(Reply::Success(_)) => DaemonState::Running,
+            Err(error)
+                if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+                    matches!(
+                        error.kind(),
+                        std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+                    )
+                }) =>
+            {
+                DaemonState::StaleSocket
+            }
             _ => DaemonState::Unreachable,
         },
-        Some(_) => DaemonState::StaleSocket,
-        None if locked => DaemonState::Unreachable,
         None => DaemonState::Stopped,
     };
     let desired = match root.accepted_desired() {

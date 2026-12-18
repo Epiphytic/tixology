@@ -120,7 +120,9 @@ fn normal_manager(action: Action, root: &Root) -> Result<()> {
         return manager::local_action(action, root);
     }
     let _gate = recovery_guard::write_gate(root)?;
-    manager::local_action(action, root)
+    let executable = manager::checked_executable()?;
+    let _running = recovery_guard::running_executable(&executable)?;
+    manager::local_action_at(action, root, &executable)
 }
 
 fn exit_status(cli: Cli) -> ExitCode {

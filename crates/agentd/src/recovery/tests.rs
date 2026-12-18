@@ -42,6 +42,7 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
             candidate: candidate.clone(),
             sha256: format!("{:x}", Sha256::digest(b"candidate")),
             format_floor: 1,
+            no_rollback: false,
         },
         |_| panic!("upgrade must not call the manager"),
     )

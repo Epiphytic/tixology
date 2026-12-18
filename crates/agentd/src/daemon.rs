@@ -214,6 +214,8 @@ fn recovery_health(root: &Root, supervisor: Option<&Supervisor>, paused: bool) -
 }
 
 pub async fn run(root: &Root) -> Result<()> {
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let _running = recovery_guard::running_executable(&executable)?;
     let _lock = root.lock()?;
     let path = root.socket();
     SocketPath::remove_stale(&path).await?;
@@ -253,6 +255,14 @@ pub async fn run(root: &Root) -> Result<()> {
                         continue;
                     }
                 };
+                if matches!(&command.request, Request::Stop) {
+                    let status = supervisor.as_ref().map_or_else(
+                        || Supervisor::default().status(paused),
+                        |state| state.status(paused),
+                    );
+                    let _ = command.respond.send(Reply::Success(status));
+                    break;
+                }
                 if matches!(&command.request, Request::RecoveryHealth) {
                     let result = recovery_health(root, supervisor.as_ref(), paused);
                     let reply = result.unwrap_or_else(|error| Reply::Error { error: error.to_string() });
@@ -284,10 +294,7 @@ pub async fn run(root: &Root) -> Result<()> {
                     continue;
                 };
                 let result = match command.request {
-                    Request::Stop => {
-                        let _ = command.respond.send(Reply::Success(supervisor.status(paused)));
-                        break;
-                    }
+                    Request::Stop => unreachable!("stop handled before activation"),
                     Request::Status | Request::RecoveryStatus => Ok(Reply::Success(supervisor.status(paused))),
                     Request::RecoveryHealth => unreachable!("recovery health handled before activation"),
                     Request::Notify { id } => supervisor.notify(&id).await

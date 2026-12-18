@@ -1,6 +1,6 @@
 use std::{
     fs::{self, Permissions},
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::Path,
     process::{Child, Command, Output, Stdio},
     thread,
@@ -21,6 +21,7 @@ fn root() -> tempfile::TempDir {
 
 fn invoke(binary: &str, root: &Path, args: &[&str]) -> Output {
     Command::new(binary)
+        .env("HOME", root)
         .arg("--root")
         .arg(root)
         .args(args)
@@ -45,8 +46,12 @@ struct Service(Child);
 
 impl Service {
     fn run(root: &Path) -> Self {
+        Self::run_at(DAEMON, root)
+    }
+
+    fn run_at(binary: &str, root: &Path) -> Self {
         let service = Self(
-            Command::new(DAEMON)
+            Command::new(binary)
                 .arg("--root")
                 .arg(root)
                 .arg("run")
@@ -225,4 +230,185 @@ fn optional_journal_inspection_has_only_redacted_counts() {
         );
     }
     assert!(before.iter().any(|entry| entry == "journal.sqlite3"));
+}
+
+struct InstalledFixture {
+    _dir: tempfile::TempDir,
+    daemon: String,
+    recovery: String,
+    candidate: String,
+    checksum: String,
+}
+
+impl InstalledFixture {
+    fn new() -> Self {
+        use sha2::{Digest, Sha256};
+
+        let dir = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in(std::env::home_dir().unwrap())
+            .unwrap();
+        let path = dir.path().canonicalize().unwrap();
+        for (source, name) in [(DAEMON, "tix-agentd"), (RECOVER, "tix-agent-recover")] {
+            let target = path.join(name);
+            fs::copy(source, &target).unwrap();
+            fs::set_permissions(target, Permissions::from_mode(0o700)).unwrap();
+        }
+        let script = b"#!/bin/sh\nprintf '1\\n'\n";
+        let candidate = path.join("candidate");
+        fs::write(&candidate, script).unwrap();
+        fs::set_permissions(&candidate, Permissions::from_mode(0o700)).unwrap();
+        Self {
+            _dir: dir,
+            daemon: path
+                .join("tix-agentd")
+                .into_os_string()
+                .into_string()
+                .unwrap(),
+            recovery: path
+                .join("tix-agent-recover")
+                .into_os_string()
+                .into_string()
+                .unwrap(),
+            candidate: candidate.into_os_string().into_string().unwrap(),
+            checksum: format!("{:x}", Sha256::digest(script)),
+        }
+    }
+
+    fn upgrade(&self) -> [&str; 5] {
+        [
+            "upgrade",
+            "--candidate",
+            &self.candidate,
+            "--sha256",
+            &self.checksum,
+        ]
+    }
+}
+
+#[test]
+fn swap_refuses_a_root_other_than_the_installed_service_definition() {
+    let installed = InstalledFixture::new();
+    let actual = root();
+    let wrong = root();
+    json(&installed.recovery, wrong.path(), &["pause"]);
+    let home = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(std::env::home_dir().unwrap())
+        .unwrap();
+    let (manager, definition) = if cfg!(target_os = "macos") {
+        (
+            "launchd",
+            "Library/LaunchAgents/org.epiphytic.tix-agentd.plist",
+        )
+    } else {
+        ("systemd", ".config/systemd/user/tix-agentd.service")
+    };
+    let unit = home.path().join(definition);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(unit.parent().unwrap())
+        .unwrap();
+    let rendered = invoke(
+        &installed.daemon,
+        actual.path(),
+        &["render", "--manager", manager],
+    );
+    assert!(
+        rendered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&rendered.stderr)
+    );
+    fs::write(&unit, rendered.stdout).unwrap();
+    fs::set_permissions(&unit, Permissions::from_mode(0o600)).unwrap();
+    let previous = fs::read(&installed.daemon).unwrap();
+    for action in [&installed.upgrade()[..], &["rollback"][..]] {
+        let denied = Command::new(&installed.recovery)
+            .env("HOME", home.path())
+            .arg("--root")
+            .arg(wrong.path())
+            .args(action)
+            .output()
+            .unwrap();
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("different root or executable"));
+    }
+    assert_eq!(fs::read(&installed.daemon).unwrap(), previous);
+}
+
+#[test]
+fn swap_refuses_live_unmanaged_sibling_using_a_different_root() {
+    let installed = InstalledFixture::new();
+    let actual = root();
+    let wrong = root();
+    let service = Service::run_at(&installed.daemon, actual.path());
+    json(&installed.recovery, wrong.path(), &["pause"]);
+    let previous = fs::read(&installed.daemon).unwrap();
+    for action in [&installed.upgrade()[..], &["rollback"][..]] {
+        let denied = invoke(&installed.recovery, wrong.path(), action);
+        assert!(!denied.status.success());
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("executable is in use"));
+    }
+    assert_eq!(fs::read(&installed.daemon).unwrap(), previous);
+    assert_eq!(
+        json(DAEMON, actual.path(), &["status"])["pid"],
+        service.0.id()
+    );
+}
+
+#[test]
+fn local_stop_answers_for_a_cold_paused_daemon_without_activating() {
+    let dir = root();
+    let root = dir.path();
+    json(RECOVER, root, &["pause"]);
+    let mut service = Service::run(root);
+    let status = json(DAEMON, root, &["stop"]);
+    assert_eq!(status["paused"], true);
+    assert!(!root.join("desired.json").exists());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(status) = service.0.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(Instant::now() < deadline, "paused daemon did not stop");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(json(RECOVER, root, &["doctor"])["paused"], true);
+}
+
+#[test]
+fn explicit_no_rollback_rescues_an_unprobeable_prior_without_executing_it() {
+    let installed = InstalledFixture::new();
+    let state = root();
+    let state = state.path();
+    let executed = installed._dir.path().join("prior-executed");
+    let prior = format!("#!/bin/sh\n: > '{}'\nexit 61\n", executed.display());
+    fs::write(&installed.daemon, &prior).unwrap();
+    json(&installed.recovery, state, &["pause"]);
+
+    assert!(
+        !invoke(&installed.recovery, state, &installed.upgrade())
+            .status
+            .success()
+    );
+    assert!(executed.exists());
+    assert_eq!(fs::read_to_string(&installed.daemon).unwrap(), prior);
+    fs::remove_file(&executed).unwrap();
+
+    let mut rescue = installed.upgrade().to_vec();
+    rescue.push("--no-rollback");
+    let status = json(&installed.recovery, state, &rescue);
+    assert_eq!(status["phase"], "swapped");
+    assert!(status["prior_format"].is_null());
+    assert!(!executed.exists());
+    let candidate = fs::read(&installed.daemon).unwrap();
+    assert!(
+        !invoke(&installed.recovery, state, &["rollback"])
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(&installed.daemon).unwrap(), candidate);
+    assert!(!executed.exists());
 }

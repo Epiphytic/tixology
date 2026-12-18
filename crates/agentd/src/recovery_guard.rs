@@ -57,6 +57,16 @@ pub fn executable_lock(path: &Path, create: bool) -> Result<Option<File>> {
     )
 }
 
+/// Hold this from before the daemon reads state until it closes its socket.
+pub fn running_executable(path: &Path) -> Result<File> {
+    lock(
+        &path.with_file_name(".tix-agentd-recovery.lock"),
+        libc::LOCK_SH,
+        true,
+    )?
+    .ok_or_else(|| "cannot acquire executable lifetime lock".into())
+}
+
 pub fn daemon_held(root: &Root) -> Result<bool> {
     match offline_existing(root) {
         Ok(_) => Ok(false),

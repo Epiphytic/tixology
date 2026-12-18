@@ -1,3 +1,5 @@
+mod account;
+
 use std::{
     fs::{self, DirBuilder, File},
     io::{self, Write},
@@ -445,6 +447,42 @@ fn manage(
         Manager::Systemd => manage_systemd(runner, action, &definition, &expected),
         Manager::Launchd => manage_launchd(runner, action, &definition, &expected, home),
     }
+}
+
+/// A managed definition, if present, must belong to this exact installation.
+pub(crate) fn verify_installed_binding(root: &Root, executable: &Path) -> Result<()> {
+    // HOME selects the CLI's install destination, but it cannot hide a
+    // persistent definition under the service account's normal home.
+    let home = account::home(uid())?;
+    verify_binding_in(&home, root, executable)?;
+    if let Some(configured) = std::env::home_dir()
+        && configured != home
+    {
+        verify_binding_in(&configured, root, executable)?;
+    }
+    Ok(())
+}
+
+fn verify_binding_in(home: &Path, root: &Root, executable: &Path) -> Result<()> {
+    let manager = Manager::local();
+    let expected = render(manager, root.path(), executable)?;
+    let folders = [manager.folders(), LAUNCH_AGENTS];
+    let count = if matches!(manager, Manager::Launchd) {
+        2
+    } else {
+        1
+    };
+    for parts in &folders[..count] {
+        if let Some(directory) = checked_subdirectory(home, parts, false)? {
+            let definition = directory.join(manager.definition());
+            if existing(&definition)?.is_some() {
+                check_definition(&definition, &expected).map_err(
+                    |_| "installed service definition has a different root or executable",
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn local_action(action: Action, root: &Root) -> Result<()> {

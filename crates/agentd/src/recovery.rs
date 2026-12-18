@@ -67,6 +67,9 @@ enum Command {
         candidate: PathBuf,
         #[arg(long)]
         sha256: String,
+        /// Preserve prior bytes without making them a rollback target.
+        #[arg(long)]
+        no_rollback: bool,
         #[arg(long, default_value_t = RECOVERY_FORMAT)]
         format_floor: u32,
     },
@@ -111,28 +114,24 @@ fn unresolved(status: Option<&Status>) -> bool {
 fn diagnosis(root: &Root, journal: &JournalArgs) -> Result<diagnostics::Doctor> {
     let guard = recovery_guard::inspect_lock(root)?;
     let mut report = diagnostics::diagnose(root, false)?;
-    let stopped = match recovery_guard::offline_existing(root) {
-        Ok(lock) => lock,
-        Err(error) if busy(&error) => None,
-        Err(error) => return Err(error),
-    };
     if let Ok(sibling) = sibling()
         && upgrade_location_exists(&sibling)?
     {
-        if stopped.is_some() && guard.is_some() {
-            match recovery_guard::executable_lock(&sibling, false) {
-                Ok(Some(_lock)) => match inactive_status(&sibling) {
-                    Ok(status) => report.upgrade = status,
-                    Err(_) => report.upgrade_unavailable = true,
-                },
-                Ok(None) | Err(_) => report.upgrade_unavailable = true,
-            }
-        } else {
-            report.upgrade_unavailable = true;
+        report.upgrade_unavailable = true;
+        if report.offline()
+            && guard.is_some()
+            && let Ok(Some(_stopped)) = recovery_guard::offline_existing(root)
+            && let Ok(Some(_lock)) = recovery_guard::executable_lock(&sibling, false)
+            && let Ok(status) = inactive_status(&sibling)
+        {
+            report.upgrade = status;
+            report.upgrade_unavailable = false;
         }
     }
     if journal.requested() {
-        if stopped.is_none() && recovery_guard::daemon_held(root)? {
+        // SQLite supplies its own validated read snapshot. Do not hold the
+        // daemon's startup lock while reading or validating the full journal.
+        if !report.offline() {
             return Err("stop the daemon before offline journal inspection".into());
         }
         report.journal = journal.inspect()?;
@@ -162,6 +161,7 @@ fn reconcile(root: &Root, journal: &JournalArgs) -> Result<()> {
             "no_interrupted_upgrade"
         }
     };
+    drop((_stopped, _executable));
     let mut report = diagnostics::diagnose(root, true)?;
     report.upgrade = status;
     report.journal = journal.inspect()?;
@@ -170,9 +170,6 @@ fn reconcile(root: &Root, journal: &JournalArgs) -> Result<()> {
 }
 
 fn require_paused_reply(root: &Root, probe: Request) -> Result<()> {
-    if !recovery_guard::daemon_held(root)? {
-        return Err("daemon is not running".into());
-    }
     match runtime()?.block_on(protocol::client(root, probe))? {
         Reply::Success(status) if status.paused => Ok(()),
         _ => Err("daemon has not confirmed paused health".into()),
@@ -205,7 +202,7 @@ fn start(
     stopped: std::fs::File,
     manage: &mut impl FnMut(Action) -> Result<()>,
 ) -> Result<()> {
-    let _executable = recovery_guard::executable_lock(daemon, true)?;
+    let _running = recovery_guard::running_executable(daemon)?;
     if inactive_status(daemon)?
         .is_some_and(|status| matches!(status.phase, Phase::Staged | Phase::RollingBack))
     {
@@ -223,6 +220,15 @@ fn start(
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+fn swap_lock(root: &Root, daemon: &Path) -> Result<std::fs::File> {
+    let lock = match recovery_guard::executable_lock(daemon, true) {
+        Err(error) if busy(&error) => return Err("daemon executable is in use".into()),
+        result => result?.ok_or("cannot acquire executable swap lock")?,
+    };
+    manager::verify_installed_binding(root, daemon)?;
+    Ok(lock)
 }
 
 fn operate(
@@ -251,9 +257,12 @@ fn operate(
             if !recovery_guard::upgrade_pending(root)? {
                 return Err("no upgrade is pending verification".into());
             }
+            if !recovery_guard::daemon_held(root)? {
+                return Err("daemon is not running".into());
+            }
             require_paused_reply(root, Request::RecoveryHealth)?;
             let _stopped = stop(root, &mut manage)?;
-            let _executable = recovery_guard::executable_lock(daemon, true)?;
+            let _executable = swap_lock(root, daemon)?;
             let upgrade = Upgrade::new(daemon)?;
             upgrade.verify()?;
             recovery_guard::set_upgrade_pending(root, false)?;
@@ -262,18 +271,28 @@ fn operate(
         Command::Upgrade {
             candidate,
             sha256,
+            no_rollback,
             format_floor,
         } => {
             let _stopped = root.lock()?;
-            let _executable = recovery_guard::executable_lock(daemon, true)?;
+            let _executable = swap_lock(root, daemon)?;
             let upgrade = Upgrade::new(daemon)?;
             recovery_guard::set_upgrade_pending(root, true)?;
-            upgrade.install(&candidate, &sha256, format_floor, probe::format)?;
+            if no_rollback {
+                upgrade.install_without_rollback(
+                    &candidate,
+                    &sha256,
+                    format_floor,
+                    probe::format,
+                )?;
+            } else {
+                upgrade.install(&candidate, &sha256, format_floor, probe::format)?;
+            }
             emit(&upgrade.status()?)
         }
         Command::Rollback { format_floor } => {
             let _stopped = root.lock()?;
-            let _executable = recovery_guard::executable_lock(daemon, true)?;
+            let _executable = swap_lock(root, daemon)?;
             let upgrade = Upgrade::new(daemon)?;
             recovery_guard::set_upgrade_pending(root, true)?;
             upgrade.rollback(format_floor)?;
