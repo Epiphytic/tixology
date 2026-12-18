@@ -3775,7 +3775,9 @@ tx:history tx:includes tx:phaseRelease1440 .
 
 tx:phaseRelease1440 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.44.0" ;
-    tx:number 533 ; tx:state "open" ;
+    tx:number 533 ; tx:state "merged" ;
+    tx:mergeCommit commit:7bfa62642c9086bfbdf8a33226ae0a0f7c0b875b ;
+    tx:mergedAt "2026-12-18T07:33:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/533> ;
     tx:follows tx:phaseRelease1430AfterLintCheck, tx:managedControlQualification ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -3785,3 +3787,42 @@ tx:phaseRelease1440 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50248310799>,
         <https://github.com/Epiphytic/tixology/blob/86154ece280b014bc461135d3cfd846fc31e9705/releases/v1.44.0.md>,
         commit:86154ece280b014bc461135d3cfd846fc31e9705 .
+
+tx:history tx:includes tx:agentListenerCounterLintRepair .
+
+tx:agentListenerCounterLintRepair a tx:PullRequest ;
+    rdfs:label "fix(agentd): use the current atomic event counter API" ;
+    tx:number 536 ; tx:state "merged" ;
+    tx:mergeCommit commit:e2f4e5224a57ec48fff0214c8ecdc182529e8be2 ;
+    tx:mergedAt "2026-12-18T07:48:26Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/536> ;
+    tx:workItem "finding-373c8fe05e9ed5907ac4dba9769ad61246e6e0cfceeaf5c14f244bc31497a04e" ;
+    tx:follows tx:phaseRelease1440 ;
+    tx:affects tx:localAgentListenerService, tx:verification, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace fetch_update with try_update in the listener event counter. Keep the checked increment, relaxed ordering and acknowledgment behavior. Record the merge of PR 533 and retain the existing specification contract and evidence links." ;
+    tx:verification "Linux ARM64 lint job 154980144123 failed in release run 50249061563 at 7bfa6264 before tagging v1.44.0. Strict Clippy on Rust 1.100.1 reproduced the failure before the change and passed afterward. The daemon suite passed. Clippy also passed on Rust 1.96.1 and 1.97.1." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/536/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144123>,
+        <https://github.com/Epiphytic/tixology/blob/a2e91c16233c8dd03b7b8f7015e7d67794e13420/crates/agentd/src/daemon.rs#L81-L88>,
+        commit:a2e91c16233c8dd03b7b8f7015e7d67794e13420 .
+
+tx:history tx:includes tx:managedServiceRewindRepair .
+
+tx:managedServiceRewindRepair a tx:PullRequest ;
+    rdfs:label "fix(qa): rewind managed service tables before replaying project migrations" ;
+    tx:number 537 ; tx:state "merged" ;
+    tx:mergeCommit commit:5fee8b67456846c35659c9fd108f4d6cc7dd2c76 ;
+    tx:mergedAt "2026-12-18T07:58:22Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/537> ;
+    tx:workItem "finding-9c5dce418776f9164d439cf4646ff2c51c4f203395ed0c3594aee25a205629ed" ;
+    tx:follows tx:agentListenerCounterLintRepair ;
+    tx:affects tx:migrations, tx:verification, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Remove the eight managed service tables in dependency order from the disposable schema 25, 117, 118 and 120 restore fixtures. Leaving these tables in place prevented forward replay of migrations 128 through 131. Keep production migrations unchanged. Update both graphs and record the merge of PR 536." ;
+    tx:verification "Linux ARM64 unit job 154980144207 failed in release run 50249061563 at 7bfa6264. Local reproduction yielded one failure and three errors. All 16 workflow working role schema tests passed after the repair. Signed criticality rewind runs reached schema 131 on native SQLite and local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/537/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144207>,
+        <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_knowledge_memory_schema_117.sql>,
+        <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_ticket_duplicate_schema_118.sql>,
+        <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_task_deferral_schema_120.sql> .

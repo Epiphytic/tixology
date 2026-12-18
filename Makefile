@@ -50,6 +50,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures,managed-events,managed-authority,managed-workflows,managed-templates
 	cargo test --locked --manifest-path qa/Cargo.toml --test managed_resources
 	cargo test --locked --manifest-path crates/agent-journal/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-services/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-host/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-upgrade/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-router/Cargo.toml
@@ -57,6 +58,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-command-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-status-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-exec/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-terminal/Cargo.toml
 	cargo test --locked --manifest-path crates/agentd/Cargo.toml
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology workflow_catalog::rehearsal::tests
@@ -72,6 +74,7 @@ lint:
 	cargo fmt --manifest-path qa/Cargo.toml -- --check
 	cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-journal/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-services/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-host/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-upgrade/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-router/Cargo.toml -- --check
@@ -79,9 +82,11 @@ lint:
 	cargo fmt --manifest-path crates/agent-command-cli/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-status-cli/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-exec/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-terminal/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agentd/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-journal/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-services/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-host/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-upgrade/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-router/Cargo.toml --all-targets -- -D warnings
@@ -89,6 +94,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-command-cli/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-status-cli/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-exec/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-terminal/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agentd/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
