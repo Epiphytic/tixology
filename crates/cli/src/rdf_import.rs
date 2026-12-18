@@ -18,7 +18,10 @@ const PROTOCOL: &str = "rdf-stage-v1";
 const VALIDATION_PROTOCOL: &str = "generation-v1";
 // Bound one invocation, including a schema recheck, while leaving room for
 // validation of an expanded publication and its current revision.
-const MAX_VALIDATION_ADVANCES: usize = 1024;
+const VALIDATION_WINDOW: usize = 512;
+const MAX_VALIDATION_ADVANCES: usize = 4 * VALIDATION_WINDOW;
+
+mod capacity;
 
 pub(crate) struct StagedImport {
     expected_version: Option<i64>,
@@ -159,6 +162,7 @@ impl StagedImport {
         origin: &str,
         project: &str,
         credentials: &Credentials,
+        check: bool,
     ) -> std::result::Result<(), CliError> {
         let client = Client {
             origin,
@@ -167,36 +171,17 @@ impl StagedImport {
         };
         self.turtle.verify_spool().map_err(failure)?;
         let capability = client.capability()?;
+        if check {
+            let report = self.check_capacity(&capability, |request| client.query(request))?;
+            return writeln!(io::stdout().lock(), "{report}").map_err(failure);
+        }
         let validate = match capability["publication"].get("validation") {
             None => false,
             Some(profile) if profile == VALIDATION_PROTOCOL => true,
             Some(_) => return Err(input_error("unsupported staged RDF validation protocol")),
         };
-        let parts = self.turtle.manifest.parts();
-        let totals = [
-            ("max_parts", parts.len() as u64),
-            (
-                "max_bytes",
-                parts.iter().map(|part| u64::from(part.byte_length)).sum(),
-            ),
-            (
-                "max_statements",
-                parts.iter().map(|part| u64::from(part.statements)).sum(),
-            ),
-            (
-                "max_part_bytes",
-                parts
-                    .iter()
-                    .map(|part| u64::from(part.byte_length))
-                    .max()
-                    .unwrap_or(0),
-            ),
-        ];
-        for (key, required) in totals {
-            let ceiling = capability[key]
-                .as_u64()
-                .filter(|limit| *limit > 0)
-                .ok_or_else(|| failure(format!("invalid {PROTOCOL} capability limit {key}")))?;
+        for (key, required) in capacity::usage(&self.turtle) {
+            let ceiling = capacity::limit(&capability, key)?;
             if required > ceiling {
                 return Err(input_error(format!(
                     "multipart Turtle input exceeds the service {key} limit ({required} > {ceiling})"
@@ -323,7 +308,7 @@ fn advance_validation(
     remaining: &mut std::ops::Range<usize>,
 ) -> std::result::Result<Option<Value>, CliError> {
     let route = format!("{ROUTE}/{id}/advance");
-    for _ in remaining {
+    for step in remaining {
         let reply = query(Request::new(Method::POST, &route, None))?;
         let status = Status::verify(&reply, Some(id), part_count)?;
         if status.state == State::Committed {
@@ -334,26 +319,39 @@ fn advance_validation(
         }
         match reply["validated"].as_bool() {
             Some(true) => return Ok(None),
-            Some(false) => {}
+            Some(false) => {
+                let done = step + 1;
+                if done.is_multiple_of(64) && done < MAX_VALIDATION_ADVANCES {
+                    let action = if done.is_multiple_of(VALIDATION_WINDOW) {
+                        "continuing same stage"
+                    } else {
+                        "in progress"
+                    };
+                    let _ = writeln!(
+                        io::stderr().lock(),
+                        "RDF validation {action}, stage {id} version {version}, {done}/{MAX_VALIDATION_ADVANCES} advances"
+                    );
+                }
+            }
             None => return Err(unknown_outcome("invalid staged RDF validation progress")),
         }
     }
-    Err(unknown_outcome(
-        "staged RDF validation advance limit reached",
-    ))
+    Err(unknown_outcome(format!(
+        "staged RDF validation advance limit reached ({MAX_VALIDATION_ADVANCES}), stage {id} version {version}"
+    )))
 }
 
 #[test]
-fn expanded_publication_can_finish_after_512_advances() {
+fn expanded_publication_can_finish_after_1024_advances() {
     let id = "a".repeat(64);
     let mut advances = 0;
     let reply = publish_stage(&id, 4, 1, &json!("name"), true, |request| {
         if request.route.ends_with("/commit") {
-            assert_eq!(advances, 600);
+            assert_eq!(advances, 1100);
             return Ok(json!({"id":id,"state":"committed","version":5,"missing":[]}));
         }
         advances += 1;
-        Ok(json!({"id":id,"state":"staged","version":4,"missing":[],"validated":advances==600}))
+        Ok(json!({"id":id,"state":"staged","version":4,"missing":[],"validated":advances==1100}))
     })
     .unwrap();
     assert_eq!(reply["version"], 5);
@@ -382,3 +380,6 @@ fn schema_recheck_shares_the_advance_budget_across_commit_attempts() {
     assert_eq!((commits, steps, error.0), (1, MAX_VALIDATION_ADVANCES, 3));
     assert!(error.1.to_string().contains("advance limit"));
 }
+
+#[cfg(test)]
+mod capacity_tests;

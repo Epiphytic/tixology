@@ -157,6 +157,9 @@ tx:rdfStagingQuotaDiagnostics a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs> .
 
 tx:resumableRdfPublication a tx:Capability ;
+    rdfs:comment "Use import turtle --check to measure replacement bytes, parts, largest part and statements against signed service limits without publishing. Report fits and remaining capacity even on overflow. Verify current parts by bound version and hashes when available. Do not assume an unverified source is empty." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import/capacity.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import/capacity_tests.rs> ;
     rdfs:comment "For a source selected from signed claim intake, the agent-turn reader accepts up to 64 parts and 2,621,440 declared bytes. Reject larger declarations before requesting a part. Verify the exact source version and page sequence. Reject accumulated UTF-8 output above the declaration while allowing authorization filtering to return fewer bytes or none." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json> ;
@@ -532,7 +535,7 @@ tx:stagedRdfProposals rdfs:comment "Run tix approvals advance ID for one signed 
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry/scenarios.rs> .
 
-tx:stagedRdfValidation rdfs:comment "When staged validation is enabled, only an exact HTTP 409 schema change conflict for the same source at commit triggers one revalidation and at most one more commit. Both passes share a budget of 1,024 validation advances per CLI invocation. Stop on a second conflict or an exhausted budget. Transport recovery has a separate deadline." ;
+tx:stagedRdfValidation rdfs:comment "When staged validation is enabled, only an exact HTTP 409 schema change conflict for the same source at commit triggers one revalidation and at most one more commit. Both passes share a budget of 2,048 validation advances per CLI invocation. Report progress to stderr every 64 continuing advances and retain the same stage across 512-step windows. Stop on a second conflict or an exhausted budget. Transport recovery has a separate deadline." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs> .
 

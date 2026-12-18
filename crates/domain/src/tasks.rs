@@ -16,6 +16,8 @@ use crate::{
     workflow_schedule::AdaptiveBuildScan,
 };
 
+mod turn_history;
+
 const MAX_LEASE_SECONDS: i64 = 3600;
 pub(super) const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const READY_PAGE_SIZE: u16 = 100;
@@ -1148,52 +1150,6 @@ impl Operation<'_> {
         self.record_local_import_revision(id, true)?;
         self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
         self.task_response(id, node, &self.task_state(id)?, "completed")
-    }
-
-    pub(super) fn list_turn_updates(&self, id: &str) -> Result<Value, Failure> {
-        const PAGE_SIZE: usize = 20;
-        let node = self.load_node(id)?;
-        if tree(&node.path) != "task" || !self.permitted("task", &node.path, READ)? {
-            return Err(not_found());
-        }
-        let after = match self.req.route.split_once('?') {
-            None => 0,
-            Some((_, query)) => query
-                .strip_prefix("after=")
-                .and_then(|value| value.parse::<i64>().ok())
-                .filter(|value| (0..=MAX_SAFE_INTEGER).contains(value))
-                .ok_or_else(|| Failure::bad_request("turns accepts a numeric after cursor"))?,
-        };
-        let mut updates = self.query(
-            "SELECT rowid AS sequence, kind, task_id, owner, claim_id, turn_id, comment, state, recorded_at,
-                    generation, artifact_head, revision
-             FROM task_turn_updates WHERE task_id = ?1 AND rowid > ?2
-             ORDER BY rowid LIMIT ?3",
-            &[json!(id), json!(after), json!(PAGE_SIZE + 1)],
-        )?;
-        let next = if updates.len() > PAGE_SIZE {
-            updates.pop();
-            updates.last().ok_or_else(Failure::internal)?["sequence"].clone()
-        } else {
-            Value::Null
-        };
-        let cursor = updates
-            .last()
-            .map_or(json!(after), |last| last["sequence"].clone());
-        for update in &mut updates {
-            let fields = update.as_object_mut().ok_or_else(Failure::internal)?;
-            let generation = fields.remove("generation");
-            let artifact_head = fields.remove("artifact_head");
-            if generation.as_ref().is_some_and(Value::is_string) {
-                fields.insert(
-                    "review_ready".into(),
-                    json!({"generation":generation, "artifact_head":artifact_head}),
-                );
-            } else {
-                fields.remove("revision");
-            }
-        }
-        Ok(json!({"updates":updates, "cursor":cursor, "next_cursor":next}))
     }
 
     pub(super) fn comment_task(&self, id: &str) -> Result<Value, Failure> {

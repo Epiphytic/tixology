@@ -3932,3 +3932,27 @@ tx:phaseRelease1440AfterStagedReadFix a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721171>,
         <https://github.com/Epiphytic/tixology/blob/c0a6dd913d178c35de46d53a4430a9e73301be31/releases/v1.44.0.md>,
         commit:c0a6dd913d178c35de46d53a4430a9e73301be31 .
+
+tx:history tx:includes tx:queueReadsAndDependencyReviewChange .
+
+tx:queueReadsAndDependencyReviewChange a tx:PullRequest ;
+    rdfs:label "feat(cli): simplify queue reads, release review and dependency changes" ;
+    tx:number 566 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/566> ;
+    tx:affects tx:cli, tx:taskProgressHandoffs, tx:cliCompatibilityDoctor, tx:cliHttpRecovery,
+        tx:workerCredentialLifecycle, tx:postReleaseCodexAdoption, tx:phaseStatusSnapshot,
+        tx:ordinaryDetachedWorkerHandoff, tx:advisoryWorkerSelection, tx:attestedClaimEligibility,
+        tx:graphSolvabilityReport, tx:reviewedProposals, tx:resumableRdfPublication,
+        tx:stagedRdfValidation, tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies ;
+    rdfs:comment "Resolve readable tasks, index recent turn reports in migration 0132 and bound fallback scans. Add explicit phase, eligibility and detached review commands. Clarify queue output, watch selectors, resolution versions, trace IDs and signer recovery. Bind paged findings and independently reviewed dependency proposals to separate revisions. Add signed capacity checks and guided native hook review. Keep trust decisions interactive. Distinguish the exact legacy history response from permanent failures and preserve the fallback exit code. Select the enrolled signer for inherited doctor probes. Record the PR 565 merge and update both graphs." ;
+    tx:verification "At 7b67b95f the CLI suite passed 593 tests and strict Clippy passed including preview. Signed graph_check and graph_suggestions passed on SQLite and workerd, taking 14.30 and 5.27 seconds on workerd. With 1401 history entries the five-run means were 54.33 ms on SQLite and 16.93 ms on workerd. Eleven adoption tests and 39 publisher tests passed. Signed development reads checked aliases and measured 8737 statements in 44 parts in 11.426 seconds. At d27f22b1 all 19 focused checks including turn_tail_recovery passed. Four doctor checks passed at cd0b1822. A live inherited probe without --profile reported session_valid, service_protocol_supported and service_read_permitted." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/566/files>,
+        <https://github.com/Epiphytic/tixology/blob/cd0b1822f45c0f47fee6f5b4242b1e03fdb42f83/crates/cli/src/doctor/binding.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d27f22b1914d768f2d6d67207417457932339c69/crates/cli/tests/turn_tail_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d27f22b1914d768f2d6d67207417457932339c69/crates/cli/src/claim_commands/pages/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/qa/turn_history_tail.py>,
+        <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/qa/tests/graph_suggestions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/.github/scripts/test_post_release_codex_adoption.py>,
+        <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/deploy/cloudflare/tests/test_publish_ontology.py>,
+        commit:7b67b95f15db9c930943cfd3b891c4c7a90cb5de .

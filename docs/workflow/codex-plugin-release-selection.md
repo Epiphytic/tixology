@@ -458,10 +458,23 @@ uses a read-only command tool turn and checks native hook completion from
 the selected bundle. The command closes the temporary session and saves a private receipt at
 `$CODEX_HOME/tixology-releases/adoption-COMMIT.json`.
 
-If the selector reports a native trust hold, follow the
-[native review procedure](#select-a-release-from-the-enrolled-launcher).
-Run the same adoption command after review. The command can reuse a verified
-installation and staged bundle. It reports an operator pin or version
+If the selector reports a native trust hold, run the command again with
+`--review` in an interactive terminal.
+
+```sh
+tix session run --no-prompt -- python3 -I -B .github/scripts/post_release_codex_adoption.py "$release_run" --review
+```
+
+The command can reuse a verified installation and staged bundle. It prints
+the active commit, staged tag, plugin version, alias, hook count and source.
+If review is pending it opens Codex with the staged alias and protects the
+canonical cache from Git refresh. Inspect the source and commands in
+`/hooks`. Approve only the expected plugin. Exit Codex to resume verification.
+The helper reads back native trust. A declined review leaves adoption on hold.
+See the [native review procedure](#select-a-release-from-the-enrolled-launcher)
+for manual inspection.
+
+The command checks for an existing pin before launch. It reports an operator pin or version
 mismatch as a hold. If the fresh turn fails after SessionStart, the startup
 selection can be active. Run adoption again to check the new session and
 save the receipt.

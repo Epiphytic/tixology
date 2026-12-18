@@ -1031,7 +1031,9 @@ tx:history tx:includes tx:adoptedOrphanShutdownCheck .
 
 tx:adoptedOrphanShutdownCheck a tx:PullRequest ;
     rdfs:label "test(agent-transport): reap the adopted orphan before verifying shutdown" ;
-    tx:number 565 ; tx:state "open" ;
+    tx:number 565 ; tx:state "merged" ;
+    tx:mergeCommit commit:8b8823aa4d1da13ba4dc7e1036eee6bf22a0d701 ;
+    tx:mergedAt "2026-12-18T13:20:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/565> ;
     tx:follows tx:phaseRelease1440AfterStagedReadFix ;
     tx:affects tx:managedSessionRecovery, tx:managedModelSessions, tx:repositoryOntologies ;

@@ -20,6 +20,8 @@ enum Delivery {
 #[derive(Args)]
 pub(super) struct Issue {
     /// Canonical task or specification branch to grant read access to
+    ///
+    /// Branch read access includes child observations. Keep sensitive reports outside this branch.
     #[arg(long)]
     scope: String,
     /// Private chat message via inherited FD 3, or a direct interactive terminal

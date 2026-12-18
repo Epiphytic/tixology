@@ -10,7 +10,7 @@ Connect to a project's `GET /watch` WebSocket endpoint with the same Authorizati
 | `?branch=/task/parser/` | Changes at that path and below it |
 | `?branch=/task/parser/&status=completed` | Completions in the branch |
 
-The server sends one JSON object per change. The three statuses are `open`, `claimed`, and `completed`. Open tix can have dependencies or an assignee. Use the ready queue to find work you can claim.
+The server sends one JSON object per change. Task and branch filters accept `open`, `claimed`, `deferred`, `completed`, `resolved`, `awaiting_review`, `reviewing`, `held` and `accepted`. Use the same values for `tix watch --status`. Queue watches use a separate selector. Open tix can have dependencies or an assignee. Use the ready queue to find work you can claim.
 
 ```json
 {"id":"csv","path":"/task/parser/csv/","status":"completed"}

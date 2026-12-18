@@ -217,6 +217,15 @@ impl Recovery {
     }
 
     fn pause_with(&mut self, interruption: &Transient, wait: impl FnOnce(Duration)) -> bool {
+        self.pause_before_exhaustion(interruption, wait, || {})
+    }
+
+    fn pause_before_exhaustion(
+        &mut self,
+        interruption: &Transient,
+        wait: impl FnOnce(Duration),
+        final_attempt: impl FnOnce(),
+    ) -> bool {
         let ceiling = 100_u64 << self.consecutive.min(5);
         self.consecutive += 1;
         let mut entropy = [0u8; 2];
@@ -225,12 +234,14 @@ impl Recovery {
         let backoff = Duration::from_millis(ceiling / 2 + offset);
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
+            final_attempt();
             self.event(interruption.reason, "unresolved");
             return false;
         }
         let delay = interruption.retry_after.max(backoff).min(remaining);
         if delay == remaining {
-            wait(delay);
+            final_attempt();
+            wait(self.deadline.saturating_duration_since(Instant::now()));
             self.event(interruption.reason, "unresolved");
             return false;
         }
@@ -239,6 +250,7 @@ impl Recovery {
         if Instant::now() < self.deadline {
             true
         } else {
+            final_attempt();
             self.event(interruption.reason, "unresolved");
             false
         }
@@ -300,6 +312,28 @@ impl std::fmt::Display for HttpFailure {
 }
 
 impl std::error::Error for HttpFailure {}
+
+#[derive(Debug)]
+pub(super) struct LegacyTurnTail;
+
+impl std::fmt::Display for LegacyTurnTail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the host accepts only a forward turn-history cursor")
+    }
+}
+
+impl std::error::Error for LegacyTurnTail {}
+
+fn legacy_turn_tail_error(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyReply<'a> {
+        error: &'a str,
+    }
+    bytes.len() <= 256
+        && serde_json::from_slice::<LegacyReply<'_>>(bytes)
+            .is_ok_and(|reply| reply.error == "turns accepts a numeric after cursor")
+}
 
 fn upload_recheck(body: &Value) -> Option<&str> {
     let [item] = body["conflicts"].as_array()?.as_slice() else {
@@ -379,6 +413,39 @@ fn rdf_quota_diagnostic(request: &Request, response: &mut HttpResponse) -> Optio
     )))
 }
 
+fn unavailable_revision(response: &mut HttpResponse) -> Option<u64> {
+    const LIMIT: u64 = 512;
+    if response
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        != Some("application/json")
+        || response
+            .body()
+            .content_length()
+            .is_some_and(|len| len > LIMIT)
+    {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct Revision {
+        current_revision: u64,
+    }
+    let bytes = Zeroizing::new(
+        response
+            .body_mut()
+            .with_config()
+            .limit(LIMIT)
+            .read_to_vec()
+            .ok()?,
+    );
+    let revision = serde_json::from_slice::<Revision>(&bytes)
+        .ok()?
+        .current_revision;
+    (revision <= 9_007_199_254_740_991).then_some(revision)
+}
+
 fn http_result(
     request: &Request,
     mut response: HttpResponse,
@@ -394,6 +461,14 @@ fn http_result(
         return Err(AttemptFailure::Transient(error));
     }
     let body = response.body_mut().read_to_vec().map(Zeroizing::new);
+    if request.legacy_turn_tail_probe
+        && status == StatusCode::BAD_REQUEST
+        && body
+            .as_ref()
+            .is_ok_and(|bytes| legacy_turn_tail_error(bytes))
+    {
+        return Err(failure(LegacyTurnTail).into());
+    }
     let parsed = body
         .as_ref()
         .ok()
@@ -562,6 +637,7 @@ pub(super) fn recover_http<T>(
     loop {
         let started = Instant::now();
         let mut rdf_quota = None;
+        let mut unavailable = None;
         let result = exchange(
             request,
             url,
@@ -573,6 +649,15 @@ pub(super) fn recover_http<T>(
             // transport already has the existing recovery deadline.
             if first_ambiguity_is_429 {
                 rdf_quota = rdf_quota_diagnostic(request, &mut response);
+            }
+            if recovering.is_some()
+                && response.status() == StatusCode::SERVICE_UNAVAILABLE
+                && let Some(interruption) = Transient::status(response.status(), response.headers())
+            {
+                // Hold the final retry's response without consuming the body
+                // on attempts that will be retried. Its existing deadline applies.
+                unavailable = Some(response);
+                return Err(AttemptFailure::Transient(interruption));
             }
             http_result(request, response, credentials)
         })
@@ -601,9 +686,17 @@ pub(super) fn recover_http<T>(
                         return consume_observation(result?, &mut consume);
                     }
                 }
+                let legacy_tail = error.1.is::<LegacyTurnTail>();
                 if let Some((recovery, reason)) = recovering.as_ref().zip(last_reason) {
-                    recovery.event(reason, "unresolved");
-                } else if error.0 != 2 {
+                    recovery.event(
+                        reason,
+                        if legacy_tail {
+                            "recovered"
+                        } else {
+                            "unresolved"
+                        },
+                    );
+                } else if error.0 != 2 && !legacy_tail {
                     // Code 2 is rejected locally before a wire attempt.
                     let outcome = if error.0 == 3 {
                         "unresolved"
@@ -612,7 +705,13 @@ pub(super) fn recover_http<T>(
                     };
                     recovery_event("http", "protocol", started.elapsed(), outcome);
                 }
-                return Err(first_ambiguity.unwrap_or(error));
+                return Err(match first_ambiguity {
+                    Some((code, first)) if error.1.is::<crate::session::Unavailable>() => {
+                        (code, format!("{first}\n{}", error.1).into())
+                    }
+                    Some(first) => first,
+                    None => error,
+                });
             }
             Err(AttemptFailure::Transient(error)) => {
                 let recovery = recovering.get_or_insert_with(Recovery::start);
@@ -637,7 +736,10 @@ pub(super) fn recover_http<T>(
                     recovery.event(error.reason, "unresolved");
                     return Err(first_ambiguity.unwrap_or(error.error));
                 }
-                let retry = recovery.pause(&error);
+                let mut revision = None;
+                let retry = recovery.pause_before_exhaustion(&error, thread::sleep, || {
+                    revision = unavailable.as_mut().and_then(unavailable_revision);
+                });
                 let saved_error = if !matches!(replay, Replay::ReadOnly) && !error.not_sent {
                     if first_ambiguity.is_none() {
                         first_ambiguity_is_429 = error.reason == "http_429";
@@ -648,10 +750,21 @@ pub(super) fn recover_http<T>(
                     Some(error.error)
                 };
                 if !retry {
-                    return Err(rdf_quota
+                    let (code, diagnostic) = rdf_quota
                         .or(first_ambiguity)
                         .or(saved_error)
-                        .expect("interruption has an error"));
+                        .expect("interruption has an error");
+                    return Err(match revision {
+                        Some(revision) => (
+                            code,
+                            format!(
+                                "{diagnostic}\n{}",
+                                serde_json::json!({"current_revision":revision})
+                            )
+                            .into(),
+                        ),
+                        None => (code, diagnostic),
+                    });
                 }
             }
         }

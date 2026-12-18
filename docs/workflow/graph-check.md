@@ -1,6 +1,7 @@
 # Check a task graph
 
 Run `tix graph check --brief` to check the current project.
+The default is the brief text report, including in a pipe.
 Use `--json` for the versioned report. The CLI sends one signed
 request to the project's `POST /graph/check` route. The service
 evaluates a consistent snapshot.
@@ -23,6 +24,51 @@ remove of an absent relationship has no effect. The proposal can contain
 up to 100 changes. The report evaluates the current and proposed graphs
 from the same snapshot. A graph check never creates or removes an edge.
 Use the normal review and mutation operations for any eventual repair.
+
+## Propose a dependency replacement
+
+For an eligible native task, use the same file for preview and proposal.
+Use only `depends_on` changes. Supply one consumer and up to 100 distinct
+targets. For example, replace one prerequisite with another.
+
+```json
+{"changes":[
+  {"op":"remove","kind":"depends_on","from":"delivery","to":"old-build"},
+  {"op":"add","kind":"depends_on","from":"delivery","to":"new-build"}
+]}
+```
+
+```sh
+tix graph check --proposed plan.json --json
+tix graph suggest --proposed plan.json --expected-revision "$DEPENDENCY_REVISION"
+```
+
+Review the proposed outcome. Copy the exact `dependency_revision` from
+that report. If the field is absent, do not submit the proposal.
+The signer needs task root read access and permission to suggest the edit.
+Use an open, unassigned native task with no lease or protected work.
+The diagnostic limits are 500 tasks, 100 phases and 4,000 relationships.
+A report with `snapshot_limit` has no dependency revision.
+The revision covers the project topology. An unrelated graph change can
+invalidate a proposal.
+An independent signer with approval and write access checks the proposal
+before running `tix approve ID`. Approval checks the graph and the revision
+again. If the graph changed, start with a new preview.
+
+## Read more findings
+
+`visibility` describes the readable scope. A complete view can have
+more than 64 findings. If `findings_truncated` is true, use
+`next_findings_offset` from the applicable assessment.
+
+```sh
+tix graph check --json --findings-offset 64 --expected-revision "$FINDINGS_REVISION"
+```
+
+Use `.findings_revision` from the first report for `FINDINGS_REVISION`.
+Use the same proposal file for each page of a proposed assessment.
+The offset applies to both assessments. Each request reads a new snapshot.
+If the service returns HTTP 409, start again with the first page.
 
 ## Results
 

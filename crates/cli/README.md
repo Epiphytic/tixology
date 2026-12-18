@@ -72,12 +72,76 @@ current project records and read grants.
 Use `tix duplicates TICKET` to find related candidates before recording
 a duplicate or supersession. See [duplicate ticket candidates](../../docs/workflow/ticket-duplicates.md).
 
+## Read a task and its discussion
+
+Use `tix read ID` or `tix show ID` for the document.
+Use a canonical task path if you have the path instead of the ID.
+An exact ID takes precedence over a path name. Use a full path for
+ambiguous names. Use the native ID for commands that change a task.
+
+```sh
+tix read /task/demo-phase/parser/ | jq '.document.description'
+tix comments ID --latest 1 --turns-only
+tix comments ID --latest 5 | jq '.updates[]'
+tix comments ID --all --after 100 | jq '.updates[].sequence'
+tix ready --json | jq '.[].id'
+tix list --json | jq '.items[].id'
+```
+
+A normal comments request returns one page.
+Use `--latest` for the last updates in chronological order.
+Add `--turns-only` to omit ordinary comments.
+On older servers the CLI can scan up to 64 pages in 15 seconds.
+For a long history on an older server, supply a recent `--after` cursor. Use `.cursor` with `--after`
+to read later changes. The combined modes report an error if the scan
+exceeds its limit. Check the claim and revision before you use a report
+as evidence for the current work. Use `tix renew` to extend a lease.
+Use `tix report` to capture a finding.
+
+## Register a phase and inspect a detached review
+
+Use a phase ID for `tix phase status PHASE`. For a task group, use
+`tix read GROUP` and `tix graph dependencies --task GROUP`.
+To register an existing subtree, use a signer with workflow approval
+authority on the subtree.
+
+```sh
+tix phase register delivery --path /task/delivery/
+tix phase status delivery
+```
+
+If registration stops before you get the result, check the phase status
+before another request.
+
+Use `tix review inspect ID` to check the handoff, revision and accepted
+artifact. A coordinator with write authority can close the review.
+The coordinator must be independent of the builder and reviewer.
+Check the merge before you submit the evidence. Keep one operation ID
+for this closeout.
+
+```sh
+tix review closeout ID --handoff-operation-id "$HANDOFF" --operation-id "$OP" \
+  --revision "$REVISION" --artifact-head "$HEAD_SHA" --merge-commit "$MERGE_SHA" \
+  --evidence "$EVIDENCE"
+tix review inspect ID --operation-id "$OP"
+```
+
+The CLI checks the signed receipt after the write. If the result is
+uncertain, use the same signer to inspect the receipt before any retry.
+
 ## Diagnose compatibility
 
 Run `tix doctor` to check the running CLI, selected agent-turn version,
 local hook files, inherited signing session, and service protocols.
 Use `--offline` to skip service requests and `--json` for automation.
 [Doctor reference](../../docs/workflow/cli-doctor.md).
+
+If credential cleanup is pending, run `tix credentials cleanup-status`.
+This command reads the records from the last cleanup attempt.
+If a signing session expires, restore the same signer. Inspect the
+receipt of each uncertain write before you retry it.
+For a final HTTP 503 with `current_revision`, read the current policy
+again before you prepare a replacement.
 
 ## Capture a finding
 
@@ -496,7 +560,22 @@ distinct blank nodes. Preflight checks the bytes read from the spool against
 the manifest before printing the result. The spool is released when the
 process exits.
 
-The signed import route still uses its existing 64 KiB JSON envelope and
+Use `tix import turtle /spec/docs/ handbook handbook.ttl --check` for a
+signed capacity check. Use a signer with permission to publish to the
+destination. The command reads the service limits without publishing.
+A successful check can report `fits: false`. In CI, pipe the report to
+`jq -e .fits` to stop on overflow.
+Check `.fits` and `.remaining`. Negative values show the excess.
+The `.current` field is null if the CLI cannot verify the current sizes.
+For modular graphs, use the [repository check](../../docs/ontology/README.md#check-the-capacity-of-a-candidate-commit).
+It includes imported modules.
+
+Staged validation reports progress to standard error every 64 advances.
+The CLI continues with the same stage for up to 2,048 advances, including
+schema checks. If the result is uncertain, check the signed version and
+checksum before you retry the original operation.
+
+The inline import route uses its existing 64 KiB JSON envelope and
 2,048-statement limit. A preflight result can be reproduced from the source
 after an exit. Server-side staging and upload lookup by manifest require
 multipart publication support.
@@ -518,7 +597,7 @@ tixology watch --branch /task/review/ --status completed
 tixology status review
 ```
 
-A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
+A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. Choose one task scope with `--task` or `--branch`. The `--status` filter accepts `open`, `claimed`, `deferred`, `completed`, `resolved`, `awaiting_review`, `reviewing`, `held` and `accepted`. Use `tix watch --queue tasks` or `tix approvals list --wait` separately for [queue notifications](../../docs/watches.md). A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
 
 The status response includes `claimant`, `generation`, and `expires_at` for a current claim with valid authority.
 These fields are absent when the status read cannot confirm an active claim.
@@ -528,6 +607,8 @@ Watches start with future changes and do not replay missed events. TCP keepalive
 
 ## Open the local dashboard
 
+A branch reader can read observations on the tasks below that branch.
+Keep restricted reports outside the viewer’s subtree.
 Make a separate viewer identity with a read grant for the task subtree.
 Use a signing identity with permission to delegate a read grant for that subtree.
 For example, run this command for the `/task/review/` subtree.

@@ -292,15 +292,19 @@ impl Binding {
     }
 
     pub(crate) fn check_target(&self, options: &Options) -> Result<()> {
-        if let Some(origin) = &options.origin
+        self.check_selected_target(options.origin.as_deref(), options.project.as_deref())
+    }
+
+    fn check_selected_target(&self, origin: Option<&str>, project: Option<&str>) -> Result<()> {
+        if let Some(origin) = origin
             && canonical_origin(origin).map_err(input_error)?.0 != self.origin
         {
             return Err(input_error(
                 "origin conflicts with the configured Git scope",
             ));
         }
-        if let Some(project) = &options.project
-            && *project != self.project
+        if let Some(project) = project
+            && project != self.project
         {
             return Err(input_error(
                 "project conflicts with the configured Git scope",
@@ -323,6 +327,45 @@ impl Binding {
     }
 }
 
+fn configured_binding() -> Result<Option<(Binding, bool)>> {
+    let Some(directory) = scope_dir() else {
+        return Ok(None);
+    };
+    if !directory.try_exists().map_err(failure)? {
+        return Ok(None);
+    }
+    let Some(checkout) = Checkout::discover(&env::current_dir().map_err(failure)?)? else {
+        return Ok(None);
+    };
+    let worktree = Binding::read(&checkout.worktree_binding()?)?;
+    let repository = checkout.enrolled_repository()?;
+    let worktree_enrolled = worktree.is_some();
+    let Some(binding) = worktree.or(repository) else {
+        return Ok(None);
+    };
+    Ok(Some((binding, checkout.is_linked() && !worktree_enrolled)))
+}
+
+/// Read the default enrolled signer and target without accessing credentials.
+pub(crate) fn default_signing_binding(
+    origin: Option<&str>,
+    project: Option<&str>,
+) -> Result<Option<Binding>> {
+    let Some((binding, unconfigured_linked)) = configured_binding()? else {
+        return Ok(None);
+    };
+    binding.check_selected_target(origin, project)?;
+    if init::has_env_credentials() {
+        return Err(inherited_signer_error());
+    }
+    if unconfigured_linked {
+        return Err(input_error(
+            "unconfigured linked worktree; run tix init --worktree or select a scoped identity",
+        ));
+    }
+    Ok(Some(binding))
+}
+
 pub(crate) fn apply_defaults(
     options: &mut Options,
     explicit_signer: bool,
@@ -336,19 +379,7 @@ pub(crate) fn apply_defaults(
     if explicit_signer && complete_target {
         return Ok((true, None));
     }
-    let Some(directory) = scope_dir() else {
-        return Ok((false, None));
-    };
-    if !directory.try_exists().map_err(failure)? {
-        return Ok((false, None));
-    }
-    let Some(checkout) = Checkout::discover(&env::current_dir().map_err(failure)?)? else {
-        return Ok((false, None));
-    };
-    let worktree = Binding::read(&checkout.worktree_binding()?)?;
-    let repository = checkout.enrolled_repository()?;
-    let worktree_enrolled = worktree.is_some();
-    let Some(binding) = worktree.or(repository) else {
+    let Some((binding, unconfigured_linked)) = configured_binding()? else {
         return Ok((false, None));
     };
     if options.site.is_some() && (!explicit_site || !explicit_signer) {
@@ -372,7 +403,6 @@ pub(crate) fn apply_defaults(
     }
 
     binding.check_target(options)?;
-    let unconfigured_linked = checkout.is_linked() && !worktree_enrolled;
     let credentials = if init::has_env_credentials() {
         return Err(inherited_signer_error());
     } else if let Some(profile) = &options.profile {

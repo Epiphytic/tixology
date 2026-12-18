@@ -9,6 +9,7 @@ mod claim_commands;
 mod codex_release;
 mod dashboard;
 mod dashboard_invite;
+mod detached_review_cli;
 mod doctor;
 mod execution_trace;
 mod federation;
@@ -18,6 +19,7 @@ mod keystore;
 mod knowledge;
 mod lifecycle;
 mod oidc;
+mod phase_register;
 mod rdf_import;
 mod rdf_preflight;
 mod recovery_budget;
@@ -25,6 +27,7 @@ mod registry_sync;
 mod retry;
 mod role_help;
 mod scope_config;
+mod scoped_operation;
 mod secrets_runtime;
 mod session;
 mod setup;
@@ -319,6 +322,8 @@ enum MirrorCommand {
 
 #[derive(Subcommand)]
 enum PhaseCommand {
+    /// Register a task path as a workflow phase
+    Register(phase_register::Register),
     /// Validate a versioned plan and print its proposed changes and digest
     Preview {
         /// Read the JSON plan from this file or standard input (-)
@@ -348,6 +353,7 @@ enum Command {
     /// Check the current role, revision and local readiness without taking work
     Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
+    #[command(visible_alias = "report")]
     Add(agent::add::CaptureArgs),
     /// Record or reopen a ticket resolution
     Resolve(agent::resolution::ResolveArgs),
@@ -410,7 +416,10 @@ enum Command {
         capabilities: Option<WorkerCapabilities>,
     },
     /// Read, validate against, or replace the project eligibility vocabulary
+    #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true)]
     EligibilityPolicy {
+        #[command(subcommand)]
+        session: Option<worker_selection::Session>,
         /// Replacement policy JSON file or - for standard input
         #[arg(conflicts_with_all = ["rdf", "validate"])]
         file: Option<std::path::PathBuf>,
@@ -424,6 +433,9 @@ enum Command {
     /// Preview or apply a phase plan and inspect phase status
     #[command(subcommand)]
     Phase(PhaseCommand),
+    /// Inspect and close out detached reviews
+    #[command(subcommand)]
+    Review(detached_review_cli::Command),
     /// Find the history of a ticket, phase, file, component, or symbol
     History(knowledge::PreviousWork),
     /// Find decisions for a ticket, phase, file, component, or symbol
@@ -557,6 +569,11 @@ enum Command {
         /// Validate Turtle locally and print its v1 manifest and raw SHA-256
         #[arg(long)]
         preflight: bool,
+        /// Compare packed Turtle with signed staging limits without publishing.
+        /// Negative remaining counts indicate overflow. Current sizes require
+        /// verified whole-project read access. A withheld size appears as null.
+        #[arg(long, conflicts_with_all = ["preflight", "expected_version"])]
+        check: bool,
         /// Give a deliberate new multipart Turtle publication a distinct retry identity
         #[arg(long, conflicts_with = "preflight")]
         operation: Option<String>,
@@ -570,7 +587,10 @@ enum Command {
         format: String,
         file: std::path::PathBuf,
     },
-    /// Read a node by ID
+    /// Read a node by ID, canonical task path, or unique task path leaf
+    ///
+    /// Use tix comments ID to read comments and recorded turn updates.
+    #[command(visible_alias = "show")]
     Read { id: String },
     /// Attach or list references owned by a record
     #[command(subcommand)]
@@ -588,7 +608,11 @@ enum Command {
     /// workflow queue. Ready is narrower than all unfinished work. A tix can be
     /// unfinished while it is blocked, held, or has an active claim. Use status
     /// to check a known tix when it is absent from the queue.
+    #[command(after_long_help = "List ordinary ready IDs with: tix ready --json | jq -r '.[].id'")]
     Ready {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         /// Resume the legacy queue after this task path
         #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
@@ -601,7 +625,13 @@ enum Command {
         worker: worker_selection::Args,
     },
     /// List readable tasks that cannot be dispatched
+    #[command(
+        after_long_help = "List ordinary blocked IDs with: tix blocked --json | jq -r '.tasks[].id'"
+    )]
     Blocked {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         /// Resume the ordinary queue after this task path
         #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
@@ -611,7 +641,13 @@ enum Command {
         worker: worker_selection::Args,
     },
     /// Explain why a task can or cannot be dispatched
+    #[command(
+        after_long_help = "Read ordinary dispatch blockers with: tix why TIX --json | jq '.blockers'"
+    )]
     Why {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         id: String,
         #[command(flatten)]
         selection: workflow_dispatch::Selection,
@@ -621,15 +657,21 @@ enum Command {
     /// Read a task's current status
     Status { id: String },
     /// Stream committed task status changes as newline-delimited JSON
+    #[command(
+        after_long_help = "Watch the dispatch queue with --queue tasks. Use --task or --branch to filter by status. For proposal approvals use tix approvals list --wait."
+    )]
     Watch {
         /// Watch one task by ID
-        #[arg(long, required_unless_present_any = ["branch", "stage"], conflicts_with = "branch")]
+        #[arg(long, required_unless_present_any = ["branch", "stage", "queue"], conflicts_with = "branch")]
         task: Option<String>,
         /// Watch tasks at or below a canonical task path
-        #[arg(long, required_unless_present_any = ["task", "stage"], conflicts_with = "stage")]
+        #[arg(long, required_unless_present_any = ["task", "stage", "queue"], conflicts_with = "stage")]
         branch: Option<String>,
+        /// Watch the readable task queue
+        #[arg(long, value_parser = watch_queue, conflicts_with_all = ["task", "branch", "stage"])]
+        queue: Option<String>,
         /// Stream only events with this status
-        #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "awaiting_review", "reviewing", "held", "accepted"])]
+        #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "resolved", "awaiting_review", "reviewing", "held", "accepted"])]
         status: Option<String>,
         /// Subscribe to a working workflow queue
         #[arg(long, requires = "phase", conflicts_with = "status")]
@@ -647,7 +689,7 @@ enum Command {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "ignore_worker_requirements", "eligibility_revision"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "discover_worker_capabilities", "ignore_worker_requirements", "eligibility_revision"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
         #[arg(long, conflicts_with_all = ["stage", "stages"])]
@@ -709,6 +751,7 @@ enum Command {
         execution_brief: bool,
     },
     /// Extend a task lease
+    #[command(visible_alias = "renew")]
     Heartbeat {
         id: String,
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
@@ -817,6 +860,7 @@ struct Request {
     route: String,
     body: Option<Zeroizing<Vec<u8>>>,
     content_type: &'static str,
+    legacy_turn_tail_probe: bool,
 }
 
 const WORKFLOW_ACTIVATIONS: &str = "/workflow/activations";
@@ -902,6 +946,7 @@ impl Request {
             route: route.into(),
             body: body.map(Zeroizing::new),
             content_type: "application/json",
+            legacy_turn_tail_probe: false,
         }
     }
 
@@ -957,8 +1002,12 @@ impl Command {
             | Self::WorkerCapabilities { .. }
             | Self::History(_)
             | Self::Decisions(_)
-            | Self::Learn(_) => {
+            | Self::Learn(_)
+            | Self::Phase(PhaseCommand::Status { .. }) => {
                 unreachable!("command has a signed dispatcher")
+            }
+            Self::Phase(PhaseCommand::Register(_)) | Self::Review(_) => {
+                unreachable!("signed command uses receipt validation")
             }
             Self::Phase(PhaseCommand::Preview { file }) => Request::new(
                 Method::POST,
@@ -982,6 +1031,11 @@ impl Command {
             }
             Self::Secrets(cmd) => cmd.request()?,
             Self::EligibilityPolicy {
+                session: Some(command),
+                ..
+            } => command.request(credentials)?,
+            Self::EligibilityPolicy {
+                session: None,
                 file,
                 rdf,
                 validate,
@@ -997,10 +1051,6 @@ impl Command {
                 ),
                 _ => Request::new(Method::GET, "/eligibility-policy", None),
             },
-            Self::Phase(PhaseCommand::Status { id }) => {
-                validate_id(&id)?;
-                Request::new(Method::GET, format!("/phases/{id}/status"), None)
-            }
             Self::Workflow(WorkflowCommand::Status { id }) => {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/tasks/{id}/workflow"), None)
@@ -1263,7 +1313,7 @@ impl Command {
             ),
             Self::Read { id } => {
                 validate_id(&id)?;
-                Request::new(Method::GET, format!("/nodes/{id}"), None)
+                claim_commands::pages::node_request(&id)
             }
             Self::Delegate { file } => {
                 Request::new(Method::POST, "/grants", Some(read_json(&file)?))
@@ -1276,6 +1326,7 @@ impl Command {
                 explain,
                 selection,
                 worker,
+                ..
             } => {
                 let mut request = if selection.stage.is_some() {
                     if explain {
@@ -1297,6 +1348,7 @@ impl Command {
                 after,
                 selection,
                 worker,
+                ..
             } => {
                 let mut request = if selection.stage.is_some() {
                     selection.explain("blocked", None)?
@@ -1314,6 +1366,7 @@ impl Command {
                 id,
                 selection,
                 worker,
+                ..
             } => {
                 validate_id(&id)?;
                 let mut request = if selection.stage.is_some() {
@@ -1331,10 +1384,14 @@ impl Command {
             Self::Watch {
                 task,
                 branch,
+                queue,
                 status,
                 ..
             } => {
-                let mut route = if let Some(id) = task {
+                validate_watch_queue(queue.as_deref(), status.as_deref())?;
+                let mut route = if let Some(queue) = queue {
+                    format!("/watch?queue={queue}")
+                } else if let Some(id) = task {
                     validate_id(&id)?;
                     format!("/watch?task={id}")
                 } else {
@@ -1395,7 +1452,7 @@ impl Command {
 
 enum ImportPreparation {
     Request(Request),
-    Stage(rdf_import::StagedImport),
+    Stage(rdf_import::StagedImport, bool),
     Preflight(Value),
 }
 
@@ -1410,6 +1467,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
         updated_at,
         base,
         preflight,
+        check,
         operation,
         expected_version,
     } = command
@@ -1425,6 +1483,9 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
     }
     if base.is_some() && format != "turtle" {
         return Err("--base requires turtle input".into());
+    }
+    if *check && format != "turtle" {
+        return Err("--check requires turtle input".into());
     }
     if *preflight && format != "turtle" {
         return Err("--preflight requires turtle input".into());
@@ -1462,7 +1523,8 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
                 "raw_sha256": hex::encode(raw_sha256(raw.as_bytes())?),
             }))));
         }
-        if operation.is_none()
+        if !*check
+            && operation.is_none()
             && expected_version.is_none()
             && let Some(content) = rdf_preflight::legacy_content(&raw, base.as_deref())?
         {
@@ -1482,7 +1544,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
             metadata["operation"] = operation.as_str().into();
         }
         return rdf_import::StagedImport::new(metadata, packed, *expected_version)
-            .map(ImportPreparation::Stage)
+            .map(|upload| ImportPreparation::Stage(upload, *check))
             .map(Some);
     }
 
@@ -1623,6 +1685,26 @@ fn http_exchange_inner(
     retrying: bool,
     signed_headers: &mut Option<http::HeaderMap>,
 ) -> std::result::Result<HttpResponse, AttemptFailure> {
+    http_exchange_tracked(
+        request,
+        url,
+        credentials,
+        deadline,
+        retrying,
+        signed_headers,
+        None,
+    )
+}
+
+fn http_exchange_tracked(
+    request: &Request,
+    url: &Url,
+    credentials: &Credentials,
+    deadline: Option<std::time::Instant>,
+    retrying: bool,
+    signed_headers: &mut Option<http::HeaderMap>,
+    issued: Option<&std::cell::Cell<bool>>,
+) -> std::result::Result<HttpResponse, AttemptFailure> {
     recovery_budget::with_attempt(deadline, |deadline| {
         #[cfg(all(test, unix))]
         let action_loss = action_response_loss::Armed::select(request, url, credentials)?;
@@ -1655,14 +1737,25 @@ fn http_exchange_inner(
                     return Err(AttemptFailure::Transient(retry::Transient::expired()));
                 }
                 let agent = http_agent_tls(url, timeout, tls);
+                let send = |issued: Option<&std::cell::Cell<bool>>| {
+                    if let Some(issued) = issued {
+                        issued.set(true);
+                    }
+                };
                 match request.body.as_ref() {
-                    Some(body) => agent.run(
-                        outgoing
+                    Some(body) => {
+                        let outgoing = outgoing
                             .header(CONTENT_TYPE, request.content_type)
                             .body(body.as_slice())
-                            .map_err(input_error)?,
-                    ),
-                    None => agent.run(outgoing.body(()).map_err(input_error)?),
+                            .map_err(input_error)?;
+                        send(issued);
+                        agent.run(outgoing)
+                    }
+                    None => {
+                        let outgoing = outgoing.body(()).map_err(input_error)?;
+                        send(issued);
+                        agent.run(outgoing)
+                    }
                 }
                 .map_err(|error| http_transport_error(error, false))
             };
@@ -1683,6 +1776,9 @@ fn http_exchange_inner(
         let mut response = attempt(None)?;
         if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers())
         {
+            if let Some(issued) = issued {
+                issued.set(false);
+            }
             response = attempt(Some(nonce))?;
         }
         #[cfg(all(test, unix))]
@@ -1691,6 +1787,24 @@ fn http_exchange_inner(
         }
         Ok(response)
     })
+}
+
+fn watch_queue(value: &str) -> std::result::Result<String, &'static str> {
+    match value {
+        "tasks" => Ok(value.into()),
+        "approvals" => Err("watch proposal approvals with tix approvals list --wait"),
+        _ => Err("expected tasks"),
+    }
+}
+
+fn validate_watch_queue(queue: Option<&str>, status: Option<&str>) -> Result<()> {
+    if queue.is_some() && status.is_some() {
+        return Err(
+            "watch --queue tasks cannot use --status. Use --task or --branch to filter by status"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn task_queue_route(queue: &str, after: Option<String>, explain: bool) -> Result<String> {
@@ -1834,6 +1948,32 @@ fn cli_matches(
     parser.try_get_matches_from(arguments)
 }
 
+fn parse_hint(error: &clap::Error) -> Option<&'static str> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+
+    match (error.kind(), error.get(ContextKind::InvalidSubcommand)) {
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "ontology" => {
+            Some(
+                "To check a Turtle ontology before publishing, run tix import turtle /spec/ SOURCE FILE --check.",
+            )
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ontology_parse_error_points_to_the_existing_check_without_other_hints() {
+    let rejected = |name: &str| cli_matches(["tix", name].map(Into::into).into()).unwrap_err();
+    assert_eq!(rejected("ontology").exit_code(), 2);
+    assert!(
+        parse_hint(&rejected("ontology"))
+            .unwrap()
+            .contains("tix import turtle /spec/ SOURCE FILE --check.")
+    );
+    assert!(parse_hint(&rejected("not-a-tix-command")).is_none());
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().collect();
     if let Some(page) = role_help::page(&arguments) {
@@ -1852,6 +1992,11 @@ fn main() -> ExitCode {
         }
         if trace_store::TraceStore::might_be_enabled() {
             execution_trace::parse_exit(clock, &error);
+        }
+        if let Some(hint) = parse_hint(&error) {
+            let _ = error.print();
+            eprintln!("{hint}");
+            std::process::exit(error.exit_code());
         }
         error.exit()
     });
@@ -1873,6 +2018,12 @@ fn main() -> ExitCode {
     });
     if let Command::Agent(agent) = &options.command {
         return agent.run(explicit_agent_scope_override);
+    }
+    if let Command::Watch { queue, status, .. } = &options.command
+        && let Err(error) = validate_watch_queue(queue.as_deref(), status.as_deref())
+    {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+        return ExitCode::from(2);
     }
     if let Command::Preflight(args) = &options.command {
         return doctor::preflight::run(args, &options);
@@ -2164,6 +2315,13 @@ fn run(
         Command::Session(session::Control::Run { .. })
     ) || (codex && !inherited_session);
     if inherited_session
+        && matches!(&options.command, Command::Init(args) if args.enrolls_worktree())
+    {
+        return Err(input_error(
+            "run tix init --worktree from the linked checkout in an operator shell outside the signing session",
+        ));
+    }
+    if inherited_session
         && matches!(
             options.command,
             Command::Session(session::Control::Run { .. })
@@ -2190,6 +2348,13 @@ fn run(
             serde_json::json!({"removed": if session::active() { 0 } else { lifecycle::collect(true)? }})
         );
         return Ok(());
+    }
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::CleanupStatus)
+    ) {
+        let report = lifecycle::cleanup_status()?;
+        return writeln!(io::stdout().lock(), "{report}").map_err(failure);
     }
     if matches!(
         options.command,
@@ -2510,8 +2675,8 @@ fn run(
             let url = request.url(&origin, &project).map_err(input_error)?;
             return send(request, url, &credentials);
         }
-        Some(ImportPreparation::Stage(upload)) => {
-            return upload.publish(&origin, &project, &credentials);
+        Some(ImportPreparation::Stage(upload, check)) => {
+            return upload.publish(&origin, &project, &credentials, check);
         }
         Some(ImportPreparation::Preflight(_)) => unreachable!("preflight already returned"),
         None => {}
@@ -2562,11 +2727,29 @@ fn run(
         }
         _ => {}
     }
+    if let Command::Ticket(claim_commands::TicketCommand::CommentsPaged(args)) = &options.command
+        && args.collect()
+    {
+        return claim_commands::pages::Connection::new(&origin, &project, &credentials)
+            .comments(args);
+    }
     let command = agent::dispatch(options.command, &origin, &project, &credentials)?;
     let Some(command) = command else {
         return Ok(());
     };
     let command = match command {
+        Command::Read { id } => {
+            return claim_commands::pages::Connection::new(&origin, &project, &credentials)
+                .read(&id);
+        }
+        Command::Phase(PhaseCommand::Status { id }) => {
+            return claim_commands::pages::Connection::new(&origin, &project, &credentials)
+                .phase_status(&id);
+        }
+        Command::Review(args) => return args.run(&origin, &project, &credentials),
+        Command::Phase(PhaseCommand::Register(args)) => {
+            return args.run(&origin, &project, &credentials);
+        }
         Command::Graph(args) => {
             return args.run(&origin, &project, &credentials);
         }
@@ -3433,3 +3616,6 @@ mod agent_cli_contract {
         );
     }
 }
+
+#[cfg(test)]
+mod ux_cli_tests;

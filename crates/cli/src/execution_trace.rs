@@ -53,8 +53,9 @@ pub(crate) enum Control {
         /// Only include events at or after this Unix timestamp in milliseconds
         #[arg(long)]
         since_ms: Option<u64>,
-        /// Restrict the report to this TIXOLOGY_RECOVERY_RUN_ID
-        #[arg(long, value_parser = hex_id::<32>)]
+        /// Filter by a recorded 32-digit lowercase hex TIXOLOGY_RECOVERY_RUN_ID
+        #[arg(long, value_parser = recovery_run_id,
+            long_help = "Filter by the recorded TIXOLOGY_RECOVERY_RUN_ID. Generate a 32-digit lowercase hexadecimal ID with openssl rand -hex 16, then set it in the environment of the command you want to trace.")]
         run_id: Option<String>,
     },
     /// Delete this checkout's retained trace evidence for the selected project
@@ -136,6 +137,12 @@ pub(crate) fn hex_id<const N: usize>(value: &str) -> std::result::Result<String,
     } else {
         Err("expected a lowercase hexadecimal identifier")
     }
+}
+
+fn recovery_run_id(value: &str) -> std::result::Result<String, &'static str> {
+    hex_id::<32>(value).map_err(
+        |_| "expected 32 lowercase hexadecimal digits (generate with openssl rand -hex 16)",
+    )
 }
 
 fn opaque_id(name: &str) -> Option<String> {

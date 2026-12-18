@@ -65,6 +65,7 @@ impl Invalidation {
         let request = Command::Watch {
             task: (!branch).then(|| selector.clone()),
             branch: branch.then(|| selector.clone()),
+            queue: None,
             status: None,
             stage: None,
             phase: None,

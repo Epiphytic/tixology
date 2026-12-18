@@ -2908,6 +2908,60 @@ fn graph_check_uses_one_signed_request_and_reports_distinct_ci_outcomes() {
 }
 
 #[test]
+fn graph_check_redirected_default_stays_brief() {
+    let body = r#"{"version":1,"current":{"outcome":"conditional","visibility":"complete","findings":[]}}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    for args in [&["graph", "check"][..], &["graph", "check", "--brief"]] {
+        let output = exchange(
+            args,
+            b"",
+            "POST /projects/sample/graph/check HTTP/1.1",
+            b"{}",
+            &response,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "Current graph is conditional (complete visibility)\n"
+        );
+    }
+}
+
+#[test]
+fn graph_check_offset_rejects_non_object_input() {
+    for input in [b"[]".as_slice(), br#""string""#, b"null"] {
+        let mut child = cli()
+            .env("TIXOLOGY_ORIGIN", "http://127.0.0.1:1")
+            .env("TIXOLOGY_PROJECT", "sample")
+            .args([
+                "graph",
+                "check",
+                "--proposed",
+                "-",
+                "--findings-offset",
+                "64",
+                "--expected-revision",
+                &"a".repeat(64),
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("changes array"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
 fn graph_check_help_and_output_options_follow_cli_contract() {
     let output = cli().args(["graph", "check", "--help"]).output().unwrap();
     assert!(

@@ -80,7 +80,7 @@ pub(crate) struct InitArgs {
     /// Enroll this Git repository with a dedicated project maintainer key
     #[arg(long)]
     repo: bool,
-    /// Enroll this linked Git worktree with its own signing key
+    /// Enroll this linked Git worktree from outside any signing session
     #[arg(long, requires = "worktree_scope")]
     worktree: bool,
     /// Give this worktree the repository maintainer's project permissions
@@ -94,6 +94,12 @@ pub(crate) struct InitArgs {
     phase: Option<String>,
     #[command(subcommand)]
     mode: Option<Mode>,
+}
+
+impl InitArgs {
+    pub(crate) fn enrolls_worktree(&self) -> bool {
+        self.worktree
+    }
 }
 
 #[derive(Subcommand)]
