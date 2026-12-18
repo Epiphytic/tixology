@@ -15,13 +15,15 @@ for line in sys.stdin:
     if method == "initialized":
         continue
     result = {}
-    if method in ("plugin/list", "plugin/installed"):
+    if method == "initialize":
+        result = {"codexHome": os.environ["CODEX_HOME"]}
+    elif method == "plugin/installed":
         result = {"marketplaces": [], "marketplaceLoadErrors": []}
     elif method == "thread/start":
         result = {
             "thread": {"id": "session-1"}, "model": msg["params"]["model"],
             "cwd": str(Path.cwd()), "approvalPolicy": "never",
-            "sandbox": {"type": "workspaceWrite", "networkAccess": False},
+            "sandbox": {"type": "workspaceWrite", "networkAccess": False, "writableRoots": []},
         }
     elif method == "turn/start":
         text = msg["params"]["input"][0]["text"]

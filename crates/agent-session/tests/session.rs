@@ -1,6 +1,9 @@
 use std::{
     fs,
-    os::unix::{fs::PermissionsExt, net::UnixListener},
+    os::unix::{
+        fs::{DirBuilderExt, PermissionsExt},
+        net::UnixListener,
+    },
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -41,9 +44,9 @@ impl Fixture {
         write(&tix, include_bytes!("fixtures/tix.sh"), 0o700);
         let worktree = root.join("work");
         let home = root.join("home");
-        fs::create_dir(&worktree).unwrap();
-        fs::create_dir(&home).unwrap();
-        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        for path in [&worktree, &home] {
+            fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
         write(
             &root.join("native"),
             include_bytes!("fixtures/native.py"),
