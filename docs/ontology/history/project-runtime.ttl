@@ -129,7 +129,9 @@ tx:history tx:includes tx:managedEventContractsChange .
 
 tx:managedEventContractsChange a tx:PullRequest ;
     rdfs:label "feat(workflow): define versioned managed event contracts" ;
-    tx:number 510 ; tx:state "open" ;
+    tx:number 510 ; tx:state "merged" ;
+    tx:mergeCommit commit:c3af197871ac01446afd017f4ef7463b250a03e8 ;
+    tx:mergedAt "2026-12-18T03:17:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/510> ;
     tx:workItem "ms-events" ;
     tx:follows tx:managedResourceModelChange ;
@@ -148,3 +150,27 @@ tx:reconcileUncertainManagedCommands a tx:Decision ;
     rdfs:comment "A delivery acknowledgement can precede the outcome. A lost response leaves the effect unknown. Preserve the attempt number across restart, reject stale evidence and require the host to retain operation keys and outcomes beyond the replay window." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/crates/workflow/src/managed_events/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/docs/managed-services/events.md> .
+
+tx:history tx:includes tx:managedCommandAuthorityChange .
+
+tx:managedCommandAuthorityChange a tx:PullRequest ;
+    rdfs:label "feat(workflow): verify signed managed grants and commands" ;
+    tx:number 511 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/511> ;
+    tx:workItem "ms-authority" ;
+    tx:follows tx:managedEventContractsChange ;
+    tx:affects tx:managedCommandAuthority, tx:managedEventContracts, tx:repositoryOntologies ;
+    rdfs:comment "Add typed signatures in the identity library and opt-in policy checks in the workflow library. Verify current grant chains and request bindings before command admission. Add the feature to unit tests and lint. Document host responsibilities and preserve existing custody boundaries. Record the merge of PR 510 and update both graphs. Combine project runtime comments to recover 22 statements while preserving each paragraph on its subject and all other triples." ;
+    tx:verification "The command deadline test first reproduced acceptance beyond the final grant deadline. The corrected check denies that request. All seven managed_authority release tests passed with the benchmark included. On Apple Silicon, 128 admissions took 11.503959 milliseconds with one grant and 50.555333 milliseconds with eight grants." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/511/files>,
+        <https://github.com/Epiphytic/tixology/blob/578e6786ef6a13a56144f84a5cb6c318ce6ba389/crates/workflow/tests/managed_authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/578e6786ef6a13a56144f84a5cb6c318ce6ba389/crates/identity/src/managed_authority.rs>,
+        commit:578e6786ef6a13a56144f84a5cb6c318ce6ba389 .
+
+tx:separateManagedAdmissionFromRecovery a tx:Decision ;
+    rdfs:label "Preserve accepted history while enforcing current revocations" ;
+    tx:recordedIn tx:managedCommandAuthorityChange ;
+    tx:affects tx:managedCommandAuthority ;
+    rdfs:comment "Rebuild replay state from a trusted journal and retain the revocation snapshot. A new empty window would lose operation identities. Check current authority before disclosing duplicate status to a live caller. Leave durable intent recording and effect reconciliation to the host." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/578e6786ef6a13a56144f84a5cb6c318ce6ba389/docs/managed-services/authority.md>,
+        <https://github.com/Epiphytic/tixology/blob/578e6786ef6a13a56144f84a5cb6c318ce6ba389/crates/workflow/src/managed_authority.rs> .
