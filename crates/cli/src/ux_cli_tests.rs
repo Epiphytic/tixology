@@ -119,3 +119,31 @@ fn ux_stage_two_has_review_and_phase_registration_parsers() {
 fn ux_phase_queue_refuses_every_explicit_status() {
     assert!(validate_watch_queue(Some("tasks"), Some("open")).is_err());
 }
+
+#[test]
+fn read_help_get_is_a_visible_alias_for_the_same_command() {
+    for name in ["read", "show", "get"] {
+        let options = Options::try_parse_from(["tix", name, "ticket-1"]).unwrap();
+        assert!(matches!(options.command, Command::Read { id } if id == "ticket-1"));
+    }
+    let help = Options::try_parse_from(["tix", "--help"]).err().unwrap();
+    assert!(help.to_string().contains("[aliases: show, get]"));
+}
+
+#[test]
+fn read_help_list_documents_json_pagination() {
+    let help = Options::try_parse_from(["tix", "list", "--help"])
+        .err()
+        .unwrap()
+        .to_string();
+    for text in [
+        "items",
+        "next_cursor",
+        "total",
+        "before pagination",
+        "null on the last page",
+        "same filters and signer",
+    ] {
+        assert!(help.contains(text), "list help is missing {text}");
+    }
+}
