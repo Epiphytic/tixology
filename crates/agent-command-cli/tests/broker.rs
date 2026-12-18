@@ -268,6 +268,30 @@ fn pending_filters_unrelated_grants_and_requires_active_target_records() {
 }
 
 #[test]
+fn pending_retains_full_backlog_with_maximum_json_escape_overhead() {
+    let f = Fixture::new("target");
+    let payload = "\0".repeat(2048);
+    let items: Vec<_> = (1..=32)
+        .map(|number| {
+            let mut item = record("submitted", 1, &payload, None);
+            item["operation"] = json!(format!("operation-{number}"));
+            item
+        })
+        .collect();
+    let backlog = json!({"items": items});
+    let encoded = serde_json::to_vec(&backlog).unwrap();
+    assert!(encoded.len() >= 32 * 2048 * 6);
+    f.reply(&backlog);
+    let start = Instant::now();
+    assert_eq!(succeeded(f.run(&["pending"])), backlog);
+    eprintln!(
+        "Validated 32 payloads of 2048 bytes, {} JSON bytes, in {:?}",
+        encoded.len(),
+        start.elapsed()
+    );
+}
+
+#[test]
 fn follow_uses_a_bounded_budget_and_accepts_projected_fence_loss() {
     let f = Fixture::new("target");
     let running = record("running", 3, "payload\n", None);
@@ -293,6 +317,28 @@ fn follow_uses_a_bounded_budget_and_accepts_projected_fence_loss() {
     ]);
     assert_eq!(succeeded(terminal), projected);
     assert_eq!(f.requests().lines().count(), 3);
+}
+
+#[test]
+fn follow_accepts_rejection_after_acceptance() {
+    let f = Fixture::new("target");
+    let accepted = record("accepted", 2, "payload\n", None);
+    let rejected = record("rejected", 3, "payload\n", Some("later declined"));
+    write_json(&f.dir.join("response-1.json"), &accepted);
+    write_json(&f.dir.join("response-2.json"), &rejected);
+    let output = f.run(&[
+        "follow",
+        "operation",
+        "--attempts",
+        "2",
+        "--interval-ms",
+        "250",
+    ]);
+    assert_eq!(succeeded(output), rejected);
+    assert_eq!(
+        f.requests(),
+        format!("GET {BASE}/operation\nGET {BASE}/operation\n")
+    );
 }
 
 #[test]

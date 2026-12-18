@@ -47,7 +47,7 @@ impl State {
     fn can_progress_to(self, state: Self) -> bool {
         match self {
             Self::Submitted => state != Self::Submitted,
-            Self::Accepted => !matches!(state, Self::Submitted | Self::Accepted | Self::Rejected),
+            Self::Accepted => !matches!(state, Self::Submitted | Self::Accepted),
             Self::Running => matches!(
                 state,
                 Self::CancelRequested | Self::Succeeded | Self::Failed | Self::OutcomeUnknown
