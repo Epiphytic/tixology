@@ -34,9 +34,9 @@ def sign(signer, command, **fields):
 
 
 @contextmanager
-def watch(origin, signer, expect=101):
-    target = PATH + "/watch?" + SELECTOR
-    auth = authorize(signer, origin, "GET", target, None, f"{4:064x}")
+def watch(origin, signer, expect=101, *, actor=4, selector=SELECTOR):
+    target = PATH + "/watch?" + selector
+    auth = authorize(signer, origin, "GET", target, None, f"{actor:064x}")
     dest = urlsplit(origin)
     key = b64encode(os.urandom(16)).decode("ascii")
     with socket.create_connection((dest.hostname, dest.port), timeout=5) as sock:
@@ -155,7 +155,11 @@ def exercise(host, state, signer, check_capacity):
         api("POST", PATH, events[0], expect=409)
         second = sign(signer, "event", generation=2, sequence=1, operation_key="next",
                       expires_at=int(time() * 1000) + 300000, reference=dict(kind="comment", id="n"))
-        api("POST", PATH, second)
+        next_selector = SELECTOR.replace("generation=1", "generation=2")
+        assert not api("GET", PATH + "?" + next_selector)["events"]
+        with watch(origin, signer, actor=1, selector=next_selector) as ws:
+            api("POST", PATH, second)
+            assert frame(ws) == {"type": "wake"}
         current = api("GET", pointer)
         assert current["prior_checkpoint"] == complete
         assert not current["retired"] and current["generation"] == 2 and current["head"] == 1
