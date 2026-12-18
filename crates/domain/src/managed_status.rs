@@ -20,7 +20,7 @@ const MAX_AGENTS: usize = 32;
 const MAX_NONCES: usize = 8;
 const MAX_NONCE_FENCES: i64 = 65_536;
 const TTL_MS: i64 = 15_000;
-const HOST_FIELDS: &str = "host,reporter,reader,expires_at,observed_at,received_at,snapshot";
+const HOST_FIELDS: &str = "host,reporter,reader,expires_at,observed_at,received_at";
 
 fn reply(status: u16, body: Value) -> Reply {
     Reply { status, body }
@@ -112,10 +112,16 @@ impl Operation<'_> {
         let row = self
             .query(
                 &format!(
-                    "SELECT {HOST_FIELDS} FROM managed_status_hosts
+                    "SELECT {HOST_FIELDS},CASE WHEN ?4 THEN NULL ELSE snapshot END AS snapshot
+                      FROM managed_status_hosts
                       WHERE host=?1 AND task_id=?2 AND expires_at>?3 AND revoked_at IS NULL"
                 ),
-                &[json!(id), json!(task), json!(self.status_now())],
+                &[
+                    json!(id),
+                    json!(task),
+                    json!(self.status_now()),
+                    json!(i64::from(reporting)),
+                ],
             )?
             .pop()
             .ok_or_else(not_found)?;
@@ -248,7 +254,7 @@ impl Operation<'_> {
             return Err(not_found());
         }
         let rows = self.query(
-            &format!("SELECT {HOST_FIELDS} FROM managed_status_hosts
+            &format!("SELECT {HOST_FIELDS},snapshot FROM managed_status_hosts
                       WHERE task_id=?1 AND reader=?2 AND revoked_at IS NULL AND expires_at>?3 ORDER BY host"),
             &[json!(task),json!(reader),json!(now)],
         )?;

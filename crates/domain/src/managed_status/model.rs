@@ -118,7 +118,11 @@ impl Snapshot {
 
 impl Agent {
     fn valid(&self, observed_at: i64) -> bool {
-        identifier(&self.id)
+        (1..=64).contains(&self.id.len())
+            && self
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
             && self
                 .progress
                 .is_none_or(|progress| progress <= MAX_UNSIGNED)

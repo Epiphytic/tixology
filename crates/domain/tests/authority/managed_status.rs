@@ -156,3 +156,161 @@ fn managed_status_revocation_remains_available_after_reader_loses_access() {
     assert_eq!(get(&mut host, GRANDCHILD, "", 200), json!({"items":[]}));
     post(&mut host, OP, "/grants", binding(), 409);
 }
+
+fn submit_pending(host: &mut Host, task: &str, audience: &str, lease: &Value) {
+    use sha2::{Digest, Sha256};
+    let route = format!("/tasks/{task}/managed-commands");
+    let operation = format!("op-{task}-{audience}");
+    let mut command = json!({
+        "grant":format!("g-{task}-{audience}"),"issuer":ROOT,"target":CHILD,
+        "audience":audience,"command":"ping","generation":lease["generation"],"expires_at":20_000
+    });
+    host.invoke(OP, "POST", &format!("{route}/grants"), command.clone(), 201);
+    command["operation"] = json!(operation);
+    command["payload"] = json!("do not disclose");
+    command["digest"] = json!(format!("{:x}", Sha256::digest("do not disclose")));
+    host.invoke(ROOT, "POST", &route, command, 201);
+}
+
+#[test]
+fn managed_status_pending_count_matches_task_target_and_audience() {
+    let mut host = setup();
+    post(&mut host, OP, "/grants", binding(), 201);
+    let mut divergent_reporter = binding();
+    divergent_reporter["host"] = json!("beta");
+    divergent_reporter["reporter"] = json!(ROOT);
+    post(&mut host, OP, "/grants", divergent_reporter, 201);
+    let mut other_audience = binding();
+    other_audience["host"] = json!("gamma");
+    post(&mut host, OP, "/grants", other_audience, 201);
+    let lease = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/legacy/claim",
+        json!({"lease_seconds":5}),
+        200,
+    );
+    submit_pending(&mut host, "legacy", "alpha", &lease);
+    submit_pending(&mut host, "legacy", "beta", &lease);
+    submit_pending(&mut host, "legacy", "unbound", &lease);
+
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"other","path":"/task/other/","title":"Other"}),
+        201,
+    );
+    host.invoke(
+        ROOT,
+        "POST",
+        "/grants",
+        grant(
+            "other-reader",
+            "root-task",
+            CHILD,
+            "/task/other/",
+            &["read", "claim"],
+        ),
+        201,
+    );
+    let other = host.invoke(
+        CHILD,
+        "POST",
+        "/tasks/other/claim",
+        json!({"lease_seconds":5}),
+        200,
+    );
+    submit_pending(&mut host, "other", "alpha", &other);
+
+    for (name, count) in [("alpha", 1), ("beta", 0), ("gamma", 0)] {
+        let report = get(&mut host, GRANDCHILD, &format!("/{name}"), 200);
+        assert_eq!(report["pending_commands"], count);
+        assert!(!report.to_string().contains("do not disclose"));
+    }
+    let list = get(&mut host, GRANDCHILD, "", 200);
+    assert_eq!(list["items"].as_array().unwrap().len(), 3);
+    assert_eq!(list["items"][0]["pending_commands"], 1);
+    host.now = 6;
+    assert_eq!(
+        get(&mut host, GRANDCHILD, "/alpha", 200)["pending_commands"],
+        0
+    );
+}
+
+#[test]
+fn managed_status_accepts_batched_refreshes_and_bounds_the_queue() {
+    let mut host = setup();
+    post(&mut host, OP, "/grants", binding(), 201);
+    let fresh: Vec<_> = (0..8).map(|index| format!("{index:032x}")).collect();
+    for nonce in &fresh {
+        post(
+            &mut host,
+            GRANDCHILD,
+            "/alpha/refresh",
+            json!({"nonce":nonce}),
+            200,
+        );
+    }
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/alpha/refresh",
+        json!({"nonce":B}),
+        429,
+    );
+    let names: Vec<_> = fresh.iter().map(String::as_str).collect();
+    let mut sample = snapshot(1_000, &names, "v2.1+preview");
+    sample["agents"][0]["id"] = json!("builder.linux");
+    let mut invalid = sample.clone();
+    invalid["agents"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("progress");
+    post(&mut host, CHILD, "/alpha/snapshot", invalid, 400);
+    let mut invalid = sample.clone();
+    invalid["agents"]
+        .as_array_mut()
+        .unwrap()
+        .extend(sample["agents"].as_array().unwrap().iter().cloned());
+    post(&mut host, CHILD, "/alpha/snapshot", invalid, 400);
+    post(&mut host, CHILD, "/alpha/snapshot", sample.clone(), 200);
+    assert_eq!(
+        get(&mut host, CHILD, "/alpha/requests", 200),
+        json!({"nonces":[]})
+    );
+    for nonce in &fresh {
+        let follow = get(
+            &mut host,
+            GRANDCHILD,
+            &format!("/alpha/follow/{nonce}"),
+            200,
+        );
+        assert_eq!(follow["status"], "current");
+        assert_eq!(follow["snapshot"], sample);
+    }
+    host.now = 16;
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/alpha/refresh",
+        json!({"nonce":B}),
+        200,
+    );
+    post(
+        &mut host,
+        GRANDCHILD,
+        "/alpha/refresh",
+        json!({"nonce":fresh[0]}),
+        409,
+    );
+    let retained: i64 = host
+        .conn
+        .query_row(
+            "SELECT count(*) FROM managed_status_refreshes WHERE snapshot IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(retained, 0);
+}
