@@ -98,7 +98,10 @@ def read_receipt(path):
 
 
 def matching_stage(state, identity):
-    row = registry.pending(state) if state else None
+    rejected = registry.registry(state)["rejected"] if state else ()
+    if identity["commit"] in rejected:
+        raise ValueError("staged release was rejected by the native launcher")
+    row = registry.pending(state, rejected) if state else None
     if row and all(row[key] == identity[key] for key in ("tag", "commit", "plugin_version")):
         try:
             anchor = registry.anchor(state, identity["commit"])
@@ -158,7 +161,7 @@ def guided_review(home, cwd, env, identity, staged, active):
               f"plugin {staged['plugin_version']}, {len(hooks)} hooks at {manifest}.", file=sys.stderr)
         if launcher.trusted_hooks(inventory, cwd, selection):
             return
-        if not sys.stdin.isatty():
+        if not (sys.stdin.isatty() and sys.stderr.isatty()):
             raise ValueError("native trust review requires an interactive terminal")
         if launcher.marketplace_guard(home) != (guard, False):
             raise ValueError("marketplace changed before native review")
@@ -330,7 +333,7 @@ def fresh_session(home, cwd, env, scope, commit, plugin_version):
     selected = native.selection
     if selected is None:
         raise ValueError(f"activation of agent-turn@{registry.alias(commit)} held. "
-                         "Check the selector diagnostics. Retry this command with --review in a terminal to inspect /hooks and resume.")
+                         "Check the selector diagnostics. For pending trust only, use --review in a terminal to inspect /hooks and resume.")
     bound = False
     try:
         manifest = selected.hook_path.resolve(strict=True)

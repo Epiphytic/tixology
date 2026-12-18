@@ -429,11 +429,17 @@ def signed_cli(args):
     return cli
 
 
+def check_capacity(publisher, source, raw):
+    command = [*publisher.command(REPOSITORY_SPEC, source), "--check"]
+    return json.loads(subprocess.check_output(command, input=raw))
+
+
 def publish(args):
     repo = args.repo.resolve()
     backfill_revision = getattr(args, "backfill_history", None)
     backfill = backfill_revision is not None
-    revision = backfill_revision if backfill else args.revision
+    preview = getattr(args, "check", None)
+    revision = preview if preview is not None else backfill_revision if backfill else args.revision
     if not COMMIT_SHA.fullmatch(revision):
         raise ValueError("use the full reviewed main commit")
 
@@ -448,7 +454,10 @@ def publish(args):
                 environment["GIT_GRAFT_FILE"] = os.devnull
         return subprocess.check_output(["git", "-C", repo, *options, *command], env=environment)
 
-    if backfill:
+    if preview is not None:
+        def verify_revision():
+            raise ValueError("capacity checks cannot publish")
+    elif backfill:
         verify_revision = pin_backfill_main(git_output, revision)
     else:
         def verify_revision():
@@ -460,6 +469,8 @@ def publish(args):
     if git_output("cat-file", "-t", revision) != b"commit\n":
         raise ValueError("use the full reviewed main commit")
     families = ("history",) if backfill else ("history", "vocabulary", "specification")
+    if preview is not None:
+        families = ("vocabulary", "specification")
     graphs = {
         name: read_ontology(lambda path: read_tree_file(git_output, revision, path), name)
         for name in families
@@ -482,7 +493,9 @@ def publish(args):
                     raise ValueError(f"ambiguous repository history source prefix: {prefix}")
             source = f"history-{prefix}"
 
-        if immutable:
+        if preview is not None:
+            result = check_capacity(publisher, source, raw)
+        elif immutable:
             result = publish_history(raw, source, publisher)
         else:
             result = publisher.reconcile(destination, source, raw)
@@ -491,7 +504,7 @@ def publish(args):
         print(json.dumps(dict(revision=revision, source=source, destination=destination, result=result,
                               git_file_sha256=digest(ontology.root), graph_input_sha256=digest(raw),
                               git_files=ontology.paths)), flush=True)
-    if not backfill:
+    if not backfill and preview is None:
         verify_revision()
 
 
@@ -499,6 +512,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path.cwd())
     action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--check", metavar="FULL_SHA",
+                        help="measure vocabulary and specification including imports without publishing")
     action.add_argument("--revision", help="publish the reviewed main commit")
     action.add_argument("--backfill-history", metavar="FULL_SHA",
                         help="recover an immutable history snapshot from an earlier main commit")

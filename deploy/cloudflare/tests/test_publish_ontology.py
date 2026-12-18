@@ -35,6 +35,18 @@ class Publication(unittest.TestCase):
     def assert_mutable_source_fits(self, graph):
         self.assertLessEqual(len(graph), 10_240)
 
+    def test_check_uses_complete_mutable_graphs_without_publication(self):
+        repo = SCRIPT.parents[2]
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+        args = SimpleNamespace(repo=repo, check=sha, tix="tix", origin="https://example.invalid",
+                               project="test", profile=None)
+        with patch.object(publication.SignedPublication, "reconcile", side_effect=AssertionError), \
+                patch.object(publication, "publish_history", side_effect=AssertionError), \
+                patch.object(publication, "check_capacity", return_value={"fits": True}) as check:
+            publication.publish(args)
+        self.assertEqual([c.args[1] for c in check.call_args_list], ["vocabulary", "specification"])
+        self.assertGreater(len(check.call_args_list[1].args[2]), 1000000)
+
     def test_mutable_source_statement_boundary(self):
         graph = Graph()
         subject, predicate = URIRef("urn:subject"), URIRef("urn:predicate")

@@ -194,7 +194,8 @@ class AdoptionTest(unittest.TestCase):
                 patch.object(adoption.registry, "cancel") as cancel, \
                 patch.object(adoption.launcher, "native_rpc") as rpc, \
                 patch.object(adoption.subprocess, "run") as run, \
-                patch.object(adoption.sys.stdin, "isatty", return_value=True):
+                patch.object(adoption.sys.stdin, "isatty", return_value=True), \
+                patch.object(adoption.sys.stderr, "isatty", return_value=False) as tty:
             rpc.return_value.__enter__.return_value.return_value = {"data": [entry]}
             def review():
                 return adoption.adopt(self.repo, self.env, 42, review=True)
@@ -203,11 +204,15 @@ class AdoptionTest(unittest.TestCase):
                 review()
             run.assert_not_called()
             hook["sourcePath"] = str(selection.hook_path)
+            with self.assertRaisesRegex(ValueError, "interactive terminal"):
+                review()
+            run.assert_not_called()
+            tty.return_value = True
             with self.assertRaisesRegex(ValueError, "trust"):
                 review()
             adoption.fresh_session.assert_not_called()
             self.assertEqual(adoption.registry.registry(self.state)["active"], PREDECESSOR)
-            self.assertEqual(cancel.call_count, 2)
+            self.assertEqual(cancel.call_count, 3)
             self.assertNotIn("TIXOLOGY_SESSION_CAPABILITY", run.call_args.kwargs["env"])
             self.assertIn("--no-daemon", run.call_args.args[0])
             self.assertIn(selection.options[1], run.call_args.args[0])
@@ -215,6 +220,14 @@ class AdoptionTest(unittest.TestCase):
             self.assertEqual(review()["session"], SESSION)
             self.assertEqual(self.native_config.read_bytes(), self.original_config)
             self.assertEqual(sum(args[0] == "bash" for args in self.calls), 1)
+
+    def test_rejected_release_identified_without_native_launch(self):
+        state = adoption.registry.registry(self.state)
+        state["rejected"] = [COMMIT]
+        adoption.registry.write_registry(self.state, state)
+        with self.assertRaisesRegex(ValueError, "rejected"):
+            self.adopt()
+        adoption.fresh_session.assert_not_called()
 
     def test_version_mismatch_leaves_no_receipt(self):
         self.version = "tix 1.2.2"
