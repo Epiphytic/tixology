@@ -10,7 +10,7 @@ mod recovery_guard;
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;
 
-const RECOVERY_FORMAT: u32 = 1;
+use tixology_agent_upgrade::RECOVERY_FORMAT;
 
 fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()

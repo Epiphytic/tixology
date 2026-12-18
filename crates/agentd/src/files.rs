@@ -132,6 +132,11 @@ impl Root {
         }
     }
 
+    pub fn accepted_desired(&self) -> Result<Option<Desired>> {
+        let path = self.0.join("desired.json");
+        existing(&path)?.map(|_| read_desired(&path)).transpose()
+    }
+
     pub fn persist(&self, desired: &Desired) -> Result<()> {
         let bytes = serde_json::to_vec(desired)?;
         self.write_snapshot(

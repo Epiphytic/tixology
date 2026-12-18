@@ -103,6 +103,8 @@ fn pause_fences_live_writes_and_paused_start_does_not_create_desired_state() {
     assert_eq!(doctor["paused"], true);
     assert_eq!(doctor["daemon"], "running");
     json(RECOVER, root, &["resume"]);
+    assert_eq!(json(RECOVER, root, &["doctor"])["paused"], false);
+    assert!(!root.join("desired.json").exists());
     let status = json(DAEMON, root, &["notify", "listener"]);
     assert_eq!(status["paused"], false);
     assert_eq!(status["revision"], 1);
@@ -115,4 +117,106 @@ fn pause_fences_live_writes_and_paused_start_does_not_create_desired_state() {
     let doctor = json(RECOVER, root, &["doctor"]);
     assert_eq!(doctor["daemon"], "stale_socket");
     assert_eq!(doctor["paused"], true);
+}
+
+#[test]
+fn verifies_candidate_digest_and_rolls_back_without_executing_broken_daemon() {
+    use sha2::{Digest, Sha256};
+
+    let install = tempfile::tempdir_in(std::env::home_dir().unwrap()).unwrap();
+    let directory = install.path();
+    let daemon = directory.join("tix-agentd");
+    let recover = directory.join("tix-agent-recover");
+    fs::copy(DAEMON, &daemon).unwrap();
+    fs::copy(RECOVER, &recover).unwrap();
+    let recover = recover.to_str().unwrap();
+    let original = fs::read(&daemon).unwrap();
+    let state = root();
+    let state = state.path();
+    let candidate = directory.join("candidate");
+    let executed = directory.join("candidate-executed");
+    let candidate_bytes = format!(
+        "#!/bin/sh\nif [ \"$1\" = \"--recovery-format\" ]; then\n  : > '{}'\n  printf '1\\n'\n  exit 0\nfi\nexit 61\n",
+        executed.display(),
+    );
+    fs::write(&candidate, &candidate_bytes).unwrap();
+    fs::set_permissions(&candidate, Permissions::from_mode(0o700)).unwrap();
+    let candidate = candidate.canonicalize().unwrap();
+    let candidate = candidate.to_str().unwrap();
+    let checksum = format!("{:x}", Sha256::digest(candidate_bytes.as_bytes()));
+    let wrong = "0".repeat(64);
+
+    json(recover, state, &["pause"]);
+    assert!(
+        !invoke(
+            recover,
+            state,
+            &["upgrade", "--candidate", candidate, "--sha256", &wrong]
+        )
+        .status
+        .success()
+    );
+    assert!(!executed.exists(), "candidate ran before its digest check");
+    assert_eq!(fs::read(&daemon).unwrap(), original);
+    let restored = json(recover, state, &["reconcile"]);
+    assert_eq!(restored["next"], "no_interrupted_upgrade");
+
+    let upgraded = json(
+        recover,
+        state,
+        &["upgrade", "--candidate", candidate, "--sha256", &checksum],
+    );
+    assert_eq!(upgraded["phase"], "swapped");
+    assert!(executed.exists());
+    assert_eq!(fs::read(&daemon).unwrap(), candidate_bytes.as_bytes());
+    let doctor = json(recover, state, &["doctor"]);
+    assert_eq!(doctor["upgrade"]["phase"], "swapped");
+    assert!(!invoke(recover, state, &["resume"]).status.success());
+    assert!(!invoke(recover, state, &["verify"]).status.success());
+    fs::remove_file(&executed).unwrap();
+    assert_eq!(json(recover, state, &["rollback"])["phase"], "rolled_back");
+    assert!(!executed.exists(), "rollback executed the broken daemon");
+    assert_eq!(fs::read(&daemon).unwrap(), original);
+    assert_eq!(json(recover, state, &["resume"])["paused"], false);
+}
+
+#[test]
+fn optional_journal_inspection_has_only_redacted_counts() {
+    let directory = root();
+    let state = directory.path();
+    let journal = state.join("journal.sqlite3");
+    drop(tixology_agent_journal::Journal::create(&journal, "secret-instance", 3).unwrap());
+    let journal = journal.to_str().unwrap();
+    let before: Vec<_> = fs::read_dir(state)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    let reply = json(
+        RECOVER,
+        state,
+        &[
+            "inspect",
+            "--journal",
+            journal,
+            "--instance",
+            "secret-instance",
+            "--generation",
+            "3",
+            "--watermark",
+            "0",
+        ],
+    );
+    assert_eq!(reply["journal"]["generation"], 3);
+    assert_eq!(reply["journal"]["held_effects"], 0);
+    let encoded = serde_json::to_string(&reply).unwrap();
+    assert!(!encoded.contains("secret-instance"));
+    assert!(!encoded.contains(journal));
+    assert!(!state.join("desired.json").exists());
+    for name in ["recovery.lock", "daemon.lock"] {
+        assert!(
+            !state.join(name).exists(),
+            "inspection unexpectedly created {name}"
+        );
+    }
+    assert!(before.iter().any(|entry| entry == "journal.sqlite3"));
 }

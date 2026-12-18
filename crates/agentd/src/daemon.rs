@@ -237,8 +237,9 @@ pub async fn run(root: &Root) -> Result<()> {
                         continue;
                     }
                 };
-                let read_only = matches!(&command.request, Request::Status | Request::LifecycleStatus { .. });
-                let _gate = if !read_only || (!paused && supervisor.is_none()) {
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. });
+                let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
+                let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
                         Ok(gate) => Some(gate),
                         Err(error) => {
@@ -249,12 +250,12 @@ pub async fn run(root: &Root) -> Result<()> {
                 } else {
                     None
                 };
-                if supervisor.is_none() && !paused {
+                if needs_activation {
                     supervisor = Some(activate(root)?);
                 }
                 let Some(supervisor) = supervisor.as_mut() else {
                     let reply = match command.request {
-                        Request::Status => Reply::Success(Supervisor::default().status(true)),
+                        Request::Status | Request::RecoveryStatus => Reply::Success(Supervisor::default().status(paused)),
                         _ => Reply::Error { error: "daemon is paused for recovery".into() },
                     };
                     let _ = command.respond.send(reply);
@@ -265,7 +266,7 @@ pub async fn run(root: &Root) -> Result<()> {
                         let _ = command.respond.send(Reply::Success(supervisor.status(paused)));
                         break;
                     }
-                    Request::Status => Ok(Reply::Success(supervisor.status(paused))),
+                    Request::Status | Request::RecoveryStatus => Ok(Reply::Success(supervisor.status(paused))),
                     Request::Notify { id } => supervisor.notify(&id).await
                         .map(|()| Reply::Success(supervisor.status(paused))),
                     Request::LifecycleStatus { id } => supervisor.active_lifecycle()

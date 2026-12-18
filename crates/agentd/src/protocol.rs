@@ -24,6 +24,7 @@ const MAX_REPLY: usize = 65_536;
 #[serde(tag = "command", rename_all = "snake_case", from = "RequestFields")]
 pub enum Request {
     Status,
+    RecoveryStatus,
     Reload,
     Notify { id: String },
     LifecycleStatus { id: String },
@@ -38,6 +39,7 @@ pub enum Request {
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestFields {
     Status {},
+    RecoveryStatus {},
     Reload {},
     Notify { id: String },
     LifecycleStatus { id: String },
@@ -50,6 +52,7 @@ impl From<RequestFields> for Request {
     fn from(value: RequestFields) -> Self {
         match value {
             RequestFields::Status {} => Self::Status,
+            RequestFields::RecoveryStatus {} => Self::RecoveryStatus,
             RequestFields::Reload {} => Self::Reload,
             RequestFields::Notify { id } => Self::Notify { id },
             RequestFields::LifecycleStatus { id } => Self::LifecycleStatus { id },

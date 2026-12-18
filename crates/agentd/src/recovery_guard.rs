@@ -11,6 +11,7 @@ use crate::{
 };
 
 const PAUSE: &str = "recovery.paused";
+const UPGRADE_PENDING: &str = "recovery.upgrade-pending";
 const RECOVERY_LOCK: &str = "recovery.lock";
 
 fn lock(path: &Path, mode: libc::c_int, create: bool) -> Result<Option<File>> {
@@ -44,8 +45,20 @@ pub fn inspect_lock(root: &Root) -> Result<Option<File>> {
     lock(&root.path().join(RECOVERY_LOCK), libc::LOCK_SH, false)
 }
 
+pub fn offline_existing(root: &Root) -> Result<Option<File>> {
+    lock(&root.path().join("daemon.lock"), libc::LOCK_EX, false)
+}
+
+pub fn executable_lock(path: &Path, create: bool) -> Result<Option<File>> {
+    lock(
+        &path.with_file_name(".tix-agentd-recovery.lock"),
+        libc::LOCK_EX,
+        create,
+    )
+}
+
 pub fn daemon_held(root: &Root) -> Result<bool> {
-    match lock(&root.path().join("daemon.lock"), libc::LOCK_EX, false) {
+    match offline_existing(root) {
         Ok(_) => Ok(false),
         Err(error)
             if error
@@ -59,10 +72,18 @@ pub fn daemon_held(root: &Root) -> Result<bool> {
 }
 
 pub fn paused(root: &Root) -> Result<bool> {
-    if let Some(metadata) = existing(&root.path().join(PAUSE))? {
+    marker(root, PAUSE)
+}
+
+pub fn upgrade_pending(root: &Root) -> Result<bool> {
+    marker(root, UPGRADE_PENDING)
+}
+
+fn marker(root: &Root, name: &str) -> Result<bool> {
+    if let Some(metadata) = existing(&root.path().join(name))? {
         private_file(&metadata)?;
         if metadata.len() != 0 {
-            return Err("invalid recovery pause marker".into());
+            return Err("invalid recovery state marker".into());
         }
         return Ok(true);
     }
@@ -87,8 +108,17 @@ pub fn write_gate(root: &Root) -> Result<File> {
 
 /// Caller holds the exclusive recovery lock.
 pub fn set_paused(root: &Root, enable: bool) -> Result<()> {
-    let path = root.path().join(PAUSE);
-    match (enable, paused(root)?) {
+    set_marker(root, PAUSE, enable)
+}
+
+/// Caller holds the exclusive recovery lock.
+pub fn set_upgrade_pending(root: &Root, enable: bool) -> Result<()> {
+    set_marker(root, UPGRADE_PENDING, enable)
+}
+
+fn set_marker(root: &Root, name: &str, enable: bool) -> Result<()> {
+    let path = root.path().join(name);
+    match (enable, marker(root, name)?) {
         (true, false) => {
             OpenOptions::new()
                 .write(true)

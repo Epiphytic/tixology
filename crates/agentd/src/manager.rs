@@ -71,7 +71,7 @@ pub fn checked_executable() -> Result<PathBuf> {
     validate_executable(&std::env::current_exe()?)
 }
 
-fn validate_executable(path: &Path) -> Result<PathBuf> {
+pub(crate) fn validate_executable(path: &Path) -> Result<PathBuf> {
     let executable = path.canonicalize()?;
     let metadata = fs::symlink_metadata(&executable)?;
     if !metadata.is_file()
@@ -448,15 +448,22 @@ fn manage(
 }
 
 pub fn local_action(action: Action, root: &Root) -> Result<()> {
+    local_action_at(action, root, &checked_executable()?)
+}
+
+pub(crate) fn local_action_at(action: Action, root: &Root, executable: &Path) -> Result<()> {
     if uid() == 0 {
         return Err("service manager actions require a non-root user".into());
+    }
+    if validate_executable(executable)? != executable {
+        return Err("service executable must match the exact installed sibling".into());
     }
     let home = std::env::home_dir().ok_or("missing user home directory")?;
     manage(
         Manager::local(),
         action,
         root.path(),
-        &checked_executable()?,
+        executable,
         &home,
         &mut NativeRunner,
     )

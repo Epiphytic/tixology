@@ -1,0 +1,111 @@
+use super::*;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, Permissions},
+    io::{BufRead, BufReader, Write},
+    os::unix::{fs::PermissionsExt, net::UnixListener},
+    sync::mpsc,
+};
+
+fn private_file(path: &Path, bytes: &[u8], mode: u32) {
+    fs::write(path, bytes).unwrap();
+    fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
+}
+
+#[test]
+fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verification() {
+    let dir = tempfile::Builder::new()
+        .prefix("tad-verify-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    fs::set_permissions(dir.path(), Permissions::from_mode(0o700)).unwrap();
+    let root = Root::open(dir.path()).unwrap();
+    let home = std::env::home_dir().unwrap();
+    let installed = tempfile::tempdir_in(home).unwrap();
+    let installed_path = installed.path().canonicalize().unwrap();
+    let daemon = installed_path.join("tix-agentd");
+    let candidate = installed_path.join("candidate");
+    private_file(&daemon, b"prior", 0o700);
+    private_file(&candidate, b"candidate", 0o700);
+    private_file(&root.path().join("config.json"), br#"{"agents":[]}"#, 0o600);
+    {
+        let _recovery = recovery_guard::exclusive(&root).unwrap();
+        recovery_guard::set_paused(&root, true).unwrap();
+    }
+    operate(
+        &root,
+        &daemon,
+        Command::Upgrade {
+            candidate: candidate.clone(),
+            sha256: format!("{:x}", Sha256::digest(b"candidate")),
+            format_floor: 1,
+        },
+        |_| panic!("upgrade must not call the manager"),
+    )
+    .unwrap_err();
+    // These fixture files deliberately cannot run the real format probe.
+    // Establish a swap solely to check the recovery CLI health ordering.
+    {
+        let _recovery = recovery_guard::exclusive(&root).unwrap();
+        let _stopped = root.lock().unwrap();
+        let _binary = recovery_guard::executable_lock(&daemon, true).unwrap();
+        Upgrade::new(&daemon)
+            .unwrap()
+            .install(
+                &candidate,
+                &format!("{:x}", Sha256::digest(b"candidate")),
+                1,
+                |_| Ok(1),
+            )
+            .unwrap();
+    }
+    assert!(
+        operate(&root, &daemon, Command::Verify, |_| {
+            panic!("verify must not touch the manager before authenticated health")
+        })
+        .is_err()
+    );
+
+    let lock = root.lock().unwrap();
+    let listener = UnixListener::bind(root.socket()).unwrap();
+    let socket = crate::files::SocketPath::secure(root.socket()).unwrap();
+    let (stop_tx, stop_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = String::new();
+        BufReader::new(&stream).read_line(&mut request).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&request).unwrap()["command"],
+            "recovery_status"
+        );
+        writeln!(
+            stream,
+            "{{\"pid\":100,\"revision\":0,\"paused\":true,\"agents\":[]}}"
+        )
+        .unwrap();
+        stop_rx.recv_timeout(Duration::from_secs(4)).unwrap();
+        drop((socket, lock));
+    });
+    let mut server = Some(server);
+    operate(&root, &daemon, Command::Verify, |action| {
+        assert!(matches!(action, Action::Stop));
+        stop_tx.send(()).unwrap();
+        server.take().unwrap().join().unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert!(recovery_guard::paused(&root).unwrap());
+    assert!(!recovery_guard::upgrade_pending(&root).unwrap());
+    let _recovery = recovery_guard::exclusive(&root).unwrap();
+    let _stopped = root.lock().unwrap();
+    let _binary = recovery_guard::executable_lock(&daemon, true).unwrap();
+    assert_eq!(
+        Upgrade::new(&daemon)
+            .unwrap()
+            .status()
+            .unwrap()
+            .unwrap()
+            .phase,
+        Phase::Verified
+    );
+}
