@@ -25,7 +25,10 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Run the listener in the foreground.
-    Run,
+    Run {
+        #[arg(long, hide = true)]
+        managed_launchd: bool,
+    },
     /// Report the running listener's revision and agents.
     Status,
     /// Accept an updated config.json.
@@ -72,7 +75,7 @@ fn execute(cli: Cli) -> Result<()> {
             );
             return Ok(());
         }
-        Command::Run => return runtime()?.block_on(daemon::run(&root)),
+        Command::Run { .. } => return runtime()?.block_on(daemon::run(&root)),
         Command::Status => Request::Status,
         Command::Notify { id } => Request::Notify { id },
         Command::Reload => Request::Reload,
@@ -89,14 +92,67 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-fn main() -> ExitCode {
-    // Apply a private default before configuring sockets or starting Tokio.
-    unsafe { libc::umask(0o077) };
-    match execute(Cli::parse()) {
+fn exit_status(cli: Cli) -> ExitCode {
+    let managed_launchd = matches!(
+        cli.command,
+        Command::Run {
+            managed_launchd: true
+        }
+    );
+    match execute(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("tix-agentd: {error}");
-            ExitCode::FAILURE
+            // launchd restarts failed jobs. Leave malformed persisted or initial
+            // configuration stopped until the operator fixes it and starts again.
+            if managed_launchd && error.is::<files::InvalidConfiguration>() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
+    }
+}
+
+fn main() -> ExitCode {
+    // Apply a private default before configuring sockets or starting Tokio.
+    unsafe { libc::umask(0o077) };
+    exit_status(Cli::parse())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{ffi::OsStr, fs, os::unix::fs::PermissionsExt};
+
+    fn run_command(path: &std::path::Path, managed: bool) -> Cli {
+        let mut args = vec![
+            OsStr::new("tix-agentd"),
+            OsStr::new("--root"),
+            path.as_os_str(),
+            OsStr::new("run"),
+        ];
+        if managed {
+            args.push(OsStr::new("--managed-launchd"));
+        }
+        Cli::try_parse_from(args).unwrap()
+    }
+
+    #[test]
+    fn launchd_stops_on_invalid_configuration_but_retries_other_startup_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        let path = root.join("config.json");
+        fs::write(&path, b"malformed config").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(exit_status(run_command(root, false)), ExitCode::FAILURE);
+        assert_eq!(exit_status(run_command(root, true)), ExitCode::SUCCESS);
+
+        let protected = Root::open(root).unwrap();
+        let lock_path = root.join("daemon.lock");
+        fs::set_permissions(lock_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let _lock = protected.lock().unwrap();
+        assert_eq!(exit_status(run_command(root, true)), ExitCode::FAILURE);
     }
 }
