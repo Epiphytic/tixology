@@ -557,6 +557,11 @@ enum Command {
         /// Validate Turtle locally and print its v1 manifest and raw SHA-256
         #[arg(long)]
         preflight: bool,
+        /// Compare packed Turtle with signed staging limits without publishing.
+        /// Negative remaining counts indicate overflow. Current sizes require
+        /// verified whole-project read access. A withheld size appears as null.
+        #[arg(long, conflicts_with_all = ["preflight", "expected_version"])]
+        check: bool,
         /// Give a deliberate new multipart Turtle publication a distinct retry identity
         #[arg(long, conflicts_with = "preflight")]
         operation: Option<String>,
@@ -1395,7 +1400,7 @@ impl Command {
 
 enum ImportPreparation {
     Request(Request),
-    Stage(rdf_import::StagedImport),
+    Stage(rdf_import::StagedImport, bool),
     Preflight(Value),
 }
 
@@ -1410,6 +1415,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
         updated_at,
         base,
         preflight,
+        check,
         operation,
         expected_version,
     } = command
@@ -1425,6 +1431,9 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
     }
     if base.is_some() && format != "turtle" {
         return Err("--base requires turtle input".into());
+    }
+    if *check && format != "turtle" {
+        return Err("--check requires turtle input".into());
     }
     if *preflight && format != "turtle" {
         return Err("--preflight requires turtle input".into());
@@ -1462,7 +1471,8 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
                 "raw_sha256": hex::encode(raw_sha256(raw.as_bytes())?),
             }))));
         }
-        if operation.is_none()
+        if !*check
+            && operation.is_none()
             && expected_version.is_none()
             && let Some(content) = rdf_preflight::legacy_content(&raw, base.as_deref())?
         {
@@ -1482,7 +1492,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
             metadata["operation"] = operation.as_str().into();
         }
         return rdf_import::StagedImport::new(metadata, packed, *expected_version)
-            .map(ImportPreparation::Stage)
+            .map(|upload| ImportPreparation::Stage(upload, *check))
             .map(Some);
     }
 
@@ -2510,8 +2520,8 @@ fn run(
             let url = request.url(&origin, &project).map_err(input_error)?;
             return send(request, url, &credentials);
         }
-        Some(ImportPreparation::Stage(upload)) => {
-            return upload.publish(&origin, &project, &credentials);
+        Some(ImportPreparation::Stage(upload, check)) => {
+            return upload.publish(&origin, &project, &credentials, check);
         }
         Some(ImportPreparation::Preflight(_)) => unreachable!("preflight already returned"),
         None => {}
