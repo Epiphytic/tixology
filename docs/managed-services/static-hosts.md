@@ -86,6 +86,11 @@ applicant choose its own host identity.
 | Independent reviewer | Exclude the builder host from the allowed set. Require independent reviewer identity and grant lineage in the review workflow. |
 | Sticky or preferred | Prefer the specified host among eligible candidates. Keep alternatives in the allowed set. |
 
+Dedicated work requires the full enrolled budget to be available.
+Refuse a smaller capacity report even on an idle host. Reserving only
+the advertised amount could let another task share the host after a
+later capacity increase.
+
 For OS-sensitive work, require the OS in Tix and check the enrolled OS,
 architecture, runtime and sandbox locally. Refresh signed capacity after
 a host generation change. Keep quarantined assignments on hold.
@@ -95,8 +100,13 @@ submitting an exact claim, atomically persist the pending reservation and
 registry checkpoint. Keep the operation ID, task version, grant, prior
 generation and session signer stable across retries. Treat a lost reply
 as uncertain. Preserve the reservation and replay the same request
-through the authenticated adapter. Only a definitive refusal permits
-release without reconciling a lease.
+with `Placement::replay_pending`. Restore the original checkpoint and
+pending entry together. The adapter must verify that this entry is
+still pending through `is_pending`. The supervisor serializes writers.
+A refusal on replay leaves the slot held because the first request may
+have succeeded. Only a definitive refusal of the initial request permits
+release without reconciling a lease. If a pre-dispatch check fails
+after persistence, reconcile the saved entry before reusing the slot.
 
 Store accepted receipts privately. They contain lease tokens. Persist
 the acceptance and recheck connectivity, eligibility and freshness
