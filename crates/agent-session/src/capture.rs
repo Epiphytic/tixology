@@ -4,7 +4,7 @@
 use std::{
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, TryLockError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -35,6 +35,7 @@ pub struct CaptureMonitor {
     counters: Arc<Counters>,
     journal: Arc<Mutex<Option<CaptureJournal>>>,
     supervisor: String,
+    pin: Pin,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -46,6 +47,24 @@ pub struct CaptureHealth {
 }
 
 impl CaptureMonitor {
+    /// Persist this exact pin to reopen the same journal for authorized reads.
+    pub fn pin(&self) -> &Pin {
+        &self.pin
+    }
+
+    fn lock_journal(
+        &self,
+    ) -> tixology_agent_capture::Result<std::sync::MutexGuard<'_, Option<CaptureJournal>>> {
+        use tixology_agent_capture::Error;
+        if self.counters.closed.load(Ordering::Acquire) {
+            return Err(Error::Closed);
+        }
+        self.journal.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => Error::Busy,
+            TryLockError::Poisoned(_) => Error::Storage,
+        })
+    }
+
     pub fn health(&self) -> CaptureHealth {
         let closed = self.counters.closed.load(Ordering::Acquire);
         CaptureHealth {
@@ -57,14 +76,16 @@ impl CaptureMonitor {
     }
 
     /// Trusted supervisor only. The caller obtains current policy and
-    /// revocations independently; reader authorization is always audited by
-    /// the journal. When recording holds the journal the caller can retry Busy.
+    /// revocations independently. The journal audits authorized reads only.
+    /// Retry Busy while recording holds the journal. Closed is permanent for
+    /// this monitor; reopen the journal separately with its exact pin.
     pub fn transcript(
         &self,
         query: AccessQuery,
         access: Access<'_>,
     ) -> tixology_agent_capture::Result<Page> {
         use tixology_agent_capture::Error;
+        let mut guard = self.lock_journal()?;
         if access
             .admission
             .chain
@@ -73,36 +94,57 @@ impl CaptureMonitor {
         {
             return Err(Error::Denied);
         }
-        let mut guard = self.journal.try_lock().map_err(|_| Error::Busy)?;
-        guard
+        guard.as_mut().ok_or(Error::Closed)?.transcript(
+            query,
+            access,
+            now_ms().ok_or(Error::Clock)?,
+        )
+    }
+
+    /// Enforce retention on an idle stream from the trusted supervisor.
+    /// This can return Busy and never runs on the native turn path.
+    pub fn sweep_retention(&self) -> tixology_agent_capture::Result<()> {
+        use tixology_agent_capture::Error;
+        self.lock_journal()?
             .as_mut()
-            .ok_or(Error::Busy)?
-            .transcript(query, access, now_ms().ok_or(Error::Clock)?)
+            .ok_or(Error::Closed)?
+            .sweep_retention(now_ms().ok_or(Error::Clock)?)
     }
 
     /// Return the sequence for the next individually signed read request.
     pub fn next_access_sequence(&self) -> tixology_agent_capture::Result<u64> {
         use tixology_agent_capture::Error;
-        let guard = self.journal.try_lock().map_err(|_| Error::Busy)?;
-        guard.as_ref().ok_or(Error::Busy)?.next_access_sequence()
+        let guard = self.lock_journal()?;
+        guard.as_ref().ok_or(Error::Closed)?.next_access_sequence()
     }
 }
 
 impl ManagedSession {
-    /// A private stream pin derived from the complete trusted assignment.
-    /// Raw task IDs, executable paths, and native session IDs aren't stored as
-    /// stream identifiers.
-    pub fn capture_pin(&self) -> Result<Pin> {
+    fn fresh_capture_pin(&self) -> Result<Pin> {
         let assignment = serde_json::to_vec(&self.assignment).map_err(|_| Error::Capture)?;
+        let full: [u8; 32] = Sha256::new()
+            .chain_update(b"tix-agent-capture-assignment-v1\0")
+            .chain_update(assignment)
+            .finalize()
+            .into();
+        let mut numeric = [0; 8];
+        numeric.copy_from_slice(&full[..8]);
+        // This compact label can collide. Authorization uses the complete
+        // stream subject, with a distinct random journal identity even when
+        // two launches have byte-identical assignment pins.
+        let assignment = (u64::from_be_bytes(numeric) & (i64::MAX as u64)).max(1);
+        let mut journal = [0; 16];
+        getrandom::fill(&mut journal).map_err(|_| Error::Capture)?;
         let subject = format!(
             "{:x}",
             Sha256::new()
-                .chain_update(b"tix-agent-capture-assignment-v1\0")
-                .chain_update(assignment)
+                .chain_update(b"tix-agent-capture-instance-v1\0")
+                .chain_update(full)
+                .chain_update(journal)
                 .finalize()
         );
         Ok(Pin {
-            assignment: self.assignment.generation,
+            assignment,
             stream: Stream {
                 subject: format!(
                     "urn:tixology:managed:resource/{}/session/{subject}",
@@ -124,31 +166,31 @@ impl ManagedSession {
             return Err(Error::Capture);
         }
         let parent = path.parent().ok_or(Error::Capture)?;
-        if std::fs::canonicalize(parent)
-            .map_err(|_| Error::Capture)?
-            .as_os_str()
-            != parent.as_os_str()
-            || [
-                &self.assignment.launch.worktree,
-                &self.assignment.launch.home,
-            ]
-            .into_iter()
-            .any(|root| path.starts_with(root))
-        {
+        let parent = std::fs::canonicalize(parent).map_err(|_| Error::Capture)?;
+        let name = path.file_name().ok_or(Error::Capture)?;
+        let canonical = parent.join(name);
+        if canonical.as_os_str() != path.as_os_str() {
             return Err(Error::Capture);
         }
-        let journal = CaptureJournal::create(
-            path,
-            &self.capture_pin()?,
-            limits,
-            now_ms().ok_or(Error::Capture)?,
-        )
-        .map_err(|_| Error::Capture)?;
+        for root in [
+            &self.assignment.launch.worktree,
+            &self.assignment.launch.home,
+        ] {
+            let root = std::fs::canonicalize(root).map_err(|_| Error::Capture)?;
+            if canonical.starts_with(root) {
+                return Err(Error::Capture);
+            }
+        }
+        let pin = self.fresh_capture_pin()?;
+        let journal =
+            CaptureJournal::create(&canonical, &pin, limits, now_ms().ok_or(Error::Capture)?)
+                .map_err(|_| Error::Capture)?;
         let (observer, observations) = observation_channel(CHANNEL_DEPTH).ok_or(Error::Capture)?;
         let monitor = CaptureMonitor {
             counters: Arc::new(Counters::default()),
             journal: Arc::new(Mutex::new(Some(journal))),
             supervisor: self.assignment.operator.clone(),
+            pin,
         };
         let sink = monitor.clone();
         std::thread::Builder::new()
@@ -203,6 +245,7 @@ fn write(journal: &mut CaptureJournal, kind: EventKind, counters: &Counters) -> 
 fn kind(event: Observation) -> EventKind {
     match event {
         Observation::Startup => EventKind::Startup,
+        Observation::StartupProbe => EventKind::StartupProbe,
         Observation::User => EventKind::User,
         Observation::Assistant => EventKind::Assistant,
         Observation::Tool => EventKind::Tool,

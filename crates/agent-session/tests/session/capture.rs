@@ -38,10 +38,12 @@ fn all_native_engines_store_only_ordered_capture_metadata() {
             fixture.authority_config(),
         )
         .unwrap();
-        let pin = session.capture_pin().unwrap();
-        assert_eq!(pin.assignment, fixture.assignment.generation);
-        assert_ne!(pin.stream.subject, fixture.assignment.id);
         let monitor = session.enable_capture(&path, Limits::default()).unwrap();
+        assert_ne!(monitor.pin().stream.subject, fixture.assignment.id);
+        assert_eq!(
+            monitor.pin().stream.generation,
+            fixture.assignment.generation
+        );
         session.start(&fixture.signed_brief()).unwrap();
         session
             .enqueue("do-not-store", "CAPTURE_PROMPT_CANARY")
@@ -69,6 +71,10 @@ fn all_native_engines_store_only_ordered_capture_metadata() {
             .iter()
             .position(|event| *event == EventKind::User)
             .unwrap();
+        assert_eq!(
+            events[..user].contains(&EventKind::StartupProbe),
+            engine == Engine::Claude
+        );
         let after_prompt = &events[user + 1..];
         for expected in [
             EventKind::Assistant,
@@ -156,8 +162,8 @@ fn live_transcript_checks_permissions_and_revocations_and_reopens_with_gap() {
         fixture.authority_config(),
     )
     .unwrap();
-    let pin = session.capture_pin().unwrap();
     let monitor = session.enable_capture(&path, Limits::default()).unwrap();
+    let pin = monitor.pin().clone();
     session.start(&fixture.signed_brief()).unwrap();
     let now_ms = || {
         u64::try_from(
@@ -281,6 +287,28 @@ fn live_transcript_checks_permissions_and_revocations_and_reopens_with_gap() {
     assert!(session.drive_next().unwrap().is_some());
     drop(session);
     wait_for_capture(&monitor);
+    assert_eq!(monitor.next_access_sequence(), Err(CaptureError::Closed));
+    let reader = CaptureJournal::open_for_read(&path, &pin, Limits::default(), now_ms()).unwrap();
+    assert_eq!(reader.audit_page(0, 8).unwrap().len(), 1);
+    drop(reader);
+    {
+        let conn = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let last: String = conn
+            .query_row(
+                "SELECT kind FROM events ORDER BY seq DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(
+            serde_json::from_str::<EventKind>(&last).unwrap(),
+            EventKind::GapRestart
+        );
+    }
     let journal = CaptureJournal::open(&path, &pin, Limits::default(), now_ms()).unwrap();
     assert_eq!(journal.audit_page(0, 8).unwrap().len(), 1);
     drop(journal);
@@ -298,4 +326,36 @@ fn live_transcript_checks_permissions_and_revocations_and_reopens_with_gap() {
         serde_json::from_str::<EventKind>(&kind).unwrap(),
         EventKind::GapRestart
     );
+}
+
+#[test]
+fn identical_assignments_have_stable_numeric_labels_and_distinct_journal_streams() {
+    let fixture = Fixture::new();
+    let root = fixture._dir.path().canonicalize().unwrap();
+    let mut first = ManagedSession::create(
+        &root.join("queue-first"),
+        &fixture.assignment,
+        fixture.authority_config(),
+    )
+    .unwrap();
+    let mut second = ManagedSession::create(
+        &root.join("queue-second"),
+        &fixture.assignment,
+        fixture.authority_config(),
+    )
+    .unwrap();
+    let a = first
+        .enable_capture(&root.join("capture-first"), Limits::default())
+        .unwrap();
+    let b = second
+        .enable_capture(&root.join("capture-second"), Limits::default())
+        .unwrap();
+    assert_eq!(a.pin().assignment, b.pin().assignment);
+    assert_ne!(a.pin().stream, b.pin().stream);
+    let restored: tixology_agent_capture::Pin =
+        serde_json::from_value(serde_json::to_value(a.pin()).unwrap()).unwrap();
+    assert_eq!(&restored, a.pin());
+    drop((first, second));
+    wait_for_capture(&a);
+    wait_for_capture(&b);
 }

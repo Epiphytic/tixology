@@ -95,6 +95,10 @@ impl Wire {
         }
     }
 
+    pub(crate) fn mark_startup_probe(&self) {
+        self.emit(Observation::StartupProbe);
+    }
+
     pub(crate) fn mark_ready(&mut self) {
         self.ready = true;
         self.emit(Observation::Lifecycle);

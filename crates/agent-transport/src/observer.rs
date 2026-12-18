@@ -13,6 +13,7 @@ use crate::Engine;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Observation {
     Startup,
+    StartupProbe,
     User,
     Assistant,
     Tool,
