@@ -64,3 +64,15 @@ Run the representative 256-reservation workload with:
 cargo test --locked --release --manifest-path crates/agent-provider/Cargo.toml \
   profile_256_reservations -- --ignored --nocapture
 ```
+
+Connectors may reject an unapproved typed effect before it becomes pending
+using the pure `Adapter::accepts` hook. Network operations run after SQLite
+commits the intent. The ledger passes the current trusted time and a bounded
+call budget, and discards responses that arrive after that budget. The
+connector transport is responsible for honoring the deadline during I/O.
+A declared provider expiry also bounds the host enrollment.
+
+A definitive absence during exact managed drain inspection tombstones the
+owned resource. If the inspection belongs to a borrower, it tombstones both
+the borrower and the original owner in one transaction. Static inventory
+cannot be tombstoned by a connector reply.

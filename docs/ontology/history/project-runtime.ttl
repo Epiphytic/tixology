@@ -915,7 +915,9 @@ tx:history tx:includes tx:nativeSlotSchedulerMigrationChange .
 
 tx:nativeSlotSchedulerMigrationChange a tx:PullRequest ;
     rdfs:label "feat(pool): fence native scheduler migration and rollback" ;
-    tx:number 554 ; tx:state "open" ;
+    tx:number 554 ; tx:state "merged" ;
+    tx:mergeCommit commit:6c57c2211df2b4a2af1c69a9e800d93f444aec2b ;
+    tx:mergedAt "2026-12-18T11:30:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/554> ;
     tx:workItem "plan-8873bd70af48d91a9e3360c760053082090b99868359974f43cb3ba857bf5f15" ;
     tx:affects tx:managedAgentPool, tx:nativeSlotSchedulerMigration, tx:repositoryOntologies ;
@@ -926,3 +928,20 @@ tx:nativeSlotSchedulerMigrationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/crates/agent-pool/tests/migration.rs>,
         <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/qa/test_scheduler_guard.py>,
         <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/Makefile> .
+
+tx:history tx:includes tx:managedCloudInstancesChange .
+
+tx:managedCloudInstancesChange a tx:PullRequest ;
+    rdfs:label "feat(provider): reconcile cloud instance operations and eviction" ;
+    tx:number 555 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/555> ;
+    tx:workItem "plan-7372aa9613b18500a6bf47fb0677b7200b23452b32c54e4bc29ef1a25b82aa59" ;
+    tx:follows tx:managedCapacityProvidersChange ;
+    tx:affects tx:managedCloudInstances, tx:managedCapacityProviders, tx:repositoryOntologies ;
+    rdfs:comment "Add a typed cloud instance adapter. Check capacity before reservation and preserve charges during ambiguous operations. Require authoritative evidence of non-execution and a fresh precondition check because an inventory match after timeout cannot rule out delayed execution. Record the adapter boundary and PR 554 merge in both graphs." ;
+    tx:verification "Nine cloud tests passed on ARM64 macOS and Linux. Nine provider tests passed on macOS. Seven split QA checks, formatting and strict Clippy passed. The simulated API covered timeout recovery across reopen, confirmed expiry, eviction of borrowed capacity, rejected machine sizes and late or foreign replies. No live vendor API was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/555/files>,
+        <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-cloud/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-cloud/tests/cloud.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-cloud/tests/cloud/reconciliation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-provider/tests/provider.rs> .
