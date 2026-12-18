@@ -360,6 +360,7 @@ tx:managedLaunchTemplates a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
 tx:managedStaticHosts a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/lifecycle_fixture/host.rs> ;
     rdfs:label "Evaluate signed enrollment and reserve permanent host capacity" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:comment "Model up to 64 permanent macOS or Linux hosts per project. Verify operator signatures and require distinct host IDs, dedicated accounts and host keys. Accept host-signed totals only for a ready host with the current generation, an advancing capacity sequence and a validity window of at most 60 seconds. Bound total slots, CPU and memory by existing reservations and enrolled maxima. Check operating system, architecture, sandbox, runtime, capabilities and remaining capacity before reserving one host per live project work ID. Require the reservation revision to release it. A signed operator drain stops admissions. Require an idle drained host for maintenance. Return or retire only while idle and draining or in maintenance. Return advances the generation and requires a fresh report. Retirement is final. Restore an operator-signed checkpoint against an independently protected revision and digest. Callers verify actual installations and persist state. The library performs no provisioning, process launch or shutdown." ;
@@ -411,6 +412,9 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
 tx:localAgentLifecycle a tx:Capability ;
+    rdfs:comment "If the service dies after persisting an epoch but before binding the socket, restart skips that epoch and rejects its signed messages. If it dies after committing a hold but before replying, restart preserves the hold and rejects replay of the committed control sequence." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_crash_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py> ;
     rdfs:label "Track signed operator controls and host observations" ;
     tx:partOf tx:localAgentListenerService ;
     rdfs:seeAlso tx:managedStaticHosts, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/agentd.md> ;
@@ -429,6 +433,8 @@ tx:localAgentLifecycle a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/lifecycle_profile.py> .
 
 tx:localAgentRecovery a tx:Capability ;
+    rdfs:comment "When the installed service definition names a different state root or executable, refuse upgrade, rescue and rollback before executing the candidate or creating upgrade state. Preserve the executable and installed definition." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-02.md> ;
     rdfs:label "Recover and replace a paused local listener service offline" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:localAgentListenerService, tx:localAgentLifecycle, tx:managedOperationJournal,
@@ -447,6 +453,7 @@ tx:localAgentRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_recovery.py> .
 
 tx:localAgentListenerService a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py> ;
     rdfs:seeAlso tx:localAgentRecovery ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/recovery.rs> ;
