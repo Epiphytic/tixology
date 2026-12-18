@@ -75,3 +75,18 @@ for workflow steps, approvals, artifacts, reviewers, agents and services.
 Run `node qa/dashboard_browser.mjs --managed </dev/null` with Chrome and
 Node 22 to verify link navigation, capacity, stale observations, access
 loss and reconnect using disposable browser data.
+
+## Check access on both hosts
+
+In a development checkout with the native and Worker build prerequisites,
+run the signed access fixture from the repository root.
+
+```sh
+PYTHONPATH=crates/native/scripts uv run --with rdflib==7.4.0 --with cryptography python -B qa/managed_dashboard.py
+```
+
+The fixture checks denial before the grant, access after the grant,
+rejection of a reader write, sibling isolation and denial after revocation.
+On Apple Silicon ten sequential signed reads of a single observation took
+316.8 ms on SQLite and 68.2 ms on local workerd, including signer startup
+for each request. These timings exclude compilation and server startup.
