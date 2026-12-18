@@ -1024,12 +1024,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "tixology-agent-host"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tixology",
  "tixology-identity",
 ]
 
