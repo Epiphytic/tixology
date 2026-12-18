@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     fs::{self, OpenOptions},
     io::Read,
     os::unix::{
@@ -50,8 +51,14 @@ impl Worktree {
                 "-z",
                 "--cached",
                 "--others",
-                "--exclude-standard",
+                "--exclude-per-directory=.gitignore",
             ],
+        )?;
+        // Always include ignore files themselves, even when one of their
+        // own patterns hides them from the non-ignored file listing.
+        let ignores = git(
+            path,
+            &["ls-files", "-z", "--others", "--", ":(glob)**/.gitignore"],
         )?;
         let index = git(path, &["ls-files", "-z", "--stage"])?;
         let mut digest = Sha256::new();
@@ -59,9 +66,11 @@ impl Worktree {
         digest.update((index.len() as u64).to_le_bytes());
         digest.update(index);
         let mut remaining = FILE_BYTES;
-        for name in names
-            .split(|byte| *byte == 0)
-            .filter(|name| !name.is_empty())
+        let mut seen = BTreeSet::new();
+        for name in [&names, &ignores]
+            .into_iter()
+            .flat_map(|part| part.split(|byte| *byte == 0))
+            .filter(|name| !name.is_empty() && seen.insert(*name))
         {
             digest.update((name.len() as u64).to_le_bytes());
             digest.update(name);
@@ -140,7 +149,20 @@ fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
             .env("PATH", "/usr/bin:/bin")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_TERMINAL_PROMPT", "0")
             .current_dir(path)
+            .args([
+                "--no-optional-locks",
+                "--no-replace-objects",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+                "-c",
+                "core.excludesFile=/dev/null",
+            ])
             .args(args),
     )
     .map_err(|_| Error::Recovery)

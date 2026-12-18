@@ -358,11 +358,11 @@ impl ManagedSession {
             Phase::Consuming,
             Some(handoff_digest),
         )?;
-        let verified_local_stop = match &checkpoint.process {
-            Some(identity) => identity.verify_stopped().unwrap_or(false),
-            None => checkpoint.stopped && !checkpoint.retirement.requires_native_stop(),
-        };
-        let requires_source_fence = plan.old_host != plan.new_host || !verified_local_stop;
+        // A stopped process group cannot prove that tools never detached.
+        // Require positive source isolation for any assignment that started.
+        let requires_source_fence = plan.old_host != plan.new_host
+            || checkpoint.retirement.requires_native_stop()
+            || !checkpoint.stopped;
         let requires_reconciliation =
             checkpoint.retirement.requires_reconciliation() || !checkpoint.stopped;
         if settlement.consume(SettlementRequest {

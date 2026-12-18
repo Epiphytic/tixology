@@ -203,7 +203,7 @@ fn fresh_recovery_requires_single_authoritative_consume_and_uses_a_new_session()
         let mut settlement = TestSettlement {
             consumes: 0,
             permit: true,
-            must_fence: changed_model,
+            must_fence: true,
             reconcile: checkpoint.retirement.requires_reconciliation(),
         };
         let recovered = ManagedSession::recover_fresh(
@@ -477,4 +477,71 @@ fn stale_lease_cannot_consume_and_only_one_concurrent_recovery_launches() {
         a.assignment.launch.worktree.join("launched").exists(),
         b.assignment.launch.worktree.join("launched").exists()
     );
+}
+
+#[test]
+fn recovery_fingerprints_untracked_files_without_repository_config_callbacks() {
+    use std::process::Command;
+    use tixology_agent_session::recovery::Worktree;
+
+    let fixture = Fixture::new();
+    let path = &fixture.assignment.launch.worktree;
+    initialize_recovery_tree(path);
+    fs::remove_file(path.join(".gitignore")).unwrap();
+    let hook = fixture._dir.path().join("fsmonitor-fixture");
+    let marker = fixture._dir.path().join("fsmonitor-ran");
+    write(
+        &hook,
+        format!("#!/bin/sh\nprintf seen > \"{}\"\n", marker.display()).as_bytes(),
+        0o700,
+    );
+    let excludes = fixture._dir.path().join("config-excludes");
+    write(&excludes, b"hidden-config\n", 0o600);
+    write(
+        &path.join(".git/info/exclude"),
+        b"hidden-repository\n",
+        0o600,
+    );
+    for (key, value) in [
+        ("core.fsmonitor", hook.to_str().unwrap()),
+        ("core.excludesFile", excludes.to_str().unwrap()),
+    ] {
+        assert!(
+            Command::new("/usr/bin/git")
+                .current_dir(path)
+                .args(["config", "--local", key, value])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let baseline = Worktree::capture(path).unwrap();
+    assert!(
+        !marker.exists(),
+        "supervisor ran repository-controlled callback"
+    );
+    write(&path.join("hidden-config"), b"first edit", 0o600);
+    let config_edit = Worktree::capture(path).unwrap();
+    assert_ne!(config_edit.dirty_digest, baseline.dirty_digest);
+    write(&path.join("hidden-repository"), b"second edit", 0o600);
+    assert_ne!(
+        Worktree::capture(path).unwrap().dirty_digest,
+        config_edit.dirty_digest
+    );
+}
+
+#[test]
+fn recovery_fingerprints_untracked_ignore_policy_even_if_self_ignored() {
+    use tixology_agent_session::recovery::Worktree;
+    let fixture = Fixture::new();
+    let path = &fixture.assignment.launch.worktree;
+    initialize_recovery_tree(path);
+    let nested = path.join("nested");
+    fs::create_dir(&nested).unwrap();
+    write(&nested.join(".gitignore"), b"*\n# first policy\n", 0o600);
+    let before = Worktree::capture(path).unwrap();
+    write(&nested.join("ignored"), b"not part of checkpoint", 0o600);
+    assert_eq!(Worktree::capture(path).unwrap(), before);
+    write(&nested.join(".gitignore"), b"*\n# changed policy\n", 0o600);
+    assert_ne!(Worktree::capture(path).unwrap(), before);
 }
