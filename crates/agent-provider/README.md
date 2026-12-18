@@ -76,3 +76,6 @@ A definitive absence during exact managed drain inspection tombstones the
 owned resource. If the inspection belongs to a borrower, it tombstones both
 the borrower and the original owner in one transaction. Static inventory
 cannot be tombstoned by a connector reply.
+
+See the [provider conformance matrix](../../docs/managed-services/provider-conformance.md)
+for per-provider recovery rules and reproducible checks.
