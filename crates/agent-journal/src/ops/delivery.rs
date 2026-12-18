@@ -56,6 +56,34 @@ impl Journal {
         self.next_delivery("held", MAX_ATTEMPTS)
     }
 
+    /// Page exhausted, known-absent deliveries for operator reconciliation.
+    /// Deliberately excludes them from the automatic claim queue.
+    pub fn exhausted_deliveries(
+        &mut self,
+        after_receipt_sequence: u64,
+        limit: usize,
+    ) -> OpsResult<Vec<OutboxMessage>> {
+        if !(1..=super::MAX_RECOVERY_PAGE).contains(&limit) {
+            return Err(OpsError::Limit);
+        }
+        let tx = self.conn.transaction()?;
+        let mut query = tx.prepare(
+            "SELECT o.id FROM ops_outbox o JOIN ops_receipts r USING(command_sequence)
+             WHERE o.state='pending' AND o.attempt=?1 AND r.receipt_sequence>?2
+             ORDER BY r.receipt_sequence LIMIT ?3",
+        )?;
+        let ids = query.query_map(
+            params![
+                MAX_ATTEMPTS,
+                super::sqlite(after_receipt_sequence)?,
+                limit as u32
+            ],
+            |row| row.get::<_, [u8; 32]>(0),
+        )?;
+        ids.map(|id| read_outbox(&tx, id?).map(|(message, _, _)| message))
+            .collect()
+    }
+
     fn next_delivery(&self, state: &str, maximum: u32) -> OpsResult<Option<MessageId>> {
         let next: Option<Vec<u8>> = self
             .conn

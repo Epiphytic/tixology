@@ -271,3 +271,43 @@ fn profile_lifecycle_p99() {
         );
     }
 }
+
+#[test]
+fn exhausted_delivery_is_visible_but_cannot_be_claimed_after_restart() {
+    use tixology_agent_journal::ops::{MAX_ATTEMPTS, MAX_RECOVERY_PAGE};
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("journal.db");
+    let mut journal = create(&path);
+    let fixture = Fixture::new(1, "exhausted-delivery");
+    journal.admit(policy(), fixture.admission(), NOW).unwrap();
+    let effect = journal
+        .claim_effect(policy(), fixture.admission(), NOW)
+        .unwrap();
+    let result = CommandResult::Succeeded;
+    let receipt = fixture.receipt(2, result);
+    let id = journal
+        .confirm_effect(&effect, &receipt, result, PROOF, NOW, |_, _, _, _| true)
+        .unwrap();
+    for attempt in 1..=MAX_ATTEMPTS {
+        let delivery = journal.claim_delivery(id).unwrap();
+        assert_eq!(delivery.attempt(), attempt);
+        journal
+            .reconcile_delivery(&delivery, DeliveryVerdict::Absent, PROOF, |_, _, _| true)
+            .unwrap();
+    }
+    drop(journal);
+
+    let mut journal = open(&path);
+    assert_eq!(journal.next_pending_delivery().unwrap(), None);
+    assert_eq!(journal.next_held_delivery().unwrap(), None);
+    let exhausted = journal.exhausted_deliveries(0, 1).unwrap();
+    assert_eq!(exhausted.len(), 1);
+    assert_eq!(exhausted[0].id, id);
+    assert_eq!(exhausted[0].receipt, receipt);
+    assert!(journal.exhausted_deliveries(2, 1).unwrap().is_empty());
+    assert!(matches!(
+        journal.exhausted_deliveries(0, MAX_RECOVERY_PAGE + 1),
+        Err(OpsError::Limit)
+    ));
+    assert!(matches!(journal.claim_delivery(id), Err(OpsError::Limit)));
+}

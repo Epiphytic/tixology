@@ -5,6 +5,7 @@
 //! Callbacks must verify the exact fence and be deterministic and I/O-free.
 //! A claim commits before the caller may dispatch an external effect.
 
+mod consistency;
 mod delivery;
 mod effects;
 mod persistence;
@@ -17,6 +18,7 @@ use tixology_workflow::{
 
 use crate::{Journal, JournalError, bump_watermark};
 
+pub(crate) use consistency::validate_consistency;
 pub use delivery::{DeliveryClaim, DeliveryVerdict, MessageId, OutboxMessage};
 pub use effects::{EffectFence, EffectStatus, UnfinishedEffect};
 pub(crate) use persistence::OPS_SCHEMA;

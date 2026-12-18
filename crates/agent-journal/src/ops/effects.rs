@@ -242,11 +242,17 @@ impl Journal {
         match row.state.as_str() {
             "held" => {}
             "terminal" => {
-                let stored: Vec<u8> = tx.query_row(
-                    "SELECT id FROM ops_outbox WHERE command_sequence=?1",
-                    [sqlite(row.envelope.sequence)?],
-                    |row| row.get(0),
-                )?;
+                let stored: Vec<u8> = tx
+                    .query_row(
+                        "SELECT o.id FROM ops_outbox o
+                     JOIN ops_receipts s USING(command_sequence)
+                     JOIN ops_records r ON r.sequence=s.receipt_sequence AND r.kind='receipt'
+                     WHERE o.command_sequence=?1",
+                        [sqlite(row.envelope.sequence)?],
+                        |row| row.get(0),
+                    )
+                    .optional()?
+                    .ok_or(OpsError::Corrupt)?;
                 return if stored == id {
                     Ok(id)
                 } else {
