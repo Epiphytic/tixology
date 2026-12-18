@@ -991,7 +991,9 @@ tx:history tx:includes tx:managedTerraformPlansChange .
 
 tx:managedTerraformPlansChange a tx:PullRequest ;
     rdfs:label "feat(provider): apply reviewed Terraform plans under a backend lock" ;
-    tx:number 559 ; tx:state "open" ;
+    tx:number 559 ; tx:state "merged" ;
+    tx:mergeCommit commit:0661b4aa82e61ab5ed1fff65cf56b04f4c7513ed ;
+    tx:mergedAt "2026-12-18T12:26:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/559> ;
     tx:workItem "plan-16322f98a15083fee452d62127330bd726c1733679a831fc53ad89de8e7db5cf" ;
     tx:follows tx:managedCapacityProvidersChange ;
@@ -1003,3 +1005,22 @@ tx:managedTerraformPlansChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/crates/agent-terraform/tests/plan.rs>,
         <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/crates/agent-terraform/tests/plan/fixture.rs>,
         <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/Makefile> .
+
+tx:history tx:includes tx:managedProviderConformanceChange .
+
+tx:managedProviderConformanceChange a tx:PullRequest ;
+    rdfs:label "test(provider): qualify static and optional capacity on one ledger" ;
+    tx:number 562 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/562> ;
+    tx:workItem "plan-f2eda553625716c00ae157e61cb720169b00bfd026bb9cf18310140e47da22f1" ;
+    tx:follows tx:managedCloudInstancesChange, tx:managedKubernetesWorkersChange, tx:managedLocalVmWorkersChange, tx:managedTerraformPlansChange ;
+    tx:affects tx:managedCapacityProviders, tx:managedStaticHosts, tx:managedCloudInstances, tx:managedKubernetesWorkers, tx:managedLocalVmWorkers, tx:managedTerraformPlans, tx:repositoryOntologies ;
+    rdfs:comment "Qualify permanent capacity alone and alongside four optional providers on one signed SQLite ledger. Verify cancellation and lost replies across reopen, including cleanup of a late cloud instance while the static allocation remains in use. Check advertised features and rejection of an unsupported cloud size even after direct ledger reservation. Verify each provider link names its expected test, lint both configurations and record the PR 559 merge. Production behavior is unchanged." ;
+    tx:verification "Static-only and combined tests passed on ARM64 macOS and Linux. All 40 adapter and ledger tests, eight split QA checks including evidence link validation, formatting and strict Clippy passed. Five release-mode iterations of profile_provider_matrix took 1.647 seconds total at d4289833 with simulated transports. The earlier matrix at 637a04ea took 802 ms before the extra checks. No live infrastructure was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/562/files>,
+        <https://github.com/Epiphytic/tixology/blob/637a04ea754b1edcd3aeabe77a33101a0e19b02f/qa/provider-conformance/tests/matrix/optional.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/docs/managed-services/provider-conformance.md>,
+        <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/qa/provider-conformance/tests/static.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/qa/provider-conformance/tests/matrix/optional.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/qa/test_split_qa.py> .
