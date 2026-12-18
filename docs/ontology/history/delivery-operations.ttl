@@ -3882,7 +3882,9 @@ tx:history tx:includes tx:phaseRelease1440AfterFixtureIsolation .
 
 tx:phaseRelease1440AfterFixtureIsolation a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.44.0 after fixture isolation" ;
-    tx:number 553 ; tx:state "open" ;
+    tx:number 553 ; tx:state "merged" ;
+    tx:mergeCommit commit:dd93c29ad24ca1b36655ba75ad116e00a9c0c93f ;
+    tx:mergedAt "2026-12-18T11:22:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/553> ;
     tx:follows tx:privateCiHomeChange ;
     tx:supersedes tx:phaseRelease1440AfterQualificationRepairs ;

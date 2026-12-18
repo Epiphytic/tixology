@@ -2,6 +2,7 @@
 //! does not launch a process or settle a broker claim.
 
 mod files;
+pub mod migration;
 mod release;
 mod schedule;
 mod store;
@@ -208,12 +209,35 @@ pub struct Pool<A> {
 }
 
 impl<A: DurableAuthority> Pool<A> {
+    pub fn create_for_slot(
+        root: &Path,
+        policy: Policy,
+        registry: Registry,
+        authority: A,
+        now: u64,
+        pin: &migration::SlotPin,
+    ) -> Result<Self> {
+        pin.check_policy(&policy)?;
+        Self::create_inner(root, policy, registry, authority, now, Some(pin.clone()))
+    }
+
     pub fn create(
+        root: &Path,
+        policy: Policy,
+        registry: Registry,
+        authority: A,
+        now: u64,
+    ) -> Result<Self> {
+        Self::create_inner(root, policy, registry, authority, now, None)
+    }
+
+    fn create_inner(
         root: &Path,
         policy: Policy,
         registry: Registry,
         mut authority: A,
         now: u64,
+        migration: Option<migration::SlotPin>,
     ) -> Result<Self> {
         validate_policy(&policy)?;
         let mut store = Store::lock(root)?;
@@ -233,6 +257,7 @@ impl<A: DurableAuthority> Pool<A> {
         let checkpoint = store::sign(&mut authority, &registry, &policy, now)?;
         let state = State {
             policy,
+            migration,
             sequence: 1,
             observed: now,
             nonce: hex::encode(entropy),
