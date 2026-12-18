@@ -38,7 +38,27 @@ fn refused_reference_is_exactly_releasable_but_a_duplicate_cannot_be_released() 
         rollout.stage(default_selection(), Policy::Immediate, &mut trusted),
         Err(Error::Trust)
     );
-    assert_eq!(rollout.status().unwrap().attempts.len(), 1);
+    drop(rollout);
+    let mut rollout = Rollout::open(&fixture.db, &fixture.scope).unwrap();
+    let status = rollout.status().unwrap();
+    assert_eq!(status.attempts.len(), 2);
+    let uncertain = &status.attempts[1];
+    assert_eq!(uncertain.phase, Phase::ReservationUncertain);
+    assert!(uncertain.retained_reservation().is_none());
+    assert!(rollout.release_candidates().unwrap().is_empty());
+    assert_eq!(
+        rollout.stage(default_selection(), Policy::Immediate, &mut trusted),
+        Err(Error::State)
+    );
+    let mut proof = Evidence::default();
+    assert_eq!(
+        rollout.settle_unresolved_reservation(uncertain.id, &mut proof),
+        Err(Error::Trust)
+    );
+    proof.absent = true;
+    rollout
+        .settle_unresolved_reservation(uncertain.id, &mut proof)
+        .unwrap();
     assert!(rollout.release_candidates().unwrap().is_empty());
     trusted.response = None;
     trusted.reject_verification = true;

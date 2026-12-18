@@ -164,19 +164,14 @@ impl Rollout {
             return Err(Error::State);
         }
         let selection = resolver.reserve(&self.scope, id, &attempt.requested)?;
-        if status
+        let duplicate = status
             .attempts
             .iter()
             .filter_map(Attempt::retained_reservation)
-            .any(|other| other.reference() == selection.reservation.reference())
-        {
-            // The returned lease belongs to an existing attempt. This
-            // rejected operation must never publish it as a release candidate.
-            status.attempts.remove(index);
-            self.store.save(&status)?;
-            return Err(Error::Trust);
-        }
-        if !selection.reservation.addressable() {
+            .any(|other| other.reference() == selection.reservation.reference());
+        if duplicate || !selection.reservation.addressable() {
+            // A duplicate can belong to another attempt. Preserve this
+            // attempt without making the other lease eligible for release.
             status.attempts[index].phase = Phase::ReservationUncertain;
             self.store.save(&status)?;
             return Err(Error::Trust);
