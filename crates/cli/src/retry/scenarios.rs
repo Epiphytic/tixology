@@ -59,6 +59,98 @@ fn run_script(
 
 struct TruncatedBody;
 
+#[test]
+fn final_unavailable_reply_preserves_only_its_numeric_revision() {
+    let credentials = credentials();
+    let route = "/eligibility-policy";
+    let reply = |revision, delay: &str| {
+        let mut response = response(
+            503,
+            json!({"error":"private body marker", "current_revision":revision})
+                .to_string()
+                .into_bytes(),
+        );
+        response.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            "application/json".parse().unwrap(),
+        );
+        response
+            .headers_mut()
+            .insert(RETRY_AFTER, delay.parse().unwrap());
+        response
+    };
+    let error =
+        recovery_budget::with_attempt(Some(Instant::now() + Duration::from_millis(250)), |_| {
+            run_script(
+                Request::new(Method::GET, route, None),
+                &credentials,
+                vec![
+                    ("GET", route, Ok(reply(41, "0"))),
+                    ("GET", route, Ok(reply(720, "30"))),
+                ],
+            )
+            .unwrap_err()
+        });
+    assert_eq!(error.0, 3);
+    let message = error.1.to_string();
+    assert!(message.contains("HTTP 503"));
+    assert!(
+        message.ends_with(r#"{"current_revision":720}"#),
+        "{message}"
+    );
+    assert!(!message.contains("private body marker"));
+}
+
+#[test]
+fn unavailable_revision_rejects_unsafe_unstructured_and_oversized_fields() {
+    for body in [
+        r#"{"current_revision":"72"}"#,
+        r#"{"current_revision":7,"current_revision":2}"#,
+        r#"{"current_revision":-1}"#,
+        r#"{"current_revision":9007199254740992}"#,
+        r#"{"current_revision":1.5}"#,
+        "current_revision: 720",
+    ] {
+        let mut response = response(503, body);
+        response.headers_mut().insert(
+            http::header::CONTENT_TYPE,
+            "application/json".parse().unwrap(),
+        );
+        assert!(unavailable_revision(&mut response).is_none(), "{body}");
+    }
+    let mut non_json = response(503, r#"{"current_revision":720}"#);
+    assert!(unavailable_revision(&mut non_json).is_none());
+    let mut oversized = response(
+        503,
+        format!(r#"{{"current_revision":720,"data":"{}"}}"#, "x".repeat(512)).into_bytes(),
+    );
+    oversized.headers_mut().insert(
+        http::header::CONTENT_TYPE,
+        "application/json".parse().unwrap(),
+    );
+    assert!(unavailable_revision(&mut oversized).is_none());
+}
+
+#[test]
+fn expired_signer_during_recovery_preserves_unknown_outcome_and_receipt_guidance() {
+    let credentials = credentials();
+    let route = "/tasks/doc/turn";
+    let error = run_script(
+        Request::post(route, json!({})),
+        &credentials,
+        vec![
+            ("POST", route, Ok(response(503, []))),
+            ("POST", route, Err(crate::session::unavailable().into())),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(error.0, 3);
+    let message = error.1.to_string();
+    assert!(message.contains("HTTP 503"));
+    assert!(message.contains("same enrolled signer"));
+    assert!(message.contains("receipt before retrying"));
+}
+
 impl io::Read for TruncatedBody {
     fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
         Err(io::ErrorKind::UnexpectedEof.into())

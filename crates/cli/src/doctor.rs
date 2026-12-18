@@ -31,6 +31,9 @@ const PROBE: Duration = Duration::from_millis(600);
 const MAX_FILE: u64 = 64 * 1024;
 
 #[derive(Args, Clone)]
+#[command(
+    after_help = "Doctor reports compatibility and read access. To review hook trust and decide whether to enable the installed hooks, open /hooks in Codex from this checkout."
+)]
 pub(super) struct OptionsDoctor {
     /// Print structured diagnostics
     #[arg(long)]
@@ -47,6 +50,18 @@ pub(super) struct OptionsDoctor {
     /// Compare the live broker with the original enrollment's public signer
     #[arg(long)]
     expected_signer: Option<String>,
+}
+
+#[cfg(test)]
+#[test]
+fn doctor_help_explains_how_to_review_hook_trust() {
+    use clap::Parser;
+    let help = Options::try_parse_from(["tix", "doctor", "--help"])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(help.contains("/hooks"), "{help}");
+    assert!(help.contains("review hook trust"), "{help}");
 }
 
 #[derive(Serialize)]
@@ -440,8 +455,8 @@ fn service(
     end: Instant,
     checks: &mut Vec<Check>,
 ) {
-    let path = "/tasks/intake-capabilities";
-    let request = |route: &str, broker: Option<&mut Probe>| {
+    let authenticated = probe.is_some();
+    service_checks(ticket, authenticated, end, checks, |route, signed| {
         let url = Request::new(Method::GET, route, None)
             .url(origin, project)
             .map_err(|_| {
@@ -450,7 +465,9 @@ fn service(
                     "Use a canonical origin and valid project ID.",
                 )
             })?;
-        let authorization = broker
+        let authorization = probe
+            .as_deref_mut()
+            .filter(|_| signed)
             .map(|broker| broker.sign_read(&url, end))
             .transpose()
             .map_err(session_check)?;
@@ -459,75 +476,94 @@ fn service(
             authorization.as_ref().map(|value| value.as_str()),
             end,
         )
-    };
-    let response = match request(path, probe.as_deref_mut()) {
-        Ok(response) => response,
-        Err(check) => {
-            checks.push(check);
-            return;
-        }
-    };
-    let status = response.status().as_u16();
-    match status {
-        401 | 403 => {
-            checks.push(Check::warning(
-                "service_permission_unverified",
-                "Verify that the enrolled signer has read access to this project.",
-            ));
-            return;
-        }
-        404 => {
-            checks.push(Check::warning(
-                "service_protocol_unavailable",
-                "Verify the selected project and service support for the intake capability route.",
-            ));
-            return;
-        }
-        200 => {}
-        _ => {
-            checks.push(Check::warning(
-                "service_degraded",
-                "Inspect service availability at the selected origin.",
-            ));
-            return;
-        }
-    }
-    let supported = response_json(response).is_some_and(|value| {
-        value["linked_intake"] == "rdf-neighborhood-v1"
-            && value["execution_brief"] == crate::agent::EXECUTION_BRIEF_PROTOCOL
     });
-    if supported {
-        checks.push(Check::ok(
-            "service_protocol_supported",
-            "The service advertises linked intake and execution brief support.",
-        ));
-    } else {
-        checks.push(Check::warning(
-            "service_protocol_mismatch",
-            "Compare the selected service and CLI with the reviewed protocol versions.",
-        ));
+}
+
+fn capabilities_check(response: Result<crate::HttpResponse, Check>) -> Check {
+    let response = match response {
+        Ok(response) => response,
+        Err(check) => return check,
+    };
+    match response.status().as_u16() {
+        401 | 403 => Check::warning(
+            "service_capability_probe_denied",
+            "The service denied the intake capability check. Signed read access is checked separately.",
+        ),
+        404 => Check::warning(
+            "service_protocol_unavailable",
+            "Verify the selected project and service support for the intake capability route.",
+        ),
+        200 => {
+            let supported = response_json(response).is_some_and(|value| {
+                value["linked_intake"] == "rdf-neighborhood-v1"
+                    && value["execution_brief"] == crate::agent::EXECUTION_BRIEF_PROTOCOL
+            });
+            if supported {
+                Check::ok(
+                    "service_protocol_supported",
+                    "The service advertises linked intake and execution brief support.",
+                )
+            } else {
+                Check::warning(
+                    "service_protocol_mismatch",
+                    "Compare the selected service and CLI with the reviewed protocol versions.",
+                )
+            }
+        }
+        _ => Check::warning(
+            "service_degraded",
+            "Inspect service availability at the selected origin.",
+        ),
     }
-    let Some(broker) = probe else {
+}
+
+fn service_checks(
+    ticket: Option<&str>,
+    authenticated: bool,
+    end: Instant,
+    checks: &mut Vec<Check>,
+    mut request: impl FnMut(&str, bool) -> Result<crate::HttpResponse, Check>,
+) {
+    checks.push(capabilities_check(request(
+        "/tasks/intake-capabilities",
+        authenticated,
+    )));
+    if !authenticated {
         checks.push(Check::info(
             "service_signed_read_unverified",
             "A checked inherited session is required to verify project read permission.",
         ));
         return;
-    };
+    }
+    if Instant::now() >= end {
+        checks.push(Check::warning(
+            "service_signed_read_unverified",
+            "The diagnostic deadline expired before the signed read could run.",
+        ));
+        return;
+    }
     let route = ticket.map_or_else(
         || "/tasks/ready".to_owned(),
         |ticket| format!("/nodes/{ticket}"),
     );
-    match request(&route, Some(broker)) {
+    match request(&route, true) {
         Ok(response) if response.status().is_success() => checks.push(Check::ok(
             "service_read_permitted",
             "The enrolled signer can read its ticket or ready queue.",
         )),
         Ok(response) if matches!(response.status().as_u16(), 401 | 403 | 404) => {
-            checks.push(Check::warning(
-                "service_read_denied",
-                "Check the signer grant and the original bound ticket.",
-            ))
+            let message = match response.status().as_u16() {
+                401 => {
+                    "The service rejected the signed read's authentication. Check the selected origin, project, and signer."
+                }
+                403 => {
+                    "The service denied the signed read. Check the enrolled signer's grant for the ticket or queue."
+                }
+                _ => {
+                    "The selected ticket or queue is unavailable to this signer. Check the project, binding, and grants."
+                }
+            };
+            checks.push(Check::warning("service_read_denied", message));
         }
         Ok(_) => checks.push(Check::warning(
             "service_degraded",
@@ -537,7 +573,7 @@ fn service(
     }
     if let Some(ticket) = ticket {
         let route = format!("/tasks/{ticket}/detached-review");
-        match request(&route, Some(broker)) {
+        match request(&route, true) {
             Ok(response) => {
                 let supported = response.status().is_success()
                     && response_json(response).is_some_and(|value| {
@@ -558,6 +594,39 @@ fn service(
             }
             Err(check) => checks.push(check),
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn capability_probe_denial_does_not_hide_a_successful_signed_read() {
+    let mut requests = Vec::new();
+    let mut checks = Vec::new();
+    for denial in [401, 403, 404] {
+        requests.clear();
+        checks.clear();
+        service_checks(
+            None,
+            true,
+            Instant::now() + TOTAL,
+            &mut checks,
+            |route, signed| {
+                assert!(signed);
+                requests.push(route.to_owned());
+                let status = match route {
+                    "/tasks/intake-capabilities" => denial,
+                    "/tasks/ready" => 200,
+                    _ => panic!("unexpected request"),
+                };
+                Ok(ureq::http::Response::builder()
+                    .status(status)
+                    .body(ureq::Body::builder().data("[]"))
+                    .unwrap())
+            },
+        );
+        assert_eq!(requests, ["/tasks/intake-capabilities", "/tasks/ready"]);
+        assert_eq!(checks[1].code, "service_read_permitted");
+        assert_eq!(checks[1].severity, "ok");
     }
 }
 

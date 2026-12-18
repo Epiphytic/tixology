@@ -1909,6 +1909,32 @@ fn cli_matches(
     parser.try_get_matches_from(arguments)
 }
 
+fn parse_hint(error: &clap::Error) -> Option<&'static str> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+
+    match (error.kind(), error.get(ContextKind::InvalidSubcommand)) {
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "ontology" => {
+            Some(
+                "To check a Turtle ontology before publishing, run tix import turtle /spec/ SOURCE FILE --check.",
+            )
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn ontology_parse_error_points_to_the_existing_check_without_other_hints() {
+    let rejected = |name: &str| cli_matches(["tix", name].map(Into::into).into()).unwrap_err();
+    assert_eq!(rejected("ontology").exit_code(), 2);
+    assert!(
+        parse_hint(&rejected("ontology"))
+            .unwrap()
+            .contains("tix import turtle /spec/ SOURCE FILE --check.")
+    );
+    assert!(parse_hint(&rejected("not-a-tix-command")).is_none());
+}
+
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args_os().collect();
     if let Some(page) = role_help::page(&arguments) {
@@ -1927,6 +1953,11 @@ fn main() -> ExitCode {
         }
         if trace_store::TraceStore::might_be_enabled() {
             execution_trace::parse_exit(clock, &error);
+        }
+        if let Some(hint) = parse_hint(&error) {
+            let _ = error.print();
+            eprintln!("{hint}");
+            std::process::exit(error.exit_code());
         }
         error.exit()
     });
@@ -2278,6 +2309,13 @@ fn run(
             serde_json::json!({"removed": if session::active() { 0 } else { lifecycle::collect(true)? }})
         );
         return Ok(());
+    }
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::CleanupStatus)
+    ) {
+        let report = lifecycle::cleanup_status()?;
+        return writeln!(io::stdout().lock(), "{report}").map_err(failure);
     }
     if matches!(
         options.command,

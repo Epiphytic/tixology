@@ -217,6 +217,15 @@ impl Recovery {
     }
 
     fn pause_with(&mut self, interruption: &Transient, wait: impl FnOnce(Duration)) -> bool {
+        self.pause_before_exhaustion(interruption, wait, || {})
+    }
+
+    fn pause_before_exhaustion(
+        &mut self,
+        interruption: &Transient,
+        wait: impl FnOnce(Duration),
+        final_attempt: impl FnOnce(),
+    ) -> bool {
         let ceiling = 100_u64 << self.consecutive.min(5);
         self.consecutive += 1;
         let mut entropy = [0u8; 2];
@@ -225,12 +234,14 @@ impl Recovery {
         let backoff = Duration::from_millis(ceiling / 2 + offset);
         let remaining = self.deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
+            final_attempt();
             self.event(interruption.reason, "unresolved");
             return false;
         }
         let delay = interruption.retry_after.max(backoff).min(remaining);
         if delay == remaining {
-            wait(delay);
+            final_attempt();
+            wait(self.deadline.saturating_duration_since(Instant::now()));
             self.event(interruption.reason, "unresolved");
             return false;
         }
@@ -239,6 +250,7 @@ impl Recovery {
         if Instant::now() < self.deadline {
             true
         } else {
+            final_attempt();
             self.event(interruption.reason, "unresolved");
             false
         }
@@ -377,6 +389,39 @@ fn rdf_quota_diagnostic(request: &Request, response: &mut HttpResponse) -> Optio
         "HTTP {} ({code})",
         StatusCode::TOO_MANY_REQUESTS
     )))
+}
+
+fn unavailable_revision(response: &mut HttpResponse) -> Option<u64> {
+    const LIMIT: u64 = 512;
+    if response
+        .headers()
+        .get(http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        != Some("application/json")
+        || response
+            .body()
+            .content_length()
+            .is_some_and(|len| len > LIMIT)
+    {
+        return None;
+    }
+    #[derive(serde::Deserialize)]
+    struct Revision {
+        current_revision: u64,
+    }
+    let bytes = Zeroizing::new(
+        response
+            .body_mut()
+            .with_config()
+            .limit(LIMIT)
+            .read_to_vec()
+            .ok()?,
+    );
+    let revision = serde_json::from_slice::<Revision>(&bytes)
+        .ok()?
+        .current_revision;
+    (revision <= 9_007_199_254_740_991).then_some(revision)
 }
 
 fn http_result(
@@ -562,6 +607,7 @@ pub(super) fn recover_http<T>(
     loop {
         let started = Instant::now();
         let mut rdf_quota = None;
+        let mut unavailable = None;
         let result = exchange(
             request,
             url,
@@ -573,6 +619,15 @@ pub(super) fn recover_http<T>(
             // transport already has the existing recovery deadline.
             if first_ambiguity_is_429 {
                 rdf_quota = rdf_quota_diagnostic(request, &mut response);
+            }
+            if recovering.is_some()
+                && response.status() == StatusCode::SERVICE_UNAVAILABLE
+                && let Some(interruption) = Transient::status(response.status(), response.headers())
+            {
+                // Hold the final retry's response without consuming the body
+                // on attempts that will be retried. Its existing deadline applies.
+                unavailable = Some(response);
+                return Err(AttemptFailure::Transient(interruption));
             }
             http_result(request, response, credentials)
         })
@@ -612,7 +667,13 @@ pub(super) fn recover_http<T>(
                     };
                     recovery_event("http", "protocol", started.elapsed(), outcome);
                 }
-                return Err(first_ambiguity.unwrap_or(error));
+                return Err(match first_ambiguity {
+                    Some((code, first)) if error.1.is::<crate::session::Unavailable>() => {
+                        (code, format!("{first}\n{}", error.1).into())
+                    }
+                    Some(first) => first,
+                    None => error,
+                });
             }
             Err(AttemptFailure::Transient(error)) => {
                 let recovery = recovering.get_or_insert_with(Recovery::start);
@@ -637,7 +698,10 @@ pub(super) fn recover_http<T>(
                     recovery.event(error.reason, "unresolved");
                     return Err(first_ambiguity.unwrap_or(error.error));
                 }
-                let retry = recovery.pause(&error);
+                let mut revision = None;
+                let retry = recovery.pause_before_exhaustion(&error, thread::sleep, || {
+                    revision = unavailable.as_mut().and_then(unavailable_revision);
+                });
                 let saved_error = if !matches!(replay, Replay::ReadOnly) && !error.not_sent {
                     if first_ambiguity.is_none() {
                         first_ambiguity_is_429 = error.reason == "http_429";
@@ -648,10 +712,21 @@ pub(super) fn recover_http<T>(
                     Some(error.error)
                 };
                 if !retry {
-                    return Err(rdf_quota
+                    let (code, diagnostic) = rdf_quota
                         .or(first_ambiguity)
                         .or(saved_error)
-                        .expect("interruption has an error"));
+                        .expect("interruption has an error");
+                    return Err(match revision {
+                        Some(revision) => (
+                            code,
+                            format!(
+                                "{diagnostic}\n{}",
+                                serde_json::json!({"current_revision":revision})
+                            )
+                            .into(),
+                        ),
+                        None => (code, diagnostic),
+                    });
                 }
             }
         }

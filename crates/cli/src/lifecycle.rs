@@ -14,6 +14,8 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+mod cleanup;
+
 type Result<T> = std::result::Result<T, CliError>;
 const LAUNCH_WINDOW: i64 = 86400;
 const AUTO_INTERVAL: i64 = 60;
@@ -21,7 +23,10 @@ const MAX_MANAGED_LEASE_AHEAD: i64 = 3600 + 60;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Remove expired credentials and abandoned worktree signers
     Gc,
+    /// Show which credential records the last sweep could not clean up
+    CleanupStatus,
     /// Print the current worktree’s registered public signer and target
     Workspace,
     Attach {
@@ -36,6 +41,8 @@ struct Inventory {
     leases: BTreeMap<String, Lease>,
     #[serde(default)]
     last_sweep: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cleanup_pending: Vec<cleanup::Pending>,
 }
 #[derive(Deserialize, Serialize)]
 struct Worker {
@@ -702,19 +709,35 @@ pub(crate) fn attach(profile: Option<&str>, pid: u32) -> Result<()> {
 }
 
 pub(crate) fn collect(force: bool) -> Result<usize> {
-    Ok(inventory(false, |inv, _| {
+    let sweep_result = inventory(false, |inv, _| {
         let time = now()?;
         if !force && (0..AUTO_INTERVAL).contains(&(time - inv.last_sweep)) {
-            return Ok(0);
+            return Ok((0, None));
         }
-        Ok(sweep(
-            inv,
-            time,
-            keystore::delete_lease,
-            keystore::delete_worker,
-        ))
-    })?
-    .unwrap_or_default())
+        let removed = sweep(inv, time, keystore::delete_lease, keystore::delete_worker);
+        Ok((removed, cleanup::warning(inv.cleanup_pending.len())))
+    })?;
+    let (removed, warning) = sweep_result.unwrap_or_default();
+    if let Some(warning) = warning {
+        eprintln!("{warning}");
+    }
+    Ok(removed)
+}
+
+pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
+    if crate::session::active() {
+        return Err(input_error(
+            "run tix credentials cleanup-status outside the signing session",
+        ));
+    }
+    let path = inventory_path().ok_or_else(|| {
+        input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
+    })?;
+    let data = cleanup::read_inventory(&path)?;
+    Ok(serde_json::json!({
+        "last_sweep": (data.last_sweep > 0).then_some(data.last_sweep),
+        "pending": data.cleanup_pending
+    }))
 }
 
 fn sweep(
@@ -723,7 +746,10 @@ fn sweep(
     delete_lease: impl Fn(&str) -> Result<()>,
     delete_worker: impl Fn(&str, &str) -> Result<()>,
 ) -> usize {
+    use cleanup::{Pending, Stage};
+
     let mut count = 0;
+    let mut pending = Vec::new();
     inv.leases.retain(|name, lease| {
         if lease.expires > time {
             return true;
@@ -733,8 +759,8 @@ fn sweep(
                 count += 1;
                 false
             }
-            Err((_, error)) => {
-                eprintln!("Credential cleanup pending for lease {name}: {error}");
+            Err(_) => {
+                pending.push(Pending::lease(name));
                 true
             }
         }
@@ -749,13 +775,15 @@ fn sweep(
             return true;
         }
         let cleanup = (|| {
-            if !worker_abandoned(worker, time)? {
+            if !worker_abandoned(worker, time).map_err(|_| Stage::WorkerInspection)? {
                 return Ok(false);
             }
             if let Some(worktree) = &worker.worktree {
-                worktree.remove_registration(name, &worker.public_key)?;
+                worktree
+                    .remove_registration(name, &worker.public_key)
+                    .map_err(|_| Stage::WorktreeRegistration)?;
             }
-            delete_worker(name, &worker.public_key)?;
+            delete_worker(name, &worker.public_key).map_err(|_| Stage::WorkerRemoval)?;
             Ok(true)
         })();
         match cleanup {
@@ -764,13 +792,14 @@ fn sweep(
                 count += 1;
                 false
             }
-            Err((_, error)) => {
-                eprintln!("Credential cleanup pending for worker {name}: {error}");
+            Err(stage) => {
+                pending.push(Pending::worker(name, stage));
                 true
             }
         }
     });
     inv.last_sweep = time;
+    inv.cleanup_pending = pending;
     count
 }
 
@@ -797,6 +826,12 @@ fn worker_abandoned(worker: &mut Worker, time: i64) -> Result<bool> {
 #[cfg(test)]
 mod worktree_tests {
     use super::*;
+
+    #[test]
+    fn cleanup_status_is_available_as_an_explicit_command() {
+        use clap::Parser;
+        assert!(crate::Options::try_parse_from(["tix", "credentials", "cleanup-status"]).is_ok());
+    }
 
     #[test]
     fn worktree_profiles_are_distinct_from_disposable_workers_and_repository_keys() {
@@ -1013,6 +1048,20 @@ mod worktree_tests {
         );
         assert_eq!(removed, 2);
         assert_eq!(inventory.last_sweep, time);
+        use cleanup::{Pending, Stage};
+        assert_eq!(
+            inventory.cleanup_pending,
+            [
+                Pending::lease("bad-lease"),
+                Pending::worker("bad-delete", Stage::WorkerRemoval),
+                Pending::worker("bad-process", Stage::WorkerInspection),
+                Pending::worker("bad-registration", Stage::WorktreeRegistration),
+            ]
+        );
+        let warning = cleanup::warning(inventory.cleanup_pending.len()).unwrap();
+        assert_eq!(warning.lines().count(), 1);
+        assert!(warning.contains("4 records"));
+        assert!(!warning.contains("bad-"));
         assert_eq!(
             inventory
                 .workers

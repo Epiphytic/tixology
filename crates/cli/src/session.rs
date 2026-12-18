@@ -263,8 +263,29 @@ impl Signer {
     }
 }
 
-fn unavailable() -> CliError {
-    input_error("signing session is unavailable or has expired; start a new signing session")
+#[derive(Debug)]
+pub(crate) struct Unavailable;
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("signing session is unavailable or has expired. Exit the session and relaunch with the same enrolled signer and original project. For an interrupted write, verify the original operation receipt before retrying.")
+    }
+}
+
+impl Error for Unavailable {}
+
+pub(crate) fn unavailable() -> CliError {
+    input_error(Unavailable)
+}
+
+#[cfg(test)]
+#[test]
+fn unavailable_session_explains_same_identity_and_receipt_check() {
+    let (exit, diagnostic) = unavailable();
+    assert_eq!(exit, 2);
+    let text = diagnostic.to_string();
+    assert!(text.contains("same enrolled signer"), "{text}");
+    assert!(text.contains("receipt before retrying"), "{text}");
 }
 
 fn configure(stream: &UnixStream) -> std::result::Result<(), CliError> {
