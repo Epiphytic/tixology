@@ -8,7 +8,10 @@ mod wire;
 use std::{
     fmt,
     io::Read,
-    os::unix::net::{UnixListener, UnixStream},
+    os::{
+        fd::AsRawFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     path::Path,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,9 +28,11 @@ use tixology_workflow::{
     },
     managed_events::Envelope,
 };
+use unicode_width::UnicodeWidthChar;
 
 pub type Result<T> = std::result::Result<T, Error>;
 const CONNECTION_LIMIT: Duration = Duration::from_secs(10);
+const FRAMING_LIMIT: Duration = Duration::from_millis(500);
 const MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -119,9 +124,9 @@ impl ScreenHost {
         path::bind(path)
     }
 
-    /// Serve one bounded request on a private connection. The trusted
-    /// callback reads current authority and revocations after framing the
-    /// request, immediately before the audit and terminal capture.
+    /// Serve one bounded request on a private connection. Run this on a
+    /// dedicated serving thread rather than a supervisor lifecycle thread.
+    /// The callback loads current authority after the request is framed.
     pub fn serve_one(
         &mut self,
         mut connection: UnixStream,
@@ -130,8 +135,9 @@ impl ScreenHost {
         connection
             .set_nonblocking(true)
             .map_err(|_| Error::Unavailable)?;
-        let deadline = Instant::now() + CONNECTION_LIMIT;
-        let request = wire::read(&mut connection, deadline)?;
+        let start = Instant::now();
+        let deadline = start + CONNECTION_LIMIT;
+        let request = wire::read(&mut connection, start + FRAMING_LIMIT)?;
         let reply = match authority() {
             Some((policy, revocations)) => self.read_screen(request, policy, &revocations),
             None => Err(Error::Denied),
@@ -186,27 +192,33 @@ impl ScreenHost {
                     | tixology_agent_capture::Error::Sequence => Error::Denied,
                     _ => Error::Unavailable,
                 })?;
-        Ok(ScreenResponse {
+        let response = ScreenResponse {
             assignment,
             access_sequence: query.access_sequence,
             lines,
             hidden,
             truncated,
-        })
+        };
+        if !valid_frame(&response, query.limit) {
+            return Err(Error::Unavailable);
+        }
+        Ok(response)
     }
 }
 
 /// Send a previously signed proof to the pinned local host.
-pub fn read_screen(policy: &Path, lines: u32, proof: impl Read) -> Result<ScreenResponse> {
+pub fn read_screen(
+    policy: &Path,
+    lines: u32,
+    proof: impl Read + AsRawFd,
+) -> Result<ScreenResponse> {
+    let start = Instant::now();
+    let deadline = start + CONNECTION_LIMIT;
     let policy = path::load(policy)?;
-    let mut input = Vec::new();
-    proof
-        .take(MESSAGE_BYTES as u64 + 1)
-        .read_to_end(&mut input)
-        .map_err(|_| Error::Invalid)?;
-    if input.len() > MESSAGE_BYTES || !(1..=MAX_SCREEN_LINES).contains(&lines) {
+    if !(1..=MAX_SCREEN_LINES).contains(&lines) {
         return Err(Error::Invalid);
     }
+    let input = wire::read_proof(proof, start + FRAMING_LIMIT)?;
     let request: ScreenRequest = serde_json::from_slice(&input).map_err(|_| Error::Invalid)?;
     if request.query.limit != lines
         || request.query.kind != ReadKind::Screen
@@ -215,7 +227,6 @@ pub fn read_screen(policy: &Path, lines: u32, proof: impl Read) -> Result<Screen
         return Err(Error::Invalid);
     }
     let identity = path::socket_identity(&policy.socket)?;
-    let deadline = Instant::now() + CONNECTION_LIMIT;
     let mut connection = wire::connect(&policy.socket, deadline)?;
     if path::socket_identity(&policy.socket)? != identity {
         return Err(Error::Unavailable);
@@ -243,9 +254,15 @@ fn valid_frame(response: &ScreenResponse, limit: u32) -> bool {
         && response.lines.iter().all(|line| {
             !line.is_empty()
                 && line.len() <= 512
-                && !line
-                    .chars()
-                    .any(|char| char.is_control() || matches!(char, '\u{2028}' | '\u{2029}'))
+                && !line.chars().any(|char| {
+                    char.is_control()
+                        || char.width() == Some(0)
+                        || matches!(
+                            char,
+                            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
+                                | '\u{2066}'..='\u{2069}'
+                        )
+                })
         })
 }
 
@@ -274,4 +291,25 @@ fn now_ms() -> Result<u64> {
         .as_millis()
         .try_into()
         .map_err(|_| Error::Unavailable)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unicode_formatting_from_screen_replies() {
+        for unsafe_char in [
+            '\u{200b}', '\u{200d}', '\u{202e}', '\u{2067}', '\u{feff}', '\u{061c}',
+        ] {
+            let frame = ScreenResponse {
+                assignment: 1,
+                access_sequence: 1,
+                lines: vec![format!("visible{unsafe_char}word")],
+                hidden: 0,
+                truncated: false,
+            };
+            assert!(!valid_frame(&frame, 1));
+        }
+    }
 }

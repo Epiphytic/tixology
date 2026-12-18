@@ -311,3 +311,71 @@ fn native_pipe_reports_unsupported_after_authorization() {
     );
     assert_eq!(fixture.host.journal().audit_page(0, 10).unwrap().len(), 1);
 }
+
+#[test]
+fn untrusted_socket_cannot_hold_the_host_framing_budget() {
+    let mut fixture = Fixture::new(false);
+    let (stream, _idle) = std::os::unix::net::UnixStream::pair().unwrap();
+    let start = Instant::now();
+    assert!(
+        fixture
+            .host
+            .serve_one(stream, || panic!("invalid frame reached authority"))
+            .is_err()
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "idle read occupied the host"
+    );
+}
+
+#[test]
+fn dripped_request_bytes_do_not_extend_the_host_deadline() {
+    let mut fixture = Fixture::new(false);
+    let (stream, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let sender = thread::spawn(move || {
+        for _ in 0..25 {
+            if peer.write_all(b" ").is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let start = Instant::now();
+    let result = fixture
+        .host
+        .serve_one(stream, || panic!("partial frame reached authority"));
+    let elapsed = start.elapsed();
+    sender.join().unwrap();
+    assert!(result.is_err());
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "partial input extended the deadline"
+    );
+}
+
+#[test]
+fn stdin_proof_read_must_complete_within_one_budget() {
+    let fixture = Fixture::new(false);
+    let (proof, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    let sender = thread::spawn(move || {
+        for _ in 0..25 {
+            if peer.write_all(b" ").is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let start = Instant::now();
+    let result = tixology_agent_screen_cli::read_screen(&fixture.client, 1, proof);
+    let elapsed = start.elapsed();
+    sender.join().unwrap();
+    assert!(matches!(
+        result,
+        Err(tixology_agent_screen_cli::Error::Unavailable)
+    ));
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "partial proof extended the deadline"
+    );
+}

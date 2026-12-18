@@ -20,7 +20,7 @@ use crate::{
     running,
 };
 
-const FORMAT: &str = "#{session_id}|#{window_id}|#{pane_id}|#{pid}|#{session_created}|#{pane_pid}|#{pane_tty}|#{@tix-terminal-cap}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_width}|#{pane_height}";
+const FORMAT: &str = "#{session_id}|#{window_id}|#{pane_id}|#{pid}|#{session_created}|#{pane_pid}|#{pane_tty}|#{@tix-terminal-cap}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_width}|#{pane_height}|#{history_size}|#{history_limit}";
 const BUFFER: &str = "tix-terminal-delivery";
 const START_GRACE: Duration = Duration::from_millis(200);
 const TERM_GRACE: Duration = Duration::from_millis(200);
@@ -71,11 +71,13 @@ struct Snapshot {
     pane: Pane,
     capability_hash: String,
     status: Status,
+    leading_line_uncertain: bool,
 }
 
 pub(crate) struct Mux {
     saved: Saved,
     stopped: bool,
+    history_uncertain: bool,
 }
 
 impl Mux {
@@ -176,6 +178,7 @@ impl Mux {
                 birth,
             },
             stopped: false,
+            history_uncertain: false,
         })
     }
 
@@ -183,6 +186,7 @@ impl Mux {
         let session = Self {
             saved,
             stopped: false,
+            history_uncertain: true,
         };
         session.inspect()?;
         Ok(session)
@@ -233,7 +237,7 @@ impl Mux {
         Ok(())
     }
 
-    pub(crate) fn resize(&self, geometry: Geometry) -> Result<()> {
+    pub(crate) fn resize(&mut self, geometry: Geometry) -> Result<()> {
         let _guard = self.lock()?;
         running(self.verified()?)?;
         self.request(
@@ -249,6 +253,7 @@ impl Mux {
             &[],
             256,
         )?;
+        self.history_uncertain = true;
         Ok(())
     }
 
@@ -261,25 +266,33 @@ impl Mux {
         )
     }
 
-    pub(crate) fn screen(&self, lines: u32) -> Result<Observation> {
+    pub(crate) fn screen(&mut self, lines: u32) -> Result<Observation> {
         let _guard = self.lock()?;
-        running(self.verified()?)?;
-        let start = format!("-{lines}");
+        let before = self.verified_snapshot()?;
+        running(before.status)?;
         let output = process::capture_tail(
             self.command(&[
                 "capture-pane",
                 "-p",
+                "-J",
                 "-S",
-                &start,
+                "-",
                 "-t",
                 &self.saved.pane.pane,
             ])?,
             MAX_OUTPUT,
         )?;
-        let mut rows = crate::screen::RecentRows::new(lines, output.truncated);
+        let after = self.verified_snapshot()?;
+        running(after.status)?;
+        if before.leading_line_uncertain || after.leading_line_uncertain {
+            self.history_uncertain = true;
+        }
+        let omit_leading = output.truncated || self.history_uncertain;
+        let mut rows = crate::screen::RecentRows::new(lines, omit_leading);
         let mut lines = output.bytes.split(|&byte| byte == b'\n');
-        if output.truncated {
-            // The bounded tail can start inside a row or a UTF-8 character.
+        if omit_leading {
+            // The join can start in a wrapped history row, or the byte tail
+            // can start inside a logical line or UTF-8 character.
             lines.next();
         }
         for line in lines {
@@ -410,6 +423,10 @@ impl Mux {
     }
 
     fn verified(&self) -> Result<Status> {
+        Ok(self.verified_snapshot()?.status)
+    }
+
+    fn verified_snapshot(&self) -> Result<Snapshot> {
         let pane = &self.saved.pane;
         if !identifier(&pane.pane, '%') {
             return Err(Error::IdentityMismatch);
@@ -425,7 +442,7 @@ impl Mux {
         {
             return Err(Error::IdentityMismatch);
         }
-        Ok(observed.status)
+        Ok(observed)
     }
 }
 
@@ -600,6 +617,8 @@ fn parse_snapshot(reply: &[u8]) -> Result<Snapshot> {
         signal,
         columns,
         rows,
+        history,
+        history_limit,
     ] = fields.as_slice()
     else {
         return Err(Error::Ambiguous);
@@ -643,10 +662,16 @@ fn parse_snapshot(reply: &[u8]) -> Result<Snapshot> {
         }),
         _ => return Err(Error::Ambiguous),
     };
+    let history: u32 = history.parse().map_err(|_| Error::Ambiguous)?;
+    let history_limit: u32 = history_limit.parse().map_err(|_| Error::Ambiguous)?;
+    // tmux reclaims the oldest tenth of a full history in a batch.
+    let leading_line_uncertain =
+        history >= history_limit.saturating_sub((history_limit / 10).max(1));
     Ok(Snapshot {
         pane,
         capability_hash: (*hash).to_owned(),
         status: Status { state, geometry },
+        leading_line_uncertain,
     })
 }
 

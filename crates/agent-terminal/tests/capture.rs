@@ -140,3 +140,42 @@ fn screen_keeps_complete_recent_lines_within_the_byte_limit() {
         );
     }
 }
+
+#[test]
+fn screen_never_returns_a_wrap_suffix_as_a_whole_line() {
+    let program = r#"
+printf 'prefix-is-privatapproved\n'
+printf 'ready\n'
+"#;
+    for backend in backends() {
+        let mut fixture = Fixture::start(
+            backend,
+            program,
+            Geometry {
+                rows: 2,
+                columns: 16,
+            },
+        );
+        fixture.await_content("ready\n");
+        let recent = fixture.session.screen(2).unwrap();
+        let text = std::str::from_utf8(&recent.bytes).unwrap();
+        assert!(text.ends_with("ready\n"));
+        assert!(!text.lines().any(|line| line == "approved"));
+    }
+}
+
+#[test]
+fn screen_one_keeps_a_clean_standalone_first_line() {
+    for backend in backends() {
+        let mut fixture = Fixture::start(
+            backend,
+            "printf 'approved\\n'",
+            Geometry {
+                rows: 4,
+                columns: 24,
+            },
+        );
+        fixture.await_content("approved\n");
+        assert_eq!(fixture.session.screen(1).unwrap().bytes, b"approved\n");
+    }
+}

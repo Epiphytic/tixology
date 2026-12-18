@@ -34,6 +34,10 @@ impl RecentRows {
         self.push_row(row.to_vec());
     }
 
+    pub(crate) fn omit_line(&mut self) {
+        self.truncated = true;
+    }
+
     fn push_row(&mut self, row: Vec<u8>) {
         if self.rows.len() == self.count {
             self.pop();

@@ -39,15 +39,19 @@ sessions return exit code 3 for an otherwise authorized request.
    assignment in the private client policy. Keep one endpoint per captured
    assignment.
 4. For each accepted connection, call
-   `host.serve_one(stream, || current_authority_and_revocations())` on the
-   supervisor's event loop. The callback obtains authoritative policy and
+   `host.serve_one(stream, || current_authority_and_revocations())` on a
+   dedicated serving thread, separate from supervisor lifecycle and heartbeat
+   work. The host gives the whole request frame 500 ms, including time
+   between bytes. The callback obtains authoritative policy and
    revocations after the complete request has arrived. Return `None` when
    current authority cannot be established. The host supplies the clock,
    commits the access audit, then captures and redacts before replying.
 5. Close and remove the socket when the enrollment ends. Keep capture journal
    retention independent of the socket lifetime.
 
-The terminal read caps each snapshot at 64 KiB and preserves complete recent
-rows. The screen host applies the journal's tighter 16 KiB input cap before
+The terminal read caps each snapshot at 64 KiB. It withholds uncertain
+leading fragments and direct PTY wrapped lines. tmux joins soft wraps
+before selecting recent lines. The client gives the entire stdin proof
+500 ms and rejects replies containing bidirectional or zero-width controls. The screen host applies the journal's tighter 16 KiB input cap before
 redaction. A page is a fresh screen observation. It has no historical offset
 or transcript cursor.

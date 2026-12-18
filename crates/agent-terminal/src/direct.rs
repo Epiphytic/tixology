@@ -37,7 +37,7 @@ pub(crate) struct Pty {
 struct History {
     bytes: VecDeque<u8>,
     truncated: bool,
-    display: vt100::Parser,
+    display: vt100::Parser<DiscardedHistory>,
 }
 
 impl History {
@@ -46,8 +46,22 @@ impl History {
         Self {
             bytes: VecDeque::new(),
             truncated: false,
-            display: vt100::Parser::new(rows, columns, crate::MAX_SCREEN_LINES as usize),
+            display: vt100::Parser::new_with_callbacks(
+                rows,
+                columns,
+                crate::MAX_SCREEN_LINES as usize,
+                DiscardedHistory::default(),
+            ),
         }
+    }
+}
+
+#[derive(Default)]
+struct DiscardedHistory(bool);
+
+impl vt100::Callbacks for DiscardedHistory {
+    fn on_scroll(&mut self, _: vt100::capture::RowContents<'_>, _: bool) {
+        self.0 = true;
     }
 }
 
@@ -175,6 +189,7 @@ impl Pty {
     pub(crate) fn screen(&mut self, lines: u32) -> Result<Observation> {
         running(self.inspect()?)?;
         let mut history = self.output.lock().map_err(|_| Error::Ambiguous)?;
+        let mut omit = history.display.callbacks().0;
         let screen = history.display.screen_mut();
         let (height, width) = screen.size();
         let mut offset = screen.scrollback_len();
@@ -182,15 +197,17 @@ impl Pty {
         while offset > 0 {
             screen.set_scrollback(offset);
             let rows = offset.min(usize::from(height.get()));
-            for row in screen.rows(0, width.get()).take(rows) {
-                recent.push(row.as_bytes());
-            }
+            capture_rows(screen, width.get(), rows, &mut omit, &mut recent);
             offset -= rows;
         }
         screen.set_scrollback(0);
-        for row in screen.rows(0, width.get()) {
-            recent.push(row.as_bytes());
-        }
+        capture_rows(
+            screen,
+            width.get(),
+            usize::from(height.get()),
+            &mut omit,
+            &mut recent,
+        );
         Ok(recent.finish())
     }
 
@@ -213,6 +230,26 @@ impl Pty {
         } else {
             Err(Error::Timeout)
         }
+    }
+}
+
+fn capture_rows(
+    screen: &vt100::Screen,
+    columns: u16,
+    height: usize,
+    omit: &mut bool,
+    recent: &mut RecentRows,
+) {
+    for (index, row) in screen.rows(0, columns).take(height).enumerate() {
+        let wraps = screen.row_wrapped(index as u16);
+        if *omit || wraps {
+            // Rendered row strings can trim padding. Do not reconstruct an
+            // allowlist candidate from such fragments, even across pages.
+            recent.omit_line();
+        } else {
+            recent.push(row.as_bytes());
+        }
+        *omit = wraps;
     }
 }
 

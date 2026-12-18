@@ -1,7 +1,7 @@
 use std::{
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, OwnedFd},
+        fd::{AsRawFd, OwnedFd, RawFd},
         unix::net::UnixStream,
     },
     path::Path,
@@ -34,6 +34,43 @@ pub(crate) fn connect(path: &Path, deadline: Instant) -> Result<UnixStream> {
     }
     let descriptor: OwnedFd = socket.into();
     Ok(descriptor.into())
+}
+
+pub(crate) fn read_proof(mut input: impl Read + AsRawFd, deadline: Instant) -> Result<Vec<u8>> {
+    let descriptor = input.as_raw_fd();
+    // SAFETY: The reader owns a live descriptor for the duration of this call.
+    let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+    {
+        return Err(Error::Unavailable);
+    }
+    let _restore = RestoreFlags(descriptor, flags);
+    let mut proof = Vec::new();
+    let mut chunk = [0u8; 4096];
+    while Instant::now() < deadline {
+        match input.read(&mut chunk) {
+            Ok(0) => return Ok(proof),
+            Ok(size) if proof.len() + size <= MESSAGE_BYTES => {
+                proof.extend_from_slice(&chunk[..size])
+            }
+            Ok(_) => return Err(Error::Invalid),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                wait(&input, libc::POLLIN, deadline)?
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(Error::Unavailable),
+        }
+    }
+    Err(Error::Unavailable)
+}
+
+struct RestoreFlags(RawFd, libc::c_int);
+
+impl Drop for RestoreFlags {
+    fn drop(&mut self) {
+        // SAFETY: The reader's descriptor remains live until after this guard.
+        unsafe { libc::fcntl(self.0, libc::F_SETFL, self.1) };
+    }
 }
 
 pub(crate) fn read<T: DeserializeOwned>(stream: &mut UnixStream, deadline: Instant) -> Result<T> {
