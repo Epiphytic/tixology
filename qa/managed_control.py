@@ -66,7 +66,7 @@ def exercise(root, proxy, origin, restart, signer, cli, binary, harness):
     resumed = monotonic()
     offset = len(observations)
     backlog = target("pending")
-    rows = backlog if isinstance(backlog, list) else backlog["items"]
+    rows = backlog["items"]
     assert len(rows) == 32 and {row["operation"] for row in rows} == operations
     assert len(observations) == offset + 1
     receipts = {}
@@ -102,6 +102,7 @@ def exercise(root, proxy, origin, restart, signer, cli, binary, harness):
     audit(log)
     assert b"package" not in log and b"fixture result" not in log
     durations = [entry[-1] for entry in observations[start:]]
+    assert len(durations) == 171, len(durations)
     print(f"{len(durations)} control requests, median upstream {median(durations):.2f}ms, "
           f"max {max(durations):.2f}ms. Restart {resumed-before:.3f}s. "
           f"Recovered 32 in {drained:.3f}s ({count} requests). "
