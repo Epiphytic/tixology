@@ -169,7 +169,7 @@ class Session:
             base = ":workspace" if profile == "tix-managed-recipient" else ":read-only"
             settings.extend(("-c", f"permissions.{profile}.extends={json.dumps(base)}",
                              "-c", f'permissions.{profile}.filesystem={{ {json.dumps(str(policy.parent))} = "deny" }}'))
-        scoped[protected_options:protected_options] = ["-a", "never", *settings]
+        scoped[protected_options:protected_options] = ["-c", 'approval_policy="never"', *settings]
         child_env = {**env, SOCKET: path, CAPABILITY: self.receipt["capability"]}
         with tempfile.TemporaryDirectory(prefix="tix-secret-probe-", dir="/tmp") as directory:
             decoy = str(Path(directory).resolve() / "sock")

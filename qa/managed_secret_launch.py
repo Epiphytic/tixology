@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -104,7 +105,8 @@ class ManagedSecretLaunch(unittest.TestCase):
                     [codex, "exec", "--strict-config", "--sandbox", "read-only", "Fixture without a model turn"],
                     env, str(binary), signing_preflight,
                 )
-                self.assertIn("-a", scoped)
+                parsed = subprocess.run([*scoped[:-1], "--help"], env=env, capture_output=True, timeout=5)
+                self.assertEqual(parsed.returncode, 0, parsed.stderr.decode())
 
 
 if __name__ == "__main__":
