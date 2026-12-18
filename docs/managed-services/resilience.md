@@ -51,8 +51,9 @@ read per worker after the server is ready.
 | Lost submission reply | [Control recovery](../../qa/managed_control.py) drops a committed response, fills 32 slots, restarts twice and verifies durable receipts and revocation. |
 | Plugin change during a session | [Codex registry fixture](../../qa/codex_release_registry_native.py) refreshes a temporary marketplace. A resumed session keeps its old hook file. A fresh session selects the update. |
 
-Each project verifies eight deterministic SHA-256 tasks. The dispatcher
-rejects any model path and records attempted calls. Both projects recorded
+Each project verifies eight deterministic SHA-256 tasks. The unit test checks that the
+dispatcher records and refuses an attempted model call. The load test sends
+only deterministic build requests. Both projects recorded
 zero model calls and zero model tokens per verified task. This covers the
 fixture dispatcher only. The provider failure is synthetic. The supervisors
 are concurrent signed clients. A live model's token cost needs separate

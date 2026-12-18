@@ -131,8 +131,8 @@ class Scope:
                         command="build", issuer=public, target=target)
         self.deadline = int(time()*1000)+180000
         self.api("POST", self.path + "/grants", dict(self.pin, expires_at=self.deadline+60000), expect=201)
-        self.api("POST", base + "/managed-events", {"record": {}}, actor=self.actor,
-                 expect=(400, 403, 404, 422))
+        self.api("POST", base + "/managed-events", {"record": {}}, actor=1,
+                 expect=(400, 422))
         self.usage = Usage()
         self.latencies = []
 
@@ -142,13 +142,17 @@ class Scope:
             body = "offline" if index == 8 else f"{self.pin['audience']}-{index}"
             command = dict(self.pin, operation=f"job-{index}", expires_at=self.deadline,
                            payload=body, digest=sha256(body.encode()).hexdigest())
+            if index == 0:
+                # With a fresh ID, vary only the deadline. The same grant,
+                # lease, payload and ID must then work with a valid deadline.
+                refused = self.api("POST", self.path, dict(command, expires_at=1),
+                                   actor=self.actor, expect=409)
+                assert "expiry" in refused["error"]
             start = monotonic()
             self.api("POST", self.path, command, actor=self.actor, expect=201)
             self.latencies.append((monotonic() - start)*1000)
             if index == 0:
                 self.api("POST", self.path, command, actor=self.actor, expect=409)
-                self.api("POST", self.path, dict(command, operation="expired", expires_at=1),
-                         actor=self.actor, expect=(400, 409, 422))
 
     def resume(self, origin, signer, other):
         api = partial(signed, origin, signer)
