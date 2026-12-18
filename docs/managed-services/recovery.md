@@ -21,7 +21,8 @@ checkpoint. See [assignment setup](adapters.md) for the launch pins.
 2. Drain the engine and verify that its process group stopped. A missing
    group leader alone cannot establish this. For tools able to create
    their own session, use an external sandbox and check its lifecycle
-   separately.
+   separately. Require positive isolation evidence for every previously
+   started assignment, even on the same host.
 3. Preserve the exact assignment, generation, worktree state, artifact
    digest and bounded progress summary. Treat progress as untrusted input.
    Keep the retired queue and checkpoint until reconciliation finishes.
@@ -46,6 +47,9 @@ assignment and generation, and the new brief. Reserve the handoff once
 through an authority shared by every candidate host. A local file alone
 cannot serialize competing hosts. If a crash makes consumption ambiguous,
 hold the handoff and inspect the authority's record before taking action.
+The destination journal and queue remain reserved even on a denial. Never
+delete them to retry a lost response. A crash after remote consumption can
+require a new operator decision and a new destination.
 
 ## Integration and verification
 
