@@ -19,7 +19,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tixology_agent_capture::{
     Access, AccessQuery, CaptureJournal, MAX_SCREEN_BYTES, MAX_SCREEN_LINES, ReadKind, ScreenFrame,
-    ScreenPolicy,
+    ScreenPolicy, disallowed_screen_literal,
 };
 use tixology_agent_terminal::{Observation, Session};
 use tixology_workflow::{
@@ -28,7 +28,6 @@ use tixology_workflow::{
     },
     managed_events::Envelope,
 };
-use unicode_width::UnicodeWidthChar;
 
 pub type Result<T> = std::result::Result<T, Error>;
 const CONNECTION_LIMIT: Duration = Duration::from_secs(10);
@@ -252,17 +251,7 @@ fn valid_frame(response: &ScreenResponse, limit: u32) -> bool {
         .saturating_add(response.hidden as usize)
         <= limit as usize
         && response.lines.iter().all(|line| {
-            !line.is_empty()
-                && line.len() <= 512
-                && !line.chars().any(|char| {
-                    char.is_control()
-                        || char.width() == Some(0)
-                        || matches!(
-                            char,
-                            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}'
-                                | '\u{2066}'..='\u{2069}'
-                        )
-                })
+            !line.is_empty() && line.len() <= 512 && !line.chars().any(disallowed_screen_literal)
         })
 }
 
@@ -300,7 +289,14 @@ mod tests {
     #[test]
     fn rejects_unicode_formatting_from_screen_replies() {
         for unsafe_char in [
-            '\u{200b}', '\u{200d}', '\u{202e}', '\u{2067}', '\u{feff}', '\u{061c}',
+            '\u{200b}',
+            '\u{200d}',
+            '\u{202e}',
+            '\u{2067}',
+            '\u{feff}',
+            '\u{061c}',
+            '\u{0301}',
+            '\u{e0100}',
         ] {
             let frame = ScreenResponse {
                 assignment: 1,
@@ -309,6 +305,7 @@ mod tests {
                 hidden: 0,
                 truncated: false,
             };
+            assert!(ScreenPolicy::new(frame.lines.clone()).is_err());
             assert!(!valid_frame(&frame, 1));
         }
     }

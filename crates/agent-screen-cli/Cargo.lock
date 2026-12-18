@@ -1006,6 +1006,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "tixology-workflow",
+ "unicode-width",
 ]
 
 [[package]]
@@ -1022,7 +1023,6 @@ dependencies = [
  "tixology-agent-terminal",
  "tixology-identity",
  "tixology-workflow",
- "unicode-width",
 ]
 
 [[package]]

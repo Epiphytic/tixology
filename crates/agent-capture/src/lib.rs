@@ -12,6 +12,7 @@ use tixology_workflow::managed_events::Stream;
 
 pub use access::{
     Access, AccessQuery, MAX_SCREEN_BYTES, MAX_SCREEN_LINES, ReadKind, ScreenFrame, ScreenPolicy,
+    disallowed_screen_literal,
 };
 pub use store::CaptureJournal;
 

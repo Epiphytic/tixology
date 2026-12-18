@@ -452,3 +452,11 @@ fn screen_literals_refuse_bidi_and_invisible_formatting() {
     }
     assert!(ScreenPolicy::new(vec!["可視テキスト ✓".into()]).is_ok());
 }
+
+#[test]
+fn screen_allowlist_rejects_combining_and_supplemental_variation_selectors() {
+    for character in ['\u{0301}', '\u{e0100}'] {
+        assert!(ScreenPolicy::new(vec![format!("cafe{character}")]).is_err());
+    }
+    assert!(ScreenPolicy::new(vec!["café".into()]).is_ok());
+}

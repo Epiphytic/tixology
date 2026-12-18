@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use unicode_width::UnicodeWidthChar;
+
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use tixology_workflow::{
@@ -100,10 +102,12 @@ impl ScreenPolicy {
     }
 }
 
-// Reject bidi controls and default-ignorable Unicode code points, even if
-// the operator included them in an otherwise approved literal.
-fn disallowed_screen_literal(ch: char) -> bool {
+/// Reject screen literals that are controls, zero-width, or explicitly
+/// disallowed Unicode bidi and default-ignorable code points. Use this same
+/// predicate when constructing an allowlist and when accepting a frame.
+pub fn disallowed_screen_literal(ch: char) -> bool {
     ch.is_control()
+        || ch.width() == Some(0)
         || matches!(
             ch,
             '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}'..='\u{1160}'
