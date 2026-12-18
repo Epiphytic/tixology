@@ -17,6 +17,8 @@ pub(crate) const MAX_RATE: u16 = 1024;
 #[serde(deny_unknown_fields)]
 pub(crate) struct State {
     pub(crate) policy: Policy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) migration: Option<crate::migration::SlotPin>,
     pub(crate) sequence: u64,
     pub(crate) observed: u64,
     pub(crate) nonce: String,
@@ -204,7 +206,11 @@ pub(crate) fn sign(
 
 pub(crate) fn check_state(state: &State, registry: &Registry) -> Result<()> {
     let host = registry.host(&state.policy.host).ok_or(Error::Integrity)?;
-    if state.sequence == 0
+    if state
+        .migration
+        .as_ref()
+        .is_some_and(|pin| pin.check_policy(&state.policy).is_err())
+        || state.sequence == 0
         || state.slots.len() != usize::from(state.policy.max_slots)
         || state.policy.max_slots > host.spec().maximum.slots
         || state.queue.len() > MAX_QUEUE
