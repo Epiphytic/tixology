@@ -69,6 +69,8 @@ pub struct AgentStatus {
 #[derive(Deserialize, Serialize)]
 pub struct Status {
     pub pid: u32,
+    #[serde(default)]
+    pub paused: bool,
     pub revision: u64,
     pub agents: Vec<AgentStatus>,
 }
