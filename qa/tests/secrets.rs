@@ -271,6 +271,7 @@ fn protected_delivery_rejects_a_cached_generation_and_relay_replay() {
         request_id: "protected-issuance".into(),
         reference: "fixture".into(),
         expires_at: now + 55,
+        recipient: None,
     };
     let request = SecretFrame::Request {
         binding: binding.clone(),
@@ -424,6 +425,7 @@ fn verify_delayed_delivery(take_over_ticket: bool) {
         request_id: "deployment-issuance".into(),
         reference: "deploy".into(),
         expires_at: now + 25,
+        recipient: None,
     };
     let mut worker = relay(&p, 1);
     let mut manager = relay(&p, 2);

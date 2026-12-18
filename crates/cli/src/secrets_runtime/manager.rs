@@ -760,6 +760,7 @@ mod tests {
                 checkout_generation: "c".into(),
                 request_id: "failed".into(),
                 expires_at: time + 60,
+                recipient: None,
             };
             let request = |binding: SecretBinding| {
                 let event = target.sign(&binding, "").unwrap();
@@ -815,6 +816,7 @@ mod tests {
                 checkout_generation: "c".into(),
                 request_id: request_id.into(),
                 expires_at: time + 60,
+                recipient: None,
             };
             let event = target.sign(&binding, "").unwrap();
             issued.insert(

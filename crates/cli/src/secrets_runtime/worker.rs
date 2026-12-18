@@ -247,6 +247,7 @@ impl Worker<'_> {
                 .checkout_expires_at
                 .ok_or_else(|| failure("missing checkout deadline"))?
                 .min(time.saturating_add(entry.max_ttl.clamp(1, 3600))),
+            recipient: None,
         };
         if binding.expires_at <= time {
             return Err(failure("secret manager checkout expired"));
@@ -907,6 +908,7 @@ mod tests {
             checkout_generation: "c".into(),
             request_id: "preemptive-r".into(),
             expires_at: now().unwrap() + 80,
+            recipient: None,
         };
         let event = target.sign(&binding, "").unwrap();
         worker
@@ -943,6 +945,7 @@ mod tests {
                 checkout_generation: "c".into(),
                 request_id: request_id.into(),
                 expires_at: binding_expiry,
+                recipient: None,
             };
             let plain = Envelope {
                 binding: binding.clone(),
@@ -1052,6 +1055,7 @@ mod tests {
             checkout_generation: "b".repeat(64),
             request_id: "fixture".into(),
             expires_at,
+            recipient: None,
         };
         let envelope = Envelope {
             binding: binding.clone(),

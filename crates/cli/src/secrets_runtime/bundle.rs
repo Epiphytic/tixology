@@ -136,6 +136,7 @@ mod tests {
             checkout_generation: "c1".into(),
             request_id: "r1".into(),
             expires_at: now().unwrap() + 60,
+            recipient: None,
         };
         let mut envelope = Envelope {
             binding: binding.clone(),
