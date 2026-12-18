@@ -350,7 +350,7 @@ tx:managedTaskStreamsChange a tx:PullRequest ;
     tx:workItem "plan-3100ce885e0dfc5e1358d6bd4f02bd388fcec4cc33f85308448073d732864d09" ;
     tx:follows tx:managedEventContractsChange ;
     tx:affects tx:managedTaskStreams, tx:watches, tx:managedEventContracts, tx:migrations, tx:repositoryOntologies ;
-    rdfs:comment "Add event and checkpoint signing, migration 128, scoped HTTP replay and one-shot WebSocket notifications on native and Worker. Only explicit publications enter the feed. Update both graphs, record the merge of PR 522 and recover 14 specification statements by combining workflow package comments while preserving every paragraph on its subject and all other triples." ;
+    rdfs:comment "Add event and checkpoint signing, migration 128, scoped HTTP replay and one-shot WebSocket notifications on native and Worker. Only explicit publications enter the feed. Update both graphs, record the merge of PR 524 and recover 14 specification statements by combining workflow package comments while preserving every paragraph on its subject and all other triples." ;
     tx:verification "The signed qa/managed_stream.py fixture passed on SQLite and local workerd for nine reference kinds, duplicate and out-of-order delivery, cursor scope, restart, checkpoint recovery and revocation during a subscription. On an Apple M5 Max the release-mode in-memory SQLite profile took 91.020 ms for 256 signed writes, 348 microseconds to refuse the next write and 382 microseconds to replay 64 events. This measurement excludes HTTP and durable storage." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/523/files>,
         <https://github.com/Epiphytic/tixology/blob/7df3d0638834e03c821f75b42667e038582f32cb/docs/managed-services/events.md>,
