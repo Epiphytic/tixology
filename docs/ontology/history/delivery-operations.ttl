@@ -4074,6 +4074,21 @@ tx:signCopiesAfterPublication a tx:Decision ;
     rdfs:comment "Keep build jobs away from the signing identity. Verify GitHub provenance for both original downloads before signing either copy. The optional archive carries separate Developer ID signatures. The installer continues to verify the original attested assets." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/scripts/apple_release.py> .
 
+tx:history tx:includes tx:jointWorkerDeliveryQualificationChange .
+
+tx:jointWorkerDeliveryQualificationChange a tx:PullRequest ;
+    rdfs:label "test(supervisor): qualify worker matching and scoped delivery together" ;
+    tx:number 578 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/578> ;
+    tx:workItem "finding-a366d92121fab70dcb854a7bf000455bddd80bc1fd8954943f71b9a2951013e9" ;
+    tx:follows tx:supervisorSetupGuideChange ;
+    tx:affects tx:supervisorSetupGuide, tx:advisoryWorkerSelection, tx:managedSecretRecipients, tx:projectEligibilityPolicy, tx:repositoryOntologies ;
+    rdfs:comment "Extend the scoped recipient fixture and supervisor guide to exercise worker selection and handoff alongside independent delivery checks. Cover override limits, provider loss, lease expiry, takeover and mandatory session revocation. Record the qualification scope and merge of PR 576." ;
+    tx:verification "Signed synthetic runs passed on SQLite and local workerd with and without Codex sandbox preflight. Each run timed 20 matching scans over four tasks. The test broker ran the pinned consumer outside Codex. The fixture used one OS account and made no model requests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/578/files>,
+        <https://github.com/Epiphytic/tixology/blob/c874e1058e8b930ab434fc2a0ea127ea2ad16ff3/docs/supervisor-setup.md>,
+        <https://github.com/Epiphytic/tixology/blob/c874e1058e8b930ab434fc2a0ea127ea2ad16ff3/qa/scoped_secret_recipient.py> .
+
 tx:history tx:includes tx:nullDocumentReadinessChange .
 
 tx:nullDocumentReadinessChange a tx:PullRequest ;
@@ -4129,7 +4144,9 @@ tx:history tx:includes tx:supervisorSetupGuideChange .
 
 tx:supervisorSetupGuideChange a tx:PullRequest ;
     rdfs:label "docs(supervisor): verify worker matching and scoped provider setup" ;
-    tx:number 576 ; tx:state "open" ;
+    tx:number 576 ; tx:state "merged" ;
+    tx:mergeCommit commit:4444f878a7c2232fbe49a3d8cfbf508cbaf92645 ;
+    tx:mergedAt "2026-12-18T22:58:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/576> ;
     tx:follows tx:managedSecretRecipientsChange, tx:nullDocumentReadinessChange ;
     tx:affects tx:supervisorSetupGuide, tx:cli, tx:ticketTemplatesAndLint, tx:advisoryWorkerSelection, tx:scopedSecretManagement, tx:managedSecretRecipients, tx:repositoryOntologies ;
