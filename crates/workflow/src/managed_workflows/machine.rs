@@ -124,10 +124,7 @@ impl Instance {
         }
         for (index, frame) in snapshot.frames.iter().enumerate() {
             let definition = catalog.get(&snapshot.pin, &frame.workflow)?;
-            if !definition.transitions.iter().any(|transition| {
-                transition.from == frame.state || transition.to == frame.state
-                    || matches!(transition.effect, Effect::Retry { exhausted, .. } if exhausted == frame.state)
-            }) || frame.attempts > MAX_RETRIES {
+            if !valid_frame(frame, definition, snapshot.at) {
                 return Err(WorkflowError::Checkpoint);
             }
             match snapshot.frames.get(index + 1) {
@@ -270,6 +267,9 @@ impl Instance {
         let frame = self.0.frames.last_mut().ok_or(WorkflowError::Checkpoint)?;
         frame.state = edge.to;
         frame.deadline = None;
+        if frame.state != State::RetryWait {
+            frame.attempts = 0;
+        }
         match &edge.effect {
             Effect::None => {}
             Effect::ScheduleTimer { delay_ms } => schedule(frame, at, *delay_ms, actions)?,
@@ -280,6 +280,7 @@ impl Instance {
             } => {
                 if frame.attempts >= *max_attempts {
                     frame.state = *exhausted;
+                    frame.attempts = 0;
                     actions.push(Action::Escalate);
                 } else {
                     frame.attempts += 1;
@@ -307,6 +308,31 @@ impl Instance {
             .last()
             .expect("every instance has a root frame")
     }
+}
+
+fn valid_frame(frame: &Frame, definition: &Definition, at: u64) -> bool {
+    let known_state = definition.transitions.iter().any(|edge| {
+        edge.from == frame.state
+            || edge.to == frame.state
+            || matches!(edge.effect, Effect::Retry { exhausted, .. } if exhausted == frame.state)
+    });
+    let retry_limit = definition
+        .transitions
+        .iter()
+        .find_map(|edge| match edge.effect {
+            Effect::Retry { max_attempts, .. } if edge.from == frame.state => Some(max_attempts),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let has_timer = definition
+        .transitions
+        .iter()
+        .any(|edge| edge.from == frame.state && edge.trigger == Trigger::Timer);
+    let deadline_valid = match frame.deadline {
+        Some(due) => has_timer && due > at && due - at <= MAX_DELAY_MS,
+        None => !has_timer,
+    };
+    known_state && frame.attempts <= retry_limit && deadline_valid
 }
 
 fn schedule(

@@ -125,6 +125,15 @@ pub struct Transition {
     pub effect: Effect,
 }
 
+impl Transition {
+    fn successor(&self) -> State {
+        match self.effect {
+            Effect::Retry { exhausted, .. } => exhausted,
+            _ => self.to,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
@@ -224,20 +233,41 @@ fn validate_definition(definition: &Definition) -> Result<(), WorkflowError> {
         return Err(WorkflowError::Definition);
     }
     for transition in &definition.transitions {
-        if let Effect::StartChild { .. } = transition.effect {
-            if !keys.contains(&(State::WaitingChild, Trigger::ChildSucceeded))
-                || !keys.contains(&(State::WaitingChild, Trigger::ChildFailed))
-            {
-                return Err(WorkflowError::Definition);
-            }
+        if matches!(transition.effect, Effect::StartChild { .. })
+            && (!keys.contains(&(State::WaitingChild, Trigger::ChildSucceeded))
+                || !keys.contains(&(State::WaitingChild, Trigger::ChildFailed)))
+        {
+            return Err(WorkflowError::Definition);
+        }
+        if transition.to == State::AwaitingApproval
+            && (!keys.contains(&(State::AwaitingApproval, Trigger::Approved))
+                || !keys.contains(&(State::AwaitingApproval, Trigger::Rejected)))
+        {
+            return Err(WorkflowError::Definition);
         }
         if matches!(transition.effect, Effect::ScheduleTimer { .. })
             && !keys.contains(&(transition.to, Trigger::Timer))
         {
             return Err(WorkflowError::Definition);
         }
+        if transition.trigger == Trigger::Timer && !timer_reachable(definition, transition.from) {
+            return Err(WorkflowError::Definition);
+        }
     }
     Ok(())
+}
+
+fn timer_reachable(definition: &Definition, state: State) -> bool {
+    // A retry's self-edge always rearms the timer. Its exhaustion edge
+    // instead enters the escalation state without a deadline.
+    let mut incoming = definition
+        .transitions
+        .iter()
+        .filter(|edge| edge.successor() == state)
+        .peekable();
+    state != State::Pending
+        && incoming.peek().is_some()
+        && incoming.all(|edge| matches!(edge.effect, Effect::ScheduleTimer { .. }))
 }
 
 fn valid_transition(t: &Transition) -> bool {
@@ -282,14 +312,20 @@ fn valid_transition(t: &Transition) -> bool {
         }
         Effect::ScheduleTimer { delay_ms } => {
             valid_delay(*delay_ms)
-                && !matches!(t.to, State::WaitingChild | State::AwaitingApproval)
+                && !matches!(
+                    t.to,
+                    State::WaitingChild
+                        | State::AwaitingApproval
+                        | State::Escalated
+                        | State::Compensating
+                )
                 && !t.to.terminal()
         }
         Effect::Escalate => t.to == State::Escalated,
         Effect::Compensate => t.to == State::Compensating,
         Effect::None => !matches!(
             t.to,
-            State::WaitingChild | State::Compensating | State::RetryWait
+            State::WaitingChild | State::Compensating | State::RetryWait | State::Escalated
         ),
     }
 }
@@ -319,11 +355,7 @@ fn visit_state(
         return Err(WorkflowError::Definition);
     }
     for edge in edges {
-        let successor = match edge.effect {
-            Effect::Retry { exhausted, .. } => exhausted,
-            _ => edge.to,
-        };
-        visit_state(successor, definition, visiting, visited)?;
+        visit_state(edge.successor(), definition, visiting, visited)?;
     }
     visiting.remove(&state);
     visited.insert(state);
