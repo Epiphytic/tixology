@@ -292,7 +292,9 @@ tx:history tx:includes tx:managedStaticHostsChange .
 
 tx:managedStaticHostsChange a tx:PullRequest ;
     rdfs:label "feat(host): evaluate signed enrollment and static capacity" ;
-    tx:number 519 ; tx:state "open" ;
+    tx:number 519 ; tx:state "merged" ;
+    tx:mergeCommit commit:2363d640aa173975be739a03c338c58da6535281 ;
+    tx:mergedAt "2026-12-18T04:46:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/519> ;
     tx:workItem "plan-a4e4c96af8d2f0f6f78fadd91b5dd1bebd2b307fd19deac8522412eecb7a0825" ;
     tx:follows tx:managedOperationJournalChange ;
