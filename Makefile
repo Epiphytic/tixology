@@ -94,6 +94,7 @@ conformance-native:
 	python3 qa/run.py --host native
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py sqlite
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py sqlite
 	python3 -B qa/agent_knowledge_handoff.py --host native
 	python3 -B qa/agent_knowledge_memory.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native
@@ -113,6 +114,7 @@ conformance-worker:
 	python3 qa/run.py --host worker
 	python3 qa/deployment.py worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py workerd
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
 	python3 -B qa/agent_knowledge_memory.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host workerd

@@ -82,6 +82,7 @@ class SplitQA(unittest.TestCase):
             ordinary = commands("conformance-" + host)
             engine = "sqlite" if host == "native" else "workerd"
             self.assertEqual(ordinary.count("qa/managed_stream.py " + engine), 1)
+            self.assertEqual(ordinary.count("qa/managed_commands.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/run.py --host " + host), 1)
             self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)
             for fixture in ("fixture_overlap.py", "local.py"):

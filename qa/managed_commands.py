@@ -144,15 +144,28 @@ def exercise(root, origin, signer, cli, binary, harness):
           "Cancellation, rejection, unknown outcome, expiry and revocation verified.")
 
 
+def build_binary(crate, name, test=False):
+    flags = ["test", "--no-run"] if test else ["build"]
+    output = subprocess.check_output([
+        "cargo", *flags, "--locked", "--manifest-path", f"crates/{crate}/Cargo.toml",
+        "--bin", name, "--message-format=json-render-diagnostics",
+    ])
+    artifacts = map(json.loads, output.splitlines())
+    binary, = [Path(row["executable"]) for row in artifacts
+               if row.get("executable") and row["target"]["name"] == name]
+    return binary.resolve(strict=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("host", choices=["sqlite", "workerd"])
-    for name in ("cli", "command", "harness"):
-        parser.add_argument(name, type=Path)
     args = parser.parse_args()
+    cli = build_binary("cli", "tixology")
+    binary = build_binary("agent-command-cli", "tix-agent-command")
+    harness = build_binary("cli", "tixology", test=True)
     host = native if args.host == "sqlite" else suite_worker()
-    with TemporaryDirectory(prefix="commands-", dir=Path.home()) as directory:
+    home = Path("/root") if os.geteuid() == 0 and Path("/root").is_dir() else Path.home()
+    with TemporaryDirectory(prefix="commands-", dir=home) as directory:
         root = Path(directory).resolve()
         with host(root / "server") as origin:
-            exercise(root, origin, build_signer(), args.cli.resolve(),
-                     args.command.resolve(), args.harness.resolve())
+            exercise(root, origin, build_signer(), cli, binary, harness)

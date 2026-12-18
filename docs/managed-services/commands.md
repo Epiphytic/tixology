@@ -137,12 +137,9 @@ Run from the repository root with the local Worker build prerequisites.
 The fixture uses two disposable broker sessions and a test project.
 
 ```sh
-cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tixology
-cargo build --locked --manifest-path crates/agent-command-cli/Cargo.toml
-harness=$(cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology --no-run --message-format=json | jq -r 'select(.executable != null)|.executable')
 for engine in sqlite workerd
 do
-  PYTHONPATH=crates/native/scripts PYTHONDONTWRITEBYTECODE=1 WRANGLER_SEND_METRICS=false uv run --with rdflib==7.4.0 --with cryptography python -B qa/managed_commands.py "$engine" crates/cli/target/debug/tixology crates/agent-command-cli/target/debug/tix-agent-command "$harness"
+  PYTHONPATH=crates/native/scripts uv run --with rdflib==7.4.0 --with cryptography python -B qa/managed_commands.py "$engine"
 done
 ```
 
