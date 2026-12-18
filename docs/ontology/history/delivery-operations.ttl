@@ -3852,7 +3852,9 @@ tx:history tx:includes tx:agentOperatorCliChange .
 
 tx:agentOperatorCliChange a tx:PullRequest ;
     rdfs:label "feat(cli): manage local listeners and reconcile scoped agent operations" ;
-    tx:number 548 ; tx:state "open" ;
+    tx:number 548 ; tx:state "merged" ;
+    tx:mergeCommit commit:61ca530d455c6cf24597a7f33ec394c5ae88dbc5 ;
+    tx:mergedAt "2026-12-18T10:31:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/548> ;
     tx:workItem "plan-ca7fcc6bb9262c3d402bae456f4a492ce90038c1de4229cfcb49b5becae47c3a" ;
     tx:follows tx:managedAgentSupervisorChange ;

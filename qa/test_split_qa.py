@@ -71,6 +71,10 @@ class SplitQA(unittest.TestCase):
             self.assertIn(f"cargo test --locked {manifest}", commands("unit-tests"))
             self.assertIn(f"cargo fmt {manifest} -- --check", commands("lint"))
             self.assertIn(f"cargo clippy --locked {manifest} --all-targets -- -D warnings", commands("lint"))
+        proof = "--manifest-path qa/managed-supervision/Cargo.toml"
+        self.assertEqual(commands("unit-tests").splitlines().count(f"cargo test --locked {proof}"), 1)
+        self.assertIn(f"cargo fmt {proof} -- --check", commands("lint"))
+        self.assertIn(f"cargo clippy --locked {proof} --all-targets -- -D warnings", commands("lint"))
         self.assertIn("--test managed_resources", commands("unit-tests"))
         self.assertNotIn("cargo test", commands("lint"))
         self.assertIn("cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check", commands("lint"))

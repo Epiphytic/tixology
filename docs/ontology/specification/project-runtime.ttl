@@ -416,6 +416,7 @@ tx:managedEventContracts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_events.rs> .
 
 tx:managedWorkflowEvaluation a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/services/review_decision.rs> ;
     rdfs:label "Evaluate managed resource workflows under a pinned definition" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:comment "Enable managed-workflows to evaluate explicit signals, approvals and timers in the workflow library. Pin the ordered bundle including child definitions by SHA-256. Validate reachability, guards, child references and both approval and child outcomes before registration. Require every entry path to a timer state to set a deadline. Reject early timers, backwards time, missing evidence digests and role conflicts without changing the snapshot. Keep the initiator and participants separate from reviewers. Wait for children under the same pin and propagate their outcomes. Return action intents for retries, escalation and compensation. Limit the catalog to 16 bundles, each with up to 24 definitions and 48 transitions per definition. Allow eight frames, 32 participants and reviewers combined, up to eight retries and delays from one millisecond to one day. Restore trusted snapshots with the original bundle, role history, deadlines, retry counts and child frames. Refuse a missing pin. The caller authenticates actors and evidence, supplies the clock, persists state and performs external actions. SQLite and local workerd adapters serve only the replay tests." ;
@@ -438,6 +439,9 @@ tx:managedLaunchTemplates a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
 tx:managedAgentPool a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/model.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/hosts.rs> ;
     rdfs:label "Scale logical host slots and retain signed assignment custody" ;
     tx:partOf tx:managedStaticHosts ;
     rdfs:seeAlso tx:managedHostPlacement, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/pool.md>,
@@ -480,6 +484,9 @@ tx:managedStaticHosts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration/reservation.rs> .
 
 tx:managedServiceExecution a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/services/operator_evidence.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/services.rs> ;
     rdfs:label "Authorize deterministic service actions and reconcile callbacks" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:seeAlso tx:managedWorkflowEvaluation, tx:managedCommandAuthority, tx:managedOperationJournal, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/services.md> ;
@@ -577,6 +584,11 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
 tx:managedAgentSupervisor a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/idle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/evidence_tests.rs> ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/README.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/supervision.rs> ;
     rdfs:label "Recover scoped supervisor decisions across worker and session loss" ;
     tx:partOf tx:localAgentLifecycle ;
     rdfs:seeAlso tx:managedStreamSubscriber, tx:managedTaskCommands, tx:managedAgentPool,
