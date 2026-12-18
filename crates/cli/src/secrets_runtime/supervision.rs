@@ -150,6 +150,8 @@ struct State {
     owned: Vec<Owned>,
     ready_until: i64,
     recipients: BTreeMap<String, BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    scoped: BTreeMap<String, bool>,
 }
 
 impl Default for State {
@@ -160,6 +162,7 @@ impl Default for State {
             owned: Vec::new(),
             ready_until: 0,
             recipients: BTreeMap::new(),
+            scoped: BTreeMap::new(),
         }
     }
 }
@@ -281,6 +284,7 @@ impl Supervision {
         checkouts: Vec<Checkout>,
         recipe_digest: [u8; 32],
         recipients: BTreeMap<String, BTreeSet<String>>,
+        scoped: BTreeMap<String, bool>,
     ) -> Output<Option<Self>> {
         let config = serde_json::to_vec(&(recipe_digest, &checkouts)).map_err(failure)?;
         let configuration = hex::encode(Sha256::digest(config));
@@ -315,6 +319,7 @@ impl Supervision {
         state.configuration = configuration;
         state.ready_until = 0;
         state.recipients = recipients;
+        state.scoped = scoped;
         let mut managed = Self {
             slot,
             _guard: guard,
@@ -483,20 +488,24 @@ struct Selection {
 
 impl Selection {
     fn live(&self, deployment: &str, worker: &str, current: i64) -> bool {
+        self.live_state(deployment, worker, current).is_some()
+    }
+
+    fn live_state(&self, deployment: &str, worker: &str, current: i64) -> Option<State> {
         let (Some(manager), Some(generation), Some(expiry)) = (
             &self.manager,
             &self.checkout_generation,
             self.checkout_expires_at,
         ) else {
-            return false;
+            return None;
         };
         if !lowercase_key(manager) || expiry.saturating_sub(EXPIRY_MARGIN) <= current {
-            return false;
+            return None;
         }
         Slot::new(deployment, manager)
             .ok()
             .and_then(|slot| slot.running())
-            .is_some_and(|state| {
+            .filter(|state| {
                 state.ready_until > current
                     && state
                         .recipients

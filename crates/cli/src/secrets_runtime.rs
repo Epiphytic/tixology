@@ -251,9 +251,9 @@ impl<'a> Target<'a> {
     ) -> Output<tixology_identity::SecretEvent> {
         let delivery = !content.is_empty();
         let recipient = if delivery {
-            &binding.worker
+            binding.recipient_key()
         } else {
-            &binding.manager
+            binding.manager.as_str()
         };
         let bytes = serde_json::to_vec(binding).map_err(failure)?;
         sign_secret_event(self.secret, delivery, recipient, &bytes, content, now()?)

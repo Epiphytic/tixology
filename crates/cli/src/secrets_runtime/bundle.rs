@@ -60,13 +60,22 @@ pub(super) fn seal(target: &Target<'_>, envelope: &Envelope) -> Output<String> {
         bounded.position() as usize
     };
     let key = SecretKey::from_hex(target.secret).map_err(|_| failure("invalid custody key"))?;
-    let recipient = PublicKey::from_hex(&envelope.binding.worker)
+    let recipient = PublicKey::from_hex(envelope.binding.recipient_key())
         .map_err(|_| failure("invalid secret recipient"))?;
     nip44::encrypt(&key, &recipient, &plain[..len], nip44::Version::V2)
         .map_err(|_| failure("could not encrypt secret bundle"))
 }
 
 pub(super) fn open(target: &Target<'_>, frame: &SecretFrame) -> Output<Envelope> {
+    open_as(target, frame, &target.key, target.secret)
+}
+
+pub(super) fn open_as(
+    target: &Target<'_>,
+    frame: &SecretFrame,
+    public_key: &str,
+    secret: &str,
+) -> Output<Envelope> {
     let SecretFrame::Delivery {
         binding,
         event,
@@ -78,12 +87,15 @@ pub(super) fn open(target: &Target<'_>, frame: &SecretFrame) -> Output<Envelope>
     frame
         .verify(now()?)
         .map_err(|_| failure("invalid signed secret delivery"))?;
-    if binding.deployment != target.deployment || binding.worker != target.key {
+    if binding.deployment != target.deployment
+        || binding.worker != target.key
+        || binding.recipient_key() != public_key
+    {
         return Err(failure(
             "secret delivery belongs to a different worker or deployment",
         ));
     }
-    let key = SecretKey::from_hex(target.secret).map_err(|_| failure("invalid custody key"))?;
+    let key = SecretKey::from_hex(secret).map_err(|_| failure("invalid custody key"))?;
     let sender =
         PublicKey::from_hex(&binding.manager).map_err(|_| failure("invalid secret manager"))?;
     let plain = Zeroizing::new(
@@ -108,6 +120,53 @@ pub(super) fn open(target: &Target<'_>, frame: &SecretFrame) -> Output<Envelope>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scoped_delivery_encrypts_to_the_short_lived_key() {
+        let manager_key = "01".repeat(32);
+        let worker_key = "02".repeat(32);
+        let recipient_key = "03".repeat(32);
+        let manager = Credentials::Nostr(Zeroizing::new(manager_key));
+        let manager = Target::new("http://127.0.0.1:1", "p", &manager).unwrap();
+        let binding = SecretBinding {
+            deployment: manager.deployment.clone(),
+            ticket: "ticket".into(),
+            worker: tixology_identity::public_key(&worker_key).unwrap(),
+            lease_generation: "a".repeat(64),
+            reference: "fixture".into(),
+            manager: manager.key.clone(),
+            checkout_generation: "b".repeat(64),
+            request_id: "request".into(),
+            expires_at: now().unwrap() + 60,
+            recipient: Some(tixology_identity::SecretRecipient {
+                key: tixology_identity::public_key(&recipient_key).unwrap(),
+                revision: 1,
+                policy_digest: "c".repeat(64),
+            }),
+        };
+        let envelope = Envelope {
+            expires_at: binding.expires_at,
+            binding,
+            recipe_version: "v1".into(),
+            bundle: Bundle::Value {
+                value: "scoped-fixture-canary".into(),
+            },
+        };
+        let text = seal(&manager, &envelope).unwrap();
+        let sender = PublicKey::from_hex(&manager.key).unwrap();
+        assert!(
+            nip44::decrypt_to_bytes(
+                &SecretKey::from_hex(&recipient_key).unwrap(),
+                &sender,
+                &text,
+            )
+            .is_ok()
+        );
+        assert!(
+            nip44::decrypt_to_bytes(&SecretKey::from_hex(&worker_key).unwrap(), &sender, &text,)
+                .is_err()
+        );
+    }
 
     #[test]
     fn decrypts_the_published_nip44_v2_vector() {
