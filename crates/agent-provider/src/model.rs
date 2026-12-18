@@ -178,6 +178,8 @@ pub struct Allocation {
     pub(crate) pending: Option<(String, Effect)>,
     pub(crate) probe: Option<String>,
     pub(crate) enrollment_expires: Option<u64>,
+    #[serde(default)]
+    pub(crate) provider_expires: Option<u64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -219,6 +221,10 @@ pub struct EffectRequest {
     pub resource: Option<Resource>,
     /// Stable idempotency/polling key for this one external operation.
     pub operation: String,
+    /// Time supplied by the trusted ledger for this call.
+    pub now_ms: u64,
+    /// Trusted adapters must bound the complete apply/observe call by this budget.
+    pub timeout: std::time::Duration,
     pub effect: Effect,
     pub inspection: Option<Inspection>,
 }
@@ -240,9 +246,19 @@ pub struct Observation {
 
 /// Trusted connector tied to one provider. An observation of absence must be
 /// authoritative for the exact operation and rule out late resource creation.
+/// A timed-out call returns no observation. The ledger never interrupts or
+/// retries an effect on behalf of the connector.
 pub trait Adapter {
     fn provider(&self) -> &str;
     fn definition(&self) -> [u8; 32];
+    /// Pure local admission check. Never perform I/O or dispatch here.
+    fn accepts(&self, _request: &EffectRequest) -> bool {
+        true
+    }
+    /// Pure declaration of a provider-enforced expiry for a newly created resource.
+    fn resource_expiry(&self) -> Option<u64> {
+        None
+    }
     fn apply(&mut self, request: &EffectRequest) -> Option<Observation>;
     fn observe(&mut self, request: &EffectRequest) -> Option<Observation>;
 }
