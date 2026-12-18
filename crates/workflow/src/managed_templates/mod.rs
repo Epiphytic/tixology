@@ -145,6 +145,7 @@ pub enum Source {
 pub struct Patch {
     pub runtime: Option<Runtime>,
     pub model: Option<Model>,
+    #[serde(default, deserialize_with = "wire::optional_plugins")]
     pub plugins: Option<BTreeSet<ArtifactRef>>,
     pub startup: Option<Startup>,
     #[serde(default, deserialize_with = "wire::optional_environment")]

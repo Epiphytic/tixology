@@ -262,6 +262,56 @@ fn rejects_duplicate_environment_keys_before_resolution() {
 }
 
 #[test]
+fn rejects_duplicate_or_conflicting_plugin_names_on_read() {
+    let plugin = artifact("reporter", 5);
+    for other in [plugin.clone(), artifact("reporter", 6)] {
+        let json = serde_json::json!({"plugins": [plugin.clone(), other]});
+        assert!(serde_json::from_value::<Patch>(json).is_err());
+    }
+}
+
+#[test]
+fn bounds_plugin_count_on_read() {
+    let plugins: Vec<_> = (0..=MAX_REFERENCES)
+        .map(|index| artifact(&format!("plugin-{index}"), 5))
+        .collect();
+    assert!(
+        serde_json::from_value::<Patch>(serde_json::json!({"plugins": &plugins[..MAX_REFERENCES]}))
+            .is_ok()
+    );
+    assert!(serde_json::from_value::<Patch>(serde_json::json!({"plugins": plugins})).is_err());
+}
+
+#[test]
+fn pinned_config_respects_revoked_override_permissions() {
+    let catalog = Catalog::new(id("fleet"), templates()).unwrap();
+    let mut policy = host();
+    let request = request(Identity::Permanent {
+        name: id("builder"),
+    });
+    let config = resolve(&catalog, &policy, &request).unwrap();
+    let pin = config.digest().unwrap();
+    let bytes = config.canonical_bytes().unwrap();
+    policy.version = version("host-a", 2);
+    assert_eq!(reproduce(pin, &bytes, &policy).unwrap(), config);
+
+    let mut revoked_assignment = policy.clone();
+    revoked_assignment
+        .assignment_overrides
+        .remove(&Field::Startup);
+    assert_eq!(
+        reproduce(pin, &bytes, &revoked_assignment),
+        Err(ResolveError::Unauthorized(Field::Startup))
+    );
+
+    policy.instance_overrides.remove(&Field::Model);
+    assert_eq!(
+        reproduce(pin, &bytes, &policy),
+        Err(ResolveError::Unauthorized(Field::Model))
+    );
+}
+
+#[test]
 #[ignore = "run release mode explicitly to profile template limits"]
 fn profile_resolution() {
     for chain_depth in [2, MAX_TEMPLATE_DEPTH] {
