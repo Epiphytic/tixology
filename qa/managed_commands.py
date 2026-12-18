@@ -22,7 +22,7 @@ PATH = BASE + "/managed-commands"
 def private_cli(root, cli):
     # Cargo can emit group-writable hardlinks under umask 0002. Model a
     # private installation without changing any shared build artifact.
-    installed = root / "tixology"
+    installed = root / "fixture-cli"
     shutil.copyfile(cli, installed)
     installed.chmod(0o700)
     return installed
