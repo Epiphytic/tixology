@@ -26,7 +26,7 @@ m:inEnvironment a rdf:Property ; rdfs:domain m:Host ; rdfs:range m:Environment .
 m:installs a rdf:Property ; rdfs:domain m:Installation ; rdfs:comment "The object is an Agent or Service." .
 m:onHost a rdf:Property ; rdfs:domain m:Installation ; rdfs:range m:Host .
 m:usesTemplate a rdf:Property ; rdfs:domain m:Agent ; rdfs:range m:AgentTemplate .
-m:supervisedBy a rdf:Property ; rdfs:domain m:Agent ; rdfs:range m:Agent .
+m:supervisedBy a rdf:Property ; rdfs:range m:Agent ; rdfs:comment "The subject is an Agent or Service." .
 m:assignedInstallation a rdf:Property ; rdfs:domain m:Assignment ; rdfs:range m:Installation .
 m:sessionAssignment a rdf:Property ; rdfs:domain m:Session ; rdfs:range m:Assignment .
 m:previousSession a rdf:Property ; rdfs:domain m:Session ; rdfs:range m:Session .
