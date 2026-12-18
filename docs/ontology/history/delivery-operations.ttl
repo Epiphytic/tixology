@@ -3900,7 +3900,9 @@ tx:history tx:includes tx:projectScopedAgentHelpCheck .
 
 tx:projectScopedAgentHelpCheck a tx:PullRequest ;
     rdfs:label "test(cli): cover native agent help with global flags" ;
-    tx:number 561 ; tx:state "open" ;
+    tx:number 561 ; tx:state "merged" ;
+    tx:mergeCommit commit:78a02a103afa50dc45d8f8b00e10a5c736e0ae9a ;
+    tx:mergedAt "2026-12-18T12:01:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/561> ;
     tx:follows tx:agentOperatorCliChange ;
     tx:affects tx:cliRoleHelp, tx:agentOperatorCli, tx:repositoryOntologies ;
@@ -3917,13 +3919,14 @@ tx:phaseRelease1440AfterStagedReadFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.44.0 with staged read compatibility" ;
     tx:number 560 ; tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/560> ;
-    tx:follows tx:agentTurnStagedReadLimitChange ;
+    tx:follows tx:agentTurnStagedReadLimitChange, tx:projectScopedAgentHelpCheck ;
     tx:supersedes tx:phaseRelease1440AfterFixtureIsolation ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
-    rdfs:comment "Conformance and preview checks for PR 553 failed before tagging when read-ontology.py rejected the staged specification. Retrying that revision would retain the old helper. Regenerate the unpublished v1.44.0 notes through PR 556, which aligned the helper with the service limit. Record its merge and link the replacement candidate in the specification." ;
-    tx:verification "Seven release checks and six phase checks passed. phase.validate confirmed PR 560 and the 39 first-parent entries from v1.43.0 through 042f59c5. The 6949-byte notes have SHA-256 9a9f3280ff7e0bce9f9d4fb7ff49d4aa50b33e15be1f9160276987ce6ec80124." ;
+    rdfs:comment "Conformance and preview checks for PR 553 failed before tagging when read-ontology.py rejected the staged specification. The unit job also expected a parser error for valid project-scoped agent help. Regenerate the unpublished v1.44.0 notes with the staged reader repair in PR 556 and the corrected role help test in PR 561. Record the merge of PR 561 and link the replacement candidate in the specification." ;
+    tx:verification "Seven release checks and six phase checks passed. phase.validate confirmed PR 560 and the 40 first-parent entries from v1.43.0 through 78a02a10. The 7109-byte notes have SHA-256 672215716f5ba7f0c99abbe71a1bdb6d888189de1a41ffcf8927807cace6b875." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/560/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721119>,
         <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721146>,
-        <https://github.com/Epiphytic/tixology/blob/e329aee64704c913c5e9202e3ce757fd0180a2bd/releases/v1.44.0.md>,
-        commit:e329aee64704c913c5e9202e3ce757fd0180a2bd .
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721171>,
+        <https://github.com/Epiphytic/tixology/blob/c0a6dd913d178c35de46d53a4430a9e73301be31/releases/v1.44.0.md>,
+        commit:c0a6dd913d178c35de46d53a4430a9e73301be31 .
