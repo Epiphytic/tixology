@@ -227,12 +227,16 @@ fn start(
     }
 }
 
-fn swap_lock(root: &Root, daemon: &Path) -> Result<std::fs::File> {
+fn swap_lock(
+    root: &Root,
+    daemon: &Path,
+    verify_binding: impl FnOnce(&Root, &Path) -> Result<()>,
+) -> Result<std::fs::File> {
     let lock = match recovery_guard::executable_lock(daemon, true) {
         Err(error) if busy(&error) => return Err("daemon executable is in use".into()),
         result => result?.ok_or("cannot acquire executable swap lock")?,
     };
-    manager::verify_installed_binding(root, daemon)?;
+    verify_binding(root, daemon)?;
     Ok(lock)
 }
 
@@ -241,6 +245,7 @@ fn operate(
     daemon: &Path,
     command: Command,
     mut manage: impl FnMut(Action) -> Result<()>,
+    verify_binding: impl FnOnce(&Root, &Path) -> Result<()>,
 ) -> Result<()> {
     let _recovery = recovery_guard::exclusive(root)?;
     recovery_guard::require_pause(root)?;
@@ -267,7 +272,7 @@ fn operate(
             }
             require_paused_reply(root, Request::RecoveryHealth)?;
             let _stopped = stop(root, &mut manage)?;
-            let _executable = swap_lock(root, daemon)?;
+            let _executable = swap_lock(root, daemon, verify_binding)?;
             let upgrade = Upgrade::new(daemon)?;
             upgrade.verify()?;
             recovery_guard::set_upgrade_pending(root, false)?;
@@ -280,7 +285,7 @@ fn operate(
             format_floor,
         } => {
             let _stopped = root.lock()?;
-            let _executable = swap_lock(root, daemon)?;
+            let _executable = swap_lock(root, daemon, verify_binding)?;
             let upgrade = Upgrade::new(daemon)?;
             recovery_guard::set_upgrade_pending(root, true)?;
             if no_rollback {
@@ -297,7 +302,7 @@ fn operate(
         }
         Command::Rollback { format_floor } => {
             let _stopped = root.lock()?;
-            let _executable = swap_lock(root, daemon)?;
+            let _executable = swap_lock(root, daemon, verify_binding)?;
             let upgrade = Upgrade::new(daemon)?;
             recovery_guard::set_upgrade_pending(root, true)?;
             upgrade.rollback(format_floor)?;
@@ -341,9 +346,13 @@ fn execute(cli: Cli) -> Result<()> {
         }
         other => {
             let daemon = sibling()?;
-            operate(&root, &daemon, other, |action| {
-                manager::local_action_at(action, &root, &daemon)
-            })
+            operate(
+                &root,
+                &daemon,
+                other,
+                |action| manager::local_action_at(action, &root, &daemon),
+                manager::verify_installed_binding,
+            )
         }
     }
 }

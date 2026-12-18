@@ -28,47 +28,45 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
     let installed_path = installed.path().canonicalize().unwrap();
     let daemon = installed_path.join("tix-agentd");
     let candidate = installed_path.join("candidate");
-    private_file(&daemon, b"prior", 0o700);
-    private_file(&candidate, b"candidate", 0o700);
+    let prior_bytes = b"#!/bin/sh\n[ \"$1\" = --recovery-format ] && printf '1\\n'\n";
+    let candidate_bytes = b"#!/bin/sh\n[ \"$1\" = --recovery-format ] && printf '2\\n'\n";
+    private_file(&daemon, prior_bytes, 0o700);
+    private_file(&candidate, candidate_bytes, 0o700);
     private_file(&root.path().join("config.json"), br#"{"agents":[]}"#, 0o600);
     {
         let _recovery = recovery_guard::exclusive(&root).unwrap();
         recovery_guard::set_paused(&root, true).unwrap();
     }
+
+    // The unit fixture stands in for a matching installed definition.
+    let verify_fixture_binding = |checked_root: &Root, checked_daemon: &Path| {
+        assert_eq!(checked_root.path(), root.path());
+        assert_eq!(checked_daemon, daemon);
+        Ok(())
+    };
     operate(
         &root,
         &daemon,
         Command::Upgrade {
-            candidate: candidate.clone(),
-            sha256: format!("{:x}", Sha256::digest(b"candidate")),
+            candidate,
+            sha256: format!("{:x}", Sha256::digest(candidate_bytes)),
             format_floor: 1,
             no_rollback: false,
         },
         |_| panic!("upgrade must not call the manager"),
+        verify_fixture_binding,
+    )
+    .unwrap();
+    assert!(recovery_guard::upgrade_pending(&root).unwrap());
+    let rejected = operate(
+        &root,
+        &daemon,
+        Command::Verify,
+        |_| panic!("verify must not touch the manager before authenticated health"),
+        |_, _| panic!("verify must not check the binding before authenticated health"),
     )
     .unwrap_err();
-    // These fixture files deliberately cannot run the real format probe.
-    // Establish a swap solely to check the recovery CLI health ordering.
-    {
-        let _recovery = recovery_guard::exclusive(&root).unwrap();
-        let _stopped = root.lock().unwrap();
-        let _binary = recovery_guard::executable_lock(&daemon, true).unwrap();
-        Upgrade::new(&daemon)
-            .unwrap()
-            .install(
-                &candidate,
-                &format!("{:x}", Sha256::digest(b"candidate")),
-                1,
-                |_| Ok(1),
-            )
-            .unwrap();
-    }
-    assert!(
-        operate(&root, &daemon, Command::Verify, |_| {
-            panic!("verify must not touch the manager before authenticated health")
-        })
-        .is_err()
-    );
+    assert_eq!(rejected.to_string(), "daemon is not running");
 
     let lock = root.lock().unwrap();
     let lifetime = recovery_guard::running_executable(&daemon).unwrap();
@@ -99,12 +97,18 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
         drop((socket, lock, lifetime));
     });
     let mut server = Some(server);
-    operate(&root, &daemon, Command::Verify, |action| {
-        assert!(matches!(action, Action::Stop));
-        stop_tx.send(()).unwrap();
-        server.take().unwrap().join().unwrap();
-        Ok(())
-    })
+    operate(
+        &root,
+        &daemon,
+        Command::Verify,
+        |action| {
+            assert!(matches!(action, Action::Stop));
+            stop_tx.send(()).unwrap();
+            server.take().unwrap().join().unwrap();
+            Ok(())
+        },
+        verify_fixture_binding,
+    )
     .unwrap();
     assert!(recovery_guard::paused(&root).unwrap());
     assert!(!recovery_guard::upgrade_pending(&root).unwrap());
