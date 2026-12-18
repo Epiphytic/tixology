@@ -4074,6 +4074,21 @@ tx:signCopiesAfterPublication a tx:Decision ;
     rdfs:comment "Keep build jobs away from the signing identity. Verify GitHub provenance for both original downloads before signing either copy. The optional archive carries separate Developer ID signatures. The installer continues to verify the original attested assets." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/scripts/apple_release.py> .
 
+tx:history tx:includes tx:nullDocumentReadinessChange .
+
+tx:nullDocumentReadinessChange a tx:PullRequest ;
+    rdfs:label "fix(agent-turn): check signed readiness for tasks without documents" ;
+    tx:number 577 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/577> ;
+    tx:follows tx:managedSecretRecipientsChange, tx:phaseRelease1450 ;
+    tx:affects tx:managedSecretRecipients, tx:claimSecretReadiness, tx:repositoryOntologies ;
+    rdfs:comment "The v1.45.0 handoff job failed before tagging. Agent-turn 0.33.1 handles null task documents while preserving the signed not_required check for the exact live claim. Reject malformed documents and required references on the fallback path. Update the launcher contract and record the merge of PR 575." ;
+    tx:verification "The null-document regression failed before the fix and passed afterward. Seven managed launch tests including macOS Codex 0.178, seven telemetry checks and 14 other host lifecycle cases passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50401993024/job/155507171755>,
+        <https://github.com/Epiphytic/tixology/blob/b2a8438a65ee72cd3e396fc5dd48c81a648ca1cb/integrations/agent-turn/scripts/managed_secrets.py>,
+        <https://github.com/Epiphytic/tixology/blob/b2a8438a65ee72cd3e396fc5dd48c81a648ca1cb/qa/managed_secret_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/b2a8438a65ee72cd3e396fc5dd48c81a648ca1cb/qa/test_assignment_telemetry.py> .
+
 tx:history tx:includes tx:managedSecretRecipientsChange .
 
 tx:managedSecretRecipientsChange a tx:PullRequest ;
@@ -4097,7 +4112,9 @@ tx:history tx:includes tx:phaseRelease1450 .
 
 tx:phaseRelease1450 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.45.0 with isolated signing and managed recipients" ;
-    tx:number 575 ; tx:state "open" ;
+    tx:number 575 ; tx:state "merged" ;
+    tx:mergeCommit commit:2c11df3c7d9733f4c2b6f8e7a272fd6b465bc90c ;
+    tx:mergedAt "2026-12-18T22:29:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/575> ;
     tx:follows tx:cliOidcProviderChange, tx:standaloneMacSigningChange, tx:linuxDevDashboardIsolationChange, tx:managedSecretRecipientsChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
