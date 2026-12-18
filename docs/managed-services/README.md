@@ -1,5 +1,7 @@
 # Managed resources
 
+Start with the [operator quickstart](operator.md) to manage a local listener or reconnect to signed work.
+
 Use the [managed vocabulary](vocabulary.ttl) for a project snapshot. The
 [Rust model](../../crates/ontology/src/managed_resources.rs) checks each
 statement. This graph is separate from the repository specification and

@@ -14,11 +14,20 @@ pub(crate) fn process_output(
     limit: usize,
     deadline: Instant,
 ) -> Result<(ExitStatus, Vec<u8>)> {
+    process_output_input(command, Stdio::null(), limit, deadline)
+}
+
+pub(crate) fn process_output_input(
+    command: &mut Command,
+    stdin: Stdio,
+    limit: usize,
+    deadline: Instant,
+) -> Result<(ExitStatus, Vec<u8>)> {
     if Instant::now() >= deadline {
         return Err("integration verifier deadline exceeded".into());
     }
     let mut child = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0)

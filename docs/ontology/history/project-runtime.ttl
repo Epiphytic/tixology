@@ -817,7 +817,9 @@ tx:history tx:includes tx:managedAgentSupervisorChange .
 
 tx:managedAgentSupervisorChange a tx:PullRequest ;
     rdfs:label "feat(supervisor): recover scoped decisions across worker and session loss" ;
-    tx:number 547 ; tx:state "open" ;
+    tx:number 547 ; tx:state "merged" ;
+    tx:mergeCommit commit:56afd66e9f6d4f3d0265da17282dec4b96dcbfbc ;
+    tx:mergedAt "2026-12-18T10:16:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/547> ;
     tx:workItem "plan-a638687accc2322fde31a8da7a99a269fdaaf08a0877535353cbb57823b39c02" ;
     tx:follows tx:localAgentLifecycleChange, tx:managedTaskCommandsChange ;

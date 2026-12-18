@@ -2,6 +2,7 @@ mod action_commands;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod activity_watch_files;
 mod agent;
+mod agent_cli;
 mod auth;
 mod bounded_process;
 mod claim_commands;
@@ -340,6 +341,8 @@ enum PhaseCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Manage scoped Tix agents and the local listener service.
+    Agent(agent_cli::Agent),
     /// Diagnose CLI, plugin, signing session, and service compatibility
     Doctor(doctor::OptionsDoctor),
     /// Check the current role, revision and local readiness without taking work
@@ -937,7 +940,8 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Add(_)
+            Self::Agent(_)
+            | Self::Add(_)
             | Self::Resolve(_)
             | Self::Defer(_)
             | Self::Undefer(_)
@@ -1854,6 +1858,8 @@ fn main() -> ExitCode {
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
+    let explicit_agent_scope_override =
+        explicit_signer || explicit_site || given("origin") || given("project");
     let mut command = Vec::new();
     let mut level = &matches;
     while let Some((name, child)) = level.subcommand() {
@@ -1865,6 +1871,9 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Agent(agent) = &options.command {
+        return agent.run(explicit_agent_scope_override);
+    }
     if let Command::Preflight(args) = &options.command {
         return doctor::preflight::run(args, &options);
     }
@@ -3411,3 +3420,16 @@ mod workflow_hold_routing_tests {
 
 #[cfg(all(test, unix))]
 mod action_response_loss;
+
+#[cfg(test)]
+mod agent_cli_contract {
+    use super::*;
+
+    #[test]
+    fn accepts_explicit_agent_dry_run() {
+        assert!(
+            Options::try_parse_from(["tix", "agent", "--dry-run", "start", "--root", "/root"])
+                .is_ok()
+        );
+    }
+}

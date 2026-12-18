@@ -12,6 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
 
+from managed_stream import PATH as EVENTS, sign
 from managed_stream import OPERATOR, ONTOLOGY, PROJECT, TASK, native, signed, suite_worker
 from signing import build_signer
 
@@ -26,6 +27,70 @@ def private_cli(root, cli):
     shutil.copyfile(cli, installed)
     installed.chmod(0o700)
     return installed
+
+
+def install_helper(root, binary):
+    installed = root / binary.name
+    shutil.copyfile(binary, installed)
+    installed.chmod(0o700)
+    return installed
+
+
+def session(root, origin, harness, role, command, audit=lambda *_: None):
+    result = subprocess.run(
+        [harness, "--exact", "session::tests::isolated_exact_claim_session", "--quiet", "--nocapture"],
+        timeout=30, cwd=root, capture_output=True, env={
+            "PATH": os.environ["PATH"], "HOME": str(root),
+            "XDG_CONFIG_HOME": str(root), "XDG_STATE_HOME": str(root),
+            "TIX_TEST_SESSION_COMMAND": json.dumps(command),
+            "TIX_TEST_SESSION_KEY": "4" if role == "target" else "1",
+            "TIXOLOGY_PROFILE": role, "TIXOLOGY_ORIGIN": origin,
+            "TIXOLOGY_PROJECT": "stream-test", "TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE": "1",
+        },
+    )
+    audit(result.stdout, result.stderr)
+    assert not result.returncode, (role, command[1], result.returncode)
+    return json.loads(result.stdout.removeprefix(b"\nrunning 1 test\n"))
+
+
+def reconcile(root, origin, signer, api, cli, harness):
+    router = install_helper(root, build_binary("agent-router-cli", "tix-agent-router"))
+    state = root / "inbox"
+    context = root / "context"
+    policy = root / "route"
+    selector = dict(role="worker", project="stream-test", task=TASK, lifecycle="ready",
+                    supervisor=None, workflow=None)
+    pin = dict(project="stream-test", task=TASK, publisher=OPERATOR, reader=ONTOLOGY,
+               generation=1, selector=selector)
+    for path, content in [(context, selector), (policy, dict(origin=origin, profile="target",
+                                                          tix=str(cli), pin=pin))]:
+        with path.open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(content, stream)
+    local = [router, "--state", state]
+    subprocess.run([*local, "init", "--policy", policy], check=True, stdout=subprocess.DEVNULL,
+                   timeout=10)
+    command = [str(cli), "agent", "reconcile", "--state", str(state), "--context", str(context)]
+
+    def poll():
+        row = session(root, origin, harness, "target", command)
+        assert row["action"] == "reconcile" and row["outcome"] == "ok"
+        return row["result"]
+
+    for i, kind in enumerate(("command", "response", "review"), 1):
+        api("POST", EVENTS, sign(signer, "event", sequence=i, operation_key=f"event-{i}",
+                                  expires_at=int(time()*1000)+120000,
+                                  reference=dict(kind=kind, id=f"work-{i}")))
+        if i == 1:
+            assert poll()["result"] == "synced"
+    # Two records arrived while disconnected. New sessions reuse the durable cursor.
+    assert poll()["result"] == "synced" and poll()["result"] == "idle"
+    pending = json.loads(subprocess.check_output([*local, "pending"], timeout=5))
+    # A response advances the cursor without adding work to the inbox.
+    assert [(item["sequence"], item["reference"]["id"]) for item in pending] == [
+        (1, "work-1"), (3, "work-3")]
+
+    assert json.loads(subprocess.check_output([*local, "status"], timeout=5))["sequence"] == 3
 
 
 def clients(root, origin, cli, binary, harness, pin, audit=lambda *_: None):
@@ -46,26 +111,22 @@ def clients(root, origin, cli, binary, harness, pin, audit=lambda *_: None):
 
     def invoke(role, *args):
         command = [str(binary), "--policy", str(root / role), *map(str, args)]
-        result = subprocess.run(
-            [harness, "--exact", "session::tests::isolated_exact_claim_session", "--quiet", "--nocapture"],
-            timeout=30, cwd=root, capture_output=True, env={
-                "PATH": os.environ["PATH"], "HOME": str(root),
-                "XDG_CONFIG_HOME": str(root), "XDG_STATE_HOME": str(root),
-                "TIX_TEST_SESSION_COMMAND": json.dumps(command),
-                "TIX_TEST_SESSION_KEY": "4" if role == "target" else "1",
-                "TIXOLOGY_PROFILE": role, "TIXOLOGY_ORIGIN": origin,
-                "TIXOLOGY_PROJECT": "stream-test", "TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE": "1",
-            },
-        )
-        audit(result.stdout, result.stderr)
-        assert not result.returncode, (role, args[0], result.returncode)
-        return json.loads(result.stdout.removeprefix(b"\nrunning 1 test\n"))
+        bridge = role == "issuer" and args[0] in ("send", "follow", "result") and "--follow" not in args
+        if bridge:
+            command = [str(cli), "agent", args[0], "--policy", str(root / role), *map(str, args[1:])]
+        row = session(root, origin, harness, role, command, audit)
+        if bridge:
+            assert row["schema"] == "tix.agent.v1" and row["action"] == args[0]
+            assert row["outcome"] == "ok" and row["exit_code"] == 0
+            return row["result"]
+        return row
 
     return invoke, data, note, payload, digest
 
 
 def exercise(root, origin, signer, cli, binary, harness):
     cli = private_cli(root, cli)
+    binary = install_helper(root, binary)
     api = partial(signed, origin, signer)
     api("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
     api("POST", PROJECT + "/nodes", {
@@ -75,6 +136,7 @@ def exercise(root, origin, signer, cli, binary, harness):
         "id": "worker", "parent_id": "root-task", "recipient": ONTOLOGY,
         "branch": "/task/stream-task/", "actions": ["read", "claim"], "delegable": False,
     }, expect=201)
+    reconcile(root, origin, signer, api, cli, harness)
     lease = api("POST", BASE + "/claim", {"lease_seconds": 600}, actor=4)
     pin = dict(grant="build-1", issuer=OPERATOR, target=ONTOLOGY, command="build",
                audience="host-one", generation=lease["generation"])

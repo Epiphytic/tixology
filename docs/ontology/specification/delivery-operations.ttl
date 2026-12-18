@@ -847,7 +847,26 @@ tx:cliCompatibilityDoctor a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/doctor.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/doctor.rs> .
 
+tx:agentOperatorCli a tx:Capability ;
+    rdfs:label "Manage local listeners and reconcile scoped agent operations" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:localAgentListenerService, tx:localAgentLifecycle, tx:localAgentRecovery, tx:managedTaskCommands, tx:managedHostStatus, tx:managedStreamSubscriber, tx:agentOperatorGuidance,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/operator.md> ;
+    rdfs:comment "Use tix agent with a private local root, scoped policy or routing context. Refuse explicit global identity, site, origin and project overrides. Preview the helper and arguments with --dry-run without starting helpers or reading signed input. Return tix.agent.v1 JSON with the outcome, exit code and nested result. Locate optional trusted helpers beside the resolved CLI executable. Bound helper replies to 1 MiB and execution to 90 seconds." ;
+    rdfs:comment "Install, persist, start, stop and list local listeners. Configure and scale reload the complete staged file. Effective-config reads the accepted revision and IDs. Enroll, sleep and drain pass inspected private operator-signed controls for the exact action. Inspect or reconcile recovery separately. Upgrade uses a digest-pinned candidate and supervised verification. Fresh requires a paused daemon and retains state and pause, while resume lifts the pause after verification. Neither restores a model transcript." ;
+    rdfs:comment "Read shared status and poll the protected event cursor across signing sessions. Preserve pending references for consumer acknowledgment. Send scoped work with a stable operation ID, payload file and deadline. Follow with bounded polling or read the original result. Check operation, version and state on command receipts. Treat missing confirmation of a send or upgrade as uncertain." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli/files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/bounded_process.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_control.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_status.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_supervisor.py> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:agentOperatorCli ;
     rdfs:seeAlso tx:managedTaskCommands ;
     rdfs:seeAlso tx:managedStreamSubscriber ;
     rdfs:seeAlso tx:cliCompatibilityDoctor ;
