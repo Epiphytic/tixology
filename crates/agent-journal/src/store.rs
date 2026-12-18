@@ -384,7 +384,7 @@ fn validate_database(
     if nonnegative(generation)? < min_generation || nonnegative(watermark)? < min_watermark {
         return Err(JournalError::Rollback);
     }
-    Ok(())
+    crate::ops::validate_consistency(tx)
 }
 
 fn read_generation(conn: &Connection) -> Result<u64> {
