@@ -194,7 +194,14 @@ fn resumes_durable_stage_and_both_unrecorded_renames() {
         let upgrade = Upgrade::new(&f.daemon).unwrap();
         assert_eq!(
             upgrade
-                .install_with(&f.candidate, &digest(NEXT), 1, probe, interrupt(point))
+                .install_with(
+                    &f.candidate,
+                    &digest(NEXT),
+                    1,
+                    PriorCheck::Probe,
+                    probe,
+                    interrupt(point)
+                )
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::Interrupted
@@ -246,6 +253,7 @@ fn cancels_staged_install_and_keeps_foreign_staging_file() {
                 &f.candidate,
                 &digest(NEXT),
                 1,
+                PriorCheck::Probe,
                 probe,
                 interrupt(Point::StageRecorded)
             )
@@ -309,8 +317,159 @@ fn staged_probes_can_execute_read_only_copies() {
         })
         .unwrap();
     let status = f.upgrade.status().unwrap().unwrap();
-    assert_eq!(status.prior_format, 1);
+    assert_eq!(status.prior_format, Some(1));
     assert_eq!(status.candidate_format, 2);
+}
+
+#[test]
+fn rescues_truncated_daemon_and_preserves_unverified_prior_bytes() {
+    let f = Fixture::new();
+    executable(&f.daemon, b"");
+    let mut normal_probes = 0;
+    assert!(
+        f.upgrade
+            .install(&f.candidate, &digest(NEXT), 1, |path| {
+                normal_probes += 1;
+                if fs::read(path)?.is_empty() {
+                    return Err(io::ErrorKind::Unsupported.into());
+                }
+                Ok(1)
+            })
+            .is_err()
+    );
+    assert_eq!(normal_probes, 2);
+    assert_eq!(fs::read(&f.daemon).unwrap(), b"");
+    assert!(f.upgrade.status().unwrap().is_none());
+
+    let mut rescue_probes = 0;
+    f.upgrade
+        .install_without_rollback(&f.candidate, &digest(NEXT), 1, |path| {
+            rescue_probes += 1;
+            assert_eq!(fs::read(path)?, NEXT);
+            Ok(1)
+        })
+        .unwrap();
+    assert_eq!(rescue_probes, 1);
+    let backup = f.upgrade.backup(&digest(b""));
+    assert_eq!(fs::read(&backup).unwrap(), b"");
+    let status = Upgrade::new(&f.daemon).unwrap().status().unwrap().unwrap();
+    assert_eq!(status.prior_format, None);
+    assert_eq!(status.prior_sha256, digest(b""));
+    assert!(f.upgrade.rollback(1).is_err());
+    assert_eq!(fs::read(&f.daemon).unwrap(), NEXT);
+    f.upgrade.verify().unwrap();
+
+    fs::write(&f.candidate, b"next upgrade").unwrap();
+    f.upgrade
+        .install(&f.candidate, &digest(b"next upgrade"), 1, probe)
+        .unwrap();
+    f.upgrade.rollback(1).unwrap();
+    assert_eq!(fs::read(&f.daemon).unwrap(), NEXT);
+    assert_eq!(fs::read(&backup).unwrap(), b"");
+}
+
+#[test]
+fn rejects_unverified_or_incompatible_rescue_candidate() {
+    let f = Fixture::new();
+    assert!(
+        f.upgrade
+            .install_without_rollback(&f.candidate, &digest(PRIOR), 1, |_| {
+                panic!("probe received unverified bytes")
+            })
+            .is_err()
+    );
+    let incompatible = f
+        .upgrade
+        .install_without_rollback(&f.candidate, &digest(NEXT), 2, |path| {
+            assert_eq!(fs::read(path)?, NEXT);
+            Ok(1)
+        })
+        .unwrap_err();
+    assert!(incompatible.to_string().contains("below required format"));
+    assert_eq!(fs::read(&f.daemon).unwrap(), PRIOR);
+    assert!(f.upgrade.status().unwrap().is_none());
+}
+
+#[test]
+fn rescues_again_after_unverified_candidate_fails_health_check() {
+    let f = Fixture::new();
+    f.upgrade
+        .install_without_rollback(&f.candidate, &digest(NEXT), 1, |path| {
+            assert_eq!(fs::read(path)?, NEXT);
+            Ok(1)
+        })
+        .unwrap();
+    assert_eq!(f.phase(), Phase::Swapped);
+    fs::write(&f.candidate, b"next upgrade").unwrap();
+    let expected = digest(b"next upgrade");
+    assert!(
+        f.upgrade
+            .install(&f.candidate, &expected, 1, |_| {
+                panic!("normal install bypassed unverified upgrade")
+            })
+            .is_err()
+    );
+    f.upgrade
+        .install_without_rollback(&f.candidate, &expected, 1, |path| {
+            assert_eq!(fs::read(path)?, b"next upgrade");
+            Ok(1)
+        })
+        .unwrap();
+    assert!(f.upgrade.rollback(1).is_err());
+    assert_eq!(fs::read(f.upgrade.backup(&digest(PRIOR))).unwrap(), PRIOR);
+    assert_eq!(fs::read(f.upgrade.backup(&digest(NEXT))).unwrap(), NEXT);
+    f.upgrade.verify().unwrap();
+    assert_eq!(fs::read(&f.daemon).unwrap(), b"next upgrade");
+}
+
+#[test]
+fn rescue_retry_requires_opt_in_and_checks_installed_digest() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.upgrade
+            .install_with(
+                &f.candidate,
+                &digest(NEXT),
+                1,
+                PriorCheck::Skip,
+                |path| {
+                    assert_eq!(fs::read(path)?, NEXT);
+                    Ok(1)
+                },
+                interrupt(Point::StageRecorded),
+            )
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::Interrupted
+    );
+    assert!(
+        f.upgrade
+            .install(&f.candidate, &digest(NEXT), 1, |_| {
+                panic!("probe of already staged candidate")
+            })
+            .is_err()
+    );
+    assert!(f.upgrade.rollback(1).is_err());
+    assert_eq!(fs::read(&f.daemon).unwrap(), PRIOR);
+
+    f.upgrade
+        .install_without_rollback(&f.candidate, &digest(NEXT), 1, |_| {
+            panic!("probe of already staged candidate")
+        })
+        .unwrap();
+    let foreign = f.daemon.with_file_name("foreign");
+    executable(&foreign, b"foreign");
+    fs::rename(foreign, &f.daemon).unwrap();
+    fs::write(&f.candidate, b"next upgrade").unwrap();
+    assert!(
+        f.upgrade
+            .install_without_rollback(&f.candidate, &digest(b"next upgrade"), 1, |_| {
+                panic!("probe with foreign installed executable")
+            })
+            .is_err()
+    );
+    assert_eq!(fs::read(&f.daemon).unwrap(), b"foreign");
+    assert_eq!(fs::read(f.upgrade.backup(&digest(PRIOR))).unwrap(), PRIOR);
 }
 
 #[test]

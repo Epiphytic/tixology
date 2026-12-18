@@ -36,7 +36,7 @@ pub struct Status {
     pub phase: Phase,
     pub prior_sha256: String,
     pub candidate_sha256: String,
-    pub prior_format: u32,
+    pub prior_format: Option<u32>,
     pub candidate_format: u32,
     pub format_floor: u32,
 }
@@ -55,6 +55,12 @@ enum Point {
     StageRecorded,
     CandidateRenamed,
     PriorRenamed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PriorCheck {
+    Probe,
+    Skip,
 }
 
 pub struct Upgrade {
@@ -93,7 +99,33 @@ impl Upgrade {
         format_floor: u32,
         probe: impl FnMut(&Path) -> io::Result<u32>,
     ) -> io::Result<()> {
-        self.install_with(candidate, sha256, format_floor, probe, |_| Ok(()))
+        self.install_with(
+            candidate,
+            sha256,
+            format_floor,
+            PriorCheck::Probe,
+            probe,
+            |_| Ok(()),
+        )
+    }
+
+    /// Install an operator-verified candidate without executing the prior binary.
+    /// Retain the prior bytes for diagnosis and record that rollback is unavailable.
+    pub fn install_without_rollback(
+        &self,
+        candidate: &Path,
+        sha256: &str,
+        format_floor: u32,
+        probe: impl FnMut(&Path) -> io::Result<u32>,
+    ) -> io::Result<()> {
+        self.install_with(
+            candidate,
+            sha256,
+            format_floor,
+            PriorCheck::Skip,
+            probe,
+            |_| Ok(()),
+        )
     }
 
     fn install_with(
@@ -101,6 +133,7 @@ impl Upgrade {
         candidate: &Path,
         sha256: &str,
         format_floor: u32,
+        prior_check: PriorCheck,
         mut probe: impl FnMut(&Path) -> io::Result<u32>,
         mut fault: impl FnMut(Point) -> io::Result<()>,
     ) -> io::Result<()> {
@@ -113,21 +146,36 @@ impl Upgrade {
         let mut retired_sha256 = None;
         if let Some(mut state) = self.load()? {
             floor = floor.max(state.status.format_floor);
-            match state.status.phase {
+            let retire_backup = match state.status.phase {
                 Phase::Staged | Phase::Swapped | Phase::Verified
                     if expected == state.status.candidate_sha256 =>
                 {
+                    if state.status.prior_format.is_some() != (prior_check == PriorCheck::Probe) {
+                        return Err(invalid(
+                            "repeat the rollback option used to stage this upgrade",
+                        ));
+                    }
                     self.advance_floor(&mut state, floor)?;
                     require_format(state.status.candidate_format, floor)?;
                     return self.finish_swap(&mut state, &live, &mut fault);
                 }
-                Phase::Verified if live == state.status.candidate_sha256 => {}
-                Phase::RolledBack if live == state.status.prior_sha256 => {}
+                Phase::Verified if live == state.status.candidate_sha256 => {
+                    state.status.prior_format.is_some()
+                }
+                Phase::RolledBack if live == state.status.prior_sha256 => false,
+                Phase::Staged | Phase::Swapped
+                    if prior_check == PriorCheck::Skip && live == state.status.candidate_sha256 =>
+                {
+                    if state.status.phase == Phase::Staged {
+                        self.require_consumed_stage(&state)?;
+                    }
+                    false
+                }
                 _ => return Err(invalid("resolve the existing upgrade before installing")),
-            }
+            };
             self.advance_floor(&mut state, floor)?;
             self.clean_retired(&mut state)?;
-            if state.status.prior_sha256 != live {
+            if retire_backup {
                 retired_sha256 = Some(state.status.prior_sha256);
             }
         }
@@ -147,8 +195,14 @@ impl Upgrade {
 
         let prior = private_copy(self.executable(&self.daemon, false)?, &self.directory)?;
         self.check_digest(&prior, &live, true)?;
-        let prior_format = probe(&prior)?;
-        require_format(prior_format, RECOVERY_FORMAT)?;
+        let prior_format = match prior_check {
+            PriorCheck::Probe => {
+                let format = probe(&prior)?;
+                require_format(format, RECOVERY_FORMAT)?;
+                Some(format)
+            }
+            PriorCheck::Skip => None,
+        };
         self.check_digest(&prior, &live, true)?;
         self.check_digest(&staged, &expected, true)?;
         self.check_live(&live)?;
@@ -206,7 +260,11 @@ impl Upgrade {
             return Err(invalid("installed executable does not match upgrade state"));
         }
         self.advance_floor(&mut state, format_floor)?;
-        require_format(state.status.prior_format, state.status.format_floor)?;
+        let prior_format = state
+            .status
+            .prior_format
+            .ok_or_else(|| invalid("rollback is unavailable for an unverified prior executable"))?;
+        require_format(prior_format, state.status.format_floor)?;
         let backup = self.backup(&state.status.prior_sha256);
         self.check_digest(&backup, &state.status.prior_sha256, true)?;
 
@@ -468,7 +526,12 @@ impl State {
             || !valid_digest(&self.status.prior_sha256)
             || !valid_digest(&self.status.candidate_sha256)
             || self.status.prior_sha256 == self.status.candidate_sha256
-            || self.status.prior_format < RECOVERY_FORMAT
+            || self
+                .status
+                .prior_format
+                .is_some_and(|format| format < RECOVERY_FORMAT)
+            || (self.status.prior_format.is_none()
+                && matches!(self.status.phase, Phase::RollingBack | Phase::RolledBack))
             || self.status.candidate_format < RECOVERY_FORMAT
             || self.status.format_floor < RECOVERY_FORMAT
             || staged != self.stage.is_some()
