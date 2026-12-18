@@ -7,7 +7,10 @@
 mod claude;
 mod codex;
 mod launch;
+mod process;
 mod wire;
+
+pub use process::ProcessIdentity;
 
 use claude::Claude;
 use codex::Codex;
@@ -226,6 +229,25 @@ impl Session {
             }),
             Err(_) => Err(self.poison()),
         }
+    }
+
+    /// Return the kernel identity captured when this native process was spawned.
+    pub fn process_identity(&self) -> Result<ProcessIdentity> {
+        Ok(self.wire.process_identity().clone())
+    }
+
+    /// At a confirmed turn boundary, close the native input channel and allow
+    /// a bounded graceful exit before stopping and verifying the process group.
+    /// An outstanding or uncertain turn returns an error and triggers emergency
+    /// teardown when the consumed transport is dropped.
+    pub fn drain(mut self) -> Result<()> {
+        if self.uncertain {
+            return Err(Error::Uncertain);
+        }
+        if self.pending.is_some() {
+            return Err(Error::Outstanding);
+        }
+        self.wire.drain()
     }
 
     /// Stop the owned process group. The caller owns the provisioned home.

@@ -6,7 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology_agent_adapters::{Assignment, Authority, AuthorityDenied, Gate};
@@ -16,7 +16,7 @@ use crate::{Error, Loopback, PluginSources, Result, process};
 
 /// Operator-trusted scope and runtime connector settings. Its digest is part of
 /// the signed assignment. The socket capability is kept separately.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimBinding {
     pub origin: String,
@@ -34,6 +34,9 @@ pub struct ClaimBinding {
     pub brief_sha256: String,
     pub plugin_sources: PluginSources,
     pub claude_loopback: Loopback,
+    /// A fresh signed assignment with this pin requires a consumed recovery handoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_from: Option<[u8; 32]>,
 }
 
 pub struct AuthorityConfig {

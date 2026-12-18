@@ -9,6 +9,7 @@ pub(crate) struct NativeTransport {
     sources: PluginSources,
     loopback: Loopback,
     session: Option<engine::Session>,
+    pub(crate) journal: Option<crate::recovery::Journal>,
 }
 
 impl NativeTransport {
@@ -17,7 +18,20 @@ impl NativeTransport {
             sources,
             loopback,
             session: None,
+            journal: None,
         }
+    }
+
+    pub(crate) fn has_process(&self) -> bool {
+        self.session.is_some()
+    }
+
+    pub(crate) fn drain(&mut self) -> crate::Result<()> {
+        self.session
+            .take()
+            .ok_or(crate::Error::Recovery)?
+            .drain()
+            .map_err(|_| crate::Error::Recovery)
     }
 
     pub fn stop(&mut self) {
@@ -64,7 +78,18 @@ impl queue::Transport for NativeTransport {
             startup_timeout: Duration::from_millis(pin.startup_timeout_ms),
             turn_timeout: Duration::from_millis(pin.turn_timeout_ms),
         };
+        if let Some(journal) = &mut self.journal {
+            journal
+                .starting()
+                .map_err(|_| queue::TransportError::Uncertain)?;
+        }
         let session = engine::Session::start(&launch).map_err(error)?;
+        if let Some(journal) = &mut self.journal {
+            let identity = session.process_identity().map_err(error)?;
+            journal
+                .identify(identity)
+                .map_err(|_| queue::TransportError::Uncertain)?;
+        }
         let actual = session.startup();
         let receipt = queue::StartupReceipt {
             engine: match actual.engine {

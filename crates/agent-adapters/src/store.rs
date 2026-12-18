@@ -14,6 +14,13 @@ use serde::Serialize;
 use crate::{Assignment, Error, Result};
 
 const APPLICATION_ID: i64 = 0x5449_5841;
+const VERSION: i64 = 2;
+const RETIREMENT_SCHEMA: &str = "
+CREATE TABLE queue_retirement(
+    singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+    evidence TEXT NOT NULL
+) STRICT;
+";
 const SCHEMA: &str = "
 CREATE TABLE queue_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1),
@@ -64,7 +71,7 @@ impl Store {
             let tx = conn.transaction()?;
             tx.execute_batch(SCHEMA)?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-            tx.pragma_update(None, "user_version", 1)?;
+            install_retirement_schema(&tx)?;
             tx.execute(
                 "INSERT INTO queue_state VALUES(1,?1,'new',NULL,NULL,NULL)",
                 [pin],
@@ -74,11 +81,16 @@ impl Store {
                 .and_then(|file| file.sync_all())
                 .map_err(|_| Error::Storage)?;
         } else {
-            validate_pin(&conn, pin)?;
-            conn.execute(
-                "UPDATE queue_state SET phase='held' WHERE phase != 'new'",
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let version = validate_pin(&tx, pin)?;
+            if version == 1 {
+                install_retirement_schema(&tx)?;
+            }
+            tx.execute(
+                "UPDATE queue_state SET phase='held' WHERE phase NOT IN ('new','retired')",
                 [],
             )?;
+            tx.commit()?;
         }
         Ok(Self { conn, _lock, inbox })
     }
@@ -111,7 +123,9 @@ impl InboxLocation {
         if identity(&self.path)? != self.identity {
             return Err(Error::Invalid);
         }
-        validate_pin(&conn, &self.pin)?;
+        if validate_pin(&conn, &self.pin)? != VERSION {
+            return Err(Error::Invalid);
+        }
         Ok(conn)
     }
 }
@@ -143,11 +157,17 @@ fn check_sidecars(path: &Path, create: bool) -> Result<()> {
     Ok(())
 }
 
-fn validate_pin(conn: &Connection, pin: &str) -> Result<()> {
+fn install_retirement_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(RETIREMENT_SCHEMA)?;
+    conn.pragma_update(None, "user_version", VERSION)?;
+    Ok(())
+}
+
+fn validate_pin(conn: &Connection, pin: &str) -> Result<i64> {
     let app: i64 = conn.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-    if app != APPLICATION_ID || version != 1 || mode != "delete" {
+    if app != APPLICATION_ID || !(1..=VERSION).contains(&version) || mode != "delete" {
         return Err(Error::Invalid);
     }
     let stored: String =
@@ -157,7 +177,7 @@ fn validate_pin(conn: &Connection, pin: &str) -> Result<()> {
     if pin != stored {
         return Err(Error::Invalid);
     }
-    Ok(())
+    Ok(version)
 }
 
 pub(crate) fn pin(assignment: &Assignment) -> Result<String> {

@@ -22,6 +22,21 @@ pub enum State {
     Ready,
     Sending,
     Held,
+    Retired,
+}
+
+impl State {
+    pub(crate) fn parse(phase: &str) -> Result<Self> {
+        match phase {
+            "new" => Ok(Self::New),
+            "starting" => Ok(Self::Starting),
+            "ready" => Ok(Self::Ready),
+            "sending" => Ok(Self::Sending),
+            "held" => Ok(Self::Held),
+            "retired" => Ok(Self::Retired),
+            _ => Err(Error::Storage),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,9 +61,9 @@ pub struct Status {
 }
 
 pub struct Queue {
-    assignment: Assignment,
+    pub(crate) assignment: Assignment,
     pin: String,
-    store: Store,
+    pub(crate) store: Store,
 }
 
 impl Queue {
@@ -79,14 +94,7 @@ impl Queue {
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
-        let state = match phase.as_str() {
-            "new" => State::New,
-            "starting" => State::Starting,
-            "ready" => State::Ready,
-            "sending" => State::Sending,
-            "held" => State::Held,
-            _ => return Err(Error::Storage),
-        };
+        let state = State::parse(&phase)?;
         let pending = self.store.conn.query_row(
             "SELECT count(*) FROM messages WHERE phase != 'completed'",
             [],
@@ -335,6 +343,15 @@ fn enqueue(conn: &mut Connection, id: &str, input: &str) -> Result<Enqueue> {
     }
     let hash = Sha256::digest(input.as_bytes());
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let phase: String = tx.query_row(
+        "SELECT phase FROM queue_state WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    if State::parse(&phase)? == State::Retired {
+        return Err(Error::Held);
+    }
+
     let prior: Option<Vec<u8>> = tx
         .query_row("SELECT digest FROM messages WHERE id=?1", [id], |row| {
             row.get(0)
