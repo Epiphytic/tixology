@@ -29,7 +29,7 @@ class Guide(unittest.TestCase):
         from contextlib import ExitStack
         import secrets
         path = Path(__file__).resolve().parents[1] / "docs/supervisor-setup.md"
-        offline, parent, create, *_ = re.findall(r"```sh\n(.*?)```", path.read_text(), re.S)
+        offline, parent, create, grant, selection, _ = re.findall(r"```sh\n(.*?)```", path.read_text(), re.S)
         policy, = re.findall(r"```json\n(.*?)```", path.read_text(), re.S)
         with tempfile.TemporaryDirectory() as root, ExitStack() as stack:
             env = {"HOME": root, "PATH": os.environ["PATH"], "XDG_CONFIG_HOME": root,
@@ -45,13 +45,24 @@ class Guide(unittest.TestCase):
             origin = "http://" + re.search(r"127\.0\.0\.1:\d+", line).group()
             signer["TIXOLOGY_ORIGIN"] = origin
             Path(root, "authoring.json").write_text(policy)
+            worker = dict(signer, TIXOLOGY_SECRET_KEY=secrets.token_hex(32))
+            signer["worker_public_key"] = subprocess.check_output(
+                ["tixology-sign", "pubkey"], text=True, env=worker, cwd=root).strip()
             script = ("set -eo pipefail\ntix bootstrap\n" + offline + parent + create
-                      + 'tix read "$ticket" | jq -c .document\n')
+                      + grant + 'tix read "$ticket" | jq -c .\n')
             result = subprocess.run(["bash", "-uc", script], cwd=root, env=signer,
                                     capture_output=True, text=True, timeout=40)
             self.assertEqual(result.returncode, 0, result.stderr)
-            stored = json.loads(result.stdout.splitlines()[-1])
+            record = json.loads(result.stdout.splitlines()[-1])
+            stored = record["document"]
             self.assertEqual(stored["execution_requirements"]["custom.cpu"], "fast")
             refs = stored["secret_references"]
             self.assertEqual(len(refs["effective"]), 1)
             self.assertIn("registry-read", refs["effective"][0].values())
+
+            worker["ticket"] = record["id"]
+            ready = subprocess.run(["bash", "-euc", offline + selection], cwd=root, env=worker,
+                                   capture_output=True, text=True, timeout=40)
+            self.assertEqual(ready.returncode, 0, ready.stderr)
+            self.assertIn("worker_requirements", ready.stdout)
+            self.assertIn(record["id"], ready.stdout)

@@ -156,6 +156,12 @@ runtime: conformance-native conformance-worker
 
 conformance-native:
 	python3 qa/run.py --host native
+	@set -e; out="$${CARGO_TARGET_DIR:-$$PWD/qa/target}"; \
+	for crate in native identity cli; do \
+		cargo build --locked --manifest-path crates/$$crate/Cargo.toml --target-dir "$$out"; \
+	done; \
+	out=$$(cd "$$out/debug" && pwd); \
+	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py sqlite

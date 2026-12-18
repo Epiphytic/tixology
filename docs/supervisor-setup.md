@@ -70,7 +70,19 @@ The server stores the effective list with the revision. Read it again after edit
 
 ## Check selection and delivery separately
 
-Give the worker read and claim grants on the child. Share only the ticket ID
+Set `worker_public_key` to the output of `tix pubkey` in the worker account.
+In the administrator account, grant access to this child only. Keep the
+grant ID for retirement and the revision number for the readiness check.
+
+```sh
+path=$(tix read "$ticket" | jq -er .path)
+tix delegate - <<JSON
+{"id":"worker-child","parent_id":"root-task","recipient":"$worker_public_key","branch":"$path","actions":["read","claim"],"delegable":false}
+JSON
+work_revision=$(tix why "$ticket" --worker-capabilities "$labels" | jq -er .work_revision)
+```
+
+Share only the ticket ID
 and approved labels with the worker. In its account, compare the default
 queue with the matching queue. Inspect the mismatch before any override.
 
@@ -125,7 +137,7 @@ a failure. Recheck the signed claim and current revision after a disconnect.
 Finish the assignment through its normal signed handoff. Confirm release
 before reuse. Stop the controller, send SIGTERM to the supervised provider,
 and confirm checkout release. After a crash restart with the same checkout
-configuration or wait for expiry. Retire the test grants and dispose of
+configuration or wait for expiry. Retire the test grants (including `tix request POST /grants/worker-child/revoke --json - <<< "{}"` in Bash) and dispose of
 the test credential store after checking read denial.
 
 The [synthetic recipient test](../qa/scoped_secret_recipient.py) exercises
