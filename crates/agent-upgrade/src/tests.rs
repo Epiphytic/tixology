@@ -488,7 +488,7 @@ fn profile_32_mib_upgrade_and_rollback() {
         fs::write(&f.candidate, &candidate).unwrap();
         let now = Instant::now();
         f.upgrade
-            .install(&f.candidate, &expected, 1, |_| Ok(1))
+            .install_supervised(&f.candidate, &expected, 1, |_| Ok(1))
             .unwrap();
         installs.push(now.elapsed());
         let now = Instant::now();
@@ -517,6 +517,33 @@ fn rescue_cannot_discard_an_unverified_normal_upgrade_rollback() {
     );
     assert_eq!(f.upgrade.status().unwrap().unwrap(), original);
     assert_eq!(fs::read(&f.daemon).unwrap(), NEXT);
+    f.upgrade.rollback(1).unwrap();
+    assert_eq!(fs::read(&f.daemon).unwrap(), PRIOR);
+}
+
+#[test]
+fn supervised_install_requires_compatible_prior_and_never_resumes_an_interruption() {
+    let f = Fixture::new();
+    let checked = |path: &Path| Ok(if fs::read(path)? == NEXT { 2 } else { 1 });
+    assert!(
+        f.upgrade
+            .install_supervised(&f.candidate, &digest(NEXT), 2, checked)
+            .is_err()
+    );
+    assert_eq!(fs::read(&f.daemon).unwrap(), PRIOR);
+    assert!(f.upgrade.status().unwrap().is_none());
+
+    f.upgrade
+        .install_supervised(&f.candidate, &digest(NEXT), 1, checked)
+        .unwrap();
+    assert_eq!(f.phase(), Phase::Swapped);
+    assert!(
+        f.upgrade
+            .install_supervised(&f.candidate, &digest(NEXT), 1, |_| {
+                panic!("interrupted candidate must require explicit recovery")
+            })
+            .is_err()
+    );
     f.upgrade.rollback(1).unwrap();
     assert_eq!(fs::read(&f.daemon).unwrap(), PRIOR);
 }

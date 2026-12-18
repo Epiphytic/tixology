@@ -364,6 +364,33 @@ tx:separateHostCapacityAndLifecycle a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/docs/managed-services/static-hosts.md>,
         <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/crates/agent-host/src/registry.rs> .
 
+tx:history tx:includes tx:managedSessionRolloutChange .
+
+tx:managedSessionRolloutChange a tx:PullRequest ;
+    rdfs:label "feat(upgrades): retain verified launches and supervise daemon rollback" ;
+    tx:number 543 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/543> ;
+    tx:workItem "plan-e29baad2c6f69b293c7cfbc9a92e852f80234f8c7143aad4bf2819a63ed0849f" ;
+    tx:follows tx:localAgentRecoveryChange, tx:codexManagedReleaseLaunchChange ;
+    tx:affects tx:managedSessionRollout, tx:managedModelSessions, tx:localAgentRecovery, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks, tx:codexManagedReleaseRetention, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a library for staged session upgrades with caller-provided resolution and settlement. Introduce a deliberate one-launch Codex release pin in agent-turn 0.31.0. Add paused daemon verification with supervised rollback. Include rollout in unit tests and lint, update both graphs and record the merge of PR 542." ;
+    tx:verification "On macOS with Rust 1.100.1 and umask 0002, 11 rollout tests, 17 upgrade tests, the agentd suite, the CLI pin test, strict lint and 53 Python checks including split QA passed. All 11 rollout tests passed again at 50adc7ff. A duplicate reservation survived database reopen as an uncertain attempt, blocked staging and exposed no lease for release. Clearing it required proof of absence. Isolated Codex 0.178.0 checks measured fresh adoption at 978 ms, same-thread successor adoption at 489 ms and trusted selection at 60.83 ms. Checks covered exact pins, holds, rollback and cache preservation. Five synthetic 32 MiB daemon swaps recorded median install and rollback times of 871 and 567 ms respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/543/files>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/docs/managed-services/rollout.md>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/crates/agent-rollout/tests/rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/crates/agent-upgrade/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/crates/agentd/src/recovery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/50adc7ff77ff6474993319b891d3720af1791977/crates/agent-rollout/tests/reservations/mod.rs>,
+        commit:b85531cc22bfaef8c2d82be64319f819752fcbf2, commit:50adc7ff77ff6474993319b891d3720af1791977 .
+
+tx:retainRolloutUntilSettlement a tx:Decision ;
+    rdfs:label "Preserve launch dependencies until exit and handoff settlement" ;
+    tx:recordedIn tx:managedSessionRolloutChange ;
+    tx:affects tx:managedSessionRollout ;
+    rdfs:comment "An uncertain start can still leave a live process. Keep its reservation and the prior verified preference until the supervisor establishes the outcome. Require independent exit and handoff evidence before releasing launched dependencies." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/50adc7ff77ff6474993319b891d3720af1791977/crates/agent-rollout/src/rollout.rs> .
+
 tx:history tx:includes tx:localAgentRecoveryChange .
 
 tx:localAgentRecoveryChange a tx:PullRequest ;
@@ -634,7 +661,9 @@ tx:history tx:includes tx:managedSessionCaptureChange .
 
 tx:managedSessionCaptureChange a tx:PullRequest ;
     rdfs:label "feat(capture): audit model events and authorized terminal screen reads" ;
-    tx:number 542 ; tx:state "open" ;
+    tx:number 542 ; tx:state "merged" ;
+    tx:mergeCommit commit:b6a00f32e44c73dd6e8c3fd199db39de1e8e5807 ;
+    tx:mergedAt "2026-12-18T09:25:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/542> ;
     tx:workItem "plan-fe818efc72062be84d438fd9c78026e33b093e84335bb85fb4a0d8ce741195be" ;
     tx:follows tx:managedModelSessionsChange, tx:managedPtySessionsChange ;

@@ -83,10 +83,49 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.assertFalse(self.registry.reserve.call_args.kwargs.get("follow"))
         self.assertNotIn(self.launch.PREVIOUS, selected.env)
 
+    def test_worker_keeps_selected_hook_pin_without_inheriting_fresh_selector(self):
+        self.env["TIXOLOGY_CODEX_RELEASE_PIN"] = "a" * 40 + ":" + "b" * 64
+        pending = self.choose(["exec", "test"])
+        child = dict(self.env, TIXOLOGY_TURN_BINDING="assigned")
+        self.launch.apply_worker_selection(child, pending)
+        self.assertNotIn("TIXOLOGY_CODEX_RELEASE_PIN", child)
+        self.assertEqual(child["TIXOLOGY_CODEX_PIN"], "1")
+        self.assertEqual(child[self.launch.REFERENCE], self.reference)
+        self.assertEqual(child["TIXOLOGY_TURN_BINDING"], "assigned")
+
     def test_explicit_pin_keeps_recorded_selection(self):
         self.env["TIXOLOGY_CODEX_PIN"] = "1"
         self.choose(["resume", self.session])
         self.assertFalse(self.registry.reserve.call_args.kwargs.get("follow"))
+
+    def test_fresh_release_pin_cannot_fall_back_or_override_a_resume(self):
+        pin = "a" * 40 + ":" + "b" * 64
+        self.env["TIXOLOGY_CODEX_RELEASE_PIN"] = pin
+        selected = self.choose(["exec", "test"])
+        self.assertEqual(self.registry.reserve.call_args.kwargs["pin"], pin)
+        self.assertEqual(selected.env["TIXOLOGY_CODEX_PIN"], "1")
+        self.assertNotIn("TIXOLOGY_CODEX_RELEASE_PIN", selected.env)
+        self.native.return_value = False
+        with self.assertRaisesRegex(ValueError, "trusted"):
+            self.choose(["exec", "test"])
+        self.registry.cancel.assert_called_once()
+        for args in (["resume", self.session], ["app-server"]):
+            with self.assertRaisesRegex(ValueError, "pin"):
+                self.choose(args)
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.choose(["exec", "test"], allow_fresh=False)
+        self.registry.reserve.return_value = None
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.choose(["exec", "test"])
+
+    def test_release_pin_never_silently_runs_a_wrapper_or_unmanaged_home(self):
+        self.env["TIXOLOGY_CODEX_RELEASE_PIN"] = "a" * 40 + ":" + "b" * 64
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.launch.select_launch(["custom-codex", "exec", "test"], self.env, self.scope)
+        (self.home / "tixology-releases").rmdir()
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.choose(["exec", "test"])
+        self.registry.reserve.assert_not_called()
 
     def test_pending_trust_keeps_original_invocation(self):
         self.native.return_value = False
