@@ -643,3 +643,27 @@ tx:alignLocalB2PluginAndVerifier a tx:Decision ;
     tx:affects tx:dashboardManagedB2LocalQualification, tx:dashboardCombinedB2Qualification ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8020c9be366cf902bff9af65371fe59771f5c9a8/qa/b2_managed_startup.py>,
         <https://github.com/Epiphytic/tixology/blob/8020c9be366cf902bff9af65371fe59771f5c9a8/qa/b2_dashboard_driver.py> .
+
+tx:history tx:includes tx:managedResourceDashboardChange .
+
+tx:managedResourceDashboardChange a tx:PullRequest ;
+    rdfs:label "feat(dashboard): navigate authorized managed resource observations" ;
+    tx:number 546 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/546> ;
+    tx:workItem "plan-86267851b91d4e086e5dc2625ed1d59a4e28105f323d5a9c7f26311d08479ca1" ;
+    tx:affects tx:localAgentActivityDashboard, tx:managedResourceDashboard, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add opt-in navigation of managed resource observations to the local task dashboard. Validate the latest report against the selected ticket and current viewer access. Preserve only observation cursors during catch-up. Document separate publication and audience grants. Update both graphs and record the merge of PR 545." ;
+    tx:verification "The 29 dashboard tests, signed native integration and ten additional native tests passed. Chrome exercised linked navigation, capacity, stale observations, access loss and reconnect. Signed SQLite and local workerd checks covered denial before grant, authorized reads, denied writes, sibling isolation and revocation. On Apple Silicon ten sequential signed reads took 316.8 ms on SQLite and 68.2 ms on local workerd including signer startup and excluding build and server startup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/546/files>,
+        <https://github.com/Epiphytic/tixology/blob/86742916e4d8d8708a12cfb1663f18070b164634/docs/managed-services/dashboard.md>,
+        <https://github.com/Epiphytic/tixology/blob/86742916e4d8d8708a12cfb1663f18070b164634/crates/cli/src/dashboard/native_tests/managed.rs>,
+        <https://github.com/Epiphytic/tixology/blob/86742916e4d8d8708a12cfb1663f18070b164634/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/86742916e4d8d8708a12cfb1663f18070b164634/qa/managed_dashboard.py>,
+        commit:86742916e4d8d8708a12cfb1663f18070b164634 .
+
+tx:separateManagedObservationAudiences a tx:Decision ;
+    rdfs:label "Publish a separate redacted report for each audience" ;
+    tx:recordedIn tx:managedResourceDashboardChange ;
+    tx:affects tx:managedResourceDashboard ;
+    rdfs:comment "A viewer can read the full history of every granted task directly. Have the external reporter remove sensitive fields before publication and keep observation tasks outside the displayed subtree. A shared ancestor grant can expose all audiences." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/86742916e4d8d8708a12cfb1663f18070b164634/docs/managed-services/dashboard.md> .

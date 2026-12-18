@@ -65,7 +65,7 @@ Use separate mappings for simultaneous independent traces. Publish within
 five minutes of observation. Older snapshots display a stale message
 without links. The dashboard reads up to four pages per refresh while
 catching up and rechecks the latest row on subsequent reads. It keeps
-only a pagination cursor when a tab is hidden. A newer non-comment
+only a pagination cursor between reads. A newer non-comment
 update hides the graph until a new observation arrives.
 
 Keep snapshots within 16 KiB, 128 nodes and 256 edges. IDs use up to
