@@ -3917,7 +3917,9 @@ tx:history tx:includes tx:phaseRelease1440AfterStagedReadFix .
 
 tx:phaseRelease1440AfterStagedReadFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.44.0 with staged read compatibility" ;
-    tx:number 560 ; tx:state "open" ;
+    tx:number 560 ; tx:state "merged" ;
+    tx:mergeCommit commit:6b3daad7920290d11516448539476150c2fe90f7 ;
+    tx:mergedAt "2026-12-18T12:06:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/560> ;
     tx:follows tx:agentTurnStagedReadLimitChange, tx:projectScopedAgentHelpCheck ;
     tx:supersedes tx:phaseRelease1440AfterFixtureIsolation ;

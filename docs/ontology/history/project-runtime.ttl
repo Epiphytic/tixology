@@ -947,3 +947,21 @@ tx:managedCloudInstancesChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-cloud/tests/cloud.rs>,
         <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-cloud/tests/cloud/reconciliation.rs>,
         <https://github.com/Epiphytic/tixology/blob/eb56ceb579a4cfe48c754c5f72df0f2019121203/crates/agent-provider/tests/provider.rs> .
+
+tx:history tx:includes tx:managedKubernetesWorkersChange .
+
+tx:managedKubernetesWorkersChange a tx:PullRequest ;
+    rdfs:label "feat(provider): fence Kubernetes workloads by Pod UID and grant" ;
+    tx:number 557 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/557> ;
+    tx:workItem "plan-fc5fc51d7d10a70d61bf97cf6999afc12c31a5a92c4b81af32e08f036ff1727f" ;
+    tx:follows tx:managedCapacityProvidersChange ;
+    tx:affects tx:managedKubernetesWorkers, tx:managedCapacityProviders, tx:repositoryOntologies ;
+    rdfs:comment "Add a Kubernetes provider adapter and wire its tests and lint into split QA. A reused Pod name cannot establish worker identity. Bind grants and enrollment to the exact Pod UID and require independent evidence of revocation and stopped execution for teardown. Record the transport boundary and PR 560 merge in the repository graphs." ;
+    tx:verification "Ten tests passed on ARM64 macOS and Linux using signed requests, a disposable SQLite ledger and simulated Kubernetes and broker transports. Coverage included stale claims after replacement, deadlines, lost replies, revocation and teardown. Seven split QA checks, seven mutation checks, strict Clippy and formatting passed. No live cluster was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/557/files>,
+        <https://github.com/Epiphytic/tixology/blob/c5cd21231bbb26c2bb797b58582be41cd32481a1/crates/agent-kubernetes/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/c5cd21231bbb26c2bb797b58582be41cd32481a1/crates/agent-kubernetes/tests/contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c5cd21231bbb26c2bb797b58582be41cd32481a1/crates/agent-kubernetes/tests/deadlines.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c5cd21231bbb26c2bb797b58582be41cd32481a1/crates/agent-kubernetes/tests/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c5cd21231bbb26c2bb797b58582be41cd32481a1/Makefile> .

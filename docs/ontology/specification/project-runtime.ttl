@@ -573,7 +573,24 @@ tx:managedCloudInstances a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/cloud.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/cloud/reconciliation.rs> .
 
+tx:managedKubernetesWorkers a tx:Capability ;
+    rdfs:label "Bind Kubernetes worker custody to the Pod UID and current grant" ;
+    tx:partOf tx:managedCapacityProviders ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/README.md> ;
+    rdfs:comment "Pin the cluster and reviewed namespace, service accounts, image digest, resource limits and deadline. Generate a single non-root Linux container with read-only root and no mounted service account token. Limit controller permissions to Pod create, get and delete in that namespace. The operator supplies admission controls and authenticated Kubernetes and scope transports." ;
+    rdfs:comment "Match the observed manifest, deterministic name and create operation. Require a ready Pod, signed host enrollment and an independent live grant bound to the exact worker. Verify the retained allocation and current claim before dispatch. The broker still authorizes each effect. A replacement UID requires fresh allocation and enrollment." ;
+    rdfs:comment "Bound transport calls by five seconds and any shorter authorization budget. Discard late evidence. Reconcile lost replies by lookup alone. A missing object does not prove the create never executed or that a workload stopped. Require signed retirement, scope revocation and proof of stopped execution before deleting an existing Pod with UID and resource version preconditions. Confirm terminal absence before releasing capacity." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/src/custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/src/definition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/src/model.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/tests/contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/tests/deadlines.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/tests/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:seeAlso tx:managedKubernetesWorkers ;
     rdfs:seeAlso tx:managedCloudInstances ;
     rdfs:comment "The cost ceiling bounds concurrent reservations, allocations and unresolved effects. Cumulative spend remains outside this limit. Allow adapter rejection before committing a pending effect. Discard replies after the earlier of five seconds and intent expiry. Bound enrollment by provider expiry. On definitive absence during exact managed drain inspection, mark the owner and any inspecting borrower absent atomically. Preserve static inventory." ;
     rdfs:label "Reserve scoped capacity and reconcile uncertain provisioning" ;
