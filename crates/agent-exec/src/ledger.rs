@@ -101,7 +101,21 @@ pub(crate) struct Record {
 
 pub(crate) struct Ledger {
     dir: PathBuf,
-    _lock: File,
+    _lock: StateLock,
+}
+
+struct StateLock(File);
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        // flock belongs to the open file description. During fork/exec a
+        // child can briefly retain a descriptor even with close-on-exec set.
+        // Release ownership here instead of waiting for its final close.
+        // SAFETY: the File owns a valid descriptor for this call.
+        while unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } != 0
+            && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        {}
+    }
 }
 
 impl Ledger {
@@ -128,6 +142,7 @@ impl Ledger {
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(Error("executor state is already in use"));
         }
+        let lock = StateLock(lock);
         if !private_directory(path, uid)? {
             return Err(Error("executor state directory changed"));
         }
@@ -253,4 +268,31 @@ fn container_name(request: &Request) -> String {
         "tix-exec-{:x}",
         Sha256::digest(request.operation.as_bytes())
     )
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn live_owner_excludes_reopen_and_drop_unlocks_inherited_description() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let path = directory.path().canonicalize().unwrap();
+        let uid = unsafe { libc::geteuid() };
+        let owner = Ledger::open(&path, uid).unwrap();
+        // A forked child can retain a duplicate of this open file description
+        // until exec closes it. Keep the duplicate alive deterministically.
+        let inherited = owner._lock.0.try_clone().unwrap();
+        assert!(Ledger::open(&path, uid).is_err());
+        drop(owner);
+        let successor = Ledger::open(&path, uid).unwrap();
+        drop(inherited);
+        assert!(Ledger::open(&path, uid).is_err());
+        drop(successor);
+        assert!(Ledger::open(&path, uid).is_ok());
+    }
 }
