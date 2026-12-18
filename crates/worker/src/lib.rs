@@ -1174,6 +1174,7 @@ impl Project {
             }
         };
         for (socket, subscription) in watches {
+            let managed = subscription.filter.is_managed();
             let matches = events
                 .iter()
                 .filter(|event| subscription.filter.matches(event));
@@ -1189,11 +1190,12 @@ impl Project {
                     Ok(true) => (),
                     Ok(false) => continue,
                     Err(error) => {
-                        let (code, reason) = if error.status == 403 {
-                            (4003, "access ended")
-                        } else {
-                            (4011, "watch unavailable")
-                        };
+                        let (code, reason) =
+                            if error.status == 403 || (managed && error.status == 404) {
+                                (4003, "access ended")
+                            } else {
+                                (4011, "watch unavailable")
+                            };
                         let _ = socket.close(Some(code), Some(reason));
                         break;
                     }
@@ -1205,7 +1207,7 @@ impl Project {
                     let _ = socket.close(Some(4003), Some("access ended"));
                     break;
                 }
-                if subscription.filter.is_managed() {
+                if managed {
                     let _ = socket.send(&serde_json::json!({"type":"wake"}));
                     let _ = socket.close(Some(1000), Some("refresh required"));
                     break;

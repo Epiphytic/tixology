@@ -248,11 +248,13 @@ async fn deliver(
                     Ok(true) => (),
                     Ok(false) => continue,
                     Err(failure) => {
-                        if failure.status != StatusCode::FORBIDDEN.as_u16() {
-                            eprintln!("authorize watch delivery: {}", failure.body);
-                            break (4011,"watch unavailable");
+                        if failure.status == StatusCode::FORBIDDEN.as_u16()
+                            || (managed && failure.status == StatusCode::NOT_FOUND.as_u16())
+                        {
+                            break access_ended;
                         }
-                        break access_ended;
+                        eprintln!("authorize watch delivery: {}", failure.body);
+                        break (4011,"watch unavailable");
                     }
                 }
                 let payload = if managed {
