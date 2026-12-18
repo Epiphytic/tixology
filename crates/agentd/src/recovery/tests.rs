@@ -71,6 +71,14 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
     );
 
     let lock = root.lock().unwrap();
+    let lifetime = recovery_guard::running_executable(&daemon).unwrap();
+    {
+        let _read = recovery_guard::inspect_lock(&root).unwrap();
+        assert_eq!(
+            inspect_upgrade(&daemon).unwrap().unwrap().phase,
+            Phase::Swapped
+        );
+    }
     let listener = UnixListener::bind(root.socket()).unwrap();
     let socket = crate::files::SocketPath::secure(root.socket()).unwrap();
     let (stop_tx, stop_rx) = mpsc::channel();
@@ -88,7 +96,7 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
         )
         .unwrap();
         stop_rx.recv_timeout(Duration::from_secs(4)).unwrap();
-        drop((socket, lock));
+        drop((socket, lock, lifetime));
     });
     let mut server = Some(server);
     operate(&root, &daemon, Command::Verify, |action| {

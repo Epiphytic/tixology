@@ -57,6 +57,14 @@ pub fn executable_lock(path: &Path, create: bool) -> Result<Option<File>> {
     )
 }
 
+pub fn inspect_executable(path: &Path) -> Result<Option<File>> {
+    lock(
+        &path.with_file_name(".tix-agentd-recovery.lock"),
+        libc::LOCK_SH,
+        false,
+    )
+}
+
 /// Hold this from before the daemon reads state until it closes its socket.
 pub fn running_executable(path: &Path) -> Result<File> {
     lock(

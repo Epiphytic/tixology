@@ -111,6 +111,14 @@ fn unresolved(status: Option<&Status>) -> bool {
     })
 }
 
+/// The caller holds a read-only recovery lock. A shared executable lock
+/// lets the doctor inspect metadata without contending for daemon startup.
+fn inspect_upgrade(sibling: &Path) -> Result<Option<Status>> {
+    let _lock =
+        recovery_guard::inspect_executable(sibling)?.ok_or("missing executable recovery lock")?;
+    Ok(Upgrade::new(sibling)?.inspect_status()?)
+}
+
 fn diagnosis(root: &Root, journal: &JournalArgs) -> Result<diagnostics::Doctor> {
     let guard = recovery_guard::inspect_lock(root)?;
     let mut report = diagnostics::diagnose(root, false)?;
@@ -118,11 +126,8 @@ fn diagnosis(root: &Root, journal: &JournalArgs) -> Result<diagnostics::Doctor> 
         && upgrade_location_exists(&sibling)?
     {
         report.upgrade_unavailable = true;
-        if report.offline()
-            && guard.is_some()
-            && let Ok(Some(_stopped)) = recovery_guard::offline_existing(root)
-            && let Ok(Some(_lock)) = recovery_guard::executable_lock(&sibling, false)
-            && let Ok(status) = inactive_status(&sibling)
+        if guard.is_some()
+            && let Ok(status) = inspect_upgrade(&sibling)
         {
             report.upgrade = status;
             report.upgrade_unavailable = false;

@@ -1,8 +1,9 @@
 //! Offline executable replacement for a stopped, supervisor-managed daemon.
 //!
-//! The caller holds both the daemon and recovery locks during every operation,
-//! including status reads. The caller runs the format probe in isolation and
-//! calls `verify` only after its independent health check passes.
+//! Mutations require stopped-daemon, recovery, and exclusive executable
+//! locks. Read-only inspection can share the executable lock with a running
+//! daemon. The caller runs the format probe in isolation and calls `verify`
+//! only after its independent health check passes.
 
 #![cfg(unix)]
 
@@ -226,8 +227,15 @@ impl Upgrade {
         self.finish_swap(&mut state, &live, &mut fault)
     }
 
-    /// Return the last durable transaction phase and its executable digests.
+    /// Return the last durable transaction phase under the offline locks.
     pub fn status(&self) -> io::Result<Option<Status>> {
+        self.inspect_status()
+    }
+
+    /// Read only the durable transaction phase and digests. The caller holds
+    /// shared recovery and executable locks against swap mutations. The daemon
+    /// may hold its lifetime lock and continue running during this read.
+    pub fn inspect_status(&self) -> io::Result<Option<Status>> {
         Ok(self.load()?.map(|state| state.status))
     }
 
