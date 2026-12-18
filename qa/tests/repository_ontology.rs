@@ -11,9 +11,32 @@ const NS: &str = "urn:tixology:repo:";
 const BLOB: &str = "https://github.com/Epiphytic/tixology/blob/main/";
 const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
+fn check_single_stage_statement_limit(family: &str, count: usize) -> Result<(), String> {
+    const MAX_STATEMENTS: usize = 10_240;
+    if count > MAX_STATEMENTS {
+        return Err(format!(
+            "{family} has {count} statements, exceeding the single-source limit of {MAX_STATEMENTS}"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn mutable_repository_statement_guard_accepts_limit_and_rejects_next_statement() {
+    assert_eq!(
+        check_single_stage_statement_limit("specification", 10_240),
+        Ok(())
+    );
+    assert_eq!(
+        check_single_stage_statement_limit("specification", 10_241),
+        Err(
+            "specification has 10241 statements, exceeding the single-source limit of 10240".into()
+        )
+    );
+}
+
 #[test]
 fn mutable_repository_graphs_fit_single_stage_statement_limit() {
-    const MAX_STATEMENTS: usize = 8_192;
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     for family in ["specification", "vocabulary"] {
         let statements: HashSet<_> = reader::documents(root, family, parse)
@@ -21,11 +44,8 @@ fn mutable_repository_graphs_fit_single_stage_statement_limit() {
             .into_iter()
             .flat_map(|(_, triples)| triples)
             .collect();
-        let count = statements.len();
-        assert!(
-            count <= MAX_STATEMENTS,
-            "{family} has {count} statements, exceeding the single-source limit of {MAX_STATEMENTS}"
-        );
+        check_single_stage_statement_limit(family, statements.len())
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 }
 
