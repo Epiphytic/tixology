@@ -674,7 +674,9 @@ tx:history tx:includes tx:linuxDevDashboardIsolationChange .
 
 tx:linuxDevDashboardIsolationChange a tx:PullRequest ;
     rdfs:label "test(worker): qualify scoped dev recovery inside a disposable Linux VM" ;
-    tx:number 573 ; tx:state "open" ;
+    tx:number 573 ; tx:state "merged" ;
+    tx:mergeCommit commit:e33c30a4994b323857e0e212caf3fd892a237634 ;
+    tx:mergedAt "2026-12-18T22:09:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/573> ;
     tx:follows tx:dashboardCombinedB2QualificationChange ;
     tx:affects tx:dashboardCombinedB2Qualification, tx:agentActivityDashboardQualification, tx:dashboardLiveQualification, tx:repositoryOntologies ;
