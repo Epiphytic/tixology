@@ -95,13 +95,13 @@ fn raw_reply(
     }
 }
 
-fn validate(host: &mut Host, principal: &str, route: &str) {
+fn validate(host: &mut Host, principal: &str, route: &str) -> usize {
     let advance = format!("{route}/advance");
-    for _ in 0..512 {
+    for advances in 1..=1024 {
         let progress = host.invoke(principal, "POST", &advance, Value::Null, 200);
         assert_eq!(progress["missing"], json!([]));
         if progress["validated"].as_bool().expect("validation state") {
-            return;
+            return advances;
         }
     }
     panic!("validation did not finish for {route}");
@@ -543,12 +543,68 @@ fn validate_with_control_limit(host: &mut Host, route: &str) {
 }
 
 #[test]
+fn staged_publication_accepts_the_expanded_statement_and_byte_limits() {
+    let mut host = Host::new();
+    host.bootstrap();
+    let schema = json!({"scope":DEST,"name":"research","version":"v1"});
+    let mut publication = schema.clone();
+    publication["turtle"] = json!(include_str!("../../../../qa/fixtures/schemas/research.ttl"));
+    host.invoke(ROOT, "POST", "/schemas/publish", publication, 200);
+    let mut preview = schema.clone();
+    preview["id"] = json!("expanded-preview");
+    preview["branch"] = json!(DEST);
+    preview["step"] = json!(0);
+    host.invoke(ROOT, "POST", "/schemas/preview", preview, 200);
+    let mut pin = schema;
+    pin["id"] = json!("expanded-schema");
+    pin["branch"] = json!(DEST);
+    pin["mode"] = json!("enforce");
+    pin["writes"] = json!(true);
+    pin["expected_generation"] = json!(0);
+    pin["preview"] = json!("expanded-preview");
+    host.invoke(ROOT, "POST", "/schemas/activate", pin, 200);
+
+    let mut content = String::new();
+    for index in 0..10_240 {
+        use std::fmt::Write;
+        let prefix = format!("<urn:s:{index:05}> <urn:p> \"");
+        let suffix = "\" .\n";
+        let literal = "x".repeat(251 - prefix.len() - suffix.len());
+        write!(content, "{prefix}{index:05}{literal}{suffix}").unwrap();
+    }
+    assert_eq!(content.len(), 2_621_440);
+    let (manifest, parts) = packed(&content);
+    assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), content.len());
+    let stage = upload(
+        &mut host,
+        ROOT,
+        json!({"destination":DEST,"source":"expanded-ceiling","expected_version":0,
+               "manifest":manifest,"policy":"trust_import"}),
+        parts,
+    );
+    let advances = validate(&mut host, ROOT, &stage);
+    eprintln!(
+        "10,240 statements at 2.5 MiB under an enforcing schema completed in {advances} advances"
+    );
+    let schema_accepted: bool = host.conn.query_row(
+        "SELECT json_extract(progress, '$.schema.accepted') FROM rdf_stage_validation WHERE stage_id=?1",
+        [stage.rsplit('/').next().unwrap()],
+        |row| row.get(0),
+    ).unwrap();
+    assert!(schema_accepted);
+    assert_eq!(
+        raw(&mut host, ROOT, &format!("{stage}/commit"), vec![], 200)["version"],
+        1
+    );
+}
+
+#[test]
 fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
     let mut host = Host::new();
     host.bootstrap();
     let source = "late-blank-change";
     let mut lines = Vec::new();
-    for index in 0..8159 {
+    for index in 0..10_215 {
         let subject = if index % 256 == 0 {
             format!("_:small{index}")
         } else {
@@ -556,14 +612,14 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
         };
         // Preserve the part and blank-node workloads without exceeding D1's
         // independent reverse-degree limit on an unrelated named object.
-        let object = if index % 2 == 0 { "o" } else { "q" };
+        let object = ["o", "q", "r"][index % 3];
         lines.push(format!("{subject} <urn:p> <urn:{object}> .\n"));
     }
     let large = "x".repeat(41_000);
-    for index in 0..33 {
+    for index in 0..25 {
         lines.push(format!("_:large{index} <urn:p> \"{large}{index:02}\" .\n"));
     }
-    assert_eq!(lines.len(), 8192);
+    assert_eq!(lines.len(), 10_240);
     let upload_graph = |host: &mut Host, document: String, version| {
         let (manifest, parts) = packed(&document);
         assert_eq!(parts.len(), 64);
@@ -584,7 +640,7 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
     let last = lines.last_mut().unwrap();
     *last = last.replacen('x', "y", 1);
     let candidate = upload_graph(&mut host, lines.concat(), 1);
-    for count in 1..=512 {
+    for count in 1..=1024 {
         let reply = raw(
             &mut host,
             ROOT,
@@ -594,7 +650,7 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
         );
         if reply["validated"] == true {
             eprintln!("64-part late blank change completed in {count} advances");
-            assert!(count <= 480, "validation required {count} advances");
+            assert!(count <= 960, "validation required {count} advances");
             assert_eq!(
                 raw(&mut host, ROOT, &format!("{candidate}/commit"), vec![], 200)["version"],
                 2
@@ -602,7 +658,7 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
             return;
         }
     }
-    panic!("validation exceeded the CLI's 512 advances");
+    panic!("validation exceeded the CLI's 1024 advances");
 }
 
 #[test]
@@ -611,17 +667,17 @@ fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
     host.bootstrap();
     let source = "byte-heavy-blank";
     let mut lines = Vec::new();
-    let big = "x".repeat(25_000);
+    let big = "x".repeat(35_000);
     for part in 0..64 {
         lines.push(format!("_:p{part} <urn:big> \"{big}\" .\n"));
-        for index in 0..127 {
-            let object = if index % 2 == 0 { "o" } else { "q" };
+        for index in 0..159 {
+            let object = ["o", "q", "r"][(part + index) % 3];
             lines.push(format!(
                 "<urn:s:{part:02}:{index:03}> <urn:p> <urn:{object}> .\n"
             ));
         }
     }
-    assert_eq!(lines.len(), 8192);
+    assert_eq!(lines.len(), 10_240);
     let upload_graph = |host: &mut Host, document: String, version| {
         let (manifest, parts) = packed(&document);
         assert_eq!(parts.len(), 64);
@@ -639,16 +695,16 @@ fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
     validate(&mut host, ROOT, &original);
     raw(&mut host, ROOT, &format!("{original}/commit"), vec![], 200);
 
-    let last = &mut lines[63 * 128];
+    let last = &mut lines[63 * 160];
     *last = last.replacen('x', "y", 1);
     let candidate = upload_graph(&mut host, lines.concat(), 1);
     let advance = format!("{candidate}/advance");
-    for count in 1..=512 {
+    for count in 1..=1024 {
         let reply = raw(&mut host, ROOT, &advance, vec![], 200);
         if reply["validated"] == true {
             eprintln!("64-part byte-heavy blank update completed in {count} advances");
-            // Leave 64 advances for component matching in the CLI's 512.
-            assert!(count <= 448, "validation required {count} advances");
+            // Leave 64 advances for component matching in the CLI's 1024.
+            assert!(count <= 960, "validation required {count} advances");
             assert_eq!(
                 raw(&mut host, ROOT, &format!("{candidate}/commit"), vec![], 200)["version"],
                 2
@@ -656,7 +712,7 @@ fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
             return;
         }
     }
-    panic!("validation exceeded the CLI's 512 advances");
+    panic!("validation exceeded the CLI's 1024 advances");
 }
 
 #[test]
