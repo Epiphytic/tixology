@@ -147,7 +147,8 @@ separate host accounts or send a model request.
 
 Run from a clean checkout with the repository's Rust and workerd tools,
 Python 3, jq and Codex on PATH. Use Bash and a short temporary path for
-Unix sockets. Omit the Codex export to test direct delivery alone.
+Unix sockets. Codex sandbox preflight requires macOS. For direct delivery
+on Linux, skip both Codex lines and unset TIX_QA_CODEX.
 
 ```bash
 set -eo pipefail

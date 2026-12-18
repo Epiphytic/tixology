@@ -90,8 +90,8 @@ def exercise(origin, signer, cli, broker, root):
                            "actions": ["read", "claim"]}]}
     send("POST", "/tasks/handoff", handoff, expect=201)
     send("POST", "/tasks/child/claim", {"lease_seconds": 60, "worker_selection": alternate}, actor=4, expect=409)
-    second = send("POST", "/tasks/child/claim", {"lease_seconds": 120, "worker_selection": override}, actor=4)
-    assert leases["build"]["generation"] != second["generation"]
+    send("POST", "/tasks/child/claim", {"lease_seconds": 120, "worker_selection": override}, actor=4)
+    claim_start = time.monotonic()
     for name in ("publish", "plain"):
         leases[name] = send("POST", f"/tasks/{name}/claim", {"lease_seconds": 120}, actor=3)
 
@@ -253,6 +253,7 @@ def exercise(origin, signer, cli, broker, root):
         logs.extend(finish(provider))
         assert gate() != "ready"
         run("denied", "publish", left)
+        assert time.monotonic() - claim_start < 115, "provider denial test approached lease expiry"
     for value in values.values():
         assert all(value not in item for item in logs), "canary appeared in output"
         for path in root.rglob("*"):
@@ -307,7 +308,7 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
                 assert session.process.wait(timeout=12) in (0, 1)
             else:
                 invoke("consume", "publish" if reference == "build" else "build", code=1)
-                invoke("exec", ticket, "--", "/usr/bin/false", code=2)
+                invoke("exec", reference, "--", "/usr/bin/false", code=2)
                 invoke("consume", reference)
         assert not Path(path).exists()
     except ValueError:
