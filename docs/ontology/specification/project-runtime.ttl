@@ -281,7 +281,8 @@ tx:managedCommandAuthority a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/authority.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/managed_authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_authority.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_authority.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-workflows/src/signed_service.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_authority.rs> .
 
 tx:managedEventContracts a tx:Capability ;
     rdfs:seeAlso tx:managedCommandAuthority ;
@@ -292,7 +293,8 @@ tx:managedEventContracts a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/mod.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/replay.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/lifecycle.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_events.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-workflows/replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_events.rs> .
 
 tx:managedWorkflowEvaluation a tx:Capability ;
     rdfs:label "Evaluate managed resource workflows under a pinned definition" ;
@@ -301,7 +303,8 @@ tx:managedWorkflowEvaluation a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/workflows.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_workflows/definition.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_workflows/machine.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_workflows.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-workflows/src/signed_service.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_workflows.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed-workflows/replay.py> .
 
 tx:managedLaunchTemplates a tx:Capability ;
@@ -324,7 +327,8 @@ tx:managedResourceModel a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/vocabulary.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/managed_resources.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/managed_resources/heartbeats.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/managed_resources.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/managed_resources/credential_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/managed_resources.rs> .
 
 tx:projectPurpose a tx:Capability ;
     rdfs:label "Continuous software delivery through evolving project intent" ;

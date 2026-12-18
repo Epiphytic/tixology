@@ -85,3 +85,25 @@ cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workfl
 cargo test --locked --manifest-path qa/Cargo.toml --test managed_resources
 uv run --with rdflib==7.4.0 --with cryptography make parity
 ```
+
+The signed replay shares one generated corpus between hosts. It compares
+the checkpoints and reports byte for byte. A worker reports a failure,
+the service schedules one retry at time 110 and duplicate delivery after
+restart produces no second action. A fresh request after revocation fails.
+The fixture controls its own trust roots and storage. A production host
+must authenticate both independently.
+
+The RDF tests compare running and retired snapshots with the expected
+public triples and check the reviewed vocabulary bytes, including comments.
+This audit covers the fixtures. Percent encoding is reversible and offers
+no protection for secret identifiers.
+
+To include the opt-in heartbeat profile, run the following command.
+
+```sh
+cargo test --locked --release --manifest-path qa/Cargo.toml --test managed_resources -- --include-ignored --nocapture
+```
+
+On the local Apple Silicon machine, 1,048,576 accepted heartbeats took
+25.7 ms with 4 installations and 29.7 ms at the limit of 1,024.
+These measurements cover the in-memory projection.

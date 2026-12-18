@@ -309,8 +309,8 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
-    rdfs:seeAlso tx:managedWorkflowEvaluation ;
-    rdfs:comment "Run signed suggestion pool parity before managed workflow replay in make parity. Include managed-workflows in workflow tests and Clippy. Check the replay adapter with rustfmt and locked Clippy for all targets. Split QA verifies both parity commands in order and checks the adapter lint commands." ;
+    rdfs:seeAlso tx:managedWorkflowEvaluation, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-01.md> ;
+    rdfs:comment "Run signed suggestion pool parity before managed workflow replay in make parity. Compare checkpoints and final reports from SQLite and restarted local workerd for seven workflow vectors and a signed service failure. Reject mismatched scope, generation, actor, payload or workflow role. Admit one command, set one retry timer and preserve the workflow snapshot on duplicate delivery. Reject a fresh command under a revoked grant after recovery. Run ticket workflow tests with preview roles, governance signatures and all four managed features together. Check the running and retired synthetic fleet exports against reviewed N-Triples lines regardless of order and pin the exact vocabulary bytes by SHA-256. This audit covers the fixtures and vocabulary only. Hosts must choose public resource identifiers. Include managed-workflows in workflow tests and Clippy. Check the replay adapter with rustfmt and locked Clippy for all targets. Split QA verifies both parity commands in order and checks the adapter lint commands." ;
     rdfs:seeAlso tx:crossHostUpgradeMatrix ;
     rdfs:seeAlso tx:agentCliBaseline, tx:matchedAgentWorkflowBenchmark ;
     rdfs:comment "The domain authority fixture binds JSON false and true as SQLite integers zero and one when exercising policy queries." ;
