@@ -1010,7 +1010,9 @@ tx:history tx:includes tx:managedProviderConformanceChange .
 
 tx:managedProviderConformanceChange a tx:PullRequest ;
     rdfs:label "test(provider): qualify static and optional capacity on one ledger" ;
-    tx:number 562 ; tx:state "open" ;
+    tx:number 562 ; tx:state "merged" ;
+    tx:mergeCommit commit:7c365036826f80019046ca908e10b9417368042d ;
+    tx:mergedAt "2026-12-18T12:44:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/562> ;
     tx:workItem "plan-f2eda553625716c00ae157e61cb720169b00bfd026bb9cf18310140e47da22f1" ;
     tx:follows tx:managedCloudInstancesChange, tx:managedKubernetesWorkersChange, tx:managedLocalVmWorkersChange, tx:managedTerraformPlansChange ;

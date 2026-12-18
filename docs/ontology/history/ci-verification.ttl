@@ -1019,3 +1019,22 @@ tx:privateCiHomeChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50258144468/job/155074986949>,
         <https://github.com/Epiphytic/tixology/blob/84a90430f4462d71cae47240601387a977c9b6ec/.github/workflows/phase-checks.yml#L193-L205>,
         <https://github.com/Epiphytic/tixology/blob/84a90430f4462d71cae47240601387a977c9b6ec/.github/scripts/test_workflows.py#L256-L320> .
+
+tx:history tx:includes tx:managedAgentInventoryAndRefreshCheck .
+
+tx:managedAgentInventoryAndRefreshCheck a tx:PullRequest ;
+    rdfs:label "fix(ci): qualify managed agent inventory and diagnose native refresh delays" ;
+    tx:number 563 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/563> ;
+    tx:follows tx:agentOperatorCliChange, tx:phaseRelease1440AfterStagedReadFix ;
+    tx:affects tx:workflowProcedureInventory, tx:agentOperatorGuidance, tx:codexMarketplaceRefPinQualification, tx:codexHookUpgradeReview, tx:repositoryOntologies ;
+    rdfs:comment "Restore the missing manage-agents adapter entry in the workflow inventory. Increase only the native fixture refresh wait from 15 to 30 seconds, preserving time to resume the held model. Report Git and cache conditions separately. Preserve production timeouts and trust settings. Update both graphs and record the PR 562 merge." ;
+    tx:verification "Release job 155137964179 exposed the inventory omission. The workflow_inventory suite failed before the repair and passed afterward in default and workflow-role-preview profiles. Job 155137964623 timed out once. The cause remains unproven. Seven hook checks passed, including simulated slow lookup and incomplete cache diagnostics. Five isolated Codex 0.178.0 registry runs passed in 1.58 to 1.75 seconds each." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/563/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964179>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964623>,
+        <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/tests/workflow_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/test_codex_hook_upgrade.py>,
+        <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/codex_release_registry_native.py> .
