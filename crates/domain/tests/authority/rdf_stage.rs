@@ -542,10 +542,7 @@ fn validate_with_control_limit(host: &mut Host, route: &str) {
     panic!("validation did not finish for {route}");
 }
 
-#[test]
-fn staged_publication_accepts_the_expanded_statement_and_byte_limits() {
-    let mut host = Host::new();
-    host.bootstrap();
+fn activate_fixture_schema(host: &mut Host) {
     let schema = json!({"scope":DEST,"name":"research","version":"v1"});
     let mut publication = schema.clone();
     publication["turtle"] = json!(include_str!("../../../../qa/fixtures/schemas/research.ttl"));
@@ -563,6 +560,13 @@ fn staged_publication_accepts_the_expanded_statement_and_byte_limits() {
     pin["expected_generation"] = json!(0);
     pin["preview"] = json!("expanded-preview");
     host.invoke(ROOT, "POST", "/schemas/activate", pin, 200);
+}
+
+#[test]
+fn staged_publication_accepts_the_expanded_statement_and_byte_limits() {
+    let mut host = Host::new();
+    host.bootstrap();
+    activate_fixture_schema(&mut host);
 
     let mut content = String::new();
     for index in 0..10_240 {
@@ -665,6 +669,7 @@ fn staged_rdf_late_blank_change_at_the_part_limit_fits_the_cli_advance_limit() {
 fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
     let mut host = Host::new();
     host.bootstrap();
+    activate_fixture_schema(&mut host);
     let source = "byte-heavy-blank";
     let mut lines = Vec::new();
     let big = "x".repeat(35_000);
@@ -702,7 +707,11 @@ fn staged_rdf_byte_heavy_blank_update_leaves_room_in_the_cli_advance_limit() {
     for count in 1..=1024 {
         let reply = raw(&mut host, ROOT, &advance, vec![], 200);
         if reply["validated"] == true {
-            eprintln!("64-part byte-heavy blank update completed in {count} advances");
+            eprintln!(
+                "64-part byte-heavy blank update under an enforcing schema completed in {count} advances"
+            );
+            // Prove the fixture would exhaust the former 512-advance budget.
+            assert!(count > 512, "validation used only {count} advances");
             // Leave 64 advances for component matching in the CLI's 1024.
             assert!(count <= 960, "validation required {count} advances");
             assert_eq!(
