@@ -63,6 +63,8 @@ def main(args):
                               check=False, timeout=5).returncode
     if args == ["trace", "inspect"]:
         return reply({"enabled": False})
+    if args == ["secrets", "claim-readiness", TICKET, "--generation", GENERATION, "--revision", "1"]:
+        return reply({"status": "not_required"})
     if args == ["claim-next", "--help"]:
         print("--linked-intake")
         return 0
