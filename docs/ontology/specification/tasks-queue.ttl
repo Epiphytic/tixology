@@ -187,6 +187,10 @@ tx:scopedGraphDependencies a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> .
 
 tx:graphSolvabilityReport a tx:Capability ;
+    rdfs:comment "The CLI defaults to brief text even in a pipe. Page findings in groups of 64 with findings_offset and expected_revision together. Bind both assessments to the same offset and bind the revision to the snapshot and proposed changes. Restart on HTTP 409. Only an eligible proposed dependency edit can receive a separate dependency_revision." ;
+    rdfs:seeAlso tx:reviewedProposals ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/edit.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_suggestions.rs> ;
     rdfs:seeAlso tx:scopedGraphDependencies ;
     rdfs:label "Assess current and proposed task graph solvability" ;
     rdfs:comment "The signed POST /graph/check route evaluates one read-only snapshot. It can apply up to 100 hypothetical dependency or phase prerequisite changes in order. It reports current and proposed outcomes from the same snapshot.\n\nFull visibility requires project-wide task read authority. Narrower task reads get a fixed incomplete response with no milestone IDs or counts before graph or endpoint lookup. Callers without task read authority receive HTTP 403. A snapshot beyond 500 unfinished tasks, 100 phases or the applicable 4000-entry relationship bounds is unknown.\n\nThe version 1 report gives severity-ordered findings with bounded witnesses and truncation indicators. Supported waits can be conditional. Feasible and conditional witnesses include waits only from supported routes and can include several supported alternatives. Unmodeled workflow, budget or coverage routes can be unknown. The CLI prints the selected view and returns 0 for feasible or conditional, 4 for unknown and 5 for infeasible. It uses the proposed outcome when one is available." ;
@@ -315,6 +319,9 @@ tx:operationalTaskDeferral a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_deferrals.py> .
 
 tx:attestedClaimEligibility a tx:Capability ;
+    rdfs:comment "Use eligibility-policy register-session with three distinct Nostr keys for administrator, worker and session. Bind the attestation to a task branch, policy revision, capabilities and lifetime. Session revocation leaves separate grants to be revoked independently." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/worker_selection.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/worker_selection/tests.rs> ;
     rdfs:label "Check mandatory task requirements against an attested claim session" ;
     tx:partOf tx:queue ;
     rdfs:seeAlso tx:projectEligibilityPolicy, tx:authority ;
@@ -328,6 +335,8 @@ tx:attestedClaimEligibility a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
 
 tx:advisoryWorkerSelection a tx:Capability ;
+    rdfs:comment "Opt-in --discover-worker-capabilities supplies only host.os and host.arch. Keep discovery separate from explicit worker labels and require host support." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/worker_selection/tests.rs> ;
     rdfs:label "Select new work by public worker capabilities" ;
     tx:partOf tx:queue ;
     rdfs:seeAlso tx:projectEligibilityPolicy, tx:dispatchEligibilityExplanation ;
@@ -684,6 +693,11 @@ tx:completionSuggestions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
 
 tx:phaseStatusSnapshot a tx:Capability ;
+    rdfs:comment "Register a phase on a canonical non-root task subtree with scoped workflow approval. Verify the returned ID and path. Inspect phase status before retrying an uncertain registration. For a readable task group direct the caller to read and graph dependencies." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/phase_register.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/phase_register.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages/tests.rs> ;
     rdfs:label "Inspect bounded phase dispatch and worker status" ;
     rdfs:comment "Use tix phase status PHASE or signed GET /phases/PHASE/status for a single phase-local snapshot. Report ready, blocked, active and available scheduled slots by build, review and integration, reusing current eligibility and schedule policy. Slot counts are unavailable without a phase policy. Return fixed bottleneck codes and a next action without starting work. Open work outside the host's supported stage projection is unclassified.\n\nA complete response requires phase and member read authority. Descendant-only visibility and more than 128 open tasks or live leases produce an incomplete response with unavailable counts. A caller without applicable read scope gets HTTP 404.\n\nAn ordinary worker's accepted file-change batch or successful Git commit receipt with a resulting head must match the exact task, holder and live generation. It must have been observed and recorded within the lease and the last five minutes, without future or expired evidence. All active leases for an actor must have productive evidence for that actor to count as verified. Managed leases without equivalent live-generation evidence count as unknown. Registration, heartbeats and generic successful commands do not qualify." ;
     tx:partOf tx:boundedPhaseScheduling ;

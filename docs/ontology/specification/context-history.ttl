@@ -278,8 +278,14 @@ tx:memory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:reviewedProposals a tx:Capability ;
+    rdfs:comment "For dependency_edit require root task read and scoped suggestion authority. Bind one open unassigned native consumer without protected work or a live lease to 1 through 100 distinct depends_on edits. Require the preview revision over project topology, endpoints, dependencies and edits. An independent reviewer needs both approval and write permissions even for decision replay. Recheck scope, revision and feasibility before applying the edits and version increment under the graph write guard." ;
+    rdfs:seeAlso tx:graphSolvabilityReport, tx:transactionalGraphSolvabilityGuard ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/edit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/graph_check.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/graph_write_guard/dependency.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/graph_suggestions.rs> ;
     rdfs:label "Scoped suggestions, approvals and decision audit" ;
-    rdfs:comment "Authenticated callers may suggest a tix title or description edit, a direct follow-up, or scoped RDF edits with base revisions. Suggestion requires read and suggest on affected scopes. Review requires read and either write or independent approve on those scopes. A signer cannot approve their own proposal. Approval rechecks the proposer and reviewer privileges and the current mutation constraints, including active claim guards. A stale or ineligible proposal records its outcome without applying the change. The transaction records the actor, outcome and resulting revisions with any applied change. A follow-up approval creates an unassigned tix. GET /proposals lists only pending proposals from other signers that the caller may review. GET /history/proposals/outcomes lists settled, immutable review outcomes within the caller’s current scope. The CLI supports signed suggestion submission, inspection, approval and rejection and an interactive approvals view.\n\nIf the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.\n\nThe workflow preview route can approve a staged follow-up with an explicit review grant and enrollment issuer. The resulting unaccepted child and signed approval provenance commit in the same transaction." ;
+    rdfs:comment "Authenticated callers may suggest a tix title or description edit, a direct follow-up, or scoped RDF edits with base revisions. Suggestion requires read and suggest on affected scopes. For those changes review requires read and either write or independent approve on those scopes. A signer cannot approve their own proposal. Approval rechecks the proposer and reviewer privileges and the current mutation constraints, including active claim guards. A stale or ineligible proposal records its outcome without applying the change. The transaction records the actor, outcome and resulting revisions with any applied change. A follow-up approval creates an unassigned tix. GET /proposals lists only pending proposals from other signers that the caller may review. GET /history/proposals/outcomes lists settled, immutable review outcomes within the caller’s current scope. The CLI supports signed suggestion submission, inspection, approval and rejection and an interactive approvals view.\n\nIf the CLI approval wait ends after it last read a pending proposal, the CLI can tell the reviewer how to check the current decision and when to try again.\n\nThe workflow preview route can approve a staged follow-up with an explicit review grant and enrollment issuer. The resulting unaccepted child and signed approval provenance commit in the same transaction." ;
     rdfs:seeAlso tx:stagedRdfProposals,
         tx:cliApprovalRecovery,
         tx:nativePoolProposalReviewTimeout,
@@ -336,6 +342,12 @@ tx:executionBriefBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/brief_baseline.py> .
 
 tx:taskProgressHandoffs a tx:Capability ;
+    rdfs:comment "Read authorized discussion updates in pages of 20. The latest query returns up to 100 updates after a cursor in chronological order, optionally limited to turn reports. Migration 0132 indexes sparse turn reports. Bound the tail to 8 MiB. For older hosts or combined forward reads the CLI checks cursors and stops at the scan limit of 64 pages or 15 seconds. Reject incomplete combined results." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks/turn_history.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0132_task_turn_tail.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/turn_history_tail.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages/tests.rs> ;
     rdfs:label "Save and recover progress across role changes" ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
     rdfs:seeAlso tx:claimContext, tx:currentOntologyIntake, tx:migrations, tx:reconciledTaskProgress ;
