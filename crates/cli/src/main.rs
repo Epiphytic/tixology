@@ -411,7 +411,10 @@ enum Command {
         capabilities: Option<WorkerCapabilities>,
     },
     /// Read, validate against, or replace the project eligibility vocabulary
+    #[command(args_conflicts_with_subcommands = true, disable_help_subcommand = true)]
     EligibilityPolicy {
+        #[command(subcommand)]
+        session: Option<worker_selection::Session>,
         /// Replacement policy JSON file or - for standard input
         #[arg(conflicts_with_all = ["rdf", "validate"])]
         file: Option<std::path::PathBuf>,
@@ -672,7 +675,7 @@ enum Command {
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "ignore_worker_requirements", "eligibility_revision"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "discover_worker_capabilities", "ignore_worker_requirements", "eligibility_revision"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
         #[arg(long, conflicts_with_all = ["stage", "stages"])]
@@ -1008,6 +1011,11 @@ impl Command {
             }
             Self::Secrets(cmd) => cmd.request()?,
             Self::EligibilityPolicy {
+                session: Some(command),
+                ..
+            } => command.request(credentials)?,
+            Self::EligibilityPolicy {
+                session: None,
                 file,
                 rdf,
                 validate,
