@@ -428,14 +428,30 @@ impl Snapshot {
 }
 
 impl Snapshot {
-    pub(super) fn revision_material(&self) -> Result<Vec<u8>, Failure> {
+    pub(super) fn revision_material(&self, now: i64) -> Result<Vec<u8>, Failure> {
         let mut members = self
             .members
             .iter()
             .map(|member| (&member.phase_id, &member.task_id))
             .collect::<Vec<_>>();
         members.sort_unstable();
+        // Include effective waits, since time alone can change a finding.
+        let waits = self
+            .tasks
+            .values()
+            .map(|task| {
+                (
+                    task.scheduled_deferral.is_some_and(|at| at > now),
+                    task.defer_until
+                        .as_deref()
+                        .and_then(defer_time)
+                        .is_some_and(|at| at > now),
+                )
+            })
+            .collect::<Vec<_>>();
         serde_json::to_vec(&(
+            waits,
+            &self.named_endpoints,
             &self.tasks,
             &self.phases,
             members,

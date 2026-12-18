@@ -32,8 +32,9 @@ fn graph_findings_continue_without_changing_visibility_or_global_verdict() {
             json!({"defer_until":"2099-12-31"}),
         );
     }
-    let first = p.check(1, "POST", "/graph/check", Some(json!({})), 200);
-    let page = json!({"findings_offset":64,"changes":[]});
+    let first = p.check(1, "POST", "/graph/check", Some(json!({"changes":[]})), 200);
+    let revision = first["findings_revision"].as_str().unwrap();
+    let page = json!({"findings_offset":64,"changes":[],"expected_revision":revision});
     let second = p.check(1, "POST", "/graph/check", Some(page.clone()), 200);
     assert_eq!(first["current"]["findings"].as_array().unwrap().len(), 64);
     assert_eq!(first["current"]["next_findings_offset"], 64);
@@ -48,16 +49,33 @@ fn graph_findings_continue_without_changing_visibility_or_global_verdict() {
         1,
         "POST",
         "/graph/check",
-        Some(json!({"findings_offset":65})),
+        Some(json!({"findings_offset":65,"changes":[],"expected_revision":revision})),
         200,
     );
     assert_eq!(empty["current"]["findings"], json!([]));
     assert_eq!(empty["current"]["outcome"], "conditional");
     p.check(1,"POST","/grants",Some(json!({"id":"viewer","parent_id":"root-task","recipient":pubkey(2),"branch":"/task/wait-00/","actions":["read"]})),201);
-    let scoped = p.check(2, "POST", "/graph/check", Some(page), 200);
+    let scoped = p.check(2, "POST", "/graph/check", Some(page.clone()), 200);
     assert_eq!(scoped["current"]["visibility"], "incomplete");
     assert_eq!(scoped["current"]["findings"], json!([]));
     assert!(scoped["current"].get("next_findings_offset").is_none());
+    assert!(scoped.get("findings_revision").is_none());
+    p.check(
+        1,
+        "POST",
+        "/graph/check",
+        Some(json!({"findings_offset":64})),
+        400,
+    );
+    p.check(
+        1,
+        "POST",
+        "/graph/check",
+        Some(json!({"findings_offset":64,"expected_revision":revision})),
+        409,
+    );
+    node(&p, "later", json!({}));
+    p.check(1, "POST", "/graph/check", Some(page), 409);
 }
 
 fn dependency_fixture() -> (Project, Value) {
@@ -191,5 +209,24 @@ fn dependency_edits_hide_non_task_consumers_and_reject_cycles() {
         Some(json!({"changes":changes})),
         200,
     );
-    p.check(2,"POST","/proposals",Some(json!({"kind":"dependency_edit","changes":changes,"expected_revision":preview["dependency_revision"]})),409);
+    assert!(preview.get("dependency_revision").is_none());
+    p.check(
+        2,
+        "POST",
+        "/proposals",
+        Some(
+            json!({"kind":"dependency_edit","changes":changes,"expected_revision":"a".repeat(64)}),
+        ),
+        409,
+    );
+    for (op, to) in [("add", "old"), ("remove", "new")] {
+        let report = p.check(
+            2,
+            "POST",
+            "/graph/check",
+            Some(json!({"changes":[{"op":op,"kind":"depends_on","from":"consumer","to":to}]})),
+            200,
+        );
+        assert!(report.get("dependency_revision").is_none());
+    }
 }

@@ -41,8 +41,12 @@ pub(super) enum Command {
         proposed: Option<PathBuf>,
         /// Skip N findings in each assessment (64 per page). Visibility refers to
         /// read scope. Repeat against an unchanged graph using next_findings_offset.
-        #[arg(long)]
+        #[arg(long, requires = "expected_revision")]
         findings_offset: Option<u32>,
+        /// Copy findings_revision from the preceding page. On HTTP 409 restart
+        /// without paging flags. A snapshot_limit report cannot be paged.
+        #[arg(long, requires = "findings_offset")]
+        expected_revision: Option<String>,
         /// Print the versioned JSON report
         #[arg(long, conflicts_with = "brief")]
         json: bool,
@@ -55,6 +59,7 @@ pub(super) enum Command {
 #[derive(Deserialize)]
 struct Report {
     version: u64,
+    findings_revision: Option<String>,
     current: Assessment,
     proposed: Option<Assessment>,
 }
@@ -124,6 +129,7 @@ fn write_assessment(
     output: &mut impl Write,
     label: &str,
     assessment: &Assessment,
+    revision: Option<&str>,
 ) -> io::Result<()> {
     let outcome = assessment.outcome.label();
     match assessment.reason.as_deref() {
@@ -136,7 +142,7 @@ fn write_assessment(
         Some("snapshot_limit") => {
             writeln!(
                 output,
-                "{label} graph is {outcome} (snapshot limit exceeded)"
+                "{label} graph is {outcome} (snapshot limit exceeded, paging unavailable, use graph dependencies --task ID)"
             )?;
         }
         _ => writeln!(
@@ -182,10 +188,10 @@ fn write_assessment(
         }
     }
     if assessment.findings_truncated {
-        if let Some(offset) = assessment.next_findings_offset {
+        if let (Some(offset), Some(revision)) = (assessment.next_findings_offset, revision) {
             writeln!(
                 output,
-                "  More findings available with --findings-offset {offset}"
+                "  More findings available with --findings-offset {offset} --expected-revision {revision}"
             )?;
         } else {
             writeln!(output, "  More findings omitted")?;
@@ -201,13 +207,14 @@ impl Command {
         project: &str,
         credentials: &Credentials,
     ) -> std::result::Result<(), CliError> {
-        let (proposed, findings_offset, json) = match self {
+        let (proposed, findings_offset, expected_revision, json) = match self {
             Self::Check {
                 proposed,
                 findings_offset,
+                expected_revision,
                 json,
                 ..
-            } => (proposed, findings_offset, json),
+            } => (proposed, findings_offset, expected_revision, json),
             Self::Dependencies(args) => return args.run(origin, project, credentials),
             Self::Suggest {
                 proposed,
@@ -261,10 +268,14 @@ impl Command {
         let body = if let Some(offset) = findings_offset {
             let mut input: serde_json::Value =
                 serde_json::from_slice(&body).map_err(input_error)?;
-            if input.get("findings_offset").is_some() {
-                return Err(input_error("set findings_offset only once"));
+            let object = input.as_object_mut().ok_or_else(|| {
+                input_error("proposed graph needs an object with a changes array")
+            })?;
+            if object.contains_key("findings_offset") || object.contains_key("expected_revision") {
+                return Err(input_error("set paging options only once"));
             }
-            input["findings_offset"] = offset.into();
+            object.insert("findings_offset".into(), offset.into());
+            object.insert("expected_revision".into(), expected_revision.into());
             serde_json::to_vec(&input).map_err(input_error)?
         } else {
             body
@@ -287,9 +298,21 @@ fn render_report(output: &mut impl Write, result: &[u8], json: bool) -> Result<(
             writeln!(output).map_err(failure)?;
         }
     } else {
-        write_assessment(output, "Current", &report.current).map_err(failure)?;
+        write_assessment(
+            output,
+            "Current",
+            &report.current,
+            report.findings_revision.as_deref(),
+        )
+        .map_err(failure)?;
         if let Some(proposed) = &report.proposed {
-            write_assessment(output, "Proposed", proposed).map_err(failure)?;
+            write_assessment(
+                output,
+                "Proposed",
+                proposed,
+                report.findings_revision.as_deref(),
+            )
+            .map_err(failure)?;
         }
     }
     output.flush().map_err(failure)?;
@@ -336,8 +359,13 @@ mod tests {
     #[test]
     fn findings_offset_is_accepted() {
         use clap::Parser;
-        crate::Options::try_parse_from(["tix", "graph", "check", "--findings-offset", "64"])
-            .unwrap();
+        let args = ["tix", "graph", "check", "--findings-offset", "64"];
+        assert!(crate::Options::try_parse_from(args).is_err());
+        crate::Options::try_parse_from(
+            args.into_iter()
+                .chain(["--expected-revision", &"a".repeat(64)]),
+        )
+        .unwrap();
     }
 
     #[test]

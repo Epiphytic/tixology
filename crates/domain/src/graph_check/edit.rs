@@ -81,7 +81,7 @@ fn base(
         .collect::<Result<_, _>>()?;
     let mut hash = Sha256::new();
     hash.update(b"tix-dependency-edit-v1\0");
-    hash.update(snapshot.revision_material()?);
+    hash.update(snapshot.revision_material(op.req.now)?);
     hash.update(
         serde_json::to_vec(&(op.project, versions, &dependencies, changes))
             .map_err(|_| Failure::internal())?,
@@ -100,7 +100,24 @@ pub(super) fn preview(
     let Some(id) = consumer(changes) else {
         return Ok(None);
     };
-    Ok(base(op, snapshot, changes, id)?.map(|b| b.revision))
+    let Some(base) = base(op, snapshot, changes, id)? else {
+        return Ok(None);
+    };
+    for change in changes {
+        let exists = base.dependencies.contains(&change.to);
+        if exists == matches!(change.op, Edit::Add) {
+            return Ok(None);
+        }
+        if matches!(change.op, Edit::Add)
+            && let Err(error) = op.check_dependency_cycle(id, &change.to)
+        {
+            if error.status == 409 {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+    }
+    Ok(Some(base.revision))
 }
 
 impl Suggestion {
