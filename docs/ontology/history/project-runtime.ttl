@@ -663,7 +663,9 @@ tx:history tx:includes tx:managedSessionReplacementQualification .
 
 tx:managedSessionReplacementQualification a tx:PullRequest ;
     rdfs:label "test(sessions): qualify replacement across linked worktrees" ;
-    tx:number 544 ; tx:state "open" ;
+    tx:number 544 ; tx:state "merged" ;
+    tx:mergeCommit commit:345a52c6b377d30f20b71ac20ad53b39e3ba90f9 ;
+    tx:mergedAt "2026-12-18T09:43:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/544> ;
     tx:workItem "plan-2cee6ea2014bd308c3236decdfc2aaa6be04321946006dd7406edc0ad1bb2c0e" ;
     tx:follows tx:managedSessionRolloutChange, tx:managedSessionRecoveryChange ;
@@ -758,6 +760,30 @@ tx:bindServiceRecoveryRegistry a tx:Decision ;
     tx:affects tx:managedServiceExecution ;
     rdfs:comment "Changing the registry digest prevents recovery under the replacement definitions. Keep the original public keys and registry to verify existing attempts and require live grants for new dispatch." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/docs/managed-services/services.md> .
+
+tx:history tx:includes tx:managedAgentPoolChange .
+
+tx:managedAgentPoolChange a tx:PullRequest ;
+    rdfs:label "feat(pool): track bounded agent capacity and signed assignment custody" ;
+    tx:number 545 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/545> ;
+    tx:workItem "plan-187761fe986c40945cfa707f249f6fc7b9dc3f869dac0548ae6b6c82fb533bf8" ;
+    tx:follows tx:managedHostPlacementChange ;
+    tx:affects tx:managedAgentPool, tx:managedStaticHosts, tx:managedHostPlacement, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add an enrolled host pool library for bounded logical capacity, exact claim scheduling, durable reservations and signed release evidence. Leave broker authentication, credential revocation, process launch and independent anchor storage to the supervisor and its adapters. Include the pool in tests and lint, update both graphs and record the merge of PR 544." ;
+    tx:verification "All 15 pool tests passed on macOS and Ubuntu ARM64. After 15 failed mutations and seven failed recovery attempts, reopen committed a successor changing only the sequence, cleared the 16 staged snapshots and allowed scaling. A separate test recovered a delayed winning mutation. In the earlier capacity profile at f8a46922, with disposable keys and an in-process broker, eight of nine concurrent requests received exact admissions for eight slots. The fixture verified release proofs before scaling to zero. The warm Apple Silicon debug test took 0.79 seconds with 0.90 seconds wall time and 50429952 bytes peak resident memory. The same workload took at most 0.32 seconds within the three pool tests on Ubuntu ARM64." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/545/files>,
+        <https://github.com/Epiphytic/tixology/blob/f8a4692242f8e8a6cb0cc063637582987710070b/docs/managed-services/pool.md>,
+        <https://github.com/Epiphytic/tixology/blob/f8a4692242f8e8a6cb0cc063637582987710070b/crates/agent-pool/tests/pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9f80dba4fbddd209f490c8c698160552b83eac0c/crates/agent-pool/tests/durability.rs>,
+        commit:f8a4692242f8e8a6cb0cc063637582987710070b, commit:9f80dba4fbddd209f490c8c698160552b83eac0c .
+
+tx:anchorPoolCustodyIndependently a tx:Decision ;
+    rdfs:label "Keep the pool checkpoint anchor independent of local snapshots" ;
+    tx:recordedIn tx:managedAgentPoolChange ;
+    tx:affects tx:managedAgentPool ;
+    rdfs:comment "Retain the prior snapshot until the independent authority commits the next digest. Match recovery to that digest so an abandoned write cannot advance the pool and a lost acknowledgment cannot discard committed custody." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9f80dba4fbddd209f490c8c698160552b83eac0c/crates/agent-pool/README.md> .
 
 tx:history tx:includes tx:managedHostPlacementChange .
 
