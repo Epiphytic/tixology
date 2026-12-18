@@ -146,6 +146,8 @@ if args == ['pubkey']:
     sys.exit(0)
 if args == ['trace', 'inspect']:
     result = {{'enabled': False}}
+elif args == ['secrets', 'claim-readiness', 'fixture', '--generation', 'b'*64, '--revision', '1']:
+    result = {{'status': 'not_required'}}
 elif args == ['status', 'fixture']:
     result = {{'id': 'fixture', 'status': 'claimed', 'claimant': 'c'*64, 'generation': 'b'*64}}
 elif args[:2] == ['request', 'GET']:
