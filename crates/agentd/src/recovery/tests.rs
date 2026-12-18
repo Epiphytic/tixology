@@ -21,7 +21,10 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
     fs::set_permissions(dir.path(), Permissions::from_mode(0o700)).unwrap();
     let root = Root::open(dir.path()).unwrap();
     let home = std::env::home_dir().unwrap();
-    let installed = tempfile::tempdir_in(home).unwrap();
+    let installed = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(home)
+        .unwrap();
     let installed_path = installed.path().canonicalize().unwrap();
     let daemon = installed_path.join("tix-agentd");
     let candidate = installed_path.join("candidate");

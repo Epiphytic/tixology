@@ -123,12 +123,18 @@ fn pause_fences_live_writes_and_paused_start_does_not_create_desired_state() {
 fn verifies_candidate_digest_and_rolls_back_without_executing_broken_daemon() {
     use sha2::{Digest, Sha256};
 
-    let install = tempfile::tempdir_in(std::env::home_dir().unwrap()).unwrap();
+    let install = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in(std::env::home_dir().unwrap())
+        .unwrap();
     let directory = install.path();
     let daemon = directory.join("tix-agentd");
     let recover = directory.join("tix-agent-recover");
     fs::copy(DAEMON, &daemon).unwrap();
     fs::copy(RECOVER, &recover).unwrap();
+    for executable in [&daemon, &recover] {
+        fs::set_permissions(executable, Permissions::from_mode(0o700)).unwrap();
+    }
     let recover = recover.to_str().unwrap();
     let original = fs::read(&daemon).unwrap();
     let state = root();
