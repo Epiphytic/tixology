@@ -21,6 +21,8 @@ pub mod governance;
 pub mod managed_authority;
 #[cfg(feature = "managed-events")]
 pub mod managed_events;
+#[cfg(feature = "managed-workflows")]
+pub mod managed_workflows;
 pub mod quality;
 pub mod ratchet;
 
