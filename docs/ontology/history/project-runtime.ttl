@@ -315,6 +315,30 @@ tx:separateHostCapacityAndLifecycle a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/docs/managed-services/static-hosts.md>,
         <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/crates/agent-host/src/registry.rs> .
 
+tx:history tx:includes tx:localAgentLifecycleChange .
+
+tx:localAgentLifecycleChange a tx:PullRequest ;
+    rdfs:label "feat(agentd): persist signed lifecycle controls and fence heartbeat replay" ;
+    tx:number 525 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/525> ;
+    tx:workItem "plan-92091879f4f97507da8ef6b3ba3fe254d57cc9d8e6c86956f6bdde8f21102574" ;
+    tx:follows tx:localAgentListenerServiceChange ;
+    tx:affects tx:localAgentLifecycle, tx:localAgentListenerService, tx:repositoryOntologies ;
+    rdfs:comment "Add optional lifecycle initialization, signed control and report commands, per-agent status and durable restart epochs. Keep retired identities reserved independently of listener configuration. Update both graphs and record the merge of PR 524." ;
+    tx:verification "All 16 agent-host and 25 agentd tests and strict Clippy passed. Fixtures covered clock regression, reserved IDs and 500 active plus 1024 retired records. No live service manager was exercised. On ARM64 macOS, sequential reporting including fixture signing and CLI processes took 8.68, 762.35 and 4068.49 ms for 1, 100 and 500 agents. The largest run exceeded the one-second cadence, used 68.81 ms of daemon CPU and 5373952 bytes resident, and restarted in 58.34 ms. Reports and expiry left ledger contents and modification time unchanged." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/525/files>,
+        <https://github.com/Epiphytic/tixology/blob/25017553327e809a0513cb0ad3ad1bdcb59fb86c/docs/managed-services/agentd.md>,
+        <https://github.com/Epiphytic/tixology/blob/25017553327e809a0513cb0ad3ad1bdcb59fb86c/crates/agent-host/tests/agent_lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/25017553327e809a0513cb0ad3ad1bdcb59fb86c/crates/agentd/tests/lifecycle_cli/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/25017553327e809a0513cb0ad3ad1bdcb59fb86c/qa/lifecycle_profile.py> .
+
+tx:separateAgentControlsAndReports a tx:Decision ;
+    rdfs:label "Keep signed operator decisions durable and host observations transient" ;
+    tx:recordedIn tx:localAgentLifecycleChange ;
+    tx:affects tx:localAgentLifecycle ;
+    rdfs:comment "A new supervisor epoch invalidates earlier reports after restart. The operator determines the assignment and recovery budget. A missing heartbeat cannot change either or establish live lease authority." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/25017553327e809a0513cb0ad3ad1bdcb59fb86c/crates/agentd/src/lifecycle.rs> .
+
 tx:history tx:includes tx:localAgentListenerServiceChange .
 
 tx:localAgentListenerServiceChange a tx:PullRequest ;

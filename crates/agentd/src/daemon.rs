@@ -19,6 +19,7 @@ use tokio::{
 use crate::{
     Result,
     files::{Config, Desired, Root, SocketPath, valid_id},
+    lifecycle::Lifecycle,
     protocol::{self, AgentStatus, CONTROL_TIMEOUT, MAX_CLIENTS, Reply, Request, Status},
 };
 
@@ -112,6 +113,7 @@ impl Drop for Agent {
 struct Supervisor {
     agents: BTreeMap<String, Agent>,
     revision: u64,
+    lifecycle: Option<Lifecycle>,
 }
 
 impl Supervisor {
@@ -151,8 +153,28 @@ impl Supervisor {
         self.agents.get(id).ok_or("unknown agent")?.signal().await
     }
 
+    fn active_lifecycle(&self) -> Result<&Lifecycle> {
+        self.lifecycle
+            .as_ref()
+            .ok_or_else(|| "lifecycle is not enabled".into())
+    }
+
+    fn active_lifecycle_mut(&mut self) -> Result<&mut Lifecycle> {
+        self.lifecycle
+            .as_mut()
+            .ok_or_else(|| "lifecycle is not enabled".into())
+    }
+
+    fn ensure_listener(&self, id: &str) -> Result<()> {
+        if !valid_id(id) || !self.agents.contains_key(id) {
+            return Err("unknown lifecycle listener".into());
+        }
+        Ok(())
+    }
+
     fn prepare_reload(&self, root: &Root) -> Result<Desired> {
         let config: Config = root.config()?;
+        Lifecycle::check_reload(self.lifecycle.as_ref(), root, &config)?;
         let revision = self
             .revision
             .checked_add(1)
@@ -167,7 +189,11 @@ pub async fn run(root: &Root) -> Result<()> {
     let path = root.socket();
     SocketPath::remove_stale(&path).await?;
     let desired = root.desired()?;
-    let mut supervisor = Supervisor::default();
+    let lifecycle = Lifecycle::start(root, &desired.config)?;
+    let mut supervisor = Supervisor {
+        lifecycle,
+        ..Supervisor::default()
+    };
     supervisor.apply(desired);
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
@@ -197,21 +223,54 @@ pub async fn run(root: &Root) -> Result<()> {
                         let _ = command.respond.send(Reply::Success(supervisor.status()));
                         break;
                     }
-                    Request::Status => Ok(()),
-                    Request::Notify { id } => supervisor.notify(&id).await,
+                    Request::Status => Ok(Reply::Success(supervisor.status())),
+                    Request::Notify { id } => supervisor.notify(&id).await
+                        .map(|()| Reply::Success(supervisor.status())),
+                    Request::LifecycleStatus { id } => supervisor.active_lifecycle()
+                        .and_then(|active| {
+                            let status = active.status(&id)?;
+                            if status.agent.is_none() {
+                                supervisor.ensure_listener(&id)?;
+                            }
+                            Ok(status)
+                        })
+                        .map(Reply::lifecycle),
+                    Request::LifecycleReport { signed } => {
+                        let evaluated = supervisor.active_lifecycle().and_then(|_| {
+                            supervisor.ensure_listener(&signed.value.agent)
+                        });
+                        evaluated
+                            .and_then(|()| supervisor.active_lifecycle_mut()?.report(&signed))
+                            .map(Reply::lifecycle)
+                    }
+                    Request::LifecycleControl { signed } => {
+                        let update = supervisor.active_lifecycle().and_then(|active| {
+                            supervisor.ensure_listener(&signed.value.agent)?;
+                            active.prepare_control(&signed)
+                        });
+                        match update {
+                            Ok(update) => {
+                                // Any uncertain persistence failure requires a
+                                // restart rather than using the old replay fence.
+                                let status = supervisor.active_lifecycle_mut()?.commit_control(root, update)?;
+                                Ok(Reply::lifecycle(status))
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
                     Request::Reload => match supervisor.prepare_reload(root) {
                         Ok(desired) => {
                             // A storage error can include an uncertain rename.
                             // Stop and let the next startup read durable state.
                             root.persist(&desired)?;
                             supervisor.apply(desired);
-                            Ok(())
+                            Ok(Reply::Success(supervisor.status()))
                         }
                         Err(error) => Err(error),
                     },
                 };
                 let reply = match result {
-                    Ok(()) => Reply::Success(supervisor.status()),
+                    Ok(reply) => reply,
                     Err(error) => Reply::Error { error: error.to_string() },
                 };
                 let _ = command.respond.send(reply);

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{fs, time::Duration};
+use tixology_agent_host::{AgentControl, AgentReport, Signed};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
@@ -10,11 +11,13 @@ use tokio::{
 use crate::{
     Result,
     files::{Root, uid, verify_socket},
+    lifecycle::LifecycleStatus,
 };
 
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 pub const MAX_CLIENTS: usize = 32;
-const MAX_REQUEST: usize = 1024;
+pub const MAX_SIGNED_INPUT: usize = 16 * 1024;
+const MAX_REQUEST: usize = MAX_SIGNED_INPUT + 1024;
 const MAX_REPLY: usize = 65_536;
 
 #[derive(Deserialize, Serialize)]
@@ -23,6 +26,9 @@ pub enum Request {
     Status,
     Reload,
     Notify { id: String },
+    LifecycleStatus { id: String },
+    LifecycleReport { signed: Box<Signed<AgentReport>> },
+    LifecycleControl { signed: Box<Signed<AgentControl>> },
     Stop,
 }
 
@@ -34,6 +40,9 @@ enum RequestFields {
     Status {},
     Reload {},
     Notify { id: String },
+    LifecycleStatus { id: String },
+    LifecycleReport { signed: Box<Signed<AgentReport>> },
+    LifecycleControl { signed: Box<Signed<AgentControl>> },
     Stop {},
 }
 
@@ -43,6 +52,9 @@ impl From<RequestFields> for Request {
             RequestFields::Status {} => Self::Status,
             RequestFields::Reload {} => Self::Reload,
             RequestFields::Notify { id } => Self::Notify { id },
+            RequestFields::LifecycleStatus { id } => Self::LifecycleStatus { id },
+            RequestFields::LifecycleReport { signed } => Self::LifecycleReport { signed },
+            RequestFields::LifecycleControl { signed } => Self::LifecycleControl { signed },
             RequestFields::Stop {} => Self::Stop,
         }
     }
@@ -65,7 +77,14 @@ pub struct Status {
 #[serde(untagged)]
 pub enum Reply {
     Success(Status),
+    Lifecycle(Box<LifecycleStatus>),
     Error { error: String },
+}
+
+impl Reply {
+    pub fn lifecycle(status: LifecycleStatus) -> Self {
+        Self::Lifecycle(Box::new(status))
+    }
 }
 
 pub struct Command {
@@ -83,9 +102,12 @@ async fn read<T: DeserializeOwned>(stream: &mut UnixStream, max: usize) -> Resul
     Ok(serde_json::from_slice(&line)?)
 }
 
-async fn write(stream: &mut UnixStream, message: &impl Serialize) -> Result<()> {
+async fn write(stream: &mut UnixStream, message: &impl Serialize, max: usize) -> Result<()> {
     let mut bytes = serde_json::to_vec(message)?;
     bytes.push(b'\n');
+    if bytes.len() > max {
+        return Err("control message exceeds frame limit".into());
+    }
     stream.write_all(&bytes).await?;
     Ok(())
 }
@@ -97,16 +119,16 @@ fn peer(stream: &UnixStream) -> Result<()> {
     Ok(())
 }
 
-pub async fn client(root: &Root, request: Request) -> Result<Status> {
+pub async fn client(root: &Root, request: Request) -> Result<Reply> {
     let path = root.socket();
     verify_socket(&fs::symlink_metadata(&path)?)?;
     timeout(CONTROL_TIMEOUT, async {
         let mut stream = UnixStream::connect(path).await?;
         peer(&stream)?;
-        write(&mut stream, &request).await?;
+        write(&mut stream, &request, MAX_REQUEST).await?;
         match read(&mut stream, MAX_REPLY).await? {
-            Reply::Success(status) => Ok(status),
             Reply::Error { error } => Err(error.into()),
+            other => Ok(other),
         }
     })
     .await?
@@ -132,7 +154,7 @@ pub async fn serve(mut stream: UnixStream, send: mpsc::Sender<Command>) {
                 error: "invalid control request".into(),
             },
         };
-        write(&mut stream, &reply).await
+        write(&mut stream, &reply, MAX_REPLY).await
     })
     .await;
 }
