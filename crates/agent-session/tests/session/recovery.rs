@@ -1,25 +1,10 @@
 use super::*;
 
+#[path = "linked_worktrees.rs"]
+mod linked_worktrees;
+
 fn initialize_recovery_tree(path: &Path) {
-    use std::process::Command;
-    let git = |args: &[&str]| {
-        let output = Command::new("/usr/bin/git")
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
-            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
-            .current_dir(path)
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    };
+    let git = |args: &[&str]| linked_worktrees::run_git(path, args);
     git(&["init", "-q"]);
     write(&path.join(".gitignore"), b"*\n", 0o600);
     write(&path.join("source"), b"fixture artifact\n", 0o600);
@@ -137,109 +122,6 @@ fn fresh_fixture(
     );
     next.assignment.authority_digest = next.config.binding.digest().unwrap();
     next
-}
-
-#[test]
-fn fresh_recovery_requires_single_authoritative_consume_and_uses_a_new_session() {
-    use tixology_agent_session::{
-        ManagedSession,
-        recovery::{Handoff, SignedHandoff, Worktree},
-    };
-    for changed_model in [false, true] {
-        let old = Fixture::new();
-        initialize_recovery_tree(&old.assignment.launch.worktree);
-        let state = recovery_directory(&old);
-        let queue = state.parent().unwrap().join("old.sqlite");
-        let mut original =
-            ManagedSession::create(&queue, &old.assignment, old.authority_config()).unwrap();
-        original.enable_recovery(&state, "host-a").unwrap();
-        original.start(&old.signed_brief()).unwrap();
-        if changed_model {
-            // Dropping a supervisor loses the live transport. The original
-            // durable queue and process identity survive reopening.
-            drop(original);
-            original =
-                ManagedSession::open(&queue, &old.assignment, old.authority_config()).unwrap();
-            original.reopen_recovery(&state).unwrap();
-        }
-        let checkpoint = original
-            .suspend([1; 32], "never delivered as prompt")
-            .unwrap();
-        assert!(checkpoint.stopped);
-        assert!(checkpoint.process.is_some());
-
-        let next = fresh_fixture(&checkpoint, changed_model);
-        let state = recovery_directory(&next);
-        let queue = state.parent().unwrap().join("new.sqlite");
-        let brief = next.signed_brief();
-        let handoff = Handoff {
-            id: "handoff".into(),
-            checkpoint_digest: checkpoint.digest().unwrap(),
-            old_host: "host-a".into(),
-            new_host: if changed_model {
-                "host-b".into()
-            } else {
-                "host-a".into()
-            },
-            old_assignment: old.assignment.id.clone(),
-            new_assignment: next.assignment.id.clone(),
-            old_generation: old.assignment.generation,
-            new_generation: next.assignment.generation,
-            destination: Worktree::capture(&next.assignment.launch.worktree).unwrap(),
-            destination_queue: queue,
-            assignment_digest: Handoff::assignment_digest(&next.assignment).unwrap(),
-            brief_digest: Handoff::brief_digest(&brief).unwrap(),
-            expires_at_ms: (now() + 60) * 1000,
-        };
-        let authorization = tixology_identity::managed_authority::sign_request(
-            &format!("{:064x}", 1),
-            handoff.request(&next.assignment.operator).unwrap(),
-        )
-        .unwrap();
-        let signed = SignedHandoff {
-            handoff,
-            authorization,
-        };
-        let mut settlement = TestSettlement {
-            consumes: 0,
-            permit: true,
-            must_fence: true,
-            reconcile: checkpoint.retirement.requires_reconciliation(),
-        };
-        let recovered = ManagedSession::recover_fresh(
-            &state,
-            &next.assignment,
-            next.authority_config(),
-            &checkpoint,
-            &signed,
-            &brief,
-            &mut settlement,
-        )
-        .unwrap();
-        assert_eq!(
-            recovered.status().unwrap().startup.unwrap().model,
-            next.assignment.launch.model
-        );
-        assert_eq!(settlement.consumes, 1);
-        let captured =
-            fs::read_to_string(next.assignment.launch.worktree.join("prompts.jsonl")).unwrap();
-        assert!(!captured.contains("never delivered as prompt"));
-        assert_eq!(captured.lines().count(), 1);
-        drop(recovered);
-        assert!(
-            ManagedSession::recover_fresh(
-                &state,
-                &next.assignment,
-                next.authority_config(),
-                &checkpoint,
-                &signed,
-                &brief,
-                &mut settlement
-            )
-            .is_err()
-        );
-        assert_eq!(settlement.consumes, 1);
-    }
 }
 
 #[test]
