@@ -164,7 +164,7 @@ impl State {
             }
             (Submitted | Accepted, Action::Cancel, true) => Cancelled,
             (Running, Action::Cancel, true) => CancelRequested,
-            (Running | CancelRequested, Action::Unknown, false) => OutcomeUnknown,
+            (Running | CancelRequested, Action::Unknown, _) => OutcomeUnknown,
             _ => return Err(conflict("managed command transition is not available")),
         })
     }

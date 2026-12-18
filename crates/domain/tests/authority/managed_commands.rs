@@ -295,3 +295,33 @@ fn managed_command_operator_revokes_after_target_loses_access() {
     );
     host.invoke(CHILD, "GET", &format!("{ROUTE}/revoked"), Value::Null, 404);
 }
+
+#[test]
+fn managed_command_unknown_after_start_does_not_require_lease_loss() {
+    let (mut host, grant) = setup();
+    post(&mut host, OP, "/grants", grant.clone(), 201);
+    let command = submit(&grant, "uncertain");
+    post(&mut host, ROOT, "", command.clone(), 201);
+    post(
+        &mut host,
+        CHILD,
+        "/uncertain/accept",
+        proof(&command, 1),
+        200,
+    );
+    post(&mut host, CHILD, "/uncertain/run", proof(&command, 2), 200);
+    post(
+        &mut host,
+        ROOT,
+        "/uncertain/cancel",
+        proof(&command, 3),
+        200,
+    );
+    let mut result = proof(&command, 4);
+    result["result"] = json!("local execution receipt was lost");
+    let uncertain = post(&mut host, CHILD, "/uncertain/unknown", result, 200);
+    assert_eq!(uncertain["state"], "outcome_unknown");
+    assert_eq!(uncertain["version"], 5);
+    assert_eq!(uncertain["result"], "local execution receipt was lost");
+    post(&mut host, CHILD, "/uncertain/run", proof(&command, 5), 409);
+}
