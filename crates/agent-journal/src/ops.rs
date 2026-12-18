@@ -18,11 +18,12 @@ use tixology_workflow::{
 use crate::{Journal, JournalError, bump_watermark};
 
 pub use delivery::{DeliveryClaim, DeliveryVerdict, MessageId, OutboxMessage};
-pub use effects::{EffectFence, EffectStatus};
+pub use effects::{EffectFence, EffectStatus, UnfinishedEffect};
 pub(crate) use persistence::OPS_SCHEMA;
 use persistence::{command, insert_record, live_authority, load_authority, save_authority};
 
 pub const MAX_RECORDS: usize = 256;
+pub const MAX_RECOVERY_PAGE: usize = 32;
 pub const MAX_ATTEMPTS: u32 = 32;
 pub const MAX_PROOF_BYTES: usize = 4096;
 

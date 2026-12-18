@@ -8,7 +8,7 @@ use tixology_workflow::{
 use crate::{Journal, generation};
 
 use super::delivery::message_id;
-use super::persistence::{CommandRow, fingerprint, insert_record, load_replay};
+use super::persistence::{CommandRow, decode, fingerprint, insert_record, load_replay};
 use super::{
     MAX_ATTEMPTS, MessageId, OpsError, OpsResult, command, commit, current, live_authority,
     proof_digest,
@@ -35,6 +35,13 @@ pub enum EffectStatus {
     Pending,
     Held,
     Terminal,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnfinishedEffect {
+    pub envelope: Envelope,
+    pub status: EffectStatus,
+    pub attempt: u32,
 }
 
 impl Journal {
@@ -94,6 +101,51 @@ impl Journal {
             command: row.envelope,
             attempt,
         })
+    }
+
+    /// Page unfinished intents by ascending sequence, starting after zero.
+    /// For pending intents obtain fresh signed input from Tix and check intent
+    /// and expiry via claim_effect. Held intents require reconciliation.
+    pub fn unfinished_effects(
+        &mut self,
+        after: u64,
+        limit: usize,
+    ) -> OpsResult<Vec<UnfinishedEffect>> {
+        if !(1..=super::MAX_RECOVERY_PAGE).contains(&limit) {
+            return Err(OpsError::Limit);
+        }
+        let tx = self.conn.transaction()?;
+        let generation = generation(&tx)?;
+        let mut query = tx.prepare(
+            "SELECT r.sequence, r.envelope, c.state, c.attempt FROM ops_commands c
+             JOIN ops_records r USING(sequence) WHERE c.sequence>?1 AND c.state!='terminal'
+             ORDER BY c.sequence LIMIT ?2",
+        )?;
+        let mut rows = query.query(params![sqlite(after)?, limit as u32])?;
+        let mut page = Vec::new();
+        while let Some(row) = rows.next()? {
+            let sequence: i64 = row.get(0)?;
+            let envelope: Envelope =
+                decode(row.get_ref(1)?.as_blob().map_err(|_| OpsError::Corrupt)?)?;
+            if envelope.sequence != u64::try_from(sequence).map_err(|_| OpsError::Corrupt)? {
+                return Err(OpsError::Corrupt);
+            }
+            if envelope.stream.generation != generation {
+                return Err(OpsError::Generation);
+            }
+            let attempt = row.get(3)?;
+            let status = match row.get::<_, String>(2)?.as_str() {
+                "pending" => EffectStatus::Pending,
+                "held" if attempt != 0 => EffectStatus::Held,
+                _ => return Err(OpsError::Corrupt),
+            };
+            page.push(UnfinishedEffect {
+                envelope,
+                status,
+                attempt,
+            });
+        }
+        Ok(page)
     }
 
     /// Reload a held fence for reconciliation. This does not permit dispatch.

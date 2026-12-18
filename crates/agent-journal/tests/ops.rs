@@ -171,3 +171,103 @@ fn two_connections_race_and_only_one_may_launch() {
         1
     );
 }
+
+#[test]
+fn restarted_host_pages_pending_and_held_intents_without_volatile_fences() {
+    use tixology_agent_journal::ops::MAX_RECOVERY_PAGE;
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("journal.db");
+    let mut journal = create(&path);
+    let first = Fixture::new(1, "operation-1");
+    let second = Fixture::new(2, "operation-2");
+    let third = Fixture::new(3, "operation-3");
+    for fixture in [&first, &second, &third] {
+        journal.admit(policy(), fixture.admission(), NOW).unwrap();
+    }
+    journal
+        .claim_effect(policy(), first.admission(), NOW)
+        .unwrap();
+    let done = journal
+        .claim_effect(policy(), third.admission(), NOW)
+        .unwrap();
+    let result = CommandResult::Succeeded;
+    journal
+        .confirm_effect(
+            &done,
+            &third.receipt(4, result),
+            result,
+            PROOF,
+            NOW,
+            |_, _, _, _| true,
+        )
+        .unwrap();
+    drop(journal);
+
+    let mut journal = open(&path);
+    let first_page = journal.unfinished_effects(0, 1).unwrap();
+    assert_eq!(first_page.len(), 1);
+    assert_eq!(first_page[0].envelope, first.command);
+    assert_eq!(first_page[0].status, EffectStatus::Held);
+    assert_eq!(first_page[0].attempt, 1);
+    let rest = journal
+        .unfinished_effects(first_page[0].envelope.sequence, MAX_RECOVERY_PAGE)
+        .unwrap();
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].envelope, second.command);
+    assert_eq!(rest[0].status, EffectStatus::Pending);
+    assert_eq!(rest[0].attempt, 0);
+    assert!(journal.unfinished_effects(2, 1).unwrap().is_empty());
+    assert!(matches!(
+        journal.unfinished_effects(0, MAX_RECOVERY_PAGE + 1),
+        Err(OpsError::Limit)
+    ));
+}
+
+#[test]
+#[ignore = "opt-in release p99 profile with durable local SQLite WAL"]
+fn profile_lifecycle_p99() {
+    use std::time::Instant;
+    use tixology_agent_journal::ops::MAX_RECORDS;
+
+    for (commands, bytes) in [(16, 512), (MAX_RECORDS / 2, 65_536)] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut journal = create(&directory.path().join("journal.db"));
+        let mut samples = Vec::with_capacity(commands);
+        for index in 0..commands {
+            let sequence = (index * 2 + 1) as u64;
+            let fixture =
+                Fixture::with_payload(sequence, &format!("profile-{index}"), vec![31; bytes]);
+            let result = CommandResult::Succeeded;
+            let receipt = fixture.receipt(sequence + 1, result);
+            let timer = Instant::now();
+            journal.admit(policy(), fixture.admission(), NOW).unwrap();
+            let effect = journal
+                .claim_effect(policy(), fixture.admission(), NOW)
+                .unwrap();
+            let message = journal
+                .confirm_effect(&effect, &receipt, result, PROOF, NOW, |_, _, _, _| true)
+                .unwrap();
+            let delivery = journal.claim_delivery(message).unwrap();
+            journal
+                .reconcile_delivery(
+                    &delivery,
+                    DeliveryVerdict::Acknowledged,
+                    PROOF,
+                    |_, _, _| true,
+                )
+                .unwrap();
+            samples.push(timer.elapsed());
+        }
+        let over = Fixture::new((commands * 2 + 1) as u64, "capacity-check");
+        if commands == MAX_RECORDS / 2 {
+            assert!(journal.admit(policy(), over.admission(), NOW).is_err());
+        }
+        samples.sort_unstable();
+        let p99 = samples[(samples.len() * 99).div_ceil(100) - 1];
+        let p50 = samples[samples.len() / 2];
+        eprintln!(
+            "{commands} lifecycle operations, {bytes} byte command payload, p50={p50:?}, p99={p99:?}"
+        );
+    }
+}

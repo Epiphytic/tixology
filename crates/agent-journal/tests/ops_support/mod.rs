@@ -58,10 +58,15 @@ pub struct Fixture {
     pub command: Envelope,
     pub signed: SignedRequest,
     pub grants: [SignedGrant; 1],
+    payload: Vec<u8>,
 }
 
 impl Fixture {
     pub fn new(sequence: u64, operation_key: &str) -> Self {
+        Self::with_payload(sequence, operation_key, PAYLOAD.to_vec())
+    }
+
+    pub fn with_payload(sequence: u64, operation_key: &str, payload: Vec<u8>) -> Self {
         let stream = stream();
         let command = Envelope {
             version: 1,
@@ -76,7 +81,7 @@ impl Fixture {
             operation_key: operation_key.into(),
             sequence,
             expires_at: END,
-            payload_digest: digest(PAYLOAD),
+            payload_digest: digest(&payload),
         };
         let grants = [sign_grant(
             &key(1),
@@ -106,6 +111,7 @@ impl Fixture {
             command,
             signed,
             grants,
+            payload,
         }
     }
 
@@ -113,7 +119,7 @@ impl Fixture {
         Admission {
             permission: Permission::Execute,
             envelope: &self.command,
-            payload: PAYLOAD,
+            payload: &self.payload,
             request: &self.signed,
             chain: &self.grants,
         }
