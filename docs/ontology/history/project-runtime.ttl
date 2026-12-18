@@ -233,6 +233,25 @@ tx:reproduceManagedLaunchFromArchive a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01/docs/managed-services/templates.md>,
         <https://github.com/Epiphytic/tixology/blob/4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01/crates/workflow/src/managed_templates/resolve.rs> .
 
+tx:history tx:includes tx:managedStaticHostQualification .
+
+tx:managedStaticHostQualification a tx:PullRequest ;
+    rdfs:label "test(agentd): qualify static hosts across service crashes and reboot" ;
+    tx:number 528 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/528> ;
+    tx:workItem "plan-b2fc6651ca6c8b6c6fdef13ff7371635b7c4b775157645e8396708420ca50714" ;
+    tx:follows tx:localAgentRecoveryChange, tx:managedServiceContractQualification ;
+    tx:affects tx:verification, tx:managedStaticHosts, tx:localAgentLifecycle, tx:localAgentListenerService, tx:localAgentRecovery, tx:managedOperationJournal, tx:repositoryOntologies ;
+    rdfs:comment "Add test-only crash barriers before socket bind and before a committed control reply. Check signed host checkpoint restoration separately from daemon restart. Exercise a temporary LaunchAgent, document the Ubuntu reboot and qualify executable replacement in clean accounts and refusal beside an unrelated service. Keep the production binding check. Update both graphs and record the merge of PR 527." ;
+    tx:verification "On each ARM64 host, 37 daemon tests, 16 host tests and two journal crash tests passed with one host test ignored. Both Linux recovery runs passed eight checks each. After SIGKILL, launchd restored a drained listener on macOS in 5.09 seconds and systemd restored the Ubuntu service in 2.19 seconds. Only the Ubuntu 24.04 VM rebooted. Its service advanced from epoch 7 to 8 with control sequence 2, drain intent and lease generation 7 intact and liveness uncertain. The independent registry fixture restored anchor revision 4 and reservation 3 and denied new admission. Single release profiles covered 1, 100 and 500 listeners. At 500, signed sweeps took 3.595 seconds on macOS and 0.617 seconds on Ubuntu. Direct process restarts took 50.6 and 24.7 ms respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/528/files>,
+        <https://github.com/Epiphytic/tixology/blob/57b6d29937b6289199978c439f92994bc48e27d4/docs/managed-services/milestone-02.md>,
+        <https://github.com/Epiphytic/tixology/blob/57b6d29937b6289199978c439f92994bc48e27d4/qa/agentd_launchd.py>,
+        <https://github.com/Epiphytic/tixology/blob/57b6d29937b6289199978c439f92994bc48e27d4/crates/agentd/src/daemon_crash_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57b6d29937b6289199978c439f92994bc48e27d4/crates/agent-host/examples/lifecycle_fixture/host.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57b6d29937b6289199978c439f92994bc48e27d4/crates/agentd/tests/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/57b6d29937b6289199978c439f92994bc48e27d4/crates/agent-journal/tests/ops_crash.rs> .
+
 tx:history tx:includes tx:managedServiceContractQualification .
 
 tx:managedServiceContractQualification a tx:PullRequest ;

@@ -7,6 +7,70 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "../src/manager/account.rs"]
+mod account;
+
+const DEFINITION_MISMATCH: &str =
+    "tix-agent-recover: installed service definition has a different root or executable";
+
+fn assert_foreign_service_refusal(
+    recovery: &str,
+    daemon: &Path,
+    root: &Path,
+    commands: &[&[&str]],
+) -> bool {
+    // The CLI also checks the account database home, independent of the
+    // isolated HOME that invoke() supplies. Never modify an installed service.
+    let home = account::home(unsafe { libc::geteuid() }).unwrap();
+    let definitions: &[&str] = if cfg!(target_os = "macos") {
+        &[
+            "Library/Application Support/tix-agentd/org.epiphytic.tix-agentd.plist",
+            "Library/LaunchAgents/org.epiphytic.tix-agentd.plist",
+        ]
+    } else {
+        &[".config/systemd/user/tix-agentd.service"]
+    };
+    let mut installed = Vec::new();
+    for path in definitions {
+        let path = home.join(path);
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) => {
+                assert!(
+                    metadata.is_file(),
+                    "expected regular definition at {}",
+                    path.display()
+                );
+                let bytes = fs::read(&path).unwrap();
+                installed.push((path, bytes));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => panic!("failed to inspect {}: {error}", path.display()),
+        }
+    }
+    if installed.is_empty() {
+        return false;
+    }
+    let before = fs::read(daemon).unwrap();
+    for command in commands {
+        let denied = invoke(recovery, root, command);
+        assert!(!denied.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&denied.stderr).trim_end(),
+            DEFINITION_MISMATCH
+        );
+    }
+    assert_eq!(fs::read(daemon).unwrap(), before);
+    assert!(!root.join("recovery.upgrade-pending").exists());
+    assert!(!daemon.with_file_name(".tix-agentd-upgrade").exists());
+    for (path, bytes) in installed {
+        assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+    eprintln!(
+        "An installed account service is present. Verified binding refusal; full swap and rollback require an account without an installed service."
+    );
+    true
+}
+
 fn root() -> tempfile::TempDir {
     let dir = tempfile::Builder::new()
         .prefix("tad-recover-")
@@ -158,6 +222,19 @@ fn verifies_candidate_digest_and_rolls_back_without_executing_broken_daemon() {
     let wrong = "0".repeat(64);
 
     json(recover, state, &["pause"]);
+    if assert_foreign_service_refusal(
+        recover,
+        &daemon,
+        state,
+        &[
+            &["upgrade", "--candidate", candidate, "--sha256", &wrong],
+            &["upgrade", "--candidate", candidate, "--sha256", &checksum],
+            &["rollback"],
+        ],
+    ) {
+        assert!(!executed.exists(), "binding refusal executed the candidate");
+        return;
+    }
     assert!(
         !invoke(
             recover,
@@ -388,6 +465,21 @@ fn explicit_no_rollback_rescues_an_unprobeable_prior_without_executing_it() {
     fs::write(&installed.daemon, &prior).unwrap();
     json(&installed.recovery, state, &["pause"]);
 
+    let mut rescue = installed.upgrade().to_vec();
+    rescue.push("--no-rollback");
+    if assert_foreign_service_refusal(
+        &installed.recovery,
+        Path::new(&installed.daemon),
+        state,
+        &[&installed.upgrade(), &rescue, &["rollback"]],
+    ) {
+        assert!(
+            !executed.exists(),
+            "binding refusal executed the prior binary"
+        );
+        return;
+    }
+
     assert!(
         !invoke(&installed.recovery, state, &installed.upgrade())
             .status
@@ -397,8 +489,6 @@ fn explicit_no_rollback_rescues_an_unprobeable_prior_without_executing_it() {
     assert_eq!(fs::read_to_string(&installed.daemon).unwrap(), prior);
     fs::remove_file(&executed).unwrap();
 
-    let mut rescue = installed.upgrade().to_vec();
-    rescue.push("--no-rollback");
     let status = json(&installed.recovery, state, &rescue);
     assert_eq!(status["phase"], "swapped");
     assert!(status["prior_format"].is_null());
