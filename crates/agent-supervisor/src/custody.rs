@@ -22,6 +22,7 @@ pub struct Supervisor {
 #[serde(deny_unknown_fields)]
 pub(crate) struct State {
     observed: u64,
+    broker_due: u64,
     entries: Vec<Entry>,
 }
 
@@ -195,6 +196,11 @@ impl Supervisor {
         let Some(ledger) = self.policy.live_ledger(live)? else {
             return Ok(Tick::Sleep { until: next });
         };
+        if state.broker_due > live.now {
+            return Ok(Tick::Sleep {
+                until: state.broker_due,
+            });
+        }
         let Some(index) = state.next(live.now) else {
             return Ok(Tick::Sleep { until: next });
         };
@@ -221,6 +227,7 @@ impl Supervisor {
         let exact = action.exact.clone();
         // This commit is the irreversible write fence. Any broker error or
         // process crash from here onward can lead only to exact result reads.
+        state.broker_due = next;
         self.store.save(&state)?;
         let receipt = if submission {
             broker.submit(&exact)
@@ -280,6 +287,7 @@ impl State {
     pub(crate) fn new(now: u64) -> Self {
         Self {
             observed: now,
+            broker_due: now,
             entries: Vec::new(),
         }
     }

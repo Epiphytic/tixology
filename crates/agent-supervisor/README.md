@@ -30,8 +30,9 @@ and use only the real enrolled host ledger for `Live`.
    verifies the approved worker's generation, revision, and desired state
    before a first dispatch. Follow `Tick::Sleep` for the next periodic check.
    The adapter uses the dispatch's exact operation ID for signed submission
-   and result calls. Each tick makes at most one broker call. The adapter must
-   apply a deadline and return a typed failure if it cannot verify the reply.
+   and result calls. The interval between broker calls persists across
+   restarts. The adapter must apply a deadline and return a typed failure if
+   it cannot verify the reply.
 
 `Event::payload`, `Approval::payload`, and `Approval::delegation_payload`
 provide the exact payload bytes for signing. Use a managed `Command` envelope
