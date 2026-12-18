@@ -3688,10 +3688,15 @@ tx:phaseRelease1420 a tx:PullRequest ;
 
 tx:history tx:includes tx:phase142LintRepair .
 
-tx:phase142LintRepair a tx:Change ;
-    rdfs:label "Restore phase lint for v1.42.0" ;
+tx:phase142LintRepair a tx:PullRequest ;
+    rdfs:label "fix(cli): restore phase lint for the worker eligibility error" ;
+    tx:number 506 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/506> ;
     tx:follows tx:phaseRelease1420 ;
     tx:affects tx:cliReleasePublication, tx:secretDelivery, tx:repositoryOntologies ;
     rdfs:comment "Apply the formatting requested by the phase lint check to the Ineligible match arm in the CLI. Preserve the worker eligibility diagnostic and existing release gates. Record the merge and failed check for PR 505." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50191727299/job/154791048619>,
+    tx:verification "The local CLI rustfmt check reproduced the failure before the change and passed afterward. The full make lint suite passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/506/files>,
+        commit:fa7f4cc366b0f3c0cfb8e67b3eb3d29b3871b15f,
+        <https://github.com/Epiphytic/tixology/actions/runs/50191727299/job/154791048619>,
         <https://github.com/Epiphytic/tixology/blob/fef0e903adab4df1f8f0e5d81e8915bcd83e349b/crates/cli/src/secrets_runtime.rs#L119-L127> .
