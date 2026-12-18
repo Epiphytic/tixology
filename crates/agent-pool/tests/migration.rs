@@ -20,7 +20,7 @@ use tixology_agent_pool::{
 
 #[test]
 fn migration_pool_refuses_direct_pickup_and_shadow_has_no_effect() {
-    let fixture = fixture();
+    let (_serial, fixture) = fixture();
     let (root, _, slot, mut ownership, mut pool) = setup(&fixture);
     pool.scale(1, NOW).unwrap();
     let ticket = fixture.ticket(&mut pool, TASK, IdentityMode::Pooled, NOW);
@@ -47,7 +47,7 @@ fn migration_pool_refuses_direct_pickup_and_shadow_has_no_effect() {
 
 #[test]
 fn ambiguous_ownership_commit_uses_the_exact_retained_transfer_after_reopen() {
-    let fixture = fixture();
+    let (_serial, fixture) = fixture();
     let (root, pin, slot, mut ownership, pool) = setup(&fixture);
     let transfer = signed(&pin, &pool, OwnershipAnchor::genesis(), Owner::Rust, NOW);
     ownership.fail_after = true;
@@ -105,7 +105,7 @@ fn assert_locked(path: &Path) {
 
 #[test]
 fn failed_cas_keeps_both_schedulers_fenced_until_the_exact_transfer_is_retried() {
-    let fixture = fixture();
+    let (_serial, fixture) = fixture();
     let (root, pin, slot, mut ownership, pool) = setup(&fixture);
     let original = signed(&pin, &pool, OwnershipAnchor::genesis(), Owner::Rust, NOW);
     let mut tampered = original.clone();
@@ -259,7 +259,7 @@ impl Broker for CrashBroker<'_> {
 
 #[test]
 fn canary_claim_crash_retains_custody_then_rolls_back_after_verified_settlement() {
-    let fixture = fixture();
+    let (_serial, fixture) = fixture();
     if let Some(path) = std::env::var_os(CHILD) {
         let root = Path::new(&path);
         assert!(

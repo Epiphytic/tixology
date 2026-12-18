@@ -3,6 +3,7 @@ use std::{
     io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -127,13 +128,17 @@ fn layout(root: &Path) {
     );
 }
 
-pub fn fixture() -> Fixture {
+pub fn fixture() -> (MutexGuard<'static, ()>, Fixture) {
+    // A fork for one test can inherit another test's flock until exec.
+    // Serialize fixture lifetimes, including subprocess creation.
+    static FIXTURES: Mutex<()> = Mutex::new(());
+    let serial = FIXTURES.lock().unwrap_or_else(PoisonError::into_inner);
     let mut fixture = Fixture::new();
     fixture.policy.max_slots = 1;
     for model in fixture.policy.models.values_mut() {
         model.max_active = 1;
     }
-    fixture
+    (serial, fixture)
 }
 
 pub fn pin(fixture: &Fixture) -> SlotPin {
