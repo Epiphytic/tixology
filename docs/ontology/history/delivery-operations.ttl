@@ -3720,3 +3720,18 @@ tx:phaseRelease1420AfterLintRepair a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50193964310>,
         <https://github.com/Epiphytic/tixology/blob/9f82793aa477bdf636750845c8207e7271c958d2/releases/v1.42.0.md>,
         commit:9f82793aa477bdf636750845c8207e7271c958d2 .
+
+tx:history tx:includes tx:phaseRelease1430 .
+
+tx:phaseRelease1430 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.43.0" ;
+    tx:number 515 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/515> ;
+    tx:follows tx:managedServiceContractQualification ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.43.0 candidate notes for PR 507 and PRs 510 through 514. Features in PR 507 and PRs 510 through 513 set the minor increment. Link the candidate from the specification and record the merge of PR 514." ;
+    tx:verification "Preparation run 50222258543 succeeded at 9b7aaaa0. The comparison link and all six entries match the first-parent commits and subjects in order since v1.42.0. The 1154-byte file has SHA-256 e88dbb37766c31ca25f806b652d7e5a7b6f4931ebb3ca633e23f19c8b795e33d." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/515/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50222258543>,
+        <https://github.com/Epiphytic/tixology/blob/bb3bb709bbafd32118e8ff6a8db9fda2731383f4/releases/v1.43.0.md>,
+        commit:bb3bb709bbafd32118e8ff6a8db9fda2731383f4 .
