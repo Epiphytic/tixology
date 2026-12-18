@@ -1,3 +1,7 @@
+mod support;
+
+use support::*;
+
 use std::{
     fs::{self, OpenOptions},
     io::Write,
@@ -7,50 +11,11 @@ use std::{
 
 use tixology_agent_journal::{Journal, ops::OpsError};
 use tixology_agent_services::*;
-use tixology_identity::{
-    managed_authority::{Grant, Scope, sign_grant, sign_request},
-    public_key,
-};
+use tixology_identity::managed_authority::{Grant, Scope, sign_grant, sign_request};
 use tixology_workflow::{
-    managed_authority::{Admission, AuthorityPolicy, Permission, Principal, Role, request_claim},
-    managed_events::{CommandResult, Cursor, Envelope, EnvelopeKind, Stream, digest},
+    managed_authority::{Admission, Permission, Role, request_claim},
+    managed_events::{CommandResult, Cursor, Envelope, EnvelopeKind, digest},
 };
-
-fn key(n: u8) -> String {
-    format!("{n:064x}")
-}
-
-fn actor(n: u8) -> String {
-    public_key(&key(n)).unwrap()
-}
-
-fn stream() -> Stream {
-    Stream {
-        subject: "urn:tixology:managed:resource/fleet/service/local-metrics".into(),
-        scope: "fleet".into(),
-        generation: 1,
-    }
-}
-
-fn policy(role: Role) -> AuthorityPolicy {
-    AuthorityPolicy::new(
-        stream(),
-        actor(1),
-        vec![
-            Principal {
-                key: actor(1),
-                role: Role::Supervisor,
-                permissions: [Permission::Execute, Permission::Observe].into(),
-            },
-            Principal {
-                key: actor(2),
-                role,
-                permissions: [Permission::Execute, Permission::Observe].into(),
-            },
-        ],
-    )
-    .unwrap()
-}
 
 // A disposable non-LLM service. The marker represents a committed effect
 // and the signed callback is saved before the process reports completion.
@@ -144,6 +109,18 @@ fn scheduled_local_service_reconciles_signed_result_after_crash_without_second_d
         chain: &grants,
     };
     let result = CommandResult::Succeeded;
+    let receipt = Envelope {
+        kind: EnvelopeKind::Receipt,
+        actor: actor(3),
+        sequence: 2,
+        cursor: Cursor {
+            stream,
+            sequence: 2,
+        },
+        expires_at: 250,
+        payload_digest: digest(result.as_bytes()),
+        ..command.clone()
+    };
     if child_dir.is_some() {
         let mut journal = Journal::open(&db, "fixture", 1, 1).unwrap();
         let fence = Executor::new(&mut journal, &registry)
@@ -153,6 +130,7 @@ fn scheduled_local_service_reconciles_signed_result_after_crash_without_second_d
             &marker,
             CallbackClaim {
                 command,
+                receipt,
                 attempt: fence.attempt(),
                 result,
             },
@@ -180,6 +158,25 @@ fn scheduled_local_service_reconciles_signed_result_after_crash_without_second_d
         Err(Error::TooEarly)
     ));
     assert!(!marker.exists());
+    let first = executor
+        .claim(&intent, policy(Role::Worker), admission(), 120)
+        .unwrap();
+    let obsolete = CallbackClaim {
+        command: command.clone(),
+        receipt: receipt.clone(),
+        attempt: first.attempt(),
+        result,
+    };
+    // The fixture dispatch was never invoked for attempt 1, and teardown
+    // prevents that attempt from taking effect after this proof.
+    executor
+        .reconcile_absent(
+            &intent,
+            &first,
+            b"fixture attempt 1 never dispatched",
+            |fence, proof| fence.attempt() == 1 && proof == b"fixture attempt 1 never dispatched",
+        )
+        .unwrap();
     drop(journal);
 
     let started = std::time::Instant::now();
@@ -196,7 +193,7 @@ fn scheduled_local_service_reconciles_signed_result_after_crash_without_second_d
     let callback: Callback = serde_json::from_slice(&original).unwrap();
     let claim = callback.claim.clone();
 
-    let mut journal = Journal::open(&db, "fixture", 1, 2).unwrap();
+    let mut journal = Journal::open(&db, "fixture", 1, 4).unwrap();
     let mut executor = Executor::new(&mut journal, &registry);
     assert!(matches!(
         executor.claim(&intent, policy(Role::Worker), admission(), 121),
@@ -212,28 +209,36 @@ fn scheduled_local_service_reconciles_signed_result_after_crash_without_second_d
     ));
     let held = executor.held(1, &intent).unwrap();
     assert_eq!(held.command(), &command);
-    assert_eq!(held.attempt(), 1);
-    let receipt = Envelope {
-        kind: EnvelopeKind::Receipt,
-        actor: actor(3),
-        sequence: 2,
-        cursor: Cursor {
-            stream,
-            sequence: 2,
-        },
-        expires_at: 250,
-        payload_digest: digest(result.as_bytes()),
-        ..command.clone()
-    };
+    assert_eq!(held.attempt(), 2);
     let reply = Receipt {
         envelope: &receipt,
         result,
         now: 200,
     };
-    let mut forged = callback.clone();
-    forged.claim.attempt += 1;
+    let altered_command = CallbackClaim {
+        command: Envelope {
+            operation_key: "unrelated".into(),
+            ..claim.command.clone()
+        },
+        ..claim.clone()
+    };
+    let altered_result = CallbackClaim {
+        result: CommandResult::Failed,
+        ..claim.clone()
+    };
+    for claim in [obsolete, altered_command, altered_result] {
+        let authorization = sign_request(&key(3), claim.request(&actor(3)).unwrap()).unwrap();
+        let invalid = Callback {
+            claim,
+            authorization,
+        };
+        assert!(matches!(
+            executor.confirm_callback(&intent, &held, reply, &invalid),
+            Err(Error::Callback)
+        ));
+    }
     assert!(matches!(
-        executor.confirm_callback(&intent, &held, reply, &forged),
+        executor.confirm_local(&intent, &held, reply, b"local proof", |_, _, _, _| true),
         Err(Error::Callback)
     ));
     let wrong_key = Callback {
@@ -245,6 +250,57 @@ fn scheduled_local_service_reconciles_signed_result_after_crash_without_second_d
         Err(Error::Callback)
     ));
     let recovered = serde_json::from_slice(&fs::read(&marker).unwrap()).unwrap();
+    let seq = receipt.sequence + 1;
+    for changed in [
+        Envelope {
+            expires_at: receipt.expires_at + 1,
+            ..receipt.clone()
+        },
+        Envelope {
+            sequence: seq,
+            ..receipt.clone()
+        },
+        Envelope {
+            cursor: Cursor {
+                sequence: seq,
+                ..receipt.cursor.clone()
+            },
+            ..receipt.clone()
+        },
+        Envelope {
+            sequence: seq,
+            cursor: Cursor {
+                sequence: seq,
+                ..receipt.cursor.clone()
+            },
+            ..receipt.clone()
+        },
+    ] {
+        assert!(matches!(
+            executor.confirm_callback(
+                &intent,
+                &held,
+                Receipt {
+                    envelope: &changed,
+                    ..reply
+                },
+                &recovered
+            ),
+            Err(Error::Callback)
+        ));
+    }
+    let rotated = Registry::new(vec![Registration {
+        id: "metrics".into(),
+        kind: ActionKind::LocalProcess,
+        definition_digest: [7; 32],
+        callback_key: Some(actor(4)),
+    }])
+    .unwrap();
+    assert!(matches!(
+        Executor::new(&mut journal, &rotated).confirm_callback(&intent, &held, reply, &recovered),
+        Err(Error::Binding)
+    ));
+    let mut executor = Executor::new(&mut journal, &registry);
     let message = executor
         .confirm_callback(&intent, &held, reply, &recovered)
         .unwrap();

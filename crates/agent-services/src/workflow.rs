@@ -7,37 +7,69 @@ pub use tixology_workflow::managed_workflows::{
 
 use tixology_workflow::managed_workflows::{Action, Input, InputEvent};
 
-/// Start a workflow from the exact catalog digest pinned by its child-workflow
-/// adapter. The registered ID is also the catalog workflow name.
-pub fn start_registered_child(
-    registry: &crate::Registry,
-    action: &crate::Action,
-    catalog: &Catalog,
-    initiator: &str,
-    now: u64,
-) -> crate::Result<Instance> {
-    if action.kind() != crate::ActionKind::ChildWorkflow {
-        return Err(crate::Error::Registration);
+use tixology_agent_journal::ops::EffectFence;
+use tixology_workflow::managed_authority::{Admission, AuthorityPolicy};
+
+use crate::{ActionKind, Error, Executor, Intent, Registry};
+
+impl Executor<'_> {
+    /// Validate the pinned child before claiming. Return an instance only
+    /// after a fresh durable claim has committed under current authority.
+    pub fn start_registered_child(
+        &mut self,
+        intent: &Intent,
+        catalog: &Catalog,
+        authority: AuthorityPolicy,
+        admission: Admission<'_>,
+        now: u64,
+    ) -> crate::Result<(Instance, EffectFence)> {
+        let action = &intent.action;
+        if action.kind() != ActionKind::ChildWorkflow {
+            return Err(Error::Registration);
+        }
+        let registration = self.registry.lookup(action)?;
+        let instance = Instance::start(
+            catalog,
+            registration.definition_digest,
+            action.id(),
+            &admission.envelope.actor,
+            now,
+        )?;
+        let fence = self.claim(intent, authority, admission, now)?;
+        Ok((instance, fence))
     }
-    let registration = registry.lookup(action)?;
-    Ok(Instance::start(
-        catalog,
-        registration.definition_digest,
-        action.id(),
-        initiator,
-        now,
-    )?)
 }
 
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024;
 
-pub fn restore(catalog: &Catalog, bytes: &[u8]) -> Result<Instance, WorkflowError> {
+/// Recover a trusted caller-owned snapshot of an existing registered child.
+/// The root frame, rather than the currently active nested frame, names the
+/// registered workflow. Restore supplies no new execution authority.
+pub fn restore(
+    registry: &Registry,
+    action: &crate::Action,
+    catalog: &Catalog,
+    bytes: &[u8],
+) -> crate::Result<Instance> {
     if bytes.len() > MAX_SNAPSHOT_BYTES {
-        return Err(WorkflowError::Limit);
+        return Err(WorkflowError::Limit.into());
     }
+    if action.kind() != ActionKind::ChildWorkflow {
+        return Err(Error::Registration);
+    }
+    let registration = registry.lookup(action)?;
+    let snapshot_json: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| WorkflowError::Checkpoint)?;
+    // Parse the typed snapshot from the original bytes to reject duplicate fields.
     let snapshot: Snapshot =
         serde_json::from_slice(bytes).map_err(|_| WorkflowError::Checkpoint)?;
-    Instance::restore(catalog, snapshot)
+    let instance = Instance::restore(catalog, snapshot)?;
+    if instance.pin() != registration.definition_digest
+        || snapshot_json["frames"][0]["workflow"].as_str() != Some(action.id())
+    {
+        return Err(WorkflowError::Pin.into());
+    }
+    Ok(instance)
 }
 
 pub fn resume_timer(

@@ -10,6 +10,7 @@ use crate::{Error, Executor, Intent, Receipt, Result};
 #[serde(deny_unknown_fields)]
 pub struct CallbackClaim {
     pub command: Envelope,
+    pub receipt: Envelope,
     pub attempt: u32,
     pub result: CommandResult,
 }
@@ -22,9 +23,9 @@ impl CallbackClaim {
         Ok(Request {
             actor: actor.into(),
             permission: Permission::Observe,
-            grant_digest: Sha256::digest(b"tixology-agent-services-callback-v1").into(),
+            grant_digest: Sha256::digest(b"tixology-agent-services-callback-v2").into(),
             envelope_digest: Sha256::new()
-                .chain_update(b"tixology-agent-services-callback-v1\0")
+                .chain_update(b"tixology-agent-services-callback-v2\0")
                 .chain_update(encoded)
                 .finalize()
                 .into(),
@@ -53,6 +54,7 @@ impl Executor<'_> {
             .as_deref()
             .ok_or(Error::Callback)?;
         if callback.claim.command != *fence.command()
+            || callback.claim.receipt != *reply.envelope
             || reply.envelope.actor != key
             || callback.claim.attempt != fence.attempt()
             || callback.claim.result != reply.result
