@@ -155,6 +155,8 @@ tx:claimSecretReadiness a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_secret_authoring.py> .
 
 tx:managedSecretRecipients a tx:Capability ;
+    rdfs:comment "The launcher accepts a null task document as an empty local document on the path for assignments without secrets. Reject malformed task, document or reference structures and nonempty effective lists on this path. For a bound claim with a generation, require an exact not_required result from signed claim-readiness for that ticket, generation and work revision. A ready provider cannot substitute for this result." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> ;
     rdfs:label "Manager-authorized recipients for managed Codex consumers" ;
     tx:partOf tx:secretDelivery ;
     rdfs:seeAlso tx:claimSecretReadiness, tx:scopedSecretManagement, tx:signingSession, <https://github.com/Epiphytic/tixology/blob/main/docs/scoped-secrets.md#managed-codex-consumers> ;
