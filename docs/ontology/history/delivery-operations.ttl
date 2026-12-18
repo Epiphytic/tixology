@@ -3670,13 +3670,28 @@ tx:history tx:includes tx:phaseRelease1420 .
 
 tx:phaseRelease1420 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.42.0" ;
-    tx:number 505 ; tx:state "open" ;
+    tx:number 505 ; tx:state "merged" ;
+    tx:mergeCommit commit:fef0e903adab4df1f8f0e5d81e8915bcd83e349b ;
+    tx:mergedAt "2026-12-18T00:22:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/505> ;
     tx:follows tx:codexHookMarketplaceChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare the v1.42.0 candidate notes for PRs 499 through 504. Features in PRs 499, 500 and 502 set the minor increment. Link the candidate from the specification and record the merge of PR 504." ;
     tx:verification "Preparation run 50190922750 succeeded at 25ab0429. The comparison link and all six entries match the first-parent commits and subjects in order since v1.41.0. The 1154-byte file has SHA-256 8bec0d726d4b881961591ec5ba610f800b05b13f08e4370ad9137422ee531e28." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/505/files>,
+    tx:verification "Release run 50191727299 failed its lint check in job 154791048619. Rustfmt reported the Ineligible arm of AuthorityFailure::error in crates/cli/src/secrets_runtime.rs at line 119." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50191727299>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50191727299/job/154791048619>,
+        <https://github.com/Epiphytic/tixology/pull/505/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/50190922750>,
         <https://github.com/Epiphytic/tixology/blob/cbcb4cf83409bb3fe86f9a4fdc78b99ccea2f992/releases/v1.42.0.md>,
         commit:cbcb4cf83409bb3fe86f9a4fdc78b99ccea2f992 .
+
+tx:history tx:includes tx:phase142LintRepair .
+
+tx:phase142LintRepair a tx:Change ;
+    rdfs:label "Restore phase lint for v1.42.0" ;
+    tx:follows tx:phaseRelease1420 ;
+    tx:affects tx:cliReleasePublication, tx:secretDelivery, tx:repositoryOntologies ;
+    rdfs:comment "Apply the formatting requested by the phase lint check to the Ineligible match arm in the CLI. Preserve the worker eligibility diagnostic and existing release gates. Record the merge and failed check for PR 505." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50191727299/job/154791048619>,
+        <https://github.com/Epiphytic/tixology/blob/fef0e903adab4df1f8f0e5d81e8915bcd83e349b/crates/cli/src/secrets_runtime.rs#L119-L127> .
