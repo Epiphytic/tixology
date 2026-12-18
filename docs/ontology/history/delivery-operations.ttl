@@ -4078,7 +4078,9 @@ tx:history tx:includes tx:nullDocumentReadinessChange .
 
 tx:nullDocumentReadinessChange a tx:PullRequest ;
     rdfs:label "fix(agent-turn): check signed readiness for tasks without documents" ;
-    tx:number 577 ; tx:state "open" ;
+    tx:number 577 ; tx:state "merged" ;
+    tx:mergeCommit commit:1c6b0fdfb03c7ebe24d0acc0c337826cc9bfa329 ;
+    tx:mergedAt "2026-12-18T22:55:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/577> ;
     tx:follows tx:managedSecretRecipientsChange, tx:phaseRelease1450 ;
     tx:affects tx:managedSecretRecipients, tx:claimSecretReadiness, tx:repositoryOntologies ;
@@ -4129,12 +4131,14 @@ tx:supervisorSetupGuideChange a tx:PullRequest ;
     rdfs:label "docs(supervisor): verify worker matching and scoped provider setup" ;
     tx:number 576 ; tx:state "open" ;
     tx:url <https://github.com/Epiphytic/tixology/pull/576> ;
-    tx:follows tx:managedSecretRecipientsChange ;
+    tx:follows tx:managedSecretRecipientsChange, tx:nullDocumentReadinessChange ;
     tx:affects tx:supervisorSetupGuide, tx:cli, tx:ticketTemplatesAndLint, tx:advisoryWorkerSelection, tx:scopedSecretManagement, tx:managedSecretRecipients, tx:repositoryOntologies ;
-    rdfs:comment "Expand command help and agent-turn 0.33.1 guidance to separate worker matching from provider readiness and authorization. Add a supervisor walkthrough and run its template, signed default reference and selection examples in native conformance. Record the guide contract and the merge of PR 575." ;
-    tx:verification "CLI tests and Clippy passed, along with two supervisor guide checks and seven telemetry checks. Signed task authoring passed on SQLite and local workerd. Twenty previews at 64 references and 128 paths took 556 ms on SQLite and 169 ms on workerd." ;
+    rdfs:comment "Expand command help and agent-turn 0.33.2 guidance to separate worker matching from provider readiness and authorization. Add a supervisor walkthrough and run its template, signed default reference and selection examples in native conformance. Record the guide contract and the merge of PR 577." ;
+    tx:verification "CLI tests and Clippy passed. After integrating PR 577, seven managed launch checks, seven telemetry checks and two supervisor guide checks passed. Signed task authoring passed on SQLite and local workerd. Twenty previews at 64 references and 128 paths took 556 ms on SQLite and 169 ms on workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/576/files>,
-        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/docs/supervisor-setup.md>,
-        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/crates/cli/tests/guide_help.rs>,
-        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/qa/test_supervisor_guide.py>,
-        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/qa/task_secret_authoring.py> .
+        <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/docs/supervisor-setup.md>,
+        <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/crates/cli/tests/guide_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/test_supervisor_guide.py>,
+        <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/task_secret_authoring.py>,
+        <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/managed_secret_launch.py> .
