@@ -802,6 +802,8 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cliRoleHelp a tx:Capability ;
+    rdfs:seeAlso tx:agentOperatorCli ;
+    rdfs:comment "With a leading project option the parser handles help. The command tix --project demo help agent prints agent command usage to stdout and exits successfully with empty stderr. The same form with coordinator exits 2 with an error on stderr and empty stdout. Exact tix help agent still prints the offline role guide." ;
     rdfs:label "Find CLI commands by role" ;
     rdfs:comment "Root help lists five entry points. The exact help TOPIC form for agent, coordinator, reviewer, knowledge or recovery prints a plain-text guide with command examples. Both tix and tixology support these guides offline without a signer. Standard command help and argument errors use the CLI parser.\n\nThe ready help explains that the queue includes eligible unfinished tix. A stage queue also limits results to the selected phase and role. A blocker, hold or active claim can exclude unfinished work." ;
     tx:partOf tx:cli ;

@@ -77,13 +77,21 @@ fn standard_help_and_errors_keep_their_cli_behavior() {
     assert!(text.contains("eligible unfinished"));
     assert!(text.contains("narrower than all unfinished"));
     assert!(!text.contains("--all"));
+
+    let output = help(binary, &["--project", "demo", "help", "agent"]);
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("Usage: tix agent"));
+    assert!(text.contains("Manage scoped Tix agents"));
+
     for args in [
         &["help", "unknown-topic"][..],
         &["help", "agent", "extra"],
-        &["--project", "demo", "help", "agent"],
+        &["--project", "demo", "help", "coordinator"],
     ] {
         let output = help(binary, args);
-        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(output.stdout.is_empty());
         assert!(!output.stderr.is_empty());
     }
