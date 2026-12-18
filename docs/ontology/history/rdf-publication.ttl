@@ -1978,3 +1978,28 @@ tx:raiseRetainedStagingRowsWithExistingExpiry a tx:Decision ;
     tx:affects tx:rdfStagingQuotaDiagnostics, tx:resumableRdfPublication ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_staging_quota.py> .
+
+tx:history tx:includes tx:expandedAtomicRdfPublication .
+
+tx:expandedAtomicRdfPublication a tx:PullRequest ;
+    rdfs:label "fix(rdf): preserve signed history while expanding atomic publication" ;
+    tx:number 520 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/520> ;
+    tx:workItem "finding-2b0a3619dcd84d516cedbaa3512efe6fac8ac0cf52c1629d5667fe3648c0ed34" ;
+    tx:follows tx:mutableOntologyStatementCapacityChange ;
+    tx:affects tx:resumableRdfPublication, tx:stagedRdfValidation, tx:stagedRdfProposals, tx:rdfPublicationProfile, tx:repositoryOntologyChecksumPublication, tx:repositoryHistorySnapshots, tx:repositoryOntologies ;
+    rdfs:comment "Raise atomic staged publication to 10,240 statements and 2.5 MiB within 64 parts. Increase the CLI validation budget from 512 to 1,024 advances across commit attempts. Preserve per-part and transfer reservation limits. Profile immutable history separately from mutable sources. Keep the existing repository statement guard pending rollout. Update both graphs and record the merge of PR 519." ;
+    tx:verification "The signed native SQLite and local workerd boundary checks passed at all three aggregate limits together, with 66 advances and readback SHA-256 6cdc4c715b71fb05557a63fe7778256f94079f2e582ca48faf314d955484dd86. The 64-part byte-heavy blank node update under an enforcing schema required 593 advances. The separate late blank node change without a schema used 351. The 47 domain tests, 37 publisher tests, 13 profile and boundary tests and lint passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/520/files>,
+        <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/crates/domain/tests/authority/rdf_stage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/crates/cli/src/rdf_import.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/qa/rdf_staging_bounds.py>,
+        <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/qa/test_rdf_repository_profile.py> .
+
+tx:preserveV1HistoryPacking a tx:Decision ;
+    rdfs:label "Keep immutable history partitioning stable across service upgrades" ;
+    tx:recordedIn tx:expandedAtomicRdfPublication ;
+    tx:affects tx:repositoryHistorySnapshots, tx:repositoryOntologyChecksumPublication ;
+    rdfs:comment "Increasing the size of a history shard can change its digest and invalidate a previously signed manifest on replay. Use the smaller of the advertised and original v1 limits for history. Continue to check the actual service capabilities before publication." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/deploy/cloudflare/tests/test_publish_ontology.py> .

@@ -25,11 +25,14 @@ LIMITS = dict(parts=64, wire_bytes=2 * 1024**2, statements=8192,
               part_bytes=48 * 1024, part_statements=256, blank_nodes=256)
 
 
+STAGE_LIMITS = dict(LIMITS, wire_bytes=5 * 512 * 1024, statements=10240)
+
+
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
-def workload(key, graph):
+def workload(key, graph, limits=LIMITS):
     # Keep the draft's lexical sort, then number blank nodes in encounter
     # order (subject before object) across the entire packed document.
     labels = {}
@@ -41,7 +44,7 @@ def workload(key, graph):
 
     lines = [statement(tuple(map(scoped, triple))) for triple in sorted(graph, key=statement)]
     wire = b"".join(lines)
-    too_long = any(len(line) > LIMITS["part_bytes"] for line in lines)
+    too_long = any(len(line) > limits["part_bytes"] for line in lines)
     # The shared packer assumes every line fits. Never advertise an empty
     # leading part or produce a descriptor for an unrepresentable statement.
     parts = None if too_long else pack(lines)
@@ -50,10 +53,10 @@ def workload(key, graph):
     metrics = dict(statements=len(lines), wire_bytes=len(wire), blank_nodes=len(labels),
                    parts=None if too_long else len(parts))
     exceeded = [name for name, value in metrics.items()
-                if value is not None and value > LIMITS[name]]
+                if value is not None and value > limits[name]]
     if too_long:
         exceeded.append("part_bytes")
-    elif max(counts, default=0) > LIMITS["part_statements"]:
+    elif max(counts, default=0) > limits["part_statements"]:
         raise ValueError("packer violated part statement budget")
     # The transport format can describe up to 1280 parts even though the
     # publication limit is lower. Keep valid over-budget manifests for review.
@@ -66,17 +69,18 @@ def workload(key, graph):
 
 def family(read, name):
     ontology = read_ontology(read, name)
-    closure = workload("repo-" + name, ontology.graph)
+    limits = LIMITS if name == "history" else STAGE_LIMITS
+    closure = workload("repo-" + name, ontology.graph, limits)
     files = {}
     for path in sorted(ontology.paths):
         raw = read(path)
         # Exact repo paths are injective even when a path contains dots,
         # hyphens or names resembling a flattened family/file pair.
         files[path] = dict(raw_bytes=len(raw), raw_sha256=sha256(raw).hexdigest(),
-                           **workload("file:" + path, history_graph(raw)))
+                           **workload("file:" + path, history_graph(raw), limits))
     duplicates = sum(item["statements"] for item in files.values()) - closure["statements"]
     fallback = bool(closure["exceeded"])
-    return dict(closure=closure, files=files, duplicates=duplicates,
+    return dict(limits=limits, closure=closure, files=files, duplicates=duplicates,
                 selected=[item["id"] for item in files.values()] if fallback else [closure["id"]],
                 oversized_files=[path for path, item in files.items() if item["exceeded"]])
 

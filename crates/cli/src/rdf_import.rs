@@ -16,7 +16,9 @@ use crate::{
 const ROUTE: &str = "/imports/rdf-stage";
 const PROTOCOL: &str = "rdf-stage-v1";
 const VALIDATION_PROTOCOL: &str = "generation-v1";
-const MAX_VALIDATION_ADVANCES: usize = 512;
+// Bound one invocation, including a schema recheck, while leaving room for
+// validation of an expanded publication and its current revision.
+const MAX_VALIDATION_ADVANCES: usize = 1024;
 
 pub(crate) struct StagedImport {
     expected_version: Option<i64>,
@@ -342,14 +344,30 @@ fn advance_validation(
 }
 
 #[test]
-fn schema_recheck_shares_512_logical_steps_across_commit_attempts() {
+fn expanded_publication_can_finish_after_512_advances() {
+    let id = "a".repeat(64);
+    let mut advances = 0;
+    let reply = publish_stage(&id, 4, 1, &json!("name"), true, |request| {
+        if request.route.ends_with("/commit") {
+            assert_eq!(advances, 600);
+            return Ok(json!({"id":id,"state":"committed","version":5,"missing":[]}));
+        }
+        advances += 1;
+        Ok(json!({"id":id,"state":"staged","version":4,"missing":[],"validated":advances==600}))
+    })
+    .unwrap();
+    assert_eq!(reply["version"], 5);
+}
+
+#[test]
+fn schema_recheck_shares_the_advance_budget_across_commit_attempts() {
     let id = "a".repeat(64);
     let mut steps = 0;
     let mut commits = 0;
     let error = publish_stage(&id, 4, 1, &json!("name"), true, |request| {
         if request.route.ends_with("/commit") {
             commits += 1;
-            assert_eq!(steps, 511);
+            assert_eq!(steps, MAX_VALIDATION_ADVANCES - 1);
             return Err(failure(crate::retry::SchemaRecheck {
                 upload_source: Some("name".into()),
                 diagnostic: String::new(),
@@ -357,10 +375,10 @@ fn schema_recheck_shares_512_logical_steps_across_commit_attempts() {
         }
         assert_eq!(request.route, format!("{ROUTE}/{id}/advance"));
         steps += 1;
-        assert!(steps <= 512);
-        Ok(json!({"id":id,"state":"staged","version":4,"missing":[],"validated":steps==511}))
+        assert!(steps <= MAX_VALIDATION_ADVANCES);
+        Ok(json!({"id":id,"state":"staged","version":4,"missing":[],"validated":steps == MAX_VALIDATION_ADVANCES - 1}))
     })
     .unwrap_err();
-    assert_eq!((commits, steps, error.0), (1, 512, 3));
+    assert_eq!((commits, steps, error.0), (1, MAX_VALIDATION_ADVANCES, 3));
     assert!(error.1.to_string().contains("advance limit"));
 }
