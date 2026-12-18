@@ -3678,7 +3678,7 @@ tx:phaseRelease1420 a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare the v1.42.0 candidate notes for PRs 499 through 504. Features in PRs 499, 500 and 502 set the minor increment. Link the candidate from the specification and record the merge of PR 504." ;
     tx:verification "Preparation run 50190922750 succeeded at 25ab0429. The comparison link and all six entries match the first-parent commits and subjects in order since v1.41.0. The 1154-byte file has SHA-256 8bec0d726d4b881961591ec5ba610f800b05b13f08e4370ad9137422ee531e28." ;
-    tx:verification "Release run 50191727299 failed its lint check in job 154791048619. Rustfmt reported the Ineligible arm of AuthorityFailure::error in crates/cli/src/secrets_runtime.rs at line 119." ;
+    tx:verification "Release run 50191727299 was cancelled after its lint check failed in job 154791048619. Rustfmt reported the Ineligible arm of AuthorityFailure::error in crates/cli/src/secrets_runtime.rs at line 119." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50191727299>,
         <https://github.com/Epiphytic/tixology/actions/runs/50191727299/job/154791048619>,
         <https://github.com/Epiphytic/tixology/pull/505/files>,
@@ -3702,3 +3702,19 @@ tx:phase142LintRepair a tx:PullRequest ;
         commit:fa7f4cc366b0f3c0cfb8e67b3eb3d29b3871b15f,
         <https://github.com/Epiphytic/tixology/actions/runs/50191727299/job/154791048619>,
         <https://github.com/Epiphytic/tixology/blob/fef0e903adab4df1f8f0e5d81e8915bcd83e349b/crates/cli/src/secrets_runtime.rs#L119-L127> .
+
+tx:history tx:includes tx:phaseRelease1420AfterLintRepair .
+
+tx:phaseRelease1420AfterLintRepair a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.42.0" ;
+    tx:number 508 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/508> ;
+    tx:follows tx:phase142LintRepair ;
+    tx:supersedes tx:phaseRelease1420 ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare a replacement v1.42.0 candidate after PR 506 restored phase lint. Retain the minor increment and regenerate the comparison and notes through the original candidate merge and lint repair. Link the candidate from the specification and record the merge of PR 506." ;
+    tx:verification "Preparation run 50193964310 succeeded at 28629dee. The comparison link and all eight entries match the first-parent commits and subjects in order since v1.41.0. The 1469-byte file has SHA-256 a01dbe996699890f679d918fbedc47e3bb45e926b4f724d5ce40461806a1c483." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/508/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50193964310>,
+        <https://github.com/Epiphytic/tixology/blob/9f82793aa477bdf636750845c8207e7271c958d2/releases/v1.42.0.md>,
+        commit:9f82793aa477bdf636750845c8207e7271c958d2 .
