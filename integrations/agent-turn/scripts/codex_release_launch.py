@@ -221,10 +221,12 @@ def marketplace_guard(home):
 def select_launch(command, env, scope, *, registry=None, version=running_version,
                   review=review_native, allow_fresh=True):
     child_env = {key: value for key, value in env.items() if key not in (REFERENCE, HOOK_SOURCE, WORKSPACE, PREVIOUS)}
+    pin = child_env.pop("TIXOLOGY_CODEX_RELEASE_PIN", None)
     if Path(command[0]).name != "codex":
+        if pin is not None:
+            raise ValueError("release pin requires the native Codex executable")
         return Launch(command, child_env, None)
     home = codex_home(env)
-    pin = child_env.pop("TIXOLOGY_CODEX_RELEASE_PIN", None)
     original = Launch(command, child_env, home)
     if pin is not None:
         eligible, exact, _ = mode(command[1:])

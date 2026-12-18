@@ -108,6 +108,15 @@ class CodexReleaseLaunch(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pin"):
             self.choose(["exec", "test"])
 
+    def test_release_pin_never_silently_runs_a_wrapper_or_unmanaged_home(self):
+        self.env["TIXOLOGY_CODEX_RELEASE_PIN"] = "a" * 40 + ":" + "b" * 64
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.launch.select_launch(["custom-codex", "exec", "test"], self.env, self.scope)
+        (self.home / "tixology-releases").rmdir()
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.choose(["exec", "test"])
+        self.registry.reserve.assert_not_called()
+
     def test_pending_trust_keeps_original_invocation(self):
         self.native.return_value = False
         selected = self.choose(["exec", "one prompt"])
