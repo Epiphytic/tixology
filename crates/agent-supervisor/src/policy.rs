@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use tixology_agent_host::{AgentStatus, DesiredState, LedgerStatus, Liveness, ObservedState};
+use tixology_agent_host::{
+    AgentLedger, AgentStatus, DesiredState, LedgerStatus, Liveness, ObservedState,
+};
 use tixology_identity::managed_authority::valid_principal;
 use tixology_workflow::{
     managed_authority::{
@@ -10,8 +12,8 @@ use tixology_workflow::{
 };
 
 use crate::{
-    ActionPin, Approval, Authorization, Dispatch, Effect, Error, Event, EventKind, Live, Policy,
-    Proof, Result,
+    ActionPin, Approval, Authorization, CommandState, Dispatch, Effect, Error, Event, EventKind,
+    Live, Policy, Proof, Result, TargetExecution, TargetPayload,
 };
 
 pub(crate) const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -209,10 +211,7 @@ impl Policy {
     }
 
     pub(crate) fn live_ledger(&self, live: Live<'_>) -> Result<Option<LedgerStatus>> {
-        let ledger = live.ledger.status(live.now).map_err(|_| Error::Clock)?;
-        if ledger.project != self.stream.scope || ledger.host != self.host {
-            return Err(Error::Denied);
-        }
+        let ledger = self.ledger_status(live.ledger, live.now)?;
         Ok(ledger
             .agents
             .iter()
@@ -236,11 +235,77 @@ impl Policy {
             .then_some(ledger))
     }
 
+    /// Verify the current authenticated Running receipt against the private
+    /// action pin and current target ledger. The caller handles authenticated
+    /// retrieval and the separately authorized, serialized lifecycle effect.
+    pub fn verify_target(
+        &self,
+        action: &str,
+        execution: TargetExecution<'_>,
+    ) -> Result<TargetPayload> {
+        self.validate()?;
+        let pin = self.actions.get(action).ok_or(Error::Denied)?;
+        let receipt = execution.receipt;
+        if execution.project != self.stream.scope
+            || execution.task != pin.task
+            || execution.principal != pin.target
+            || receipt.state != CommandState::Running
+            || receipt.expires_at > MAX_SAFE_INTEGER
+            || !(1..receipt.expires_at).contains(&execution.now)
+            || receipt.updated_at >= receipt.expires_at
+            || receipt.payload.len() > 2048
+        {
+            return Err(Error::Denied);
+        }
+        let payload: TargetPayload =
+            serde_json::from_str(&receipt.payload).map_err(|_| Error::Denied)?;
+        if payload.choice != pin.choice
+            || payload.agent != pin.agent
+            || !reference(&payload.event)
+            || payload.agent_generation == 0
+            || payload.desired_revision == 0
+        {
+            return Err(Error::Denied);
+        }
+        let exact = self.dispatch_payload(pin, &payload, receipt.expires_at)?;
+        let ledger = self.ledger_status(execution.ledger, execution.now)?;
+        if receipt.check(&exact, false).is_none()
+            || !pin.matches_fence(&ledger, payload.agent_generation, payload.desired_revision)
+        {
+            return Err(Error::Denied);
+        }
+        Ok(payload)
+    }
+
+    fn ledger_status(&self, ledger: &AgentLedger, now: u64) -> Result<LedgerStatus> {
+        let status = ledger.status(now).map_err(|_| Error::Clock)?;
+        if status.project != self.stream.scope || status.host != self.host {
+            return Err(Error::Denied);
+        }
+        Ok(status)
+    }
+
     pub(crate) fn dispatch(&self, pin: &ActionPin, approval: &Approval) -> Result<Dispatch> {
+        let payload = TargetPayload {
+            choice: pin.choice.clone(),
+            event: approval.event.clone(),
+            agent: pin.agent.clone(),
+            agent_generation: approval.agent_generation,
+            desired_revision: approval.desired_revision,
+        };
+        self.dispatch_payload(pin, &payload, approval.expires_at)
+    }
+
+    fn dispatch_payload(
+        &self,
+        pin: &ActionPin,
+        body: &TargetPayload,
+        expires_at: u64,
+    ) -> Result<Dispatch> {
         let identity =
-            serde_json::to_vec(&("tix-supervisor-operation-v1", &self.stream, &approval.event))
+            serde_json::to_vec(&("tix-supervisor-operation-v1", &self.stream, &body.event))
                 .map_err(|_| Error::Invalid)?;
-        let payload = serde_json::json!({ "choice": pin.choice }).to_string();
+        let payload = serde_json::to_string(body).map_err(|_| Error::Invalid)?;
         Ok(Dispatch {
             project: self.stream.scope.clone(),
             task: pin.task.clone(),
@@ -251,7 +316,7 @@ impl Policy {
             command: pin.command.clone(),
             generation: pin.generation.clone(),
             operation: hex::encode(digest(&identity)),
-            expires_at: approval.expires_at,
+            expires_at,
             digest: hex::encode(digest(payload.as_bytes())),
             payload,
         })
@@ -285,16 +350,20 @@ impl ActionPin {
     }
 
     pub(crate) fn matches(&self, ledger: &LedgerStatus, approval: &Approval) -> bool {
+        self.matches_fence(ledger, approval.agent_generation, approval.desired_revision)
+    }
+
+    fn matches_fence(&self, ledger: &LedgerStatus, generation: u64, revision: u64) -> bool {
         ledger
             .agents
             .iter()
-            .any(|agent| self.target_matches(agent, approval))
+            .any(|agent| self.target_matches(agent, generation, revision))
     }
 
-    fn target_matches(&self, agent: &AgentStatus, approval: &Approval) -> bool {
+    fn target_matches(&self, agent: &AgentStatus, generation: u64, revision: u64) -> bool {
         agent.agent == self.agent
-            && agent.generation == approval.agent_generation
-            && agent.desired_revision == approval.desired_revision
+            && agent.generation == generation
+            && agent.desired_revision == revision
             && (agent.desired == DesiredState::Active
                 || (self.effect == Effect::Restart && agent.desired == DesiredState::Recovering))
             && agent

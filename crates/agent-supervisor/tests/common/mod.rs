@@ -145,6 +145,23 @@ pub fn ledger() -> AgentLedger {
     ledger
 }
 
+pub fn change_worker(ledger: &mut AgentLedger, generation: u64, action: ControlAction, now: u64) {
+    let control = AgentControl {
+        project: "fixture".into(),
+        host: HOST.into(),
+        agent: "worker".into(),
+        epoch: ledger.epoch(),
+        generation,
+        sequence: ledger.control_sequence() + 1,
+        action,
+        issued_at: now,
+        expires_at: now + 10_000,
+    };
+    ledger
+        .apply_control(&sign_agent_control(&key(1), control).unwrap(), now)
+        .unwrap();
+}
+
 pub fn report(ledger: &mut AgentLedger, at: u64) {
     ledger
         .apply_report(

@@ -127,7 +127,19 @@ fn approval_binds_the_policy_and_revocation_before_dispatch() {
         panic!("expected hold")
     };
     assert_eq!(action.phase, Phase::Held(HoldReason::Authority));
+    let context = live(&ledger, auth.revocations(), NOW);
+    supervisor.acknowledge("failure", context).unwrap();
+    assert!(supervisor.pending().unwrap().is_empty());
+    assert_eq!(
+        supervisor.recover_result("failure", context, &mut NoWrites),
+        Err(Error::Conflict)
+    );
     drop(supervisor);
+    let reopened = Supervisor::open(&path, policy).unwrap();
+    let item = reopened.item("failure").unwrap().unwrap();
+    assert!(item.acknowledged);
+    assert_eq!(item.action, Some(action));
+    drop(reopened);
     assert!(matches!(
         Supervisor::open(&path, original),
         Err(Error::Invalid)

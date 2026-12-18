@@ -48,6 +48,13 @@ struct Action {
     receipt: Option<ReceiptStamp>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Contact {
+    Submit,
+    Poll,
+    Recover,
+}
+
 impl Supervisor {
     pub fn create(path: &Path, policy: Policy, now: u64) -> Result<Self> {
         if !(1..=MAX_SAFE_INTEGER).contains(&now) {
@@ -172,16 +179,18 @@ impl Supervisor {
             .map(Entry::status))
     }
 
-    /// Acknowledge a routed item or finished action without clearing its fence.
+    /// Acknowledge a routed item, finished action or pre-dispatch hold without
+    /// clearing its fence.
     pub fn acknowledge(&mut self, id: &str, live: Live<'_>) -> Result<()> {
         let mut state = self.at(live.now)?;
         self.policy.live_ledger(live)?.ok_or(Error::Denied)?;
         let entry = state.entry_mut(id)?;
-        if entry
-            .action
-            .as_ref()
-            .is_some_and(|action| action.phase != Phase::Finished)
-        {
+        if entry.action.as_ref().is_some_and(|action| {
+            !matches!(
+                action.phase,
+                Phase::Finished | Phase::Held(HoldReason::Authority | HoldReason::Target)
+            )
+        }) {
             return Err(Error::Conflict);
         }
         entry.acknowledged = true;
@@ -212,34 +221,84 @@ impl Supervisor {
         } else {
             (prepared.reads >= MAX_RESULT_READS).then_some(HoldReason::RetryLimit)
         };
-        let action = entry.action.as_mut().ok_or(Error::Storage)?;
         if let Some(reason) = hold {
-            action.phase = Phase::Held(reason);
+            entry.action.as_mut().ok_or(Error::Storage)?.phase = Phase::Held(reason);
             let update = entry.update()?;
             self.store.save(&state)?;
             return Ok(update);
         }
-        action.phase = Phase::AwaitingReceipt;
+        let mode = if submission {
+            Contact::Submit
+        } else {
+            Contact::Poll
+        };
+        self.contact(state, index, next, mode, broker)
+    }
+
+    /// Read the held operation for this event using its retained operation ID.
+    /// The trusted adapter must expose this through an operator-only entry
+    /// point. Broker pacing and the supervisor liveness fence still apply.
+    pub fn recover_result(
+        &mut self,
+        id: &str,
+        live: Live<'_>,
+        broker: &mut impl Broker,
+    ) -> Result<Tick> {
+        let state = self.at(live.now)?;
+        self.policy.live_ledger(live)?.ok_or(Error::Denied)?;
+        let index = state
+            .entries
+            .iter()
+            .position(|entry| entry.event.id == id)
+            .ok_or(Error::Invalid)?;
+        if !state.entries[index].action.as_ref().is_some_and(|action| {
+            matches!(
+                action.phase,
+                Phase::Held(HoldReason::RetryLimit | HoldReason::Deadline)
+            )
+        }) {
+            return Err(Error::Conflict);
+        }
+        if state.broker_due > live.now {
+            return Ok(Tick::Sleep {
+                until: state.broker_due,
+            });
+        }
+        let next = live.now.saturating_add(self.policy.reconcile_ms);
+        self.contact(state, index, next, Contact::Recover, broker)
+    }
+
+    fn contact(
+        &mut self,
+        mut state: State,
+        index: usize,
+        next: u64,
+        mode: Contact,
+        broker: &mut impl Broker,
+    ) -> Result<Tick> {
+        let action = state.entries[index].action.as_mut().ok_or(Error::Storage)?;
         action.due = next;
-        if !submission {
-            action.reads += 1;
+        match mode {
+            Contact::Submit => action.phase = Phase::AwaitingReceipt,
+            Contact::Poll => action.reads += 1,
+            Contact::Recover => {}
         }
         let exact = action.exact.clone();
         // This commit is the irreversible write fence. Any broker error or
         // process crash from here onward can lead only to exact result reads.
         state.broker_due = next;
         self.store.save(&state)?;
-        let receipt = if submission {
+        let receipt = if mode == Contact::Submit {
             broker.submit(&exact)
         } else {
             broker.result(&exact)
         };
         let entry = &mut state.entries[index];
-        entry
-            .action
-            .as_mut()
-            .ok_or(Error::Storage)?
-            .observe(receipt.ok(), submission);
+        entry.action.as_mut().ok_or(Error::Storage)?.observe(
+            receipt.ok(),
+            mode == Contact::Submit,
+            state.observed,
+        );
         let update = entry.update()?;
         self.store.save(&state)?;
         Ok(update)
@@ -268,7 +327,7 @@ impl Supervisor {
             return Ok(Some(HoldReason::Target));
         }
         if self.policy.dispatch(pin, &action.approval)? != action.exact {
-            return Err(Error::Storage);
+            return Ok(Some(HoldReason::Authority));
         }
         Ok(None)
     }
@@ -360,7 +419,7 @@ impl Action {
         }
     }
 
-    fn observe(&mut self, receipt: Option<Receipt>, submission: bool) {
+    fn observe(&mut self, receipt: Option<Receipt>, submission: bool, now: u64) {
         if let Some(receipt) = receipt {
             if let Some(stamp) = receipt.check(&self.exact, submission)
                 && self
@@ -370,11 +429,18 @@ impl Action {
             {
                 self.phase = stamp.state.phase();
                 self.receipt = Some(stamp);
+                self.reads = 0;
             } else if !submission {
                 self.phase = Phase::Held(HoldReason::InconsistentReceipt);
             }
         }
-        if self.phase == Phase::AwaitingReceipt && self.reads >= MAX_RESULT_READS {
+        if matches!(
+            self.phase,
+            Phase::AwaitingReceipt | Phase::Held(HoldReason::RetryLimit)
+        ) && now >= self.exact.expires_at
+        {
+            self.phase = Phase::Held(HoldReason::Deadline);
+        } else if self.phase == Phase::AwaitingReceipt && self.reads >= MAX_RESULT_READS {
             self.phase = Phase::Held(HoldReason::RetryLimit);
         }
     }

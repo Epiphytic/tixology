@@ -7,7 +7,7 @@ use tixology_workflow::{
     managed_events::{Envelope, Stream},
 };
 
-use crate::CommandState;
+use crate::{CommandState, Receipt};
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -175,6 +175,7 @@ pub struct ActionStatus {
     pub phase: Phase,
     pub state: Option<CommandState>,
     pub version: Option<u64>,
+    /// Consecutive unresolved automatic result reads.
     pub reads: u8,
 }
 
@@ -195,6 +196,28 @@ pub enum HoldReason {
     RetryLimit,
     BrokerUnknown,
     InconsistentReceipt,
+    Deadline,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetPayload {
+    pub choice: String,
+    pub event: String,
+    pub agent: String,
+    pub agent_generation: u64,
+    pub desired_revision: u64,
+}
+
+/// Trusted receiver context for a current, authenticated broker receipt.
+/// The project, task and principal come from the authenticated lookup.
+pub struct TargetExecution<'a> {
+    pub project: &'a str,
+    pub task: &'a str,
+    pub principal: &'a str,
+    pub receipt: &'a Receipt,
+    pub ledger: &'a AgentLedger,
+    pub now: u64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
