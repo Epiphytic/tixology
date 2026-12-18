@@ -6,6 +6,7 @@
 
 mod direct;
 mod process;
+mod screen;
 mod tmux;
 
 use std::{
@@ -150,6 +151,7 @@ pub enum Error {
 
 pub(crate) const MAX_INPUT: usize = 64 * 1024;
 pub(crate) const MAX_OUTPUT: usize = 64 * 1024;
+pub const MAX_SCREEN_LINES: u32 = 128;
 
 impl Session {
     /// Start a private tmux session or an owned direct PTY.
@@ -214,6 +216,18 @@ impl Session {
         match &mut self.inner {
             Inner::Tmux(session) => session.resize(geometry),
             Inner::Direct(session) => session.resize(geometry),
+        }
+    }
+
+    /// Read the latest rendered rows, including scrollback. This raw screen
+    /// is sensitive. A remote host must authorize, audit and redact it first.
+    pub fn screen(&mut self, lines: u32) -> Result<Observation> {
+        if !(1..=MAX_SCREEN_LINES).contains(&lines) {
+            return Err(Error::InvalidInput("invalid terminal screen line count"));
+        }
+        match &mut self.inner {
+            Inner::Tmux(session) => session.screen(lines),
+            Inner::Direct(session) => session.screen(lines),
         }
     }
 

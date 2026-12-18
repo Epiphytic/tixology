@@ -430,3 +430,6 @@ fn full_size_signed_bootstrap_survives_native_json_escaping() {
 
 #[path = "session/recovery.rs"]
 mod recovery;
+
+#[path = "session/capture.rs"]
+mod capture;

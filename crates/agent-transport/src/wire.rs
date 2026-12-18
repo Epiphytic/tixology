@@ -9,7 +9,7 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    Error, MAX_PROMPT, ProcessIdentity, Result,
+    Engine, Error, MAX_PROMPT, Observation, Observer, ProcessIdentity, Result, observer,
     process::{Group, Scope},
 };
 
@@ -52,10 +52,17 @@ pub(crate) struct Wire {
     output: ChildStdout,
     buffered: Vec<u8>,
     scan_from: usize,
+    engine: Engine,
+    observer: Option<Observer>,
+    ready: bool,
 }
 
 impl Wire {
-    pub(crate) fn spawn(mut command: Command) -> Result<Self> {
+    pub(crate) fn spawn(
+        mut command: Command,
+        engine: Engine,
+        observer: Option<Observer>,
+    ) -> Result<Self> {
         let scope = Scope::current()?;
         let mut child = command
             .process_group(0)
@@ -72,10 +79,29 @@ impl Wire {
             output,
             buffered: Vec::new(),
             scan_from: 0,
+            engine,
+            observer,
+            ready: false,
         };
         nonblocking(wire.input.as_ref().expect("native input at spawn"))?;
         nonblocking(&wire.output)?;
+        wire.emit(Observation::Startup);
         Ok(wire)
+    }
+
+    fn emit(&self, event: Observation) {
+        if let Some(observer) = &self.observer {
+            observer.emit(event);
+        }
+    }
+
+    pub(crate) fn mark_startup_probe(&self) {
+        self.emit(Observation::StartupProbe);
+    }
+
+    pub(crate) fn mark_ready(&mut self) {
+        self.ready = true;
+        self.emit(Observation::Lifecycle);
     }
 
     pub(crate) fn send(&mut self, value: &Value, budget: &Budget) -> Result<()> {
@@ -98,10 +124,24 @@ impl Wire {
                 Err(_) => return Err(Error::Io),
             }
         }
+        if self.ready && observer::outgoing_prompt(self.engine, value) {
+            self.emit(Observation::User);
+        }
         Ok(())
     }
 
     pub(crate) fn read(&mut self, budget: &mut Budget) -> Result<Value> {
+        let frame = self.read_frame(budget);
+        if let Some(observer) = &self.observer {
+            match &frame {
+                Ok(value) => observer::observe(self.engine, value, |event| observer.emit(event)),
+                Err(_) => observer.emit(Observation::GapOverflow),
+            }
+        }
+        frame
+    }
+
+    fn read_frame(&mut self, budget: &mut Budget) -> Result<Value> {
         let mut chunk = [0u8; 8192];
         loop {
             budget.check()?;
@@ -146,10 +186,11 @@ impl Wire {
         self.input.take();
         let deadline = Instant::now() + EOF_GRACE;
         let mut discarded = [0; 8192];
+        let mut lost = !self.buffered.is_empty();
         while Instant::now() < deadline && !self.group.leader_exited()? {
             match self.output.read(&mut discarded) {
                 Ok(0) => thread::sleep(Duration::from_millis(5)),
-                Ok(_) => {}
+                Ok(_) => lost = true,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(5));
                 }
@@ -157,11 +198,19 @@ impl Wire {
                 Err(_) => break,
             }
         }
+        if lost {
+            self.emit(Observation::GapOverflow);
+        }
+        self.emit(Observation::Lifecycle);
+        self.observer.take();
         self.group.stop(true)
     }
 
     pub(crate) fn stop(&mut self) -> Result<()> {
         self.input.take();
+        self.emit(Observation::GapOverflow);
+        self.emit(Observation::Lifecycle);
+        self.observer.take();
         self.group.stop(false)
     }
 }
