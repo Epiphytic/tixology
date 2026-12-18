@@ -71,30 +71,48 @@ pub(in crate::secrets_runtime) fn fence_inherited(fd: RawFd) -> Output<()> {
 }
 
 const MAX_CONTROL: usize = 16_384;
+const MAX_RESYNC: u64 = 4 * MAX_CONTROL as u64;
+pub(super) const REQUEST_START: u8 = 0x1e;
 
 pub(super) fn read_record<T: serde::de::DeserializeOwned>(
     reader: &mut impl BufRead,
 ) -> Output<Option<T>> {
     let invalid = || failure("invalid secret controller message");
-    let mut bytes = Vec::new();
-    reader
-        .take(MAX_CONTROL as u64 + 1)
-        .read_until(b'\n', &mut bytes)
-        .map_err(|_| invalid())?;
-    if bytes.is_empty() {
-        return Ok(None);
+    let mut input = reader.take(MAX_RESYNC);
+    let mut line = Vec::new();
+    let mut started = false;
+    for byte in input.by_ref().bytes() {
+        match byte.map_err(|_| invalid())? {
+            REQUEST_START => {
+                // The next writer can replace an incomplete frame. Starting
+                // a new frame cannot supply the old frame's newline terminator.
+                line.clear();
+                started = true;
+            }
+            b'\n' if started => {
+                if let Ok(request) = serde_json::from_slice(&line) {
+                    return Ok(Some(request));
+                }
+                started = false;
+            }
+            byte if started && line.len() < MAX_CONTROL - 2 => line.push(byte),
+            _ => started = false,
+        }
     }
-    if bytes.len() > MAX_CONTROL || bytes.last() != Some(&b'\n') {
+    if input.limit() == 0 {
         return Err(invalid());
     }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid())
+    Ok(None)
 }
 
-pub(super) fn write_record(mut stream: &UnixStream, message: &impl Serialize) -> Output<()> {
+pub(super) fn write_record(stream: &UnixStream, message: &Control) -> Output<()> {
+    write_frame(stream, REQUEST_START, message)
+}
+
+fn write_frame(mut stream: &UnixStream, start: u8, message: &impl Serialize) -> Output<()> {
     let invalid = || failure("invalid secret controller message");
-    let mut bytes = serde_json::to_vec(message).map_err(|_| invalid())?;
+    let mut bytes = vec![start];
+    serde_json::to_writer(&mut bytes, message).map_err(|_| invalid())?;
     if bytes.len() >= MAX_CONTROL {
         return Err(invalid());
     }
@@ -137,11 +155,10 @@ pub(super) fn authorize(
     Err(failure("secret controller response exceeded its limit"))
 }
 
-pub(super) fn report(mut stream: &UnixStream, reply: &ControlReply) -> Output<()> {
+pub(super) fn report(stream: &UnixStream, reply: &ControlReply) -> Output<()> {
     // A prior claimant may have timed out halfway through the previous line.
     // A fresh boundary prevents its unread suffix from prefixing the new reply.
-    stream.write_all(b"\n").map_err(failure)?;
-    write_record(stream, reply)
+    write_frame(stream, b'\n', reply)
 }
 
 fn remaining(deadline: Instant) -> Output<Duration> {
@@ -269,9 +286,20 @@ mod tests {
 
     #[test]
     fn controller_frames_are_strict_and_bounded() {
-        let mut unfamiliar = io::Cursor::new(b"{\"approved\":true,\"unexpected\":1}\n");
-        assert!(read_record::<ControlReply>(&mut unfamiliar).is_err());
-        let mut oversized = io::Cursor::new(vec![b'a'; MAX_CONTROL + 1]);
-        assert!(read_record::<ControlReply>(&mut oversized).is_err());
+        let mut input = vec![REQUEST_START];
+        input.extend_from_slice(b"{\"approved\":true,\"unexpected\":1}\n");
+        input.push(REQUEST_START);
+        input.extend(std::iter::repeat_n(b'a', MAX_CONTROL));
+        input.push(REQUEST_START);
+        input.extend_from_slice(b"{\"request\":\"current\",\"approved\":false}\n");
+        let mut reader = io::Cursor::new(input);
+        let reply = read_record::<ControlReply>(&mut reader).unwrap().unwrap();
+        assert_eq!(reply.request, "current");
+        assert!(!reply.approved);
+        assert!(read_record::<ControlReply>(&mut reader).unwrap().is_none());
+
+        let mut garbled = io::Cursor::new(vec![b'a'; MAX_RESYNC as usize + 1]);
+        assert!(read_record::<ControlReply>(&mut garbled).is_err());
+        assert_eq!(garbled.position(), MAX_RESYNC);
     }
 }

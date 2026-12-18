@@ -179,6 +179,48 @@ mod tests {
     }
 
     #[test]
+    fn controller_recovers_from_unfinished_authorize_and_retire_requests() {
+        let (mut worker, controller) = UnixStream::pair().unwrap();
+        let mut orphan = fixture();
+        orphan.reference = "orphan".into();
+        let authorize = serde_json::to_vec(&Control::Authorize {
+            binding: orphan.clone(),
+            prefetch: false,
+        })
+        .unwrap();
+        let retire = serde_json::to_vec(&Control::Retire { binding: orphan }).unwrap();
+
+        // A request missing only its terminator must still be discarded. A later
+        // sender must not accidentally make this old authorization complete.
+        worker.write_all(&[channel::REQUEST_START]).unwrap();
+        worker.write_all(&authorize).unwrap();
+        let first = fixture();
+        write_record(
+            &worker,
+            &Control::Authorize {
+                binding: first.clone(),
+                prefetch: true,
+            },
+        )
+        .unwrap();
+        worker.write_all(&[channel::REQUEST_START]).unwrap();
+        worker.write_all(&retire[..retire.len() / 2]).unwrap();
+        write_record(&worker, &Control::Retire { binding: first }).unwrap();
+        worker.shutdown(std::net::Shutdown::Write).unwrap();
+
+        let mut notifications = Vec::new();
+        serve_stream(&controller, |binding, prefetch| {
+            notifications.push((binding.reference.clone(), prefetch));
+            true
+        })
+        .unwrap();
+        assert_eq!(
+            notifications,
+            [("one".into(), Some(true)), ("one".into(), None)]
+        );
+    }
+
+    #[test]
     fn controller_requires_the_pinned_policy_recipe_worker_and_manager() {
         let key = Credentials::Nostr(Zeroizing::new("01".repeat(32)));
         let target = Target::new("http://127.0.0.1:1", "fixture", &key).unwrap();
