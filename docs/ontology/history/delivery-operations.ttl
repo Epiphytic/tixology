@@ -3746,7 +3746,10 @@ tx:phaseRelease1430AfterLintCheck a tx:PullRequest ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Regenerate the v1.43.0 candidate after PR 516 corrected the lint test. Keep the minor increment set by PR 507 and PRs 510 through 513. Include the merged fix and omit the unmerged candidate. Update both graphs and record the merge of PR 516." ;
     tx:verification "Preparation run 50223250296 succeeded at d79104f4. The comparison link and all seven entries match the first-parent commits and subjects in order since v1.42.0. The 1324-byte file has SHA-256 cab6f664318415737dedbbf18e023d6bc54cf63af989b1f531dadbdfc8cb1140. All 68 script tests passed with umask 0002." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/pull/517/files>,
+    tx:verification "Release run 50224046472 succeeded on attempt 3 at 0903cdde. The published v1.43.0 release has four CLI binaries and the plugin archive. SHA-256 digests and self-hosted build attestations were verified for all five assets." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50224046472/attempts/3>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.43.0>,
+        <https://github.com/Epiphytic/tixology/pull/517/files>,
         <https://github.com/Epiphytic/tixology/actions/runs/50223250296>,
         <https://github.com/Epiphytic/tixology/blob/78006e61fd04339916a365a89f2d9915cbe50eb2/releases/v1.43.0.md>,
         commit:78006e61fd04339916a365a89f2d9915cbe50eb2 .
@@ -3767,3 +3770,18 @@ tx:recreatedWorktreeDiagnostics a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/42841e131212db29f1767813c5553b8adf9bb56d/crates/cli/tests/scoped_defaults.rs>,
         <https://github.com/Epiphytic/tixology/blob/42841e131212db29f1767813c5553b8adf9bb56d/crates/cli/tests/scoped_defaults/recreated.rs>,
         commit:42841e131212db29f1767813c5553b8adf9bb56d .
+
+tx:history tx:includes tx:phaseRelease1440 .
+
+tx:phaseRelease1440 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0" ;
+    tx:number 533 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/533> ;
+    tx:follows tx:phaseRelease1430AfterLintCheck, tx:managedControlQualification ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.44.0 release notes for PRs 518 through 532. The merged features set the minor increment. Record publication evidence for v1.43.0 and the merge of PR 532. Link the new candidate in both graphs without changing runtime behavior or release tooling." ;
+    tx:verification "Preparation run 50248310799 succeeded at 735f5cc4. The comparison link and all 15 entries match the first-parent commits and subjects in order since v1.43.0. The 2769-byte file has SHA-256 50f97a9059c56c7b11f69ba3b946bd9b3b34875ba5eca10217cc259094bda71f. All 68 script tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/533/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50248310799>,
+        <https://github.com/Epiphytic/tixology/blob/86154ece280b014bc461135d3cfd846fc31e9705/releases/v1.44.0.md>,
+        commit:86154ece280b014bc461135d3cfd846fc31e9705 .
