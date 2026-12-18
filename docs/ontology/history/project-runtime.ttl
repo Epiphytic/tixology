@@ -876,9 +876,9 @@ tx:managedResilienceQualification a tx:PullRequest ;
     rdfs:comment "Add a local crash and isolation fixture to native and Worker conformance. Measure a separate 100-listener daemon across kill and restart. Race two signed clients using the same nine operation names in separate projects. Restart the server with both queues pending and check cross-project denial, terminal receipts and empty queues. Add unit checks for the timing and usage limits. Link evidence to existing capabilities and record the merge of PR 549. Runtime behavior is unchanged." ;
     tx:verification "Four unit tests and seven split QA checks passed. The fixture passed on macOS with SQLite and local workerd and on Linux with SQLite. Each project verified eight SHA-256 tasks and one simulated dependency failure. The fixture dispatcher recorded zero model calls and tokens, with no live provider involved. In macOS debug samples for SQLite and workerd respectively, daemon restarts took 6.24 and 4.38 ms, server restarts 140.82 and 1431.64 ms, and maximum signed submissions 149.02 and 13.67 ms. Two-second idle CPU deltas were zero at counter resolution and higher RSS samples were 4718592 and 4882432 bytes. A separate isolated Codex 0.178.0 registry check observed six hooks before and after refresh and a 16.96 ms reservation." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/550/files>,
-        <https://github.com/Epiphytic/tixology/blob/144134967895f4e1780c3f109d67a1a2728a8dfb/docs/managed-services/resilience.md>,
-        <https://github.com/Epiphytic/tixology/blob/144134967895f4e1780c3f109d67a1a2728a8dfb/qa/managed_resilience.py>,
-        <https://github.com/Epiphytic/tixology/blob/144134967895f4e1780c3f109d67a1a2728a8dfb/qa/test_managed_resilience.py>,
-        <https://github.com/Epiphytic/tixology/blob/144134967895f4e1780c3f109d67a1a2728a8dfb/qa/test_split_qa.py>,
-        <https://github.com/Epiphytic/tixology/blob/144134967895f4e1780c3f109d67a1a2728a8dfb/qa/codex_release_registry_native.py>,
-        commit:144134967895f4e1780c3f109d67a1a2728a8dfb .
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/docs/managed-services/resilience.md>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/codex_release_registry_native.py>,
+        commit:1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d .
