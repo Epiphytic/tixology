@@ -491,6 +491,7 @@ tx:managedHostPlacement a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/claim_eligibility.py> .
 
 tx:managedStaticHosts a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/static.rs> ;
     rdfs:seeAlso tx:managedAgentPool ;
     rdfs:seeAlso tx:managedHostPlacement ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/lifecycle_fixture/host.rs> ;
@@ -563,6 +564,9 @@ tx:managedModelSessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedCloudInstances a tx:Capability ;
+    rdfs:comment "Cloud reservation rejects a size outside the approved machine set. If a caller reserves directly through the ledger, provisioning still rejects that size before dispatch. The unused reservation remains cancellable." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional/cloud.rs> ;
     rdfs:label "Reconcile cloud instance operations and eviction" ;
     tx:partOf tx:managedCapacityProviders ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/README.md> ;
@@ -574,6 +578,7 @@ tx:managedCloudInstances a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/cloud/reconciliation.rs> .
 
 tx:managedKubernetesWorkers a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional/kube.rs> ;
     rdfs:label "Bind Kubernetes worker custody to the Pod UID and current grant" ;
     tx:partOf tx:managedCapacityProviders ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/README.md> ;
@@ -590,6 +595,7 @@ tx:managedKubernetesWorkers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedLocalVmWorkers a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional/vm.rs> ;
     rdfs:label "Isolate ephemeral local virtual machines on a permanent host" ;
     tx:partOf tx:managedCapacityProviders ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/README.md> ;
@@ -603,6 +609,7 @@ tx:managedLocalVmWorkers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedTerraformPlans a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional/tf.rs> ;
     rdfs:label "Apply a reviewed Terraform capacity plan under an exclusive workspace lock" ;
     tx:partOf tx:managedCapacityProviders ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terraform/README.md> ;
@@ -615,6 +622,10 @@ tx:managedTerraformPlans a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/provider-conformance.md> ;
+    rdfs:comment "Static capacity works without optional adapters. In the combined fixture each managed provider advertises create and destroy only. On one ledger with all four adapters, prefer an eligible idle permanent host and preserve its reservation during unrelated recovery. After cancellation and restart, reconcile each pending operation without repeating a mutation. Require cleanup of a late resource and refuse its enrollment." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/static.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional.rs> ;
     rdfs:seeAlso tx:managedTerraformPlans ;
     rdfs:seeAlso tx:managedLocalVmWorkers ;
     rdfs:seeAlso tx:managedKubernetesWorkers ;

@@ -54,6 +54,26 @@ class SplitQA(unittest.TestCase):
             self.assertIn("qa/agent_knowledge_guidance.py --host " + host, plan)
 
 
+    def test_provider_matrix_links_each_provider_to_current_evidence(self):
+        import re
+
+        matrix = ROOT / "docs/managed-services/provider-conformance.md"
+        links = dict(re.findall(r"^\| \[([^]]+)\]\(([^)]+)\)", matrix.read_text(), re.M))
+        self.assertEqual(set(links), {"Static", "Cloud", "Kubernetes", "Local VM", "Terraform"})
+        expected = {
+            "Static": "static_idle_first_reuse_does_not_permit_create_or_destroy",
+            "Cloud": "cloud_timeout_reopen_reconciles_create_and_delete_without_second_dispatch",
+            "Kubernetes": "replacement_needs_fresh_enrollment_and_teardown_leaves_no_workloads_or_grants",
+            "Local VM": "reboot_finds_orphan_and_proves_only_scoped_guest_and_overlay_disposed",
+            "Terraform": "signed_ledger_reopens_after_interruption_and_applies_only_separately_reviewed_destroy",
+        }
+        for name, link in links.items():
+            evidence = (matrix.parent / link).resolve(strict=True)
+            self.assertIn(ROOT / "crates", evidence.parents, name)
+            self.assertIn(f"fn {expected[name]}(", evidence.read_text(), name)
+        for link in re.findall(r"\]\(([^)]+)\)", matrix.read_text()):
+            self.assertTrue((matrix.parent / link).is_file(), link)
+
     def test_ordinary_targets_cover_all_independent_checks_once(self):
         self.assertEqual(commands("unit"), commands("unit-tests") + commands("lint"))
         self.assertEqual(commands("unit-tests").count("qa/test_scheduler_guard.py"), 1)
@@ -73,6 +93,14 @@ class SplitQA(unittest.TestCase):
             self.assertIn(f"cargo fmt {manifest} -- --check", commands("lint"))
             self.assertIn(f"cargo clippy --locked {manifest} --all-targets -- -D warnings", commands("lint"))
         self.assertIn("TIX_MS06_PYTHON_GUARD=", commands("unit-tests"))
+        matrix = "--manifest-path qa/provider-conformance/Cargo.toml"
+        for flags in ("--no-default-features --test static", "--all-features"):
+            self.assertEqual(commands("unit-tests").splitlines().count(
+                f"cargo test --locked {matrix} {flags}"), 1)
+        self.assertIn(f"cargo fmt {matrix} -- --check", commands("lint"))
+        for flags in ("--no-default-features", "--all-features"):
+            self.assertIn(f"cargo clippy --locked {matrix} --all-targets {flags} -- -D warnings",
+                          commands("lint"))
         proof = "--manifest-path qa/managed-supervision/Cargo.toml"
         self.assertEqual(commands("unit-tests").splitlines().count(f"cargo test --locked {proof}"), 1)
         self.assertIn(f"cargo fmt {proof} -- --check", commands("lint"))

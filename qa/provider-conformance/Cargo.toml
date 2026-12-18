@@ -1,0 +1,23 @@
+[package]
+name = "tixology-provider-conformance"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[features]
+default = []
+cloud = ["dep:tixology-agent-cloud"]
+kubernetes = ["dep:tixology-agent-kubernetes"]
+localvm = ["dep:tixology-agent-localvm"]
+terraform = ["dep:tixology-agent-terraform"]
+[dependencies]
+tixology-agent-provider = { path = "../../crates/agent-provider" }
+tixology-identity = { path = "../../crates/identity", default-features = false }
+tixology-agent-cloud = { path = "../../crates/agent-cloud", optional = true }
+tixology-agent-kubernetes = { path = "../../crates/agent-kubernetes", optional = true }
+tixology-agent-localvm = { path = "../../crates/agent-localvm", optional = true }
+tixology-agent-terraform = { path = "../../crates/agent-terraform", optional = true }
+[dev-dependencies]
+tempfile = "3"
+sha2 = "0.10"
+serde_json = "1"
