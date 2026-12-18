@@ -1,0 +1,363 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, OpenOptions},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+    time::Duration,
+};
+
+use rusqlite::{Connection, OpenFlags, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    model::{digest, id},
+    *,
+};
+
+const MARKER: i32 = 0x54495052;
+const MAX_ROWS: usize = 1_024;
+const MAX_NONCES: usize = 16_384;
+const MAX_BODY: usize = 8 * 1024 * 1024;
+const MAX_WINDOW: u64 = 300_000;
+
+#[derive(Default, Deserialize, Serialize)]
+pub(crate) struct Data {
+    pub rows: BTreeMap<String, Allocation>,
+    pub incarnation: [u8; 32],
+    revoked: BTreeSet<[u8; 32]>,
+    blocked: bool,
+    nonces: BTreeSet<[u8; 32]>,
+    clock: u64,
+}
+
+pub struct Ledger {
+    connection: Connection,
+    pub(crate) policy: Policy,
+}
+
+impl Ledger {
+    pub fn create(path: &Path, policy: &Policy) -> Result<Self> {
+        validate_policy(policy)?;
+        secure_path(path, true)?;
+        drop(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(path)
+                .map_err(|_| Error::Storage)?,
+        );
+        let mut data = Data::default();
+        getrandom::fill(&mut data.incarnation).map_err(|_| Error::Storage)?;
+        let mut ledger = Self::connect(path, policy)?;
+        ledger
+            .connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(sql)?;
+        let tx = ledger
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        tx.pragma_update(None, "application_id", MARKER)
+            .map_err(sql)?;
+        tx.execute_batch("CREATE TABLE ledger (id INTEGER PRIMARY KEY CHECK(id=1), policy BLOB NOT NULL, body BLOB NOT NULL) STRICT;").map_err(sql)?;
+        tx.execute(
+            "INSERT INTO ledger VALUES (1, ?1, ?2)",
+            rusqlite::params![policy_hash(policy)?.as_slice(), encode(&data)?],
+        )
+        .map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(ledger)
+    }
+
+    pub fn open(path: &Path, policy: &Policy) -> Result<Self> {
+        validate_policy(policy)?;
+        secure_path(path, false)?;
+        let ledger = Self::connect(path, policy)?;
+        let marker: i32 = ledger
+            .connection
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .map_err(sql)?;
+        let mode: String = ledger
+            .connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .map_err(sql)?;
+        if marker != MARKER || mode != "wal" {
+            return Err(Error::Storage);
+        }
+        let _ = ledger.read()?;
+        Ok(ledger)
+    }
+
+    fn connect(path: &Path, policy: &Policy) -> Result<Self> {
+        check_file(path)?;
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(sql)?;
+        connection
+            .busy_timeout(Duration::from_millis(250))
+            .map_err(sql)?;
+        connection
+            .execute_batch(
+                "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA trusted_schema=OFF;",
+            )
+            .map_err(sql)?;
+        Ok(Self {
+            connection,
+            policy: policy.clone(),
+        })
+    }
+
+    pub fn discover(&self) -> &BTreeMap<String, Provider> {
+        &self.policy.providers
+    }
+
+    pub fn allocation(&self, shortage: &str) -> Result<Option<Allocation>> {
+        Ok(self.read()?.rows.remove(shortage))
+    }
+
+    pub fn plan(&self, demand: &Demand, now: u64) -> Result<Vec<String>> {
+        validate_demand(demand)?;
+        let data = self.read()?;
+        if now < data.clock {
+            return Err(Error::Authority);
+        }
+        Ok(crate::operations::eligible(
+            &self.policy,
+            &data,
+            demand,
+            now,
+        ))
+    }
+
+    fn read(&self) -> Result<Data> {
+        load(&self.connection, &self.policy)
+    }
+
+    pub(crate) fn mutate<T>(
+        &mut self,
+        action: impl FnOnce(&Policy, &mut Data) -> Result<T>,
+    ) -> Result<T> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        let mut data = load(&tx, &self.policy)?;
+        let output = action(&self.policy, &mut data)?;
+        tx.execute("UPDATE ledger SET body=?1 WHERE id=1", [encode(&data)?])
+            .map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(output)
+    }
+
+    /// Called only by the trusted supervisor from authoritative revocation data.
+    pub fn revoke(&mut self, grant_digest: [u8; 32]) -> Result<()> {
+        self.mutate(|_, data| {
+            if !data.revoked.contains(&grant_digest) && data.revoked.len() == MAX_NONCES {
+                data.blocked = true;
+            } else {
+                data.revoked.insert(grant_digest);
+            }
+            Ok(())
+        })
+    }
+}
+
+pub(crate) fn authorize(
+    policy: &Policy,
+    data: &mut Data,
+    auth: &Authorization,
+    now: u64,
+) -> Result<()> {
+    let intent = &auth.intent;
+    let grant = &auth.grant.grant;
+    if data.blocked
+        || !id(&intent.provider)
+        || !id(&intent.shortage)
+        || !id(&intent.nonce)
+        || !policy.providers.contains_key(&intent.provider)
+        || now == 0
+        || now < data.clock
+        || intent.issued_at > now
+        || now >= intent.expires_at
+        || intent.expires_at.saturating_sub(intent.issued_at) > MAX_WINDOW
+        || grant.issuer != policy.operator
+        || grant.parent.is_some()
+        || (grant.scope != provider_scope(&policy.project, &intent.provider, policy.generation)
+            && grant.scope != intent.scope(&policy.project, policy.generation))
+        || grant.issued_at > intent.issued_at
+        || grant.expires_at < intent.expires_at
+        || !grant.permissions.contains(&Permission::Provision)
+    {
+        return Err(Error::Authority);
+    }
+    let grant_digest = auth.grant.verify().map_err(|_| Error::Authority)?;
+    if data.revoked.contains(&grant_digest) || auth.signed.request != intent.request(&auth.grant)? {
+        return Err(Error::Authority);
+    }
+    auth.signed.verify().map_err(|_| Error::Authority)?;
+    let nonce = digest(
+        b"tixology/agent-provider/nonce/v1\0",
+        &(&grant.recipient, &intent.nonce),
+    )?;
+    if data.nonces.contains(&nonce) {
+        return Err(Error::Replay);
+    }
+    if data.nonces.len() == MAX_NONCES {
+        return Err(Error::Capacity);
+    }
+    data.nonces.insert(nonce);
+    data.clock = now;
+    Ok(())
+}
+
+pub(crate) fn validate_demand(demand: &Demand) -> Result<()> {
+    if !id(&demand.shortage)
+        || !capabilities(&demand.capabilities)
+        || demand.units == 0
+        || !tixology_identity::managed_authority::valid_principal(&demand.host_key)
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+fn capabilities(caps: &BTreeSet<String>) -> bool {
+    caps.len() <= 32 && caps.iter().all(|cap| id(cap))
+}
+
+fn validate_policy(policy: &Policy) -> Result<()> {
+    if !id(&policy.project)
+        || policy.generation == 0
+        || policy.providers.is_empty()
+        || policy.providers.len() > 32
+        || policy.statics.len() > MAX_ROWS
+        || !tixology_identity::managed_authority::valid_principal(&policy.operator)
+        || !policy.providers.iter().all(|(name, spec)| {
+            id(name)
+                && spec.definition != [0; 32]
+                && capabilities(&spec.capabilities)
+                && match spec.kind {
+                    Kind::Static => spec.features.is_empty() && spec.unit_cost == 0,
+                    Kind::Managed => {
+                        spec.max_concurrency > 0
+                            && spec.max_concurrency as usize <= MAX_ROWS
+                            && spec.unit_cost > 0
+                            && spec.max_cost >= spec.unit_cost
+                    }
+                }
+        })
+    {
+        return Err(Error::Invalid);
+    }
+    let mut ids = BTreeSet::new();
+    if !policy.statics.iter().all(|host| {
+        id(&host.host)
+            && host.units > 0
+            && ids.insert(&host.host)
+            && policy.providers.get(&host.provider).is_some_and(|spec| {
+                spec.kind == Kind::Static && host.capabilities.is_subset(&spec.capabilities)
+            })
+    }) {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+pub(crate) fn row_room(data: &Data) -> Result<()> {
+    if data.rows.len() == MAX_ROWS {
+        return Err(Error::Capacity);
+    }
+    Ok(())
+}
+
+fn secure_path(path: &Path, creating: bool) -> Result<()> {
+    let parent = path.parent().ok_or(Error::Invalid)?;
+    let info = fs::symlink_metadata(parent).map_err(|_| Error::Storage)?;
+    let uid = unsafe { libc::geteuid() };
+    if !path.is_absolute()
+        || parent.canonicalize().ok().as_deref() != Some(parent)
+        || !info.is_dir()
+        || info.uid() != uid
+        || info.mode() & 0o7777 != 0o700
+    {
+        return Err(Error::Storage);
+    }
+    for ancestor in parent.ancestors().skip(1) {
+        let metadata = fs::symlink_metadata(ancestor).map_err(|_| Error::Storage)?;
+        let sticky_root = metadata.uid() == 0 && metadata.mode() & 0o1000 != 0;
+        if !metadata.is_dir()
+            || ![0, uid].contains(&metadata.uid())
+            || (metadata.mode() & 0o022 != 0 && !sticky_root)
+        {
+            return Err(Error::Storage);
+        }
+    }
+    let base = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::Invalid)?;
+    if !id(base) {
+        return Err(Error::Invalid);
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let sidecar = path.with_file_name(format!("{base}{suffix}"));
+        match fs::symlink_metadata(&sidecar) {
+            Ok(_) if creating => return Err(Error::Storage),
+            Ok(_) => check_file(&sidecar)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(Error::Storage),
+        }
+    }
+    Ok(())
+}
+
+fn check_file(path: &Path) -> Result<()> {
+    let info = fs::symlink_metadata(path).map_err(|_| Error::Storage)?;
+    if !info.is_file()
+        || info.uid() != unsafe { libc::geteuid() }
+        || info.mode() & 0o7777 != 0o600
+        || info.nlink() != 1
+    {
+        return Err(Error::Storage);
+    }
+    Ok(())
+}
+
+fn load(connection: &Connection, policy: &Policy) -> Result<Data> {
+    let (actual, body): (Vec<u8>, Vec<u8>) = connection
+        .query_row(
+            "SELECT policy, body FROM ledger WHERE id=1 AND length(policy)=32 AND length(body)<=?1",
+            [MAX_BODY as i64],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(sql)?;
+    if actual != policy_hash(policy)? {
+        return Err(Error::Authority);
+    }
+    serde_json::from_slice(&body).map_err(|_| Error::Storage)
+}
+
+fn encode(data: &Data) -> Result<Vec<u8>> {
+    let value = serde_json::to_vec(data).map_err(|_| Error::Storage)?;
+    if value.len() > MAX_BODY {
+        return Err(Error::Capacity);
+    }
+    Ok(value)
+}
+
+fn policy_hash(policy: &Policy) -> Result<[u8; 32]> {
+    digest(b"tixology/agent-provider/policy/v1\0", policy)
+}
+
+fn sql(error: rusqlite::Error) -> Error {
+    match error.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+            Error::Busy
+        }
+        _ => Error::Storage,
+    }
+}
