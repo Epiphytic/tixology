@@ -22,6 +22,7 @@ use crate::{
 
 const FORMAT: &str = "#{session_id}|#{window_id}|#{pane_id}|#{pid}|#{session_created}|#{pane_pid}|#{pane_tty}|#{@tix-terminal-cap}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_width}|#{pane_height}";
 const BUFFER: &str = "tix-terminal-delivery";
+const START_GRACE: Duration = Duration::from_millis(200);
 const TERM_GRACE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -147,29 +148,8 @@ impl Mux {
                 return Err(Error::Ambiguous);
             }
             let socket_id = socket_identity(&socket)?;
-            let status = display(&executable, &socket, raw)?;
-            if status.capability_hash != hash || status.pane.pane != raw {
-                return Err(Error::IdentityMismatch);
-            }
-            let birth = match status.status.state {
-                State::Exited(_) => None,
-                State::Running => {
-                    match process::pane_birth(status.pane.process, status.pane.server) {
-                        Ok(birth) => Some(birth),
-                        Err(error) => {
-                            let later = display(&executable, &socket, raw)?;
-                            if later.pane != status.pane
-                                || later.capability_hash != hash
-                                || later.status.state == State::Running
-                            {
-                                return Err(error);
-                            }
-                            None
-                        }
-                    }
-                }
-            };
-            Ok((socket_id, status.pane, birth))
+            let (pane, birth) = await_pane_birth(&executable, &socket, socket_id, raw, &hash)?;
+            Ok((socket_id, pane, birth))
         })();
         let (socket_id, pane, birth) = match startup {
             Ok(identity) => identity,
@@ -298,38 +278,39 @@ impl Mux {
     /// identity just before the syscall but cannot atomically compare a birth
     /// identifier with the numeric group ID.
     fn terminate_pane(&self) -> Result<()> {
-        if self.signal_live_pane(libc::SIGTERM)? && !self.wait_for_exit(TERM_GRACE)? {
-            self.signal_live_pane(libc::SIGKILL)?;
-            if !self.wait_for_exit(process::COMMAND_LIMIT)? {
-                return Err(Error::Timeout);
-            }
-        }
-        Ok(())
-    }
+        use process::PaneProcess;
 
-    fn signal_live_pane(&self, signal: i32) -> Result<bool> {
         let pane = &self.saved.pane;
-        match self.verified()?.state {
-            State::Exited(_) if process::pane_group_absent(pane.process)? => Ok(false),
-            State::Exited(_) => Err(Error::Ambiguous),
-            State::Running => {
-                let birth = self.saved.birth.ok_or(Error::IdentityMismatch)?;
-                process::signal_pane(pane.process, pane.server, birth, signal)?;
-                Ok(true)
-            }
-        }
-    }
-
-    fn wait_for_exit(&self, budget: Duration) -> Result<bool> {
-        let deadline = Instant::now() + budget;
+        let deadline = Instant::now() + process::COMMAND_LIMIT + TERM_GRACE;
+        let mut next_signal = Some(libc::SIGTERM);
+        let mut signal_at = Instant::now();
+        #[cfg(target_os = "linux")]
+        let mut notified = false;
         loop {
             if matches!(self.verified()?.state, State::Exited(_))
-                && process::pane_group_absent(self.saved.pane.process)?
+                && process::pane_group_absent(pane.process)?
             {
-                return Ok(true);
+                return Ok(());
+            }
+            if let Some(birth) = self.saved.birth {
+                let signal = next_signal.filter(|_| Instant::now() >= signal_at);
+                let observed = process::signal_pane(pane.process, pane.server, birth, signal)?;
+                if let PaneProcess::Running(_) = observed
+                    && let Some(signal) = signal
+                {
+                    next_signal = (signal == libc::SIGTERM).then_some(libc::SIGKILL);
+                    signal_at = Instant::now() + TERM_GRACE;
+                }
+                #[cfg(target_os = "linux")]
+                if observed == PaneProcess::Zombie(birth) && !notified {
+                    // Older libutempter-enabled tmux can lose SIGCHLD while
+                    // running the utmp helper. Ask the authenticated parent to reap.
+                    process::notify_zombie_parent(pane.process, pane.server, birth)?;
+                    notified = true;
+                }
             }
             if Instant::now() >= deadline {
-                return Ok(false);
+                return Err(Error::Timeout);
             }
             thread::sleep(Duration::from_millis(15));
         }
@@ -524,8 +505,50 @@ fn identifier(value: &str, prefix: char) -> bool {
     })
 }
 
-fn display(executable: &Path, socket: &Path, pane: &str) -> Result<Snapshot> {
-    socket_identity(socket)?;
+fn await_pane_birth(
+    executable: &Path,
+    socket: &Path,
+    id: Identity,
+    target: &str,
+    hash: &str,
+) -> Result<(Pane, Option<process::Birth>)> {
+    use process::PaneProcess;
+
+    let deadline = Instant::now() + START_GRACE;
+    let initial = display(executable, socket, id, target)?;
+    let pane = initial.pane;
+    let mut current = initial.status;
+    let mut current_hash = initial.capability_hash;
+    loop {
+        if pane.pane != target || current_hash != hash {
+            return Err(Error::IdentityMismatch);
+        }
+        match process::pane_process(pane.process, pane.server)? {
+            PaneProcess::Running(birth) | PaneProcess::Zombie(birth) => {
+                return Ok((pane, Some(birth)));
+            }
+            PaneProcess::Gone if matches!(current.state, State::Exited(_)) => {
+                return Ok((pane, None));
+            }
+            PaneProcess::Starting | PaneProcess::Gone => {}
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::Timeout);
+        }
+        thread::sleep(Duration::from_millis(10));
+        let later = display(executable, socket, id, target)?;
+        if later.pane != pane {
+            return Err(Error::IdentityMismatch);
+        }
+        current = later.status;
+        current_hash = later.capability_hash;
+    }
+}
+
+fn display(executable: &Path, socket: &Path, id: Identity, pane: &str) -> Result<Snapshot> {
+    if socket_identity(socket)? != id {
+        return Err(Error::IdentityMismatch);
+    }
     let mut command = client(executable, socket, true);
     command.args(["display-message", "-p", "-t", pane, FORMAT]);
     parse_snapshot(&process::run(command, &[], 2048)?)

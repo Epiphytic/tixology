@@ -211,28 +211,96 @@ pub(crate) struct Birth {
     micros: u64,
 }
 
-pub(crate) fn pane_birth(pid: u32, server: u32) -> Result<Birth> {
-    let pid = group_pid(pid)?;
-    let (birth, parent, group, session) = process_info(pid)?;
-    if parent != server || group != pid as u32 || session != pid as u32 {
-        return Err(Error::IdentityMismatch);
-    }
-    Ok(birth)
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum PaneProcess {
+    Starting,
+    Running(Birth),
+    Zombie(Birth),
+    Gone,
 }
 
-pub(crate) fn signal_pane(pid: u32, server: u32, birth: Birth, signal: i32) -> Result<()> {
-    let group = group_pid(pid)?;
-    if pane_birth(pid, server)? != birth {
+struct ProcessInfo {
+    birth: Birth,
+    parent: u32,
+    group: u32,
+    session: u32,
+    zombie: bool,
+}
+
+pub(crate) fn pane_process(pid: u32, server: u32) -> Result<PaneProcess> {
+    let Some(info) = process_info(group_pid(pid)?)? else {
+        return Ok(PaneProcess::Gone);
+    };
+    if info.parent != server {
         return Err(Error::IdentityMismatch);
     }
-    // SAFETY: This is the verified, same-account pane leader's own group.
-    // killpg has no portable birth-ID argument. The final kernel identity
-    // check is immediately before this call.
-    if unsafe { libc::killpg(group, signal) } != 0
-        && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(Error::Ambiguous);
+    if info.group != pid || info.session != pid {
+        return Ok(PaneProcess::Starting);
     }
+    Ok(if info.zombie {
+        PaneProcess::Zombie(info.birth)
+    } else {
+        PaneProcess::Running(info.birth)
+    })
+}
+
+pub(crate) fn signal_pane(
+    pid: u32,
+    server: u32,
+    birth: Birth,
+    signal: Option<i32>,
+) -> Result<PaneProcess> {
+    let group = group_pid(pid)?;
+    let observed = pane_process(pid, server)?;
+    match observed {
+        PaneProcess::Gone => return Ok(observed),
+        PaneProcess::Zombie(actual) if actual == birth => return Ok(observed),
+        PaneProcess::Running(actual) if actual == birth => {}
+        _ => return Err(Error::IdentityMismatch),
+    }
+    if let Some(signal) = signal {
+        // SAFETY: This is the verified, same-account pane leader's own group.
+        // killpg cannot compare a birth ID atomically with the numeric group ID.
+        if unsafe { libc::killpg(group, signal) } != 0 {
+            return if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                Ok(PaneProcess::Gone)
+            } else {
+                Err(Error::Ambiguous)
+            };
+        }
+    }
+    Ok(observed)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn notify_zombie_parent(pid: u32, server: u32, birth: Birth) -> Result<()> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    let parent = group_pid(server)?;
+    // SAFETY: pidfd_open takes a validated PID and flags zero.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, parent, 0u32) };
+    if fd < 0 {
+        // Older or restricted kernels may not provide pidfds. The caller
+        // still requires positive termination evidence before removing state.
+        return Ok(());
+    }
+    // SAFETY: A successful pidfd_open returns a fresh, owned descriptor.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) };
+    if pane_process(pid, server)? != PaneProcess::Zombie(birth) {
+        return Ok(());
+    }
+    // Validate parentage after acquiring the handle. The same unreaped child
+    // still belongs to this server, and pidfd signalling cannot reach a reused PID.
+    // SAFETY: The pidfd is live and a null siginfo requests default SIGCHLD data.
+    unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            libc::SIGCHLD,
+            std::ptr::null::<libc::siginfo_t>(),
+            0u32,
+        )
+    };
     Ok(())
 }
 
@@ -256,16 +324,27 @@ fn group_pid(pid: u32) -> Result<libc::pid_t> {
 }
 
 #[cfg(target_os = "linux")]
-fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
+fn process_info(pid: libc::pid_t) -> Result<Option<ProcessInfo>> {
     let path = PathBuf::from(format!("/proc/{pid}/stat"));
-    let file = fs::File::open(path).map_err(|_| Error::IdentityMismatch)?;
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(Error::IdentityMismatch),
+    };
     if file.metadata().map_err(|_| Error::IdentityMismatch)?.uid() != uid() {
         return Err(Error::IdentityMismatch);
     }
     let mut data = Vec::new();
-    file.take(4097)
-        .read_to_end(&mut data)
-        .map_err(|_| Error::IdentityMismatch)?;
+    file.take(4097).read_to_end(&mut data).or_else(|error| {
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            Ok(0)
+        } else {
+            Err(Error::IdentityMismatch)
+        }
+    })?;
+    if data.is_empty() {
+        return Ok(None);
+    }
     if data.len() > 4096 {
         return Err(Error::IdentityMismatch);
     }
@@ -277,9 +356,6 @@ fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
     let rest = str::from_utf8(&data[end + 1..]).map_err(|_| Error::IdentityMismatch)?;
     let mut fields = rest.split_whitespace();
     let state = fields.next().ok_or(Error::IdentityMismatch)?;
-    if matches!(state, "Z" | "X") {
-        return Err(Error::IdentityMismatch);
-    }
     let (parent, group, session) = {
         let mut field = || {
             fields
@@ -293,19 +369,20 @@ fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
         .nth(15)
         .and_then(|value| value.parse::<u64>().ok())
         .ok_or(Error::IdentityMismatch)?;
-    Ok((
-        Birth {
+    Ok(Some(ProcessInfo {
+        birth: Birth {
             seconds_or_ticks: ticks,
             micros: 0,
         },
         parent,
         group,
         session,
-    ))
+        zombie: matches!(state, "Z" | "X"),
+    }))
 }
 
 #[cfg(target_os = "macos")]
-fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
+fn process_info(pid: libc::pid_t) -> Result<Option<ProcessInfo>> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
     let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
     // SAFETY: The kernel receives writable storage of the exact requested size.
@@ -319,7 +396,11 @@ fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
         )
     };
     if length != size {
-        return Err(Error::IdentityMismatch);
+        return if length <= 0 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            Ok(None)
+        } else {
+            Err(Error::IdentityMismatch)
+        };
     }
     // SAFETY: The kernel reported writing the full structure.
     let info = unsafe { info.assume_init() };
@@ -327,20 +408,27 @@ fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
         return Err(Error::IdentityMismatch);
     }
     // SAFETY: getsid requires only the numeric process identifier.
-    let session =
-        u32::try_from(unsafe { libc::getsid(pid) }).map_err(|_| Error::IdentityMismatch)?;
-    Ok((
-        Birth {
+    let session = unsafe { libc::getsid(pid) };
+    if session < 0 {
+        return if io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            Ok(None)
+        } else {
+            Err(Error::IdentityMismatch)
+        };
+    }
+    Ok(Some(ProcessInfo {
+        birth: Birth {
             seconds_or_ticks: info.pbi_start_tvsec,
             micros: info.pbi_start_tvusec,
         },
-        info.pbi_ppid,
-        info.pbi_pgid,
-        session,
-    ))
+        parent: info.pbi_ppid,
+        group: info.pbi_pgid,
+        session: session as u32,
+        zombie: info.pbi_status == libc::SZOMB,
+    }))
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn process_info(_: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
+fn process_info(_: libc::pid_t) -> Result<Option<ProcessInfo>> {
     Err(Error::Unsupported)
 }

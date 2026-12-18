@@ -1,10 +1,7 @@
 use std::{
     env, fs,
     io::{self, Read, Write},
-    os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt},
-        net::UnixListener,
-    },
+    os::unix::{fs::PermissionsExt, net::UnixListener},
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -44,7 +41,7 @@ impl Fixture {
 
     fn command(&self, mode: &str) -> CommandSpec {
         let directory = self.root();
-        fs::write(directory.join("terminal-child-mode"), mode).unwrap();
+        publish(&directory.join("terminal-child-mode"), mode.as_bytes());
         let executable = directory.join("terminal-child");
         fs::copy(env::current_exe().unwrap(), &executable).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -55,6 +52,13 @@ impl Fixture {
         let path = self.root().join(name);
         until(|| fs::read(&path).ok())
     }
+}
+
+fn publish(path: &Path, bytes: &[u8]) {
+    let parent = path.parent().filter(|path| !path.as_os_str().is_empty());
+    let mut file = tempfile::NamedTempFile::new_in(parent.unwrap_or(Path::new("."))).unwrap();
+    file.write_all(bytes).unwrap();
+    file.persist(path).unwrap();
 }
 
 fn child_spec(directory: PathBuf) -> CommandSpec {
@@ -113,6 +117,10 @@ fn terminal_fixture_process() {
     let Ok(mode) = fs::read_to_string("terminal-child-mode") else {
         return;
     };
+    if mode == "early-exit" {
+        until(|| Path::new("exit-child").exists().then_some(()));
+        std::process::exit(7);
+    }
     let mut term = std::mem::MaybeUninit::uninit();
     // SAFETY: The fixture is running with its stdin connected to a PTY.
     unsafe {
@@ -130,7 +138,10 @@ fn terminal_fixture_process() {
             libc::signal(libc::SIGTERM, libc::SIG_IGN);
             libc::alarm(4);
         }
-        fs::write("stubborn-pid", std::process::id().to_string()).unwrap();
+        publish(
+            Path::new("stubborn-pid"),
+            std::process::id().to_string().as_bytes(),
+        );
         loop {
             // SAFETY: Only this isolated fixture process waits here.
             unsafe { libc::pause() };
@@ -140,10 +151,14 @@ fn terminal_fixture_process() {
         let row = format!("{}\r\n", "x".repeat(490));
         io::stdout().write_all(row.repeat(180).as_bytes()).unwrap();
         io::stdout().flush().unwrap();
-        fs::write("large-ready", b"ready").unwrap();
-        let mut rest = [0];
-        let _ = io::stdin().read(&mut rest);
-        return;
+        publish(Path::new("large-ready"), b"ready");
+        // SAFETY: This fixture stays alive for the stop test, with a watchdog.
+        unsafe {
+            libc::alarm(12);
+            loop {
+                libc::pause();
+            }
+        }
     }
     let bracket = mode == "tmux";
     let mut stdin = io::stdin().lock();
@@ -159,7 +174,7 @@ fn terminal_fixture_process() {
         }
         assert!(response.starts_with(b"\x1b[") && response.ends_with(b"R"));
     }
-    fs::write("ready", b"ready").unwrap();
+    publish(Path::new("ready"), b"ready");
     let mut buffer = vec![0; PASTE.len() + if bracket { 12 } else { 0 }];
     stdin.read_exact(&mut buffer).unwrap();
     let mut size = std::mem::MaybeUninit::<libc::winsize>::uninit();
@@ -171,11 +186,14 @@ fn terminal_fixture_process() {
         );
         size.assume_init()
     };
-    fs::write("size", format!("{}x{}", size.ws_col, size.ws_row)).unwrap();
-    fs::write("received", buffer).unwrap();
+    publish(
+        Path::new("size"),
+        format!("{}x{}", size.ws_col, size.ws_row).as_bytes(),
+    );
+    publish(Path::new("received"), &buffer);
     let mut interrupt = [0; 1];
     stdin.read_exact(&mut interrupt).unwrap();
-    fs::write("interrupt", interrupt).unwrap();
+    publish(Path::new("interrupt"), &interrupt);
     std::process::exit(7);
 }
 
@@ -384,14 +402,10 @@ fn terminal_creator_process() {
     )
     .unwrap();
     let checkpoint = session.checkpoint().unwrap();
-    let file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(root.join("checkpoint.json"))
-        .unwrap();
-    serde_json::to_writer(&file, &checkpoint).unwrap();
-    file.sync_all().unwrap();
+    publish(
+        &root.join("checkpoint.json"),
+        &serde_json::to_vec(&checkpoint).unwrap(),
+    );
 }
 
 #[test]
@@ -432,6 +446,59 @@ fn wrong_capability_and_replaced_socket_are_refused_without_recreating() {
     assert!(matches!(missing, Err(Error::MissingSocket)));
     assert!(matches!(replaced, Err(Error::IdentityMismatch)));
     assert_eq!(session.0.inspect().unwrap().state, State::Running);
+    session.0.stop().unwrap();
+}
+
+#[test]
+fn startup_rechecks_an_authenticated_pane_with_a_stale_running_report() {
+    let Some(executable) = tmux_binary() else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let wrapper = fixture.root().join("tmux");
+    let real = fixture.root().join("tmux.real");
+    fs::copy(executable, &real).unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o700)).unwrap();
+    // Replay an authenticated running report twice after the real child exits.
+    fs::write(
+        &wrapper,
+        br#"#!/bin/sh
+if test "$7" = display-message; then
+    if ! test -f "$0.snapshot"; then
+        "$0.real" "$@" > "$0.snapshot" || exit 1
+        : > "${0%/*}/exit-child"
+        while ! "$0.real" "$@" | awk -F '|' '$9 == 1 { found = 1 } END { exit !found }'; do
+            sleep 0.01
+        done
+        cat "$0.snapshot"
+        exit
+    fi
+    if ! test -f "$0.replayed"; then
+        : > "$0.replayed"
+        cat "$0.snapshot"
+        exit
+    fi
+fi
+exec "$0.real" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut session = Owned(
+        Session::start(
+            Backend::Tmux {
+                executable: wrapper,
+            },
+            &fixture.root(),
+            &fixture.command("early-exit"),
+            START,
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        session.0.inspect().unwrap().state,
+        State::Exited(Exit::Code(7))
+    );
     session.0.stop().unwrap();
 }
 
