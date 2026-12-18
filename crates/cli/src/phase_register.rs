@@ -3,14 +3,17 @@ use serde_json::json;
 
 use crate::{
     CliError, Credentials, Request, failure, input_error,
-    scoped_operation::{self, Reply},
+    scoped_operation::{self, Reply, SendError},
     unknown_outcome, validate_id, validate_path,
 };
 
 #[derive(Args)]
+#[command(
+    after_long_help = "Registration requires scoped workflow approval authority on the chosen path. The path may contain no tasks."
+)]
 pub(crate) struct Register {
     id: String,
-    /// Existing non-root subtree, for example /task/release/
+    /// Canonical non-root task path, for example /task/release/
     #[arg(long)]
     path: String,
 }
@@ -22,10 +25,10 @@ impl Register {
         project: &str,
         credentials: &Credentials,
     ) -> Result<(), CliError> {
-        self.apply(|request| scoped_operation::once(request, origin, project, credentials))
+        self.apply(|request| scoped_operation::classified(request, origin, project, credentials))
     }
 
-    fn apply(self, send: impl FnOnce(Request) -> Result<Reply, CliError>) -> Result<(), CliError> {
+    fn apply(self, send: impl FnOnce(Request) -> Result<Reply, SendError>) -> Result<(), CliError> {
         validate_id(&self.id).map_err(input_error)?;
         validate_path(&self.path).map_err(input_error)?;
         if !self.path.starts_with("/task/") || self.path == "/task/" {
@@ -43,11 +46,17 @@ impl Register {
             "/phases",
             json!({"id":self.id,"path":self.path}),
         ))
-        .map_err(|_| unknown())?;
+        .map_err(|error| {
+            if error.uncertain {
+                unknown()
+            } else {
+                error.error
+            }
+        })?;
         match reply.status {
             403 | 404 => {
                 return Err(failure(format!(
-                    "HTTP {}: verify the task subtree and request scoped workflow approval authority on {} before registering the phase",
+                    "HTTP {}: register a valid non-root task path, which may contain no tasks. Request scoped workflow approval authority on {}",
                     reply.status, self.path
                 )));
             }
@@ -115,5 +124,41 @@ mod tests {
                 2
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod send_failure_tests {
+    use super::*;
+
+    #[test]
+    fn ux_phase_preserves_presend_guidance_but_holds_ambiguous_registration() {
+        let args = || Register {
+            id: "phase".into(),
+            path: "/task/phase/".into(),
+        };
+        let (code, error) = args()
+            .apply(|_| {
+                Err(SendError {
+                    error: failure("signing session is unavailable or has expired"),
+                    uncertain: false,
+                })
+            })
+            .unwrap_err();
+        assert_eq!(code, 1);
+        assert_eq!(
+            error.to_string(),
+            "signing session is unavailable or has expired"
+        );
+        let (code, error) = args()
+            .apply(|_| {
+                Err(SendError {
+                    error: failure("transport disconnected"),
+                    uncertain: true,
+                })
+            })
+            .unwrap_err();
+        assert_eq!(code, 3);
+        assert!(error.to_string().contains("tix phase status"));
     }
 }

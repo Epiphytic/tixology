@@ -322,7 +322,7 @@ enum MirrorCommand {
 
 #[derive(Subcommand)]
 enum PhaseCommand {
-    /// Register an existing task subtree as a workflow phase
+    /// Register a task path as a workflow phase
     Register(phase_register::Register),
     /// Validate a versioned plan and print its proposed changes and digest
     Preview {
@@ -658,7 +658,7 @@ enum Command {
     Status { id: String },
     /// Stream committed task status changes as newline-delimited JSON
     #[command(
-        after_long_help = "Watch the dispatch queue with --queue tasks. The only status filter for that queue is open. For proposal approvals use tix approvals list --wait."
+        after_long_help = "Watch the dispatch queue with --queue tasks. Use --task or --branch to filter by status. For proposal approvals use tix approvals list --wait."
     )]
     Watch {
         /// Watch one task by ID
@@ -1683,6 +1683,26 @@ fn http_exchange_inner(
     retrying: bool,
     signed_headers: &mut Option<http::HeaderMap>,
 ) -> std::result::Result<HttpResponse, AttemptFailure> {
+    http_exchange_tracked(
+        request,
+        url,
+        credentials,
+        deadline,
+        retrying,
+        signed_headers,
+        None,
+    )
+}
+
+fn http_exchange_tracked(
+    request: &Request,
+    url: &Url,
+    credentials: &Credentials,
+    deadline: Option<std::time::Instant>,
+    retrying: bool,
+    signed_headers: &mut Option<http::HeaderMap>,
+    issued: Option<&std::cell::Cell<bool>>,
+) -> std::result::Result<HttpResponse, AttemptFailure> {
     recovery_budget::with_attempt(deadline, |deadline| {
         #[cfg(all(test, unix))]
         let action_loss = action_response_loss::Armed::select(request, url, credentials)?;
@@ -1715,14 +1735,25 @@ fn http_exchange_inner(
                     return Err(AttemptFailure::Transient(retry::Transient::expired()));
                 }
                 let agent = http_agent_tls(url, timeout, tls);
+                let send = |issued: Option<&std::cell::Cell<bool>>| {
+                    if let Some(issued) = issued {
+                        issued.set(true);
+                    }
+                };
                 match request.body.as_ref() {
-                    Some(body) => agent.run(
-                        outgoing
+                    Some(body) => {
+                        let outgoing = outgoing
                             .header(CONTENT_TYPE, request.content_type)
                             .body(body.as_slice())
-                            .map_err(input_error)?,
-                    ),
-                    None => agent.run(outgoing.body(()).map_err(input_error)?),
+                            .map_err(input_error)?;
+                        send(issued);
+                        agent.run(outgoing)
+                    }
+                    None => {
+                        let outgoing = outgoing.body(()).map_err(input_error)?;
+                        send(issued);
+                        agent.run(outgoing)
+                    }
                 }
                 .map_err(|error| http_transport_error(error, false))
             };
@@ -1743,6 +1774,9 @@ fn http_exchange_inner(
         let mut response = attempt(None)?;
         if let Some(nonce) = resource_challenge(credentials, response.status(), response.headers())
         {
+            if let Some(issued) = issued {
+                issued.set(false);
+            }
             response = attempt(Some(nonce))?;
         }
         #[cfg(all(test, unix))]
@@ -1762,8 +1796,11 @@ fn watch_queue(value: &str) -> std::result::Result<String, &'static str> {
 }
 
 fn validate_watch_queue(queue: Option<&str>, status: Option<&str>) -> Result<()> {
-    if queue.is_some() && status.is_some_and(|status| status != "open") {
-        return Err("watch --queue tasks only accepts --status open. Use --task or --branch for other statuses".into());
+    if queue.is_some() && status.is_some() {
+        return Err(
+            "watch --queue tasks cannot use --status. Use --task or --branch to filter by status"
+                .into(),
+        );
     }
     Ok(())
 }

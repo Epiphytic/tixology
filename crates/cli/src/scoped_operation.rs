@@ -4,7 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{AttemptFailure, CliError, Credentials, Request, failure, http_exchange, input_error};
+use crate::{
+    AttemptFailure, CliError, Credentials, Request, failure, http_exchange_tracked, input_error,
+};
 
 pub(super) struct Reply {
     pub status: u16,
@@ -19,18 +21,48 @@ pub(super) fn once(
     project: &str,
     credentials: &Credentials,
 ) -> Result<Reply, CliError> {
+    classified(request, origin, project, credentials).map_err(|error| error.error)
+}
+
+pub(super) struct SendError {
+    pub error: CliError,
+    pub uncertain: bool,
+}
+
+pub(super) fn classified(
+    request: Request,
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+) -> Result<Reply, SendError> {
     const LIMIT: usize = 512 * 1024;
-    let url = request.url(origin, project).map_err(input_error)?;
-    let mut response = http_exchange(
+    let url = request.url(origin, project).map_err(|error| SendError {
+        error: input_error(error),
+        uncertain: false,
+    })?;
+    let issued = std::cell::Cell::new(false);
+    let mut response = http_exchange_tracked(
         &request,
         &url,
         credentials,
         Some(Instant::now() + Duration::from_secs(10)),
         false,
+        &mut None,
+        Some(&issued),
     )
     .map_err(|error| match error {
-        AttemptFailure::Terminal { error, .. } => error,
-        AttemptFailure::Transient(error) => error.error,
+        AttemptFailure::Terminal { error, .. } => SendError {
+            error,
+            uncertain: issued.get(),
+        },
+        AttemptFailure::Transient(error) if error.not_sent => SendError {
+            error: failure(format!("request could not be sent ({})", error.reason)),
+            uncertain: false,
+        },
+        AttemptFailure::Transient(error) => SendError {
+            error: error.error,
+            uncertain: issued.get(),
+        },
     })?;
     let status = response.status().as_u16();
     let mut bytes = Vec::new();

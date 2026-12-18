@@ -7,7 +7,7 @@ fn ux_stage_one_accepts_json_flags_and_watch_queue() {
         vec!["tix", "blocked", "--json"],
         vec!["tix", "why", "task", "--json"],
         vec!["tix", "graph", "dependencies", "--task", "task", "--json"],
-        vec!["tix", "watch", "--queue", "tasks", "--status", "open"],
+        vec!["tix", "watch", "--queue", "tasks"],
         vec!["tix", "report", "--help"],
         vec!["tix", "renew", "task"],
     ] {
@@ -25,12 +25,11 @@ fn ux_stage_one_accepts_json_flags_and_watch_queue() {
 
 #[test]
 fn ux_stage_one_keeps_queue_and_status_on_the_watch_route() {
-    let args =
-        Options::try_parse_from(["tix", "watch", "--queue", "tasks", "--status", "open"]).unwrap();
+    let args = Options::try_parse_from(["tix", "watch", "--queue", "tasks"]).unwrap();
     let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
     assert_eq!(
         args.command.request(&credentials).unwrap().route,
-        "/watch?queue=tasks&status=open"
+        "/watch?queue=tasks"
     );
     for selector in ["--task", "--branch"] {
         assert!(
@@ -114,4 +113,9 @@ fn ux_stage_two_has_review_and_phase_registration_parsers() {
         .err()
         .unwrap();
     assert!(error.to_string().contains("tix approvals list --wait"));
+}
+
+#[test]
+fn ux_phase_queue_refuses_every_explicit_status() {
+    assert!(validate_watch_queue(Some("tasks"), Some("open")).is_err());
 }
