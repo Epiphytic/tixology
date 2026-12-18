@@ -364,7 +364,10 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         now,
         operator: server.operator,
     };
-    if !deployment && request.method == "GET" && request.route.split('?').next() == Some("/watch") {
+    if !deployment
+        && request.method == "GET"
+        && tixology_domain::WatchFilter::is_route(&request.route)
+    {
         return watch::upgrade(
             parts,
             server.store,

@@ -25,6 +25,71 @@ enum Scope {
     Approvals,
     TaskQueue,
     Dispatch(DispatchScope),
+    Managed(ManagedScope),
+}
+
+const MANAGED_WATCH_SUFFIX: &str = "/managed-events/watch";
+const MANAGED_WATCH_SECONDS: i64 = 30;
+
+#[derive(Debug, Deserialize, Serialize)]
+struct ManagedScope {
+    task: String,
+    publisher: String,
+    generation: u64,
+}
+
+impl ManagedScope {
+    fn task(path: &str) -> Option<&str> {
+        path.strip_prefix("/tasks/")?
+            .strip_suffix(MANAGED_WATCH_SUFFIX)
+    }
+
+    fn parse(task: &str, query: &str) -> Result<Self, Failure> {
+        validate_id(task)?;
+        let invalid =
+            || Failure::bad_request("managed event watches require publisher and generation");
+        let mut publisher = None;
+        let mut generation = None;
+        for parameter in query.split('&') {
+            let (name, value) = parameter.split_once('=').ok_or_else(invalid)?;
+            match name {
+                "publisher" if publisher.is_none() => publisher = Some(value),
+                "generation" if generation.is_none() => generation = Some(value),
+                _ => return Err(invalid()),
+            }
+        }
+        let publisher = publisher
+            .filter(|key| tixology_identity::managed_authority::valid_principal(key))
+            .ok_or_else(invalid)?;
+        let text = generation.ok_or_else(invalid)?;
+        let generation = text
+            .parse::<i64>()
+            .ok()
+            .filter(|value| *value > 0 && value.to_string() == text)
+            .ok_or_else(invalid)? as u64;
+        Ok(Self {
+            task: task.into(),
+            publisher: publisher.into(),
+            generation,
+        })
+    }
+
+    fn candidate(&self, event: &WatchEvent) -> bool {
+        event.status == "managed_stream"
+            && event.id == self.task
+            && event
+                .path
+                .strip_prefix("/managed-stream/")
+                .is_some_and(|path| {
+                    path.split_once('/')
+                        .is_some_and(|(publisher, _)| publisher == self.publisher)
+                })
+    }
+
+    fn matches_generation(&self, event: &WatchEvent) -> bool {
+        self.candidate(event)
+            && event.path == format!("/managed-stream/{}/{}/", self.publisher, self.generation)
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -176,9 +241,38 @@ pub struct WatchEvent {
 }
 
 impl WatchFilter {
+    pub fn is_route(route: &str) -> bool {
+        let path = route.split('?').next().unwrap_or_default();
+        path == "/watch" || ManagedScope::task(path).is_some()
+    }
+
+    pub fn is_managed(&self) -> bool {
+        matches!(self.scope, Scope::Managed(_))
+    }
+
+    /// A managed watch is a one-shot hint. Reconnect with a freshly signed
+    /// request when its subscription deadline elapses.
+    pub fn deadline(&self, credential: Option<i64>, valid_until: i64, now: i64) -> Option<i64> {
+        if self.is_managed() {
+            credential
+                .into_iter()
+                .chain([valid_until, now.saturating_add(MANAGED_WATCH_SECONDS)])
+                .min()
+        } else {
+            credential
+        }
+    }
+
     /// Parse the exact signed request route. Watch query values are canonical
     /// IDs and paths, so they need no URL decoding.
     pub fn parse(route: &str) -> Result<Self, Failure> {
+        let (path, arguments) = route.split_once('?').unwrap_or((route, ""));
+        if let Some(task) = ManagedScope::task(path) {
+            return Ok(Self {
+                scope: Scope::Managed(ManagedScope::parse(task, arguments)?),
+                status: None,
+            });
+        }
         if route == "/watch?queue=approvals" {
             return Ok(Self {
                 scope: Scope::Approvals,
@@ -274,6 +368,7 @@ impl WatchFilter {
                         && scope.task.as_ref().is_none_or(|id| *id == event.id)
                 }
                 Scope::Approvals => event.path == "/approvals/",
+                Scope::Managed(scope) => scope.candidate(event),
             }
     }
 }
@@ -320,6 +415,17 @@ pub fn authorize_federated_watch(
             };
         }
         Scope::Dispatch(scope) => return scope.authorize(db, principal, now, evidence).map(drop),
+        Scope::Managed(scope) => {
+            return crate::authorize_managed_stream_read(
+                db,
+                principal,
+                &scope.task,
+                &scope.publisher,
+                scope.generation,
+                now,
+                evidence,
+            );
+        }
         Scope::TaskQueue => {
             let pool_reads =
                 crate::pools::pool_reads(db, now, principal, Some("task"), None, evidence)?;
@@ -374,6 +480,10 @@ pub fn authorize_federated_watch_event(
     }
     if event.status == "authority" {
         return authorize_federated_watch(db, principal, filter, now, evidence).map(|()| false);
+    }
+    if let Scope::Managed(scope) = &filter.scope {
+        authorize_federated_watch(db, principal, filter, now, evidence)?;
+        return Ok(scope.matches_generation(event));
     }
     if let Scope::Dispatch(scope) = &filter.scope {
         let phase = scope.authorize(db, principal, now, evidence)?;
@@ -454,7 +564,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
     let queue_schema = db
         .query(
             "SELECT name FROM sqlite_schema
-         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty', 'task_deferrals')",
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty', 'task_deferrals', 'managed_stream_watch_dirty')",
             &[],
         )
         .map_err(|_| Failure::internal())?;
@@ -537,6 +647,17 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         );
         db.query("DELETE FROM workflow_dispatch_dirty", &[])
             .map_err(|_| Failure::internal())?;
+    }
+    if queue_schema
+        .iter()
+        .any(|row| row["name"] == "managed_stream_watch_dirty")
+    {
+        rows.extend(db.query(
+            "DELETE FROM managed_stream_watch_dirty WHERE true
+         RETURNING task_id AS id, '/managed-stream/' || publisher || '/' || generation || '/' AS path,
+                   'managed_stream' AS status",
+            &[],
+        ).map_err(|_| Failure::internal())?);
     }
     rows.into_iter()
         .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
@@ -692,6 +813,56 @@ mod dispatch_watch_tests {
             "/watch?phase=release&stage=review&stage=build",
         ] {
             assert!(WatchFilter::parse(invalid).is_err(), "{invalid}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod managed_watch_tests {
+    use super::*;
+
+    #[test]
+    fn managed_watch_is_canonical_and_does_not_leak_to_legacy_watchers() {
+        let key = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
+        let other = tixology_identity::public_key(&format!("{:064x}", 3)).unwrap();
+        let route = format!("/tasks/target/managed-events/watch?publisher={key}&generation=1");
+        let filter = WatchFilter::parse(&route).unwrap();
+        let legacy = WatchFilter::parse("/watch?task=target").unwrap();
+        let event = WatchEvent {
+            id: "target".into(),
+            path: format!("/managed-stream/{key}/1/"),
+            status: "managed_stream".into(),
+        };
+        assert!(filter.matches(&event));
+        assert!(!legacy.matches(&event));
+        let Scope::Managed(scope) = &filter.scope else {
+            panic!("expected managed selector");
+        };
+        assert!(scope.matches_generation(&event));
+        let newer_generation = WatchEvent {
+            id: event.id.clone(),
+            path: format!("/managed-stream/{key}/2/"),
+            status: event.status.clone(),
+        };
+        assert!(filter.matches(&newer_generation));
+        assert!(!scope.matches_generation(&newer_generation));
+        assert!(!filter.matches(&WatchEvent {
+            path: format!("/managed-stream/{other}/1/"),
+            ..event
+        }));
+        assert_eq!(filter.deadline(None, 110, 100), Some(110));
+        assert_eq!(filter.deadline(None, 160, 100), Some(130));
+        assert_eq!(filter.deadline(Some(105), 160, 100), Some(105));
+        assert_eq!(legacy.deadline(None, 110, 100), None);
+        for invalid in [
+            route.replace("generation=1", "generation=01"),
+            route.replace("generation=1", "generation=0"),
+            route.replace("generation=1", "generation=9223372036854775808"),
+            route.replace(&key, &key.to_uppercase()),
+            format!("{route}&generation=2"),
+            format!("{route}&status=open"),
+        ] {
+            assert!(WatchFilter::parse(&invalid).is_err(), "{invalid}");
         }
     }
 }

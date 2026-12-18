@@ -307,7 +307,8 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         )
         && principal == operator;
     let upgrade = method == "GET"
-        && matches!(route.split('?').next(), Some("watch" | "secrets/relay"))
+        && (WatchFilter::is_route(&relative_route)
+            || route.split('?').next() == Some("secrets/relay"))
         && request
             .headers()
             .get("upgrade")?
@@ -383,6 +384,8 @@ fn error_response(message: &str, status: u16) -> Result<Response> {
 
 // Keep the existing tag so alarms can still find hibernating sockets.
 const EXPIRING_WATCH_TAG: &str = "jwt-expiry";
+const MANAGED_WATCH_TAG: &str = "managed-watch";
+const MAX_MANAGED_WATCHES: usize = 64;
 
 #[derive(Serialize, Deserialize)]
 struct Subscription {
@@ -529,7 +532,7 @@ impl DurableObject for Project {
         if matches!(snapshot, AuthoritySnapshot::Pending) {
             return error_response("deployment authority synchronization pending", 503);
         }
-        if input.method == "GET" && input.route.split('?').next() == Some("/watch") {
+        if input.method == "GET" && WatchFilter::is_route(&input.route) {
             let snapshot = if projection_events.is_empty() {
                 snapshot
             } else {
@@ -1034,7 +1037,19 @@ impl Project {
                 return Ok(Response::from_json(&failure.body)?.with_status(failure.status));
             }
         };
-        if let Some(expiry) = input.credential_expires_at {
+        let managed = filter.is_managed();
+        if managed
+            && live_watches(self.state.get_websockets_with_tag(MANAGED_WATCH_TAG)).count()
+                >= MAX_MANAGED_WATCHES
+        {
+            return error_response("project managed watch limit reached", 429);
+        }
+        let credential_expires_at = filter.deadline(
+            input.credential_expires_at,
+            input.valid_until,
+            unix_seconds(),
+        );
+        if let Some(expiry) = credential_expires_at {
             let deadline = project_deadline(&Sqlite(sql))?;
             let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
             // Finish writing the alarm before accepting a socket that depends on it.
@@ -1073,7 +1088,7 @@ impl Project {
             filter,
             mechanism: input.mechanism,
             evidence: input.evidence,
-            credential_expires_at: input.credential_expires_at,
+            credential_expires_at,
         };
         // Workerd's structured-clone attachment limit is 16 KiB; leave room
         // for the structured-clone encoding overhead.
@@ -1081,7 +1096,10 @@ impl Project {
             return error_response("watch membership evidence too large", 413);
         }
         let pair = WebSocketPair::new()?;
-        if input.credential_expires_at.is_some() {
+        if managed {
+            self.state
+                .accept_websocket_with_tags(&pair.server, &[EXPIRING_WATCH_TAG, MANAGED_WATCH_TAG]);
+        } else if credential_expires_at.is_some() {
             self.state
                 .accept_websocket_with_tags(&pair.server, &[EXPIRING_WATCH_TAG]);
         } else {
@@ -1184,6 +1202,11 @@ impl Project {
                     .is_some_and(|expires| unix_seconds() >= expires)
                 {
                     let _ = socket.close(Some(4003), Some("access ended"));
+                    break;
+                }
+                if subscription.filter.is_managed() {
+                    let _ = socket.send(&serde_json::json!({"type":"wake"}));
+                    let _ = socket.close(Some(1000), Some("refresh required"));
                     break;
                 }
                 let sent = if event.path == "/approvals/" {

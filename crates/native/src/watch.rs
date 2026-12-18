@@ -141,6 +141,11 @@ pub(crate) async fn upgrade(
         Ok(filter) => Arc::new(filter),
         Err(failure) => return domain_error(failure),
     };
+    let credential_expires_at = filter.deadline(
+        credential_expires_at,
+        request.valid_until,
+        crate::unix_seconds(),
+    );
     let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(ws) => ws,
         Err(rejection) => return rejection.into_response(),
@@ -249,7 +254,9 @@ async fn deliver(
                         break access_ended;
                     }
                 }
-                let payload = if event.path == "/approvals/" {
+                let payload = if filter.is_managed() {
+                    r#"{"type":"wake"}"#.to_owned()
+                } else if event.path == "/approvals/" {
                     r#"{"status":"approvals"}"#.to_owned()
                 } else {
                     serde_json::to_string(event.as_ref()).expect("serialize watch event")
@@ -261,6 +268,9 @@ async fn deliver(
                 };
                 if !matches!(sent, Ok(Ok(()))) {
                     return;
+                }
+                if filter.is_managed() {
+                    break (1000, "refresh required");
                 }
             }
         }
