@@ -294,7 +294,18 @@ tx:externalRecordReferences a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
+tx:managedEventContracts a tx:Capability ;
+    rdfs:label "Validate managed events, replay and command receipts" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:comment "Enable managed-events in the workflow library to validate version 1 event, command and receipt envelopes in memory. Reject unknown fields. Bind each stream to a scope, canonical resource IRI in that project and positive generation. Require a matching cursor, contiguous sequence from one, actor, correlation, operation key, exclusive expiry in Unix milliseconds and SHA-256 of the exact payload. Limit subjects to 1024 bytes, tokens to 256 visible ASCII bytes and payloads to 65536 bytes. An exact duplicate can be recognized after expiry. Reject conflicting sequences, reused keys for the same kind and gaps. Stop admission at the configured capacity of at most 4096 records. Return borrowed pages of up to 256 envelopes strictly after a cursor, starting at zero. Track delivery separately from a terminal result. Restore interrupted sends as uncertain. Permit a retry only with authoritative evidence of no effect for the current attempt and before expiry. Match terminal receipts by stream, correlation, operation key, later sequence and digest of succeeded, failed or rejected. Hosts supply authentication, authorization, time, durable state and transport. Existing watch and action cursors stay separate." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/events.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/replay.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/lifecycle.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_events.rs> .
+
 tx:managedResourceModel a tx:Capability ;
+    rdfs:seeAlso tx:managedEventContracts ;
     rdfs:label "Model project resources and trace artifacts to a session" ;
     tx:partOf tx:projectPurpose ;
     rdfs:comment "The ontology library with the render feature models project snapshots separately from ticket and repository graphs. Use a canonical IRI under urn:tixology:managed:resource/ with encoded project, fixed kind and encoded public ID. Distinguish provider ownership from host placement. An agent may supervise an agent or service. Ownership and supervision confer no authority. Track installation intent (active or retired) independently of observation (running or stopped). Preserve placements and assignments across replacement sessions. On reload, reject duplicate assertions, dangling or cross-project links, invalid types or states, cycles in supervision or previousSession and incomplete artifact lineage. Follow artifactRun, runCommand and commandSession to return only the outputs of the requested session. Keep heartbeat samples outside RDF. Within one supervisor lifetime only activation allocates a bounded slot or replaces its generation. Accept increasing sequences for that generation, retain only the latest and free the slot on matching retirement. This contract does not provision hosts." ;

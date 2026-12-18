@@ -104,7 +104,9 @@ tx:history tx:includes tx:managedResourceModelChange .
 
 tx:managedResourceModelChange a tx:PullRequest ;
     rdfs:label "feat(ontology): model managed resource identities and session lineage" ;
-    tx:number 507 ; tx:state "open" ;
+    tx:number 507 ; tx:state "merged" ;
+    tx:mergeCommit commit:b3dc81675fee8fbef27ac0300cb58d916bc6e4d6 ;
+    tx:mergedAt "2026-12-18T03:08:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/507> ;
     tx:workItem "ms-model" ;
     tx:affects tx:managedResourceModel, tx:projectPurpose, tx:repositoryOntologies ;
@@ -122,3 +124,27 @@ tx:separateManagedHeartbeatProjection a tx:Decision ;
     rdfs:comment "Keep prior placements and distinct output occurrences available for queries after a restart. Bound observation storage by active installation capacity. Require the transport to check supervisor identity and epoch before passing updates to a new projection." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/587e01df55f635822f4f098d386321c47c944252/docs/managed-services/README.md>,
         <https://github.com/Epiphytic/tixology/blob/587e01df55f635822f4f098d386321c47c944252/crates/ontology/src/managed_resources/heartbeats.rs> .
+
+tx:history tx:includes tx:managedEventContractsChange .
+
+tx:managedEventContractsChange a tx:PullRequest ;
+    rdfs:label "feat(workflow): define versioned managed event contracts" ;
+    tx:number 510 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/510> ;
+    tx:workItem "ms-events" ;
+    tx:follows tx:managedResourceModelChange ;
+    tx:affects tx:managedResourceModel, tx:managedEventContracts, tx:repositoryOntologies ;
+    rdfs:comment "Add opt-in version 1 envelopes, bounded replay and command delivery and result checks to the workflow crate. Include feature tests and lint in the Makefile. Document existing client recovery and the host obligations for managed records. Update both graphs and record the merge of PR 507. Combine adjacent CI comments to recover eleven statements while retaining every paragraph on its original subject and preserving all other triples." ;
+    tx:verification "All seven release-mode managed_events tests passed with the benchmark included. On Apple Silicon, appending 128 records with 512-byte payloads took 160.625 microseconds and traversing borrowed replay pages took 167 nanoseconds. For 4096 records with 65536-byte payloads, append took 462.288708 milliseconds and replay took 5.084 microseconds. Existing action tests passed 13 cases, native watch passed one and CLI watch passed ten with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/510/files>,
+        <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/crates/workflow/tests/managed_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/docs/managed-services/events.md>,
+        commit:2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f .
+
+tx:reconcileUncertainManagedCommands a tx:Decision ;
+    rdfs:label "Require reconciliation before repeating an uncertain command" ;
+    tx:recordedIn tx:managedEventContractsChange ;
+    tx:affects tx:managedEventContracts ;
+    rdfs:comment "A delivery acknowledgement can precede the outcome. A lost response leaves the effect unknown. Preserve the attempt number across restart, reject stale evidence and require the host to retain operation keys and outcomes beyond the replay window." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/crates/workflow/src/managed_events/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/docs/managed-services/events.md> .
