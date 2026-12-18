@@ -96,8 +96,10 @@ Only fixed result descriptions go back to Tix. Local counts and hashes
 can help investigate output limits. Protect those records as sensitive.
 
 On interruption, look up the operation. If the broker still shows running,
-cancellation requested or an unresolved projected unknown state, repeat
-the target command with `--recover`. Recovery uses the original state
+cancellation requested or an unknown outcome, repeat the target command
+with `--recover`. A final unknown receipt permits cleanup only and remains
+unchanged. Verify the local ledger and container inventory before treating
+cleanup as complete. Recovery uses the original state
 directory. It checks the container name, nonce and recorded ID when
 present. It never starts a command. If Tix denies access, use the local
 operator's original request and ledger to reconcile the worker before
