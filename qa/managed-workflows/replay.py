@@ -137,6 +137,7 @@ def main():
         subprocess.run(["cargo", "build", "--locked", "--release"], cwd=FIXTURE, env=env, check=True)
         binary = root / "target/release/managed-workflows-replay"
         corpus = native(binary, "vectors")
+        signed_corpus = native(binary, "signed-vectors")
         vectors = json.loads(corpus)
         subprocess.run(
             ["worker-build", "--release", "--no-opt", "--out-dir", str(root / "build"), "--locked"],
@@ -146,28 +147,47 @@ def main():
 
         start = time.perf_counter()
         checkpoint = native(binary, "checkpoint", corpus)
+        signed_checkpoint = native(binary, "signed-checkpoint", signed_corpus)
         database = root / "replay.sqlite"
         with closing(sqlite3.connect(database)) as db, db:
-            db.execute("CREATE TABLE replay (checkpoint BLOB NOT NULL)")
-            db.execute("INSERT INTO replay VALUES (?)", (checkpoint,))
+            db.execute("CREATE TABLE replay (id INTEGER PRIMARY KEY, checkpoint BLOB NOT NULL)")
+            db.executemany("INSERT INTO replay VALUES (?, ?)", [(1, checkpoint), (2, signed_checkpoint)])
         with closing(sqlite3.connect(database)) as db:
-            restored, = db.execute("SELECT checkpoint FROM replay").fetchone()
+            restored, signed_restored = [
+                value for value, in db.execute("SELECT checkpoint FROM replay ORDER BY id")
+            ]
         sqlite = native(binary, "resume", restored)
+        sqlite_signed = native(binary, "signed-resume", signed_restored)
         sqlite_ms = (time.perf_counter() - start) * 1000
 
         with workerd(root, env) as port:
             start = time.perf_counter()
             worker_checkpoint = request(port, "checkpoint", corpus)
+            worker_signed_checkpoint = request(port, "signed-checkpoint", signed_corpus)
             workerd_ms = (time.perf_counter() - start) * 1000
         with workerd(root, env) as port:
             start = time.perf_counter()
             worker = request(port, "resume")
+            worker_signed = request(port, "signed-resume")
             workerd_ms += (time.perf_counter() - start) * 1000
         if checkpoint != worker_checkpoint:
             raise AssertionError("SQLite and workerd produced different checkpoints")
         if sqlite != worker:
             raise AssertionError(f"SQLite and workerd replay differ\nSQLite: {sqlite!r}\nworkerd: {worker!r}")
         check_reports(vectors, json.loads(sqlite))
+        if signed_checkpoint != worker_signed_checkpoint or sqlite_signed != worker_signed:
+            raise AssertionError("SQLite and workerd signed service replays differ")
+        expected = {
+            "state": "retry_wait",
+            "effects": [{"scheduled": {"due_at": 110}}],
+            "accepted": 1,
+            "duplicate": "duplicate",
+            "fresh_after_revocation": "revoked",
+            "rejected_before_checkpoint": ["scope", "generation", "actor", "payload", "role"],
+        }
+        if json.loads(sqlite_signed) != expected:
+            raise AssertionError(f"Unexpected signed service report: {sqlite_signed!r}")
+        print(f"Signed service report {sqlite_signed.decode()}")
         print(f"SQLite and workerd matched {len(vectors)} replay vectors")
         print(f"SQLite {sqlite_ms:.1f} ms, workerd {workerd_ms:.1f} ms (excluding build and startup)")
         print(f"Input {len(corpus)} bytes, checkpoint {len(checkpoint)} bytes, report {len(sqlite)} bytes")

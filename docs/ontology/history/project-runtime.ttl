@@ -211,7 +211,9 @@ tx:history tx:includes tx:managedLaunchTemplatesChange .
 
 tx:managedLaunchTemplatesChange a tx:PullRequest ;
     rdfs:label "feat(workflow): resolve pinned managed launch templates" ;
-    tx:number 513 ; tx:state "open" ;
+    tx:number 513 ; tx:state "merged" ;
+    tx:mergeCommit commit:7ee37e4d90c715a8a76279b154480fee5c3cfba9 ;
+    tx:mergedAt "2026-12-18T03:55:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/513> ;
     tx:workItem "ms-templates" ;
     tx:follows tx:managedWorkflowEvaluationChange ;
@@ -230,3 +232,28 @@ tx:reproduceManagedLaunchFromArchive a tx:Decision ;
     rdfs:comment "Keep canonical bytes alongside the trusted digest so recovery can reproduce the original selection and explain the origin of each field. Current host restrictions can still deny a previously accepted configuration. Retain environment references without credential values." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01/docs/managed-services/templates.md>,
         <https://github.com/Epiphytic/tixology/blob/4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01/crates/workflow/src/managed_templates/resolve.rs> .
+
+tx:history tx:includes tx:managedServiceContractQualification .
+
+tx:managedServiceContractQualification a tx:PullRequest ;
+    rdfs:label "test(workflow): verify managed service recovery and ticket compatibility" ;
+    tx:number 514 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/514> ;
+    tx:workItem "ms-01" ;
+    tx:follows tx:managedLaunchTemplatesChange ;
+    tx:affects tx:managedResourceModel, tx:managedCommandAuthority, tx:managedEventContracts, tx:managedWorkflowEvaluation, tx:managedLaunchTemplates, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Exercise ticket and managed features together. Extend the disposable replay adapters with a signed service failure and persist the workflow, accepted command and revocations across restart. Audit two synthetic fleet snapshots and the reviewed vocabulary. Map existing interfaces and schema boundaries, diagram installation and command lifecycles and document the threat model. Update both graphs and record the merge of PR 513." ;
+    tx:verification "The combined workflow suite passed 158 tests with six ignored. All seven split QA tests passed. The managed resource suite passed nine tests and the optional profile also passed. SQLite and restarted local workerd matched checkpoint and report bytes for all seven workflow vectors and the signed scenario. The service entered retry_wait with one accepted record and one timer due at 110. A duplicate generated no additional action and a new command using a revoked grant was denied." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/514/files>,
+        <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/qa/managed-workflows/replay.py>,
+        <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/qa/managed-workflows/src/signed_service.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/qa/test_split_qa.py>,
+        commit:ecb93078a7527125cf8a203d0c335173070aa21f .
+
+tx:boundManagedFixtureAudit a tx:Decision ;
+    rdfs:label "Limit credential checks to reviewed fixtures and vocabulary" ;
+    tx:recordedIn tx:managedServiceContractQualification ;
+    tx:affects tx:managedResourceModel, tx:verification ;
+    rdfs:comment "A valid resource IRI can encode credential text. Compare the synthetic exports with an explicit public identifier list and reject unexpected text even in comments. Check the complete vocabulary source including labels and comments. Production hosts remain responsible for choosing public IDs independently of credentials." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/qa/tests/managed_resources/credential_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/docs/managed-services/milestone-01.md> .
