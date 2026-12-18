@@ -2908,6 +2908,29 @@ fn graph_check_uses_one_signed_request_and_reports_distinct_ci_outcomes() {
 }
 
 #[test]
+fn graph_check_redirected_default_stays_brief() {
+    let body = r#"{"version":1,"current":{"outcome":"conditional","visibility":"complete","findings":[]}}"#;
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    for args in [&["graph", "check"][..], &["graph", "check", "--brief"]] {
+        let output = exchange(
+            args,
+            b"",
+            "POST /projects/sample/graph/check HTTP/1.1",
+            b"{}",
+            &response,
+        );
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "Current graph is conditional (complete visibility)\n"
+        );
+    }
+}
+
+#[test]
 fn graph_check_help_and_output_options_follow_cli_contract() {
     let output = cli().args(["graph", "check", "--help"]).output().unwrap();
     assert!(

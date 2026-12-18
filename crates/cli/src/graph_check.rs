@@ -1,5 +1,5 @@
 use std::{
-    io::{self, IsTerminal, Write},
+    io::{self, Write},
     path::PathBuf,
 };
 
@@ -43,10 +43,10 @@ pub(super) enum Command {
         /// read scope. Repeat against an unchanged graph using next_findings_offset.
         #[arg(long)]
         findings_offset: Option<u32>,
-        /// Print the versioned JSON report (the default when stdout is redirected)
+        /// Print the versioned JSON report
         #[arg(long, conflicts_with = "brief")]
         json: bool,
-        /// Print a brief report (the default on a terminal)
+        /// Print a brief report (the default, including when redirected)
         #[arg(long)]
         brief: bool,
     },
@@ -201,13 +201,13 @@ impl Command {
         project: &str,
         credentials: &Credentials,
     ) -> std::result::Result<(), CliError> {
-        let (proposed, findings_offset, json, brief) = match self {
+        let (proposed, findings_offset, json) = match self {
             Self::Check {
                 proposed,
                 findings_offset,
                 json,
-                brief,
-            } => (proposed, findings_offset, json, brief),
+                ..
+            } => (proposed, findings_offset, json),
             Self::Dependencies(args) => return args.run(origin, project, credentials),
             Self::Suggest {
                 proposed,
@@ -272,11 +272,7 @@ impl Command {
         let request = Request::new(Method::POST, "/graph/check", Some(body));
         let result = read_graph(request, origin, project, credentials)?;
         let stdout = io::stdout();
-        render_report(
-            &mut stdout.lock(),
-            &result,
-            json || (!brief && !stdout.is_terminal()),
-        )
+        render_report(&mut stdout.lock(), &result, json)
     }
 }
 
