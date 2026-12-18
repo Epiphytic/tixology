@@ -81,13 +81,18 @@ ambiguous names. Use the native ID for commands that change a task.
 
 ```sh
 tix read /task/demo-phase/parser/ | jq '.document.description'
+tix comments ID --latest 1 --turns-only
 tix comments ID --latest 5 | jq '.updates[]'
 tix comments ID --all --after 100 | jq '.updates[].sequence'
 tix ready --json | jq '.[].id'
 tix list --json | jq '.items[].id'
 ```
 
-A normal comments request returns one page. Use `.cursor` with `--after`
+A normal comments request returns one page.
+Use `--latest` for the last updates in chronological order.
+Add `--turns-only` to omit ordinary comments.
+On older servers the CLI can scan up to 64 pages in 15 seconds.
+For a long history on an older server, supply a recent `--after` cursor. Use `.cursor` with `--after`
 to read later changes. The combined modes report an error if the scan
 exceeds its limit. Check the claim and revision before you use a report
 as evidence for the current work. Use `tix renew` to extend a lease.
@@ -602,6 +607,8 @@ Watches start with future changes and do not replay missed events. TCP keepalive
 
 ## Open the local dashboard
 
+A branch reader can read observations on the tasks below that branch.
+Keep restricted reports outside the viewer’s subtree.
 Make a separate viewer identity with a read grant for the task subtree.
 Use a signing identity with permission to delegate a read grant for that subtree.
 For example, run this command for the `/task/review/` subtree.

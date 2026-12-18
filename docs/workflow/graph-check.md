@@ -47,6 +47,10 @@ Review the proposed outcome. Copy the exact `dependency_revision` from
 that report. If the field is absent, do not submit the proposal.
 The signer needs task root read access and permission to suggest the edit.
 Use an open, unassigned native task with no lease or protected work.
+The diagnostic limits are 500 tasks, 100 phases and 4,000 relationships.
+A report with `snapshot_limit` has no dependency revision.
+The revision covers the project topology. An unrelated graph change can
+invalidate a proposal.
 An independent signer with approval and write access checks the proposal
 before running `tix approve ID`. Approval checks the graph and the revision
 again. If the graph changed, start with a new preview.
@@ -58,12 +62,13 @@ more than 64 findings. If `findings_truncated` is true, use
 `next_findings_offset` from the applicable assessment.
 
 ```sh
-tix graph check --json --findings-offset 64
+tix graph check --json --findings-offset 64 --expected-revision "$FINDINGS_REVISION"
 ```
 
+Use `.findings_revision` from the first report for `FINDINGS_REVISION`.
 Use the same proposal file for each page of a proposed assessment.
 The offset applies to both assessments. Each request reads a new snapshot.
-Start again if the graph changes.
+If the service returns HTTP 409, start again with the first page.
 
 ## Results
 
