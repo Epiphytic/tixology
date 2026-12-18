@@ -416,15 +416,9 @@ fn supervisor_restart_holds_a_live_orphan_until_it_exits() {
             assert!(Instant::now() < deadline, "fixture did not enter teardown");
             thread::sleep(Duration::from_millis(10));
         }
-        // Dropping dumpability can make /proc identity unreadable as the
-        // process exits. That ambiguity must keep the production check closed.
-        // SAFETY: geteuid has no arguments or memory preconditions.
-        if unsafe { libc::geteuid() } != 0 {
-            assert!(matches!(
-                identity.verify_stopped(),
-                Err(Error::IdentityMismatch)
-            ));
-        }
+        // Record the check while the child is held, but release and reap it
+        // before asserting the result.
+        let during_teardown = identity.verify_stopped();
         fs::write(directory.join("work/orphan-reap"), b"").unwrap();
         loop {
             let mut status = 0;
@@ -442,6 +436,17 @@ fn supervisor_restart_holds_a_live_orphan_until_it_exits() {
             );
             assert!(Instant::now() < deadline, "fixture orphan did not exit");
             thread::sleep(Duration::from_millis(10));
+        }
+        // A nonroot caller may lose /proc ownership when dumpability drops.
+        // Root can still identify the fixture, but must see a live group.
+        // SAFETY: geteuid has no arguments or memory preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            assert!(matches!(during_teardown, Ok(false)), "{during_teardown:?}");
+        } else {
+            assert!(
+                matches!(during_teardown, Err(Error::IdentityMismatch)),
+                "{during_teardown:?}"
+            );
         }
         assert!(identity.verify_stopped().unwrap());
     }
@@ -473,7 +478,7 @@ fn supervisor_exit_fixture() {
 import ctypes
 assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE
 publish("orphan-exiting")
-deadline = time.monotonic() + 8
+deadline = time.monotonic() + 1
 while not Path("orphan-reap").is_file() and time.monotonic() < deadline:
     time.sleep(0.01)
 "#,

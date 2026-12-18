@@ -157,6 +157,6 @@ if mode == "drain-descendant":
     while True:
         time.sleep(0.03)
 if mode == "orphan":
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + 2
     while not Path("orphan-exit").is_file() and time.monotonic() < deadline:
         time.sleep(0.01)
