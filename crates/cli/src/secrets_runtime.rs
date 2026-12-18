@@ -119,9 +119,9 @@ enum AuthorityFailure {
 impl AuthorityFailure {
     fn error(self) -> CliError {
         match self {
-            Self::Ineligible => failure(format!(
-                "{WORKER_INELIGIBLE}: {WORKER_INELIGIBLE_MESSAGE}"
-            )),
+            Self::Ineligible => {
+                failure(format!("{WORKER_INELIGIBLE}: {WORKER_INELIGIBLE_MESSAGE}"))
+            }
             Self::Denied | Self::Unavailable => {
                 failure("secret authority could not be established")
             }
