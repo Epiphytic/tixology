@@ -297,6 +297,10 @@ class DevGuestTests(unittest.TestCase):
                 self.assertEqual(container.call_args.args[0][0], "/usr/bin/bwrap")
                 with patch.object(driver.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "vm")), self.assertRaises(ValueError):
                     driver.dev_keyring()
+                with patch.object(driver.subprocess, "run", side_effect=[
+                    Mock(returncode=1, stdout="none"), subprocess.CalledProcessError(1, "bwrap")
+                ]), self.assertRaisesRegex(ValueError, "worker credential isolation failed"):
+                    driver.dev_keyring()
                 for key in (*env, "SSH_AUTH_SOCK"):
                     with self.subTest(key=key), patch.dict(os.environ, {key: "invalid"}), self.assertRaises(ValueError):
                         driver.dev_keyring()
@@ -312,6 +316,8 @@ class DevGuestTests(unittest.TestCase):
         args = driver.isolate_worker(["python3", "_launch"], {"XDG_RUNTIME_DIR": "/tmp/private"})
         self.assertIn("--unshare-pid", args)
         self.assertIn("--proc", args)
+        self.assertGreater(args.index("--dev"), args.index("--bind"))
+        self.assertEqual(args[args.index("--dev") + 1], "/dev")
         self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp/private")
         self.assertIn("DBUS_SESSION_BUS_ADDRESS", args)
         self.assertIn("XDG_RUNTIME_DIR", args)
