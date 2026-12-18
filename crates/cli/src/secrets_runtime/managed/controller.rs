@@ -61,7 +61,7 @@ fn serve_stream(
                     request: binding.request_id,
                     approved,
                 };
-                connected = write_record(stream, &reply).is_ok();
+                connected = channel::report(stream, &reply).is_ok();
             }
             Control::Retire { binding } => {
                 // Retire is a best-effort one-way notification. Process every buffered

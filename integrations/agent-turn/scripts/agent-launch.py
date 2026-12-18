@@ -354,7 +354,7 @@ def main(arguments):
             if options.loop and sys.platform == "darwin" and Path(host[0]).name == "codex":
                 session.append("--no-prompt")
             if secret_config is not None:
-                os.set_inheritable(secret_config[1], True)
+                raise ValueError("start the scoped signing session before passing a private secret controller")
             os.execv(binary, [*session, "--", sys.executable,
                               str(Path(__file__).resolve()), "--in-session", *arguments])
     if options.expected_signer is not None:

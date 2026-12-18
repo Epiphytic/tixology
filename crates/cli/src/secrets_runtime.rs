@@ -84,6 +84,15 @@ pub(crate) enum SecretRuntimeCommand {
 }
 
 impl SecretRuntimeCommand {
+    pub(crate) fn fence_controller_channel(&self) -> Output<()> {
+        let fd = match self {
+            Self::Session { managed, .. } => managed.controller_fd,
+            Self::RecipientController { fd, .. } => Some(*fd),
+            _ => None,
+        };
+        fd.map_or(Ok(()), managed::fence_inherited)
+    }
+
     pub(crate) fn allowed_in_signing_session(&self) -> bool {
         matches!(self, Self::Session { managed, .. } if managed.managed)
             || matches!(

@@ -1,13 +1,9 @@
 use super::*;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{
     collections::BTreeMap,
-    io::BufRead,
-    os::{
-        fd::{FromRawFd, RawFd},
-        unix::net::UnixStream,
-    },
+    os::{fd::RawFd, unix::net::UnixStream},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,7 +12,11 @@ use std::{
 };
 use tixology_identity::SecretRecipient;
 
+mod channel;
 mod consumer;
+
+pub(super) use channel::fence_inherited;
+use channel::{Control, ControlReply, authorize, read_record, take_stream, write_record};
 mod controller;
 
 pub(super) use controller::controller;
@@ -31,25 +31,6 @@ pub(crate) struct Args {
     pub(super) consumer_policy: Option<PathBuf>,
     #[arg(long, requires = "managed")]
     pub(super) controller_fd: Option<RawFd>,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Control {
-    Authorize {
-        binding: SecretBinding,
-        prefetch: bool,
-    },
-    Retire {
-        binding: SecretBinding,
-    },
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ControlReply {
-    request: String,
-    approved: bool,
 }
 
 #[derive(Deserialize)]
@@ -97,8 +78,8 @@ impl<'a> Claim<'a> {
                 "managed secrets require a signing-only worker session",
             ));
         }
-        let cutoff = Some(Instant::now() + Duration::from_secs(12));
-        crate::recovery_budget::with_attempt(cutoff, |_| {
+        let cutoff = Instant::now() + Duration::from_secs(12);
+        crate::recovery_budget::with_attempt(Some(cutoff), |_| {
             let references = supervision::managed_references(target, ticket, generation, revision)?;
             if references.is_empty() {
                 return Ok(None);
@@ -122,7 +103,7 @@ impl<'a> Claim<'a> {
                 alive,
             };
             for reference in references {
-                if !claim.live() || cutoff.is_some_and(|until| Instant::now() >= until) {
+                if !claim.live() || Instant::now() >= cutoff {
                     return Err(unavailable());
                 }
                 let consumer = policy
@@ -161,7 +142,8 @@ impl<'a> Claim<'a> {
                         consumer,
                     },
                 );
-                if !authorize(&claim.controller, binding.clone(), prefetch)? {
+                let until = cutoff.min(Instant::now() + Duration::from_secs(3));
+                if !authorize(&claim.controller, binding.clone(), prefetch, until)? {
                     return Err(failure(
                         "secret manager denied scoped recipient authorization",
                     ));
@@ -308,45 +290,6 @@ impl Drop for Claim<'_> {
     }
 }
 
-fn take_stream(fd: RawFd) -> Output<UnixStream> {
-    let invalid = || failure("expected an inherited private secret controller connection");
-    if fd <= libc::STDERR_FILENO {
-        return Err(invalid());
-    }
-    // SAFETY: fcntl duplicates the supplied descriptor without accessing process memory.
-    let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
-    if duplicate < 0 {
-        return Err(invalid());
-    }
-    // SAFETY: F_DUPFD_CLOEXEC returned a new descriptor owned by this call.
-    let stream = unsafe { UnixStream::from_raw_fd(duplicate) };
-    let mut socket_type: libc::c_int = 0;
-    let mut size = std::mem::size_of_val(&socket_type) as libc::socklen_t;
-    // SAFETY: Both output pointers are live and have the sizes required by SO_TYPE.
-    let queried = unsafe {
-        libc::getsockopt(
-            duplicate,
-            libc::SOL_SOCKET,
-            libc::SO_TYPE,
-            (&mut socket_type as *mut libc::c_int).cast(),
-            &mut size,
-        )
-    };
-    if queried != 0
-        || socket_type != libc::SOCK_STREAM
-        || !stream.peer_addr().map_err(|_| invalid())?.is_unnamed()
-        || !stream.local_addr().map_err(|_| invalid())?.is_unnamed()
-    {
-        return Err(invalid());
-    }
-    // SAFETY: fcntl reads or updates descriptor flags without dereferencing memory.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
-        return Err(invalid());
-    }
-    Ok(stream)
-}
-
 fn hex_digest(value: &str) -> bool {
     value.len() == 64
         && value
@@ -359,94 +302,4 @@ fn valid_recipient(binding: &SecretBinding) -> bool {
         .recipient
         .as_ref()
         .is_some_and(|recipient| recipient.valid_for(&binding.worker, &binding.manager))
-}
-
-const MAX_CONTROL: usize = 16_384;
-
-fn read_record<T: serde::de::DeserializeOwned>(reader: &mut impl BufRead) -> Output<Option<T>> {
-    let invalid = || failure("invalid secret controller message");
-    let mut bytes = Vec::new();
-    reader
-        .take(MAX_CONTROL as u64 + 1)
-        .read_until(b'\n', &mut bytes)
-        .map_err(|_| invalid())?;
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    if bytes.len() > MAX_CONTROL || bytes.last() != Some(&b'\n') {
-        return Err(invalid());
-    }
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|_| invalid())
-}
-
-fn write_record(mut stream: &UnixStream, message: &impl Serialize) -> Output<()> {
-    let invalid = || failure("invalid secret controller message");
-    let mut bytes = serde_json::to_vec(message).map_err(|_| invalid())?;
-    if bytes.len() >= MAX_CONTROL {
-        return Err(invalid());
-    }
-    bytes.push(b'\n');
-    stream.write_all(&bytes).map_err(|_| invalid())
-}
-
-fn authorize(stream: &UnixStream, binding: SecretBinding, prefetch: bool) -> Output<bool> {
-    let request = binding.request_id.clone();
-    write_record(stream, &Control::Authorize { binding, prefetch })?;
-    let reply: ControlReply = read_record(&mut io::BufReader::new(stream))?
-        .ok_or_else(|| failure("secret controller disconnected"))?;
-    if reply.request == request {
-        Ok(reply.approved)
-    } else {
-        Err(failure(
-            "secret controller response did not match the active request",
-        ))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::{
-        fd::{AsRawFd, IntoRawFd},
-        unix::net::UnixDatagram,
-    };
-
-    #[test]
-    fn controller_rejects_connected_unix_datagrams() {
-        let (datagram, _peer) = UnixDatagram::pair().unwrap();
-        let fd = datagram.into_raw_fd();
-        assert!(take_stream(fd).is_err());
-        // SAFETY: fs flags are queried without dereferencing any process pointer.
-        assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0);
-        // SAFETY: The test still owns its original descriptor.
-        drop(unsafe { UnixDatagram::from_raw_fd(fd) });
-    }
-
-    #[test]
-    fn controller_duplicates_the_stream_and_prevents_inheritance() {
-        let (stream, mut peer) = UnixStream::pair().unwrap();
-        let fd = stream.as_raw_fd();
-        let duplicate = take_stream(fd).unwrap();
-        assert_ne!(fd, duplicate.as_raw_fd());
-        for descriptor in [fd, duplicate.as_raw_fd()] {
-            // SAFETY: The stream objects own their descriptors. F_GETFD reads flags only.
-            let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFD) };
-            assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
-        }
-        drop(duplicate);
-        peer.write_all(b"ok").unwrap();
-        let mut buffer = [0; 2];
-        (&stream).read_exact(&mut buffer).unwrap();
-        assert_eq!(&buffer, b"ok");
-    }
-
-    #[test]
-    fn controller_frames_are_strict_and_bounded() {
-        let mut unfamiliar = io::Cursor::new(b"{\"approved\":true,\"unexpected\":1}\n");
-        assert!(read_record::<ControlReply>(&mut unfamiliar).is_err());
-        let mut oversized = io::Cursor::new(vec![b'a'; MAX_CONTROL + 1]);
-        assert!(read_record::<ControlReply>(&mut oversized).is_err());
-    }
 }

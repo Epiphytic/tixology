@@ -2019,6 +2019,12 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Secrets(claim_commands::SecretsCommand::Runtime(runtime)) = &options.command
+        && let Err((code, error)) = runtime.fence_controller_channel()
+    {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+        return ExitCode::from(code);
+    }
     if let Command::Agent(agent) = &options.command {
         return agent.run(explicit_agent_scope_override);
     }

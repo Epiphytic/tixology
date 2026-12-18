@@ -62,6 +62,25 @@ class ManagedSecretLaunch(unittest.TestCase):
         self.assertTrue((self.root / "evicted").is_file())
 
 
+    def test_controller_descriptor_does_not_cross_automatic_signer_setup(self):
+        launcher = Path(managed_secrets.__file__).with_name("agent-launch.py")
+        binary = self.fixture({"status": "not_required"})
+        policy = self.root / "policy.json"
+        policy.write_text("{}")
+        controller, peer = socket.socketpair()
+        with controller, peer:
+            result = subprocess.run(
+                [sys.executable, launcher, "--secret-consumer-policy", policy,
+                 "--secret-controller-fd", str(controller.fileno()), "--", "/usr/bin/codex"],
+                pass_fds=(controller.fileno(),), cwd=self.root, stdin=subprocess.DEVNULL,
+                env={"HOME": str(self.root), "PATH": os.environ["PATH"], "TIXOLOGY_TURN_BINARY": binary,
+                     "TIXOLOGY_PROFILE": "fixture", "PYTHONDONTWRITEBYTECODE": "1"},
+                timeout=5, capture_output=True, text=True,
+            )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("start the scoped signing session", result.stderr)
+        self.assertFalse((self.root / "evicted").exists())
+
     @unittest.skipUnless(os.environ.get("TIX_QA_CODEX") and sys.platform == "darwin",
                          "set TIX_QA_CODEX to a trusted local Codex binary on macOS")
     def test_native_sandbox_allows_only_signer_and_recipient_and_denies_private_files(self):
