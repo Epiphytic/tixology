@@ -9,6 +9,8 @@ struct FixtureManager {
     calls: Vec<Vec<String>>,
     launchd_loaded: bool,
     disabled: bool,
+    inactive_systemd: bool,
+    fail_reload: bool,
 }
 
 impl Runner for FixtureManager {
@@ -34,6 +36,12 @@ impl Runner for FixtureManager {
                 "print" | "kickstart" => {}
                 command => panic!("unexpected launchctl command: {command}"),
             }
+        } else if args[1] == "status" && self.inactive_systemd {
+            code = 3;
+        } else if args[1] == "daemon-reload" && self.fail_reload {
+            self.fail_reload = false;
+            code = 1;
+            stderr = b"fixture daemon-reload failed".to_vec();
         }
         Ok(Output {
             status: std::process::ExitStatus::from_raw(code << 8),
@@ -157,6 +165,7 @@ fn launchd_bootstraps_and_stops_without_restarting_the_unloaded_job() {
     assert_eq!(
         actions,
         [
+            "print",
             "enable",
             "print",
             "bootstrap",
@@ -165,8 +174,6 @@ fn launchd_bootstraps_and_stops_without_restarting_the_unloaded_job() {
             "print",
             "print",
             "bootout",
-            "disable",
-            "print",
             "disable",
             "print"
         ]
@@ -237,11 +244,14 @@ fn definitions_keep_paths_in_single_arguments_and_bound_restart() {
         r#"ExecStart="/private/quoted \"daemon\"" --root "/private/root & <test> %%h $$VALUE" run"#
     ));
     assert!(systemd.contains("RestartSec=2"));
+    assert!(systemd.lines().all(|line| line == line.trim_start()));
     assert!(systemd.contains("LimitNOFILE=128"));
 
     let launchd = render(Manager::Launchd, root, executable).unwrap();
     assert!(launchd.contains("<string>/private/quoted &quot;daemon&quot;</string>"));
     assert!(launchd.contains("<string>/private/root &amp; &lt;test&gt; %h $VALUE</string>"));
+    assert!(launchd.contains("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>"));
+    assert!(launchd.contains("<string>--managed-launchd</string>"));
     assert!(launchd.contains("<key>ThrottleInterval</key><integer>5</integer>"));
     assert!(launchd.contains("<key>NumberOfFiles</key><integer>128</integer>"));
     assert!(
@@ -252,4 +262,100 @@ fn definitions_keep_paths_in_single_arguments_and_bound_restart() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn install_is_inert_despite_previously_enabled_launchd_override() {
+    let home = test_home();
+    let mut runner = FixtureManager::default();
+    let execute = |runner: &mut FixtureManager, action| {
+        manage(
+            Manager::Launchd,
+            action,
+            Path::new("/private/tix"),
+            Path::new("/private/tix-agentd"),
+            home.path(),
+            runner,
+        )
+    };
+    let active = home.path().join("Library/LaunchAgents").join(LAUNCHD_PLIST);
+    execute(&mut runner, Action::Install).unwrap();
+    assert!(!active.exists());
+    assert!(execute(&mut runner, Action::Start).is_err());
+    assert!(runner.calls.is_empty());
+    execute(&mut runner, Action::Enable).unwrap();
+    assert!(active.exists());
+    execute(&mut runner, Action::Disable).unwrap();
+    assert!(!active.exists());
+    assert!(execute(&mut runner, Action::Start).is_err());
+}
+
+#[test]
+fn systemd_uninstall_retries_reload_without_disabling_a_fallback_unit() {
+    let home = test_home();
+    let mut runner = FixtureManager::default();
+    let execute = |runner: &mut FixtureManager, action| {
+        manage(
+            Manager::Systemd,
+            action,
+            Path::new("/private/tix"),
+            Path::new("/private/tix-agentd"),
+            home.path(),
+            runner,
+        )
+    };
+    execute(&mut runner, Action::Install).unwrap();
+    runner.fail_reload = true;
+    assert!(execute(&mut runner, Action::Uninstall).is_err());
+    let definition = home.path().join(".config/systemd/user").join(SYSTEMD_UNIT);
+    assert!(!definition.exists());
+    execute(&mut runner, Action::Uninstall).unwrap();
+    assert_eq!(
+        runner
+            .calls
+            .iter()
+            .filter(|args| args[2] == "disable")
+            .count(),
+        1
+    );
+    assert_eq!(runner.calls.last().unwrap()[2], "daemon-reload");
+    let calls = runner.calls.len();
+    assert!(execute(&mut runner, Action::Uninstall).is_err());
+    assert_eq!(runner.calls.len(), calls);
+}
+
+#[test]
+fn reports_inactive_services_on_both_managers() {
+    for manager in [Manager::Launchd, Manager::Systemd] {
+        let home = test_home();
+        let mut runner = FixtureManager {
+            inactive_systemd: true,
+            ..Default::default()
+        };
+        for action in [Action::Install, Action::Status] {
+            manage(
+                manager,
+                action,
+                Path::new("/private/tix"),
+                Path::new("/private/tix-agentd"),
+                home.path(),
+                &mut runner,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn executable_below_group_writable_directory_is_refused() {
+    let home = test_home();
+    let parent = home.path().join("bin");
+    fs::create_dir(&parent).unwrap();
+    let executable = parent.join("tix-agentd");
+    fs::write(&executable, "test").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o770)).unwrap();
+    assert!(validate_executable(&executable).is_err());
+    fs::set_permissions(&parent, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(validate_executable(&executable).is_ok());
 }
