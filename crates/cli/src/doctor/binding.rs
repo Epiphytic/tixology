@@ -101,6 +101,18 @@ pub(super) fn select(
         profile = Some(pointer.profile);
         keys.push(pointer.public_key);
     }
+    if profile.is_none() && crate::session::active()
+        && let Some(binding) = crate::scope_config::default_signing_binding(origin.as_deref(),project.as_deref())
+            .map_err(|_| Check::warning(
+                "git_scope_selection_failed",
+                "Check the Git enrollment and launcher target, or select the original session profile explicitly.",
+            ))?
+    {
+        origin = Some(binding.origin);
+        project = Some(binding.project);
+        profile = Some(binding.profile);
+        keys.push(binding.public_key);
+    }
     let profile = profile.unwrap_or_else(|| keystore::DEFAULT_PROFILE.to_owned());
     if keystore::profile_name(&profile).is_err() {
         return Err(Check::warning(
@@ -180,5 +192,75 @@ impl Turn {
                 });
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn inherited_doctor_uses_primary_repo_enrollment_without_keychain() {
+        if env::var_os("TIX_DOCTOR_SCOPE_CHILD").is_none() {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            assert!(
+                Command::new("git")
+                    .args(["init", "-q"])
+                    .current_dir(&root)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let output=Command::new(env::current_exe().unwrap())
+                .args(["--exact","doctor::binding::tests::inherited_doctor_uses_primary_repo_enrollment_without_keychain"])
+                .current_dir(&root).env_clear().env("PATH","/usr/bin:/bin")
+                .env("HOME",&root).env("XDG_CONFIG_HOME",root.join("config"))
+                .env("TIX_DOCTOR_SCOPE_CHILD","1").env("TIXOLOGY_SESSION_SOCKET",root.join("fixture.sock"))
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            return;
+        }
+        let root = env::current_dir().unwrap().canonicalize().unwrap();
+        let checkout = crate::scope_config::Checkout::discover(&root)
+            .unwrap()
+            .unwrap();
+        let public_key = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+        let origin = "https://fixture.invalid".to_owned();
+        let project = "fixture".to_owned();
+        crate::scope_config::Binding {
+            origin: origin.clone(),
+            project: project.clone(),
+            profile: "repo-fixture".into(),
+            public_key: public_key.clone(),
+            checkout_root: Some(root),
+        }
+        .write(&checkout.repository_binding().unwrap())
+        .unwrap();
+        let selected = select(
+            Some(origin.clone()),
+            Some(project.clone()),
+            None,
+            None,
+            None,
+        )
+        .unwrap_or_else(|check| panic!("{}", check.code));
+        assert_eq!(selected.profile, "repo-fixture");
+        assert_eq!(selected.keys, [public_key]);
+        let explicit = select(
+            Some(origin.clone()),
+            Some(project),
+            Some("explicit-fixture".into()),
+            None,
+            None,
+        )
+        .unwrap_or_else(|check| panic!("{}", check.code));
+        assert_eq!(explicit.profile, "explicit-fixture");
+        assert!(select(Some(origin), Some("wrong-project".into()), None, None, None).is_err());
     }
 }
