@@ -607,7 +607,9 @@ tx:history tx:includes tx:managedSessionRecoveryChange .
 
 tx:managedSessionRecoveryChange a tx:PullRequest ;
     rdfs:label "feat(recovery): retire queues and fence signed session replacement" ;
-    tx:number 541 ; tx:state "open" ;
+    tx:number 541 ; tx:state "merged" ;
+    tx:mergeCommit commit:6dd8b3d87c824d406e09f0d2bb8ec5c23ae38649 ;
+    tx:mergedAt "2026-12-18T09:06:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/541> ;
     tx:workItem "plan-8e81159829da81d36a1c4f50626f91fdbc3dde609410c75414b828cfd60ef8aa" ;
     tx:follows tx:managedModelSessionsChange ;
@@ -627,6 +629,33 @@ tx:requireSharedHandoffSettlement a tx:Decision ;
     tx:affects tx:managedSessionRecovery ;
     rdfs:comment "A local journal cannot exclude another host. Lease expiry alone cannot establish that the previous worker stopped. A tool can detach before its original process group exits. Require definitive shared consumption and retain uncertain submissions for reconciliation before launching a fresh session." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/03ebea79a77f55245fe5cf223f3f0b95f30c9ddf/crates/agent-session/src/recovery.rs> .
+
+tx:history tx:includes tx:managedSessionCaptureChange .
+
+tx:managedSessionCaptureChange a tx:PullRequest ;
+    rdfs:label "feat(capture): audit model events and authorized terminal screen reads" ;
+    tx:number 542 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/542> ;
+    tx:workItem "plan-fe818efc72062be84d438fd9c78026e33b093e84335bb85fb4a0d8ce741195be" ;
+    tx:follows tx:managedModelSessionsChange, tx:managedPtySessionsChange ;
+    tx:affects tx:runtime, tx:managedModelSessions, tx:managedPtySessions, tx:managedSessionCapture, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add bounded model event metadata capture, a private read audit and an operator CLI for authorized terminal screens. Isolate journal identities, support authorized reads after closure and sweep expired events and audits. Withhold uncertain screen fragments, share Unicode checks across allowlist construction and reply validation and bound request framing. Include capture and screen crates in tests and lint. Update both graphs and record the merge of PR 541." ;
+    tx:verification "At 025acdd6, six journal, 21 transport, 20 session, 16 terminal and six screen CLI tests plus strict lint passed on ARM64 macOS and a disposable Lima Ubuntu 26.10 aarch64 guest with Rust 1.100.1 and umask 0002. At c655275b, affected crate tests and strict lint passed locally on Rust 1.100.1. Both allowlist and reply tests rejected combining acute accent U+0301 and variation selector U+E0100. The earlier local profile at e9198319 took 10.81 seconds for 4097 durable writes and an authorized 128-record page, with a 110592-byte database and a one-record retention gap. The terminal fixture took 0.63 seconds for 127 rows of 240 Unicode characters plus a final status row, requesting 128 rows and checking truncation within 64 KiB." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/542/files>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/docs/managed-services/capture.md>,
+        <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-capture/tests/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-terminal/tests/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-screen-cli/tests/screen.rs>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-session/tests/session/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-screen-cli/src/lib.rs>,
+        commit:c655275b443b2104847591d665429314ba867257, commit:e9198319adeec52c526d0e4c822db6884c8f0c6f, commit:025acdd6e903cec0a22b28b0f4c92b425e69736b .
+
+tx:separateScreenAndTranscriptAccess a tx:Decision ;
+    rdfs:label "Authorize screens independently of transcript metadata" ;
+    tx:recordedIn tx:managedSessionCaptureChange ;
+    tx:affects tx:managedSessionCapture ;
+    rdfs:comment "Terminal rows can contain sensitive output. Let the trusted host approve fixed status lines and record each authorized attempt before observation. Keep model event metadata independent of screen contents and require separate proof for each read." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-capture/src/access.rs> .
 
 tx:history tx:includes tx:managedPtySessionsChange .
 

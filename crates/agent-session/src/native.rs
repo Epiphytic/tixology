@@ -9,6 +9,7 @@ pub(crate) struct NativeTransport {
     sources: PluginSources,
     loopback: Loopback,
     session: Option<engine::Session>,
+    pub(crate) observer: Option<engine::Observer>,
     pub(crate) journal: Option<crate::recovery::Journal>,
 }
 
@@ -18,6 +19,7 @@ impl NativeTransport {
             sources,
             loopback,
             session: None,
+            observer: None,
             journal: None,
         }
     }
@@ -83,7 +85,11 @@ impl queue::Transport for NativeTransport {
                 .starting()
                 .map_err(|_| queue::TransportError::Uncertain)?;
         }
-        let session = engine::Session::start(&launch).map_err(error)?;
+        let session = match self.observer.take() {
+            Some(observer) => engine::Session::start_observed(&launch, observer),
+            None => engine::Session::start(&launch),
+        }
+        .map_err(error)?;
         if let Some(journal) = &mut self.journal {
             let identity = session.process_identity().map_err(error)?;
             journal

@@ -7,6 +7,7 @@
 mod claude;
 mod codex;
 mod launch;
+mod observer;
 mod process;
 mod wire;
 
@@ -111,6 +112,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub(crate) const MAX_PROMPT: usize = 512 * 1024 + 128 + 1024 + 2;
 const MAX_TURNS: usize = 1024;
 
+pub use observer::{Observation, Observations, Observer, observation_channel};
+
 pub struct Session {
     wire: Wire,
     native: Native,
@@ -130,6 +133,14 @@ enum Native {
 impl Session {
     /// Verify identity and consume a fresh home before allowing caller input.
     pub fn start(launch: &Launch) -> Result<Self> {
+        Self::start_inner(launch, None)
+    }
+
+    pub fn start_observed(launch: &Launch, observer: Observer) -> Result<Self> {
+        Self::start_inner(launch, Some(observer))
+    }
+
+    fn start_inner(launch: &Launch, observer: Option<Observer>) -> Result<Self> {
         let (mut command, manifests) = launch::prepare(launch)?;
         let mut native = match launch.engine {
             Engine::Claude => Native::Claude(Claude::command(&mut command, launch)?),
@@ -138,12 +149,13 @@ impl Session {
                 Native::Codex(Codex::default())
             }
         };
-        let mut wire = Wire::spawn(command)?;
+        let mut wire = Wire::spawn(command, launch.engine, observer)?;
         let mut budget = Budget::new(launch.startup_timeout);
         let startup = match &mut native {
             Native::Codex(codex) => codex.start(&mut wire, &mut budget, launch, &manifests)?,
             Native::Claude(claude) => claude.start(&mut wire, &mut budget, &launch.home)?,
         };
+        wire.mark_ready();
         Ok(Self {
             wire,
             native,

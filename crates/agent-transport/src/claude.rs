@@ -86,6 +86,7 @@ impl Claude {
         {
             return Err(Error::Unsupported);
         }
+        wire.mark_startup_probe();
         let (turn, identity) = self.send_prompt(wire, budget, PROBE)?;
         if self.wait(wire, budget, &turn)? != TurnOutcome::Succeeded {
             return Err(Error::Unsupported);

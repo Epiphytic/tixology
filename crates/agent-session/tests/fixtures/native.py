@@ -30,7 +30,13 @@ for line in sys.stdin:
             {"type":"system","subtype":"init","session_id":session,"permissionMode":"dontAsk",
              "model":model,"plugins":plugins},
             {"type":"user","session_id":session,"isReplay":True,"uuid":msg["uuid"],"message":msg["message"]},
-            {"type":"assistant","session_id":session,"message":{"model":model}},
+            {"type":"assistant","session_id":session,"message":{"model":model,"content":[
+                {"type":"text","text":"CAPTURE_ASSISTANT_CANARY"},
+                {"type":"tool_use","id":"CAPTURE_ID_CANARY","name":"CAPTURE_TOOL_NAME",
+                 "input":{"argument":"CAPTURE_TOOL_CANARY"}},
+            ]}},
+            {"type":"system","subtype":"compact_boundary","session_id":session},
+            {"type":"future_private","session_id":session,"raw":"CAPTURE_UNKNOWN_CANARY"},
             {"type":"result","session_id":session,"subtype":"success","is_error":False,"uuid":f"result-{turn}"},
         ]:
             print(json.dumps(event), flush=True)
@@ -67,6 +73,14 @@ for line in sys.stdin:
         result = {"turn": {"id": f"turn-{turn}", "status": "inProgress"}}
     print(json.dumps({"id": msg["id"], "result": result}), flush=True)
     if method == "turn/start":
+        for notice in [
+            {"method":"item/agentMessage/delta","params":{"delta":"CAPTURE_ASSISTANT_CANARY"}},
+            {"method":"item/started","params":{"item":{"type":"commandExecution","id":"CAPTURE_ID_CANARY",
+                                                        "command":"CAPTURE_TOOL_CANARY"}}},
+            {"method":"thread/compacted"},
+            {"method":"future/private","params":{"raw":"CAPTURE_UNKNOWN_CANARY"}},
+        ]:
+            print(json.dumps(notice), flush=True)
         finished = {"method": "turn/completed", "params": {"threadId": "session-1",
                     "turn": {"id": f"turn-{turn}", "status": "completed"}}}
         print(json.dumps(finished), flush=True)
