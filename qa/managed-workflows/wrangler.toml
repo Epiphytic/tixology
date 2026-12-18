@@ -1,0 +1,9 @@
+name = "managed-workflows-replay-local"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-02-01"
+workers_dev = false
+
+[[d1_databases]]
+binding = "REPLAY"
+database_name = "replay-fixture"
+database_id = "00000000-0000-4000-8000-000000000001"

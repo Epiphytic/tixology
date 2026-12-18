@@ -8,6 +8,7 @@ publish = false
 workflow-role-preview = []
 lean-model = []
 managed-events = ["dep:serde"]
+managed-workflows = ["dep:serde", "dep:serde_json"]
 managed-authority = ["managed-events", "dep:tixology-identity", "dep:serde_json"]
 governance-signatures = ["dep:tixology-identity"]
 
@@ -29,3 +30,7 @@ required-features = ["managed-events"]
 [[test]]
 name = "managed_authority"
 required-features = ["managed-authority"]
+
+[[test]]
+name = "managed_workflows"
+required-features = ["managed-workflows"]

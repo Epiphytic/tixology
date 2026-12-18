@@ -155,7 +155,9 @@ tx:history tx:includes tx:managedCommandAuthorityChange .
 
 tx:managedCommandAuthorityChange a tx:PullRequest ;
     rdfs:label "feat(workflow): verify signed managed grants and commands" ;
-    tx:number 511 ; tx:state "open" ;
+    tx:number 511 ; tx:state "merged" ;
+    tx:mergeCommit commit:4193bce186130c039e1465cafc853af109408a62 ;
+    tx:mergedAt "2026-12-18T03:26:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/511> ;
     tx:workItem "ms-authority" ;
     tx:follows tx:managedEventContractsChange ;
@@ -174,3 +176,31 @@ tx:separateManagedAdmissionFromRecovery a tx:Decision ;
     rdfs:comment "Rebuild replay state from a trusted journal and retain the revocation snapshot. A new empty window would lose operation identities. Check current authority before disclosing duplicate status to a live caller. Leave durable intent recording and effect reconciliation to the host." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/578e6786ef6a13a56144f84a5cb6c318ce6ba389/docs/managed-services/authority.md>,
         <https://github.com/Epiphytic/tixology/blob/578e6786ef6a13a56144f84a5cb6c318ce6ba389/crates/workflow/src/managed_authority.rs> .
+
+tx:history tx:includes tx:managedWorkflowEvaluationChange .
+
+tx:managedWorkflowEvaluationChange a tx:PullRequest ;
+    rdfs:label "feat(workflow): evaluate pinned workflows for managed resources" ;
+    tx:number 512 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/512> ;
+    tx:workItem "ms-workflows" ;
+    tx:follows tx:managedCommandAuthorityChange ;
+    tx:affects tx:managedResourceModel, tx:managedWorkflowEvaluation, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add an opt-in evaluator, definition checks and replay examples for hosts, services, sessions, deployments, releases and infrastructure. Correct a timer deadlock by rejecting paths that enter a timed state without a deadline. Validate timer state on recovery. Add unit, lint and parity targets with test-only SQLite and workerd adapters. Update both graphs and record the merge of PR 511." ;
+    tx:verification "All nine managed_workflows release tests passed, including the explicit benchmark. On Apple Silicon, 27000 inputs across 7000 replays took 41.185042 milliseconds and 16000 inputs across 1000 depth-eight replays took 38.455458 milliseconds. The replay fixture matched checkpoint and report bytes after restart for all seven vectors, including an upgrade. Excluding build and startup, SQLite took 7.4 milliseconds and local workerd with D1 took 23.0 milliseconds. The report SHA-256 was cc4a218d54e932f14428eec757af7c63f7cb4faed1c7886ac0fe9937cd255307." ;
+    tx:verification "Smoke job 154879612099 failed because split QA expected only the signed suggestion pool command. After adding the managed replay command to the expected sequence and checking the replay adapter formatting and Clippy commands, all seven split QA tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/512/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50218372222/job/154879612099>,
+        commit:882fc9e1cd3363beb1bcc8c1fae8ec3c336b9330,
+        commit:d1b60695ca1fdd7efd7d17c00713bd4de6fe50d5,
+        commit:37f75a64c3d6aa4aa2a7db2018c038c6ce41e729,
+        <https://github.com/Epiphytic/tixology/blob/44e5f678da2006fbb521f284af8c33815cb7aeed/crates/workflow/tests/managed_workflows.rs>,
+        <https://github.com/Epiphytic/tixology/blob/44e5f678da2006fbb521f284af8c33815cb7aeed/qa/managed-workflows/replay.py> .
+
+tx:retainManagedWorkflowBundle a tx:Decision ;
+    rdfs:label "Keep running instances on their original workflow bundle" ;
+    tx:recordedIn tx:managedWorkflowEvaluationChange ;
+    tx:affects tx:managedWorkflowEvaluation ;
+    rdfs:comment "An upgrade can change a child definition or the outcome of a transition. Include children in the pin and retain the original bundle for recovery so that an existing instance continues under the same rules." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d1b60695ca1fdd7efd7d17c00713bd4de6fe50d5/docs/managed-services/workflows.md>,
+        <https://github.com/Epiphytic/tixology/blob/44e5f678da2006fbb521f284af8c33815cb7aeed/crates/workflow/src/managed_workflows/vectors/examples.rs> .

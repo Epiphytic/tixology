@@ -61,6 +61,8 @@ class SplitQA(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s qa -p test_split_qa.py", commands("unit-tests"))
         self.assertIn("cargo test --locked", commands("unit-tests"))
         self.assertNotIn("cargo test", commands("lint"))
+        self.assertIn("cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check", commands("lint"))
+        self.assertIn("cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings", commands("lint"))
         self.assertIn("--target wasm32-unknown-unknown", commands("lint"))
         self.assertEqual(commands("check"), commands("unit") + commands("runtime"))
         self.assertEqual(commands("runtime"), commands("conformance-native") + commands("conformance-worker"))
@@ -74,7 +76,10 @@ class SplitQA(unittest.TestCase):
                 f"python3 qa/run.py --host {host} --workflow-role-preview",
                 f"PYTHONPATH=crates/native/scripts python3 -B qa/workflow_budget.py {host}",
             ])
-        self.assertEqual(commands("parity").strip(), "python3 qa/run.py --suggestion-pool-parity")
+        self.assertEqual(commands("parity").strip().splitlines(), [
+            "python3 qa/run.py --suggestion-pool-parity",
+            "python3 -B qa/managed-workflows/replay.py",
+        ])
         self.assertEqual(commands("profile").strip(), "python3 qa/profile.py")
 
     def test_semantic_checks_use_only_requested_hosts(self):

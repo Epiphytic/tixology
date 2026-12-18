@@ -309,6 +309,8 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:managedWorkflowEvaluation ;
+    rdfs:comment "Run signed suggestion pool parity before managed workflow replay in make parity. Include managed-workflows in workflow tests and Clippy. Check the replay adapter with rustfmt and locked Clippy for all targets. Split QA verifies both parity commands in order and checks the adapter lint commands." ;
     rdfs:seeAlso tx:crossHostUpgradeMatrix ;
     rdfs:seeAlso tx:agentCliBaseline, tx:matchedAgentWorkflowBenchmark ;
     rdfs:comment "The domain authority fixture binds JSON false and true as SQLite integers zero and one when exercising policy queries." ;

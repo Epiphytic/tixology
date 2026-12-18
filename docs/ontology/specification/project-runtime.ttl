@@ -294,8 +294,18 @@ tx:managedEventContracts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_events/lifecycle.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_events.rs> .
 
+tx:managedWorkflowEvaluation a tx:Capability ;
+    rdfs:label "Evaluate managed resource workflows under a pinned definition" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:comment "Enable managed-workflows to evaluate explicit signals, approvals and timers in the workflow library. Pin the ordered bundle including child definitions by SHA-256. Validate reachability, guards, child references and both approval and child outcomes before registration. Require every entry path to a timer state to set a deadline. Reject early timers, backwards time, missing evidence digests and role conflicts without changing the snapshot. Keep the initiator and participants separate from reviewers. Wait for children under the same pin and propagate their outcomes. Return action intents for retries, escalation and compensation. Limit the catalog to 16 bundles, each with up to 24 definitions and 48 transitions per definition. Allow eight frames, 32 participants and reviewers combined, up to eight retries and delays from one millisecond to one day. Restore trusted snapshots with the original bundle, role history, deadlines, retry counts and child frames. Refuse a missing pin. The caller authenticates actors and evidence, supplies the clock, persists state and performs external actions. SQLite and local workerd adapters serve only the replay tests." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/workflows.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_workflows/definition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_workflows/machine.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_workflows.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-workflows/replay.py> .
+
 tx:managedResourceModel a tx:Capability ;
-    rdfs:seeAlso tx:managedEventContracts ;
+    rdfs:seeAlso tx:managedEventContracts, tx:managedWorkflowEvaluation ;
     rdfs:label "Model project resources and trace artifacts to a session" ;
     tx:partOf tx:projectPurpose ;
     rdfs:comment "The ontology library with the render feature models project snapshots separately from ticket and repository graphs. Use a canonical IRI under urn:tixology:managed:resource/ with encoded project, fixed kind and encoded public ID. Distinguish provider ownership from host placement. An agent may supervise an agent or service. Ownership and supervision confer no authority. Track installation intent (active or retired) independently of observation (running or stopped). Preserve placements and assignments across replacement sessions. On reload, reject duplicate assertions, dangling or cross-project links, invalid types or states, cycles in supervision or previousSession and incomplete artifact lineage. Follow artifactRun, runCommand and commandSession to return only the outputs of the requested session. Keep heartbeat samples outside RDF. Within one supervisor lifetime only activation allocates a bounded slot or replaces its generation. Accept increasing sequences for that generation, retain only the latest and free the slot on matching retirement. This contract does not provision hosts." ;
