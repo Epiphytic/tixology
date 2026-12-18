@@ -343,6 +343,11 @@ fn managed_stream_head_tracks_rotation_and_reclamation_keeps_fence() {
     assert_eq!(head["generation"], 2);
     assert_eq!(head["retired"], true);
     assert_eq!(head["prior_checkpoint"]["checkpoint"]["sequence"], 1);
+    let empty = replay(&mut host, &reader, 2, None, 200);
+    assert_eq!(empty["type"], "replay");
+    assert_eq!(empty["events"], json!([]));
+    assert_eq!(empty["more"], false);
+    replay(&mut host, &reader, 3, None, 404);
     replay(&mut host, &reader, 1, None, 404);
     host.invoke(&producer, "POST", ROUTE, json!(first), 409);
     host.invoke(&producer, "POST", overflow_route, json!(overflow), 200);

@@ -47,11 +47,12 @@ pub fn authorize_managed_stream_read(
     authorize_reader(db, principal, task, publisher, now, evidence)?;
     let current = read_head(db, task, publisher)?;
     let expected = match current {
-        Some(head) => head.generation,
-        None if retired_generation(db, task, publisher)?.is_some() => return Err(not_found()),
-        None => 1,
+        Some(head) => Some(head.generation),
+        None => retired_generation(db, task, publisher)?
+            .unwrap_or(0)
+            .checked_add(1),
     };
-    if expected != generation as i64 {
+    if expected != Some(generation as i64) {
         return Err(not_found());
     }
     Ok(())
