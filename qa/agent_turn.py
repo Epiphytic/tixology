@@ -26,6 +26,39 @@ HOOK = PLUGIN / "scripts/turn-update.py"
 
 
 class LargeOntologyIntake(unittest.TestCase):
+    def test_read_limit_matches_single_publication_and_allows_filtered_parts(self):
+        with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
+            read = runpy.run_path(str(PLUGIN / "scripts/read-ontology.py"))["read_source"]
+        limit = 5 * 1024 * 1024 // 2
+        delivery = dict(protocol="rdf-stage-v1", route="/imports/rdf-stage/read",
+                        parts=64, bytes=limit)
+        source = dict(destination="/spec/repository/", source="specification",
+                      version=7, delivery=delivery)
+
+        def part(*args, **kwargs):
+            query = json.loads(kwargs["input"])
+            index = query["part"]
+            return mock.Mock(stdout=json.dumps(dict(
+                **query, turtle="é" * (limit // 128),
+                next_part=index + 1 if index < 63 else None,
+            )))
+
+        with mock.patch.dict(read.__globals__, tix_binary=lambda: "tix"), \
+                mock.patch.object(subprocess, "run", side_effect=part) as run:
+            self.assertEqual(len(read(source)), limit)
+            self.assertEqual(run.call_count, 64)
+            run.reset_mock()
+            for field, value in (("bytes", limit + 1), ("parts", 65)):
+                with self.assertRaises(ValueError):
+                    read(dict(source, delivery={**delivery, field: value}))
+            run.assert_not_called()
+            with self.assertRaises(ValueError):
+                read(dict(source, delivery={**delivery, "bytes": limit - 1}))
+            run.side_effect = lambda *a, **kw: mock.Mock(stdout=json.dumps(dict(
+                **json.loads(kw["input"]), turtle="", next_part=None)))
+            self.assertEqual(read(dict(source, delivery={**delivery, "parts": 1})), b"")
+
+
     def test_staged_ontology_uses_signed_part_reads_without_prompt_data(self):
         with tempfile.TemporaryDirectory() as state:
             state = Path(state)
