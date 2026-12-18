@@ -494,6 +494,7 @@ tx:managedSessionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
 
 tx:managedModelSessions a tx:Capability ;
+    rdfs:seeAlso tx:managedSessionRollout ;
     rdfs:seeAlso tx:managedSessionCapture ;
     rdfs:seeAlso tx:managedSessionRecovery ;
     rdfs:label "Gate native model turns on signed Tix assignments" ;
@@ -576,7 +577,25 @@ tx:localAgentLifecycle a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/lifecycle_cli/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/lifecycle_profile.py> .
 
+tx:managedSessionRollout a tx:Capability ;
+    rdfs:label "Stage verified session upgrades and retain launch dependencies" ;
+    tx:partOf tx:managedModelSessions ;
+    rdfs:seeAlso tx:codexManagedReleaseLaunch, tx:localAgentRecovery, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/rollout.md> ;
+    rdfs:comment "A trusted supervisor supplies release resolution, versioned environment references, native launch and settlement. Keep a private database per enrolled host and stable slot with at most 64 outstanding attempts. Default to the latest verified installation. Select local builds or exact target digests explicitly. Record a scoped attempt before reservation and reconcile an uncertain result under the same identity. If the resolver returns a duplicate or unaddressable reference, preserve the uncertain attempt across reopen without assigning it a releasable lease. Block further staging until reconciliation. Require verified absence to discard an unresolved attempt." ;
+    rdfs:comment "Require a safe boundary even for immediate rollout. Support idle, after-assignment and deterministic canary gates. Block launch while a prior process may be live. Reverify dependencies, refresh environment references and persist startup before issuing a plan once. Only a matching verified native receipt changes the preferred target. Hold uncertain or failed starts. Retain launched dependencies until verified exit, settlement of retained handoffs and acknowledgment of registry release." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/src/rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/src/store.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/tests/rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/tests/reservations/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:localAgentRecovery a tx:Capability ;
+    rdfs:seeAlso tx:managedSessionRollout ;
+    rdfs:comment "For supervise-upgrade require a fresh candidate, resolved prior state and a rollback executable that can read the effective format floor. Start the candidate paused and check local recovery health. Confirm stop before verification or rollback. Restore the prior executable on rejection or deadline. Unknown health or uncertain stop requires explicit recovery. Leave the service stopped and paused after verification or rollback." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/supervise.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager.rs> ;
     rdfs:comment "When the installed service definition names a different state root or executable, refuse upgrade, rescue and rollback before executing the candidate or creating upgrade state. Preserve the executable and installed definition." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-02.md> ;
     rdfs:label "Recover and replace a paused local listener service offline" ;
