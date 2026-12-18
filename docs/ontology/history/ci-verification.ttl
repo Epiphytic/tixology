@@ -983,3 +983,18 @@ tx:separateGuidanceAndDiscoveryInWorkflowBenchmarks a tx:Decision ;
     tx:affects tx:matchedAgentWorkflowBenchmark ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/docs/workflow/agent-workflow-benchmark.md>,
         <https://github.com/Epiphytic/tixology/blob/549836c10e436c47c956a28410b58c750250a5ca/qa/agent_workflow_benchmark.py> .
+
+tx:history tx:includes tx:managedReleaseLintCheck .
+
+tx:managedReleaseLintCheck a tx:PullRequest ;
+    rdfs:label "fix(ci): verify all managed features in the release lint check" ;
+    tx:number 516 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/516> ;
+    tx:workItem "finding-fc455907ac67de3225e4960bfb76dcd85e41d14dee68e97111315b74d6c46829" ;
+    tx:follows tx:managedServiceContractQualification ;
+    tx:affects tx:verification, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Align the expected workflow Clippy command with the four managed features already enabled in the Makefile. Preserve the default and CLI checks and the exact locked preview commands for all targets with warnings as errors. Update both graphs and record the merge of PR 514." ;
+    tx:verification "test_workflows.PhaseWorkflow.test_release_lint_covers_default_and_preview_profiles failed on 9b7aaaa0 because the expected feature list stopped at governance-signatures. After the correction, all 68 tests passed with umask 0002 and python3 -B -m unittest discover in .github/scripts." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/516/files>,
+        <https://github.com/Epiphytic/tixology/blob/b672c01521ff2deca4ea8ce67eb0c546ba953747/.github/scripts/test_workflows.py#L160-L175>,
+        <https://github.com/Epiphytic/tixology/blob/b672c01521ff2deca4ea8ce67eb0c546ba953747/Makefile#L54-L63> .
