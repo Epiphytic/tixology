@@ -385,7 +385,26 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
+tx:localAgentLifecycle a tx:Capability ;
+    rdfs:label "Track signed operator controls and host observations" ;
+    tx:partOf tx:localAgentListenerService ;
+    rdfs:seeAlso tx:managedStaticHosts, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/agentd.md> ;
+    rdfs:comment "Initialize the optional ledger once under the stopped service with a private policy, distinct operator and enrolled host keys, positive cadence below a TTL of at most 60 seconds and one to eight recovery attempts. Require matching policy and ledger on restart. Persist a fresh epoch before serving requests. Retry a clock regression after time catches up. Reject reloads that change policy or remove an active registration." ;
+    rdfs:comment "Apply operator-signed registration, hold, release, drain, recovery and retirement in global control sequence. Persist controls before acknowledging. Stop on uncertain persistence. Register configured IDs at generation one. Assignment changes and accepted recovery attempts require the next generation. Hold when recovery exceeds the budget. Keep up to 500 active and 1024 retired records. Retired IDs remain reserved even after listener removal." ;
+    rdfs:comment "Accept host-signed reports in increasing per-agent sequence for the current epoch and generation. Show progress, acknowledged revision and lease evidence separately from liveness. A missed cadence marks a report late. Expired or absent reports leave liveness uncertain. Restart clears observations and preserves assignments and recovery counts. Consult Tix for current authority. The daemon holds no signing keys and launches no agent processes." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/agent_ledger/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/agent_ledger/control.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/agent_ledger/observation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/agent_lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/lifecycle_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/lifecycle_cli/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/lifecycle_profile.py> .
+
 tx:localAgentListenerService a tx:Capability ;
+    rdfs:seeAlso tx:localAgentLifecycle ;
     rdfs:label "Local listener service for an execution account" ;
     tx:partOf tx:runtime ;
     rdfs:comment "Install tix-agentd separately and enable it under the systemd user manager or a GUI LaunchAgent. Disable stops the service and turns off persistence. Uninstall preserves the executable and state. One process per private state root serves a Unix socket with up to 32 clients and a three-second timeout. Status exposes PID, revision and listener counts. Notify addresses one asynchronous task with a four-message mailbox. Listeners acknowledge local notifications without launching code or subscribing remotely. The initial private config.json accepts up to 64 KiB and 500 unique IDs of 1 to 64 ASCII letters, digits, dots, underscores or hyphens. Valid reloads advance the revision in desired.json and retain unchanged tasks. Invalid reloads leave listeners intact. Restart restores accepted state, resets counters and rejects corrupt snapshots." ;

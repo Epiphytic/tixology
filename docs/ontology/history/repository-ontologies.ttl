@@ -682,7 +682,9 @@ tx:history tx:includes tx:deployedMutableOntologyLimitsChange .
 
 tx:deployedMutableOntologyLimitsChange a tx:PullRequest ;
     rdfs:label "test(ontology): align mutable repository checks with deployed limits" ;
-    tx:number 524 ; tx:state "open" ;
+    tx:number 524 ; tx:state "merged" ;
+    tx:mergeCommit commit:ddca34c841a82615fdde81db5065ed8fc0646d4d ;
+    tx:mergedAt "2026-12-18T05:26:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/524> ;
     tx:follows tx:expandedAtomicRdfPublication ;
     tx:affects tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies, tx:verification ;
