@@ -437,6 +437,23 @@ tx:managedLaunchTemplates a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/wire.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
+tx:managedAgentPool a tx:Capability ;
+    rdfs:label "Scale logical host slots and retain signed assignment custody" ;
+    tx:partOf tx:managedStaticHosts ;
+    rdfs:seeAlso tx:managedHostPlacement, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/pool.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/README.md> ;
+    rdfs:comment "Use one durable pool writer per enrolled host. Scale logical slots within policy bounds while retaining reservations, cooldowns and named identities. Report installed, idle, cooling, busy and held slots separately from waiting tickets. Queue up to 128 candidates for named, pooled or ephemeral identities. Prefer the oldest candidate with available model and identity capacity. Enforce placement, host and model budgets and sliding start limits. The supervisor cancels unplaceable tickets and supplies fresh broker authority for each assignment." ;
+    rdfs:comment "Persist the pending exact claim and registry allocation before dispatch. Sync a staged snapshot before advancing the independently protected anchor by compare-and-set. Reopen only active or staged bytes matching that anchor and the signed registry checkpoint. Limit ordinary mutations to 15 staged snapshots. Reserve the sixteenth slot for a deterministic recovery snapshot advancing only the sequence. Reuse its digest across retries and restore the verified winner if a delayed compare-and-set succeeds first. Preserve unresolved initial staging until independent settlement. Hold recovered allocations. Only a fresh pickup permits supervised launch. Looking up the saved request or recording a verified late acceptance cannot wake a worker." ;
+    rdfs:comment "Require ordered operator-signed proofs bound to the reservation, followed by enrolled host cleanup. For completed work require completion then revocation. For accepted work held before launch require revocation then proof it never started and was settled. For unresolved requests require revocation then positive claim absence. Late acceptance invalidates earlier absence evidence. Elapsed time alone never frees a slot." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/schedule.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/release.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/durability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedHostPlacement a tx:Capability ;
     rdfs:label "Reserve eligible host capacity and require an exact lease before waking a session" ;
     tx:partOf tx:managedStaticHosts ;
@@ -449,6 +466,7 @@ tx:managedHostPlacement a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/claim_eligibility.py> .
 
 tx:managedStaticHosts a tx:Capability ;
+    rdfs:seeAlso tx:managedAgentPool ;
     rdfs:seeAlso tx:managedHostPlacement ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/lifecycle_fixture/host.rs> ;
     rdfs:label "Evaluate signed enrollment and reserve permanent host capacity" ;
