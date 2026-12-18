@@ -19,9 +19,14 @@ impl Operation<'_> {
         transport: Option<SecretTransport<'_>>,
     ) -> Result<Value, Failure> {
         let Input { binding, previous } = self.parse()?;
+        let participant = if action == "recipient-check" {
+            &binding.worker
+        } else {
+            &binding.manager
+        };
         if self.mechanism != Some("nostr")
             || !matches!(transport, Some(SecretTransport::Http { deployment }) if deployment == binding.deployment)
-            || self.req.principal != binding.manager
+            || &self.req.principal != participant
             || binding.recipient.is_none()
             || binding.request_id != binding.recipient_key()
             || (action != "authorize-recipient" && previous.is_some())
@@ -30,6 +35,10 @@ impl Operation<'_> {
         }
         if binding.expires_at > self.binding_scope(&binding)? {
             return Err(Failure::forbidden());
+        }
+        if action == "recipient-check" {
+            self.check_recipient(&binding)?;
+            return Ok(recipient_reply(&binding));
         }
         let current = self.current_recipient(&binding)?;
         match action {

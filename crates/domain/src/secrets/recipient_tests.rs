@@ -176,6 +176,24 @@ fn independently_authorized_recipient_fences_substitution_revocation_and_downgra
     denied(register(&db, 3, &admission, None), 403);
     register(&db, 2, &admission, None).unwrap();
     register(&db, 2, &admission, None).unwrap();
+    assert!(
+        http(
+            &db,
+            3,
+            "/secrets/recipient-check",
+            json!({"binding":admission})
+        )
+        .is_ok()
+    );
+    denied(
+        http(
+            &db,
+            5,
+            "/secrets/recipient-check",
+            json!({"binding":admission}),
+        ),
+        403,
+    );
     assert_eq!(
         relay(&db, 3, NOW, &delivery).unwrap().body["recipient"],
         actor(2)

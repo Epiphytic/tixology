@@ -538,6 +538,7 @@ struct ClaimCatalog {
 #[derive(Deserialize)]
 struct ClaimSelection {
     available: bool,
+    max_ttl: Option<i64>,
     #[serde(flatten)]
     selection: Selection,
 }
@@ -550,29 +551,8 @@ pub(crate) fn claim_readiness(
     generation: &str,
     revision: i64,
 ) -> Output<()> {
-    validate_id(ticket).map_err(input_error)?;
-    if revision < 1 || !lowercase_key(generation) || !credentials.is_nostr() {
-        return Err(input_error(
-            "claim readiness requires a signed claim generation and pinned work revision",
-        ));
-    }
+    let catalog = claim_catalog(origin, project, credentials, ticket, generation, revision)?;
     let worker = credentials.public_key().map_err(input_error)?;
-    let request = Request::new(
-        Method::GET,
-        format!("/tasks/{ticket}/secrets?lease_generation={generation}&revision={revision}"),
-        None,
-    );
-    let url = request.url(origin, project).map_err(input_error)?;
-    let catalog: ClaimCatalog =
-        checked_request_at(credentials, request, url).map_err(|error| match error {
-            AuthorityFailure::Ineligible => error.error(),
-            _ => failure("could not verify the signed claim and its pinned secret references"),
-        })?;
-    if catalog.revision != revision {
-        return Err(failure(
-            "secret catalog did not match the pinned work revision",
-        ));
-    }
     let deployment = deployment(origin, project)?;
     let current = now()?;
     let status = if catalog.required.is_empty() {
@@ -597,6 +577,106 @@ pub(crate) fn claim_readiness(
         ));
     }
     Ok(())
+}
+
+fn claim_catalog(
+    origin: &str,
+    project: &str,
+    credentials: &Credentials,
+    ticket: &str,
+    generation: &str,
+    revision: i64,
+) -> Output<ClaimCatalog> {
+    validate_id(ticket).map_err(input_error)?;
+    if revision < 1 || !lowercase_key(generation) || !credentials.is_nostr() {
+        return Err(input_error(
+            "claim readiness requires a signed claim generation and pinned work revision",
+        ));
+    }
+    let request = Request::new(
+        Method::GET,
+        format!("/tasks/{ticket}/secrets?lease_generation={generation}&revision={revision}"),
+        None,
+    );
+    let url = request.url(origin, project).map_err(input_error)?;
+    let catalog: ClaimCatalog =
+        checked_request_at(credentials, request, url).map_err(|error| match error {
+            AuthorityFailure::Ineligible => error.error(),
+            _ => failure("could not verify the signed claim and its pinned secret references"),
+        })?;
+    if catalog.revision != revision {
+        return Err(failure(
+            "secret catalog did not match the pinned work revision",
+        ));
+    }
+    Ok(catalog)
+}
+
+pub(super) struct ManagedReference {
+    pub(super) reference: String,
+    pub(super) manager: String,
+    pub(super) checkout_generation: String,
+    pub(super) expires_at: i64,
+    pub(super) prefetch: bool,
+}
+
+pub(super) fn managed_references(
+    target: &Target<'_>,
+    ticket: &str,
+    generation: &str,
+    revision: i64,
+) -> Output<Vec<ManagedReference>> {
+    let catalog = claim_catalog(
+        target.origin,
+        target.project,
+        target.credentials,
+        ticket,
+        generation,
+        revision,
+    )?;
+    let unavailable = || failure("required scoped secret provider or checkout is unavailable");
+    let current = now()?;
+    let references = catalog.required.into_iter().collect::<BTreeSet<_>>();
+    if references.len() > MAX_CHECKOUTS {
+        return Err(unavailable());
+    }
+    references
+        .into_iter()
+        .map(|reference| {
+            validate_id(&reference).map_err(|_| unavailable())?;
+            let entry = catalog
+                .catalog
+                .iter()
+                .find(|entry| entry.available && entry.selection.reference == reference)
+                .ok_or_else(unavailable)?;
+            let selected = &entry.selection;
+            let ttl = entry
+                .max_ttl
+                .filter(|ttl| (1..=3600).contains(ttl))
+                .ok_or_else(unavailable)?;
+            let state = selected
+                .live_state(&target.deployment, &target.key, current)
+                .ok_or_else(unavailable)?;
+            let prefetch = *state.scoped.get(&reference).ok_or_else(unavailable)?;
+            let expires_at = catalog
+                .expires_at
+                .min(selected.checkout_expires_at.ok_or_else(unavailable)?)
+                .min(current.saturating_add(ttl));
+            if expires_at.saturating_sub(EXPIRY_MARGIN) <= current {
+                return Err(unavailable());
+            }
+            Ok(ManagedReference {
+                reference,
+                manager: selected.manager.clone().ok_or_else(unavailable)?,
+                checkout_generation: selected
+                    .checkout_generation
+                    .clone()
+                    .ok_or_else(unavailable)?,
+                expires_at,
+                prefetch,
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn task_readiness(

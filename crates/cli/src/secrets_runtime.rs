@@ -10,6 +10,7 @@ use tixology::secret_authorization::{WORKER_INELIGIBLE, WORKER_INELIGIBLE_MESSAG
 use tixology_identity::{SecretBinding, SecretFrame, sign_secret_event};
 
 mod bundle;
+mod managed;
 mod manager;
 mod supervision;
 pub(crate) use supervision::{claim_readiness, task_readiness};
@@ -38,10 +39,25 @@ pub(crate) enum SecretRuntimeCommand {
         ticket: String,
         lease_generation: String,
         /// Request a reference ahead of use if its private manager recipe permits it
-        #[arg(long)]
+        #[arg(long, conflicts_with = "managed")]
         prefetch: Vec<String>,
-        #[arg(last = true, required = true)]
+        #[command(flatten)]
+        managed: managed::Args,
+        #[arg(
+            last = true,
+            required_unless_present = "managed",
+            conflicts_with = "managed"
+        )]
         command: Vec<OsString>,
+    },
+    /// Authorize managed recipients over an inherited private controller connection
+    RecipientController {
+        #[arg(long)]
+        fd: i32,
+        #[arg(long)]
+        recipes: PathBuf,
+        #[arg(long)]
+        policy_sha256: String,
     },
     /// Request a reference and cache its encrypted delivery
     Fetch {
@@ -59,8 +75,22 @@ pub(crate) enum SecretRuntimeCommand {
         #[arg(last = true, required = true)]
         command: Vec<OsString>,
     },
+    /// Deliver a value to the trusted consumer pinned for this reference
+    Consume { reference: String },
+    /// Check the private scoped recipient connection without requesting a secret
+    RecipientProbe,
     /// Evict all cached secrets for this worker session
     Evict,
+}
+
+impl SecretRuntimeCommand {
+    pub(crate) fn allowed_in_signing_session(&self) -> bool {
+        matches!(self, Self::Session { managed, .. } if managed.managed)
+            || matches!(
+                self,
+                Self::Fetch { .. } | Self::Consume { .. } | Self::RecipientProbe | Self::Evict
+            )
+    }
 }
 
 pub(crate) fn run(
@@ -80,15 +110,27 @@ pub(crate) fn run(
             ticket,
             lease_generation,
             prefetch,
+            managed,
             command,
-        } => worker::session(
-            &target,
-            profile,
-            ticket,
-            lease_generation,
-            &prefetch,
-            &command,
-        ),
+        } => {
+            if managed.managed {
+                worker::managed_session(&target, ticket, lease_generation, managed)
+            } else {
+                worker::session(
+                    &target,
+                    profile,
+                    ticket,
+                    lease_generation,
+                    &prefetch,
+                    &command,
+                )
+            }
+        }
+        SecretRuntimeCommand::RecipientController {
+            fd,
+            recipes,
+            policy_sha256,
+        } => managed::controller(&target, fd, &recipes, &policy_sha256),
         SecretRuntimeCommand::Fetch { reference, refresh } => {
             worker::fetch(&target, reference, refresh)
         }
@@ -97,6 +139,8 @@ pub(crate) fn run(
             names,
             command,
         } => worker::execute(&target, reference, &names, &command),
+        SecretRuntimeCommand::Consume { reference } => worker::consume(&target, reference),
+        SecretRuntimeCommand::RecipientProbe => worker::probe(&target),
         SecretRuntimeCommand::Evict => worker::evict(&target),
     }
 }
@@ -143,6 +187,7 @@ fn same_issuance_scope(left: &SecretBinding, right: &SecretBinding) -> bool {
         && left.reference == right.reference
         && left.manager == right.manager
         && left.checkout_generation == right.checkout_generation
+        && left.recipient == right.recipient
 }
 
 struct Target<'a> {
@@ -151,13 +196,15 @@ struct Target<'a> {
     credentials: &'a Credentials,
     deployment: String,
     key: String,
-    secret: &'a str,
+    secret: Option<&'a str>,
 }
 
 impl<'a> Target<'a> {
     fn new(origin: &'a str, project: &'a str, credentials: &'a Credentials) -> Output<Self> {
-        let Credentials::Nostr(secret) = credentials else {
-            return Err(input_error("secret custody requires a Nostr identity"));
+        let secret = match credentials {
+            Credentials::Nostr(secret) => Some(secret.as_str()),
+            Credentials::Session(_) => None,
+            _ => return Err(input_error("secret custody requires a Nostr identity")),
         };
         let deployment = deployment(origin, project)?;
         Ok(Self {
@@ -168,6 +215,11 @@ impl<'a> Target<'a> {
             secret,
             key: credentials.public_key().map_err(input_error)?,
         })
+    }
+
+    fn native_secret(&self) -> Output<&str> {
+        self.secret
+            .ok_or_else(|| input_error("this secret operation requires the native custody profile"))
     }
 
     fn checked_request<T: serde::de::DeserializeOwned>(
@@ -256,8 +308,15 @@ impl<'a> Target<'a> {
             binding.manager.as_str()
         };
         let bytes = serde_json::to_vec(binding).map_err(failure)?;
-        sign_secret_event(self.secret, delivery, recipient, &bytes, content, now()?)
-            .map_err(|_| failure("could not sign secret relay event"))
+        sign_secret_event(
+            self.native_secret()?,
+            delivery,
+            recipient,
+            &bytes,
+            content,
+            now()?,
+        )
+        .map_err(|_| failure("could not sign secret relay event"))
     }
 }
 

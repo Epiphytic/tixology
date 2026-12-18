@@ -59,7 +59,8 @@ pub(super) fn seal(target: &Target<'_>, envelope: &Envelope) -> Output<String> {
             .map_err(|_| failure("secret bundle exceeds the envelope limit"))?;
         bounded.position() as usize
     };
-    let key = SecretKey::from_hex(target.secret).map_err(|_| failure("invalid custody key"))?;
+    let key =
+        SecretKey::from_hex(target.native_secret()?).map_err(|_| failure("invalid custody key"))?;
     let recipient = PublicKey::from_hex(envelope.binding.recipient_key())
         .map_err(|_| failure("invalid secret recipient"))?;
     nip44::encrypt(&key, &recipient, &plain[..len], nip44::Version::V2)
@@ -67,7 +68,7 @@ pub(super) fn seal(target: &Target<'_>, envelope: &Envelope) -> Output<String> {
 }
 
 pub(super) fn open(target: &Target<'_>, frame: &SecretFrame) -> Output<Envelope> {
-    open_as(target, frame, &target.key, target.secret)
+    open_as(target, frame, &target.key, target.native_secret()?)
 }
 
 pub(super) fn open_as(

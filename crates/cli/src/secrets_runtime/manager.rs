@@ -285,7 +285,8 @@ impl Recipe {
                 read_limited(file, MAX_SECRET).map_err(|_| unavailable())?
             }
             Provider::Ciphertext(ciphertext) => {
-                let key = SecretKey::from_hex(target.secret).map_err(|_| unavailable())?;
+                let key =
+                    SecretKey::from_hex(target.native_secret()?).map_err(|_| unavailable())?;
                 let recipient = PublicKey::from_hex(&target.key).map_err(|_| unavailable())?;
                 Zeroizing::new(
                     nip44::decrypt_to_bytes(&key, &recipient, ciphertext)
@@ -329,6 +330,18 @@ impl Recipe {
             audit("revoke_failed", operation, &self.version);
         }
     }
+}
+
+pub(super) fn managed_recipients(path: &Path) -> Output<BTreeMap<String, BTreeSet<String>>> {
+    let (recipes, _) = recipes(path)?;
+    Ok(recipes
+        .into_iter()
+        .filter_map(|(reference, recipe)| {
+            recipe
+                .scoped_recipient
+                .then_some((reference, recipe.recipients))
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]

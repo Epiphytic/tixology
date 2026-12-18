@@ -799,7 +799,7 @@ fn dispatch_route(
             "POST",
             [
                 "secrets",
-                "authorize-recipient" | "revoke-recipient" | "recipient-status",
+                "authorize-recipient" | "revoke-recipient" | "recipient-status" | "recipient-check",
             ],
         ) if req.route == path => {
             operation.consume_event()?;
