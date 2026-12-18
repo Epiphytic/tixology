@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{CommandSpec, Error, Result};
+use crate::{CommandSpec, Error, Observation, Result};
 
 pub(crate) const COMMAND_LIMIT: Duration = Duration::from_secs(3);
 
@@ -90,7 +90,20 @@ pub(crate) fn would_block(error: &io::Error) -> bool {
     )
 }
 
-pub(crate) fn run(mut command: Command, input: &[u8], limit: usize) -> Result<Vec<u8>> {
+pub(crate) fn run(command: Command, input: &[u8], limit: usize) -> Result<Vec<u8>> {
+    run_bounded(command, input, limit, false).map(|output| output.bytes)
+}
+
+pub(crate) fn capture(command: Command, limit: usize) -> Result<Observation> {
+    run_bounded(command, &[], limit, true)
+}
+
+fn run_bounded(
+    mut command: Command,
+    input: &[u8],
+    limit: usize,
+    truncate: bool,
+) -> Result<Observation> {
     let mut child = command
         .process_group(0)
         .stdin(Stdio::piped())
@@ -98,7 +111,7 @@ pub(crate) fn run(mut command: Command, input: &[u8], limit: usize) -> Result<Ve
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Error::Startup)?;
-    match collect(&mut child, input, limit) {
+    match collect(&mut child, input, limit, truncate) {
         Ok(output) => Ok(output),
         Err((error, reaped)) => {
             if !reaped {
@@ -114,7 +127,8 @@ fn collect(
     child: &mut Child,
     mut input: &[u8],
     limit: usize,
-) -> std::result::Result<Vec<u8>, (Error, bool)> {
+    truncate: bool,
+) -> std::result::Result<Observation, (Error, bool)> {
     let unreaped = |error: io::Error| (Error::Io(error), false);
     let mut stdin = child.stdin.take();
     if let Some(pipe) = &stdin {
@@ -123,6 +137,7 @@ fn collect(
     let mut stdout = child.stdout.take().expect("piped terminal backend stdout");
     nonblocking(&stdout).map_err(unreaped)?;
     let mut output = Vec::new();
+    let mut truncated = false;
     let mut eof = false;
     let until = Instant::now() + COMMAND_LIMIT;
     let mut bytes = [0; 8192];
@@ -142,17 +157,26 @@ fn collect(
         if !eof {
             match stdout.read(&mut bytes) {
                 Ok(0) => eof = true,
-                Ok(count) if output.len() + count <= limit => {
-                    output.extend_from_slice(&bytes[..count])
+                Ok(count) => {
+                    let kept = count.min(limit - output.len());
+                    if kept < count {
+                        if !truncate {
+                            return Err((Error::OutputLimit, false));
+                        }
+                        truncated = true;
+                    }
+                    output.extend_from_slice(&bytes[..kept]);
                 }
-                Ok(_) => return Err((Error::OutputLimit, false)),
                 Err(error) if would_block(&error) => {}
                 Err(error) => return Err(unreaped(error)),
             }
         }
         if eof && let Some(status) = child.try_wait().map_err(unreaped)? {
             return if status.success() && input.is_empty() {
-                Ok(output)
+                Ok(Observation {
+                    bytes: output,
+                    truncated,
+                })
             } else {
                 Err((Error::Ambiguous, true))
             };
@@ -179,4 +203,144 @@ pub(crate) fn reap(mut child: Child) -> Option<std::process::ExitStatus> {
         let _ = child.wait();
     });
     None
+}
+
+#[derive(Clone, Copy, serde::Deserialize, Eq, PartialEq, serde::Serialize)]
+pub(crate) struct Birth {
+    seconds_or_ticks: u64,
+    micros: u64,
+}
+
+pub(crate) fn pane_birth(pid: u32, server: u32) -> Result<Birth> {
+    let pid = group_pid(pid)?;
+    let (birth, parent, group, session) = process_info(pid)?;
+    if parent != server || group != pid as u32 || session != pid as u32 {
+        return Err(Error::IdentityMismatch);
+    }
+    Ok(birth)
+}
+
+pub(crate) fn signal_pane(pid: u32, server: u32, birth: Birth, signal: i32) -> Result<()> {
+    let group = group_pid(pid)?;
+    if pane_birth(pid, server)? != birth {
+        return Err(Error::IdentityMismatch);
+    }
+    // SAFETY: This is the verified, same-account pane leader's own group.
+    // killpg has no portable birth-ID argument. The final kernel identity
+    // check is immediately before this call.
+    if unsafe { libc::killpg(group, signal) } != 0
+        && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    {
+        return Err(Error::Ambiguous);
+    }
+    Ok(())
+}
+
+pub(crate) fn pane_group_absent(pid: u32) -> Result<bool> {
+    let group = group_pid(pid)?;
+    // SAFETY: Signal zero only checks whether this process group exists.
+    if unsafe { libc::killpg(group, 0) } == 0 {
+        return Ok(false);
+    }
+    match io::Error::last_os_error().raw_os_error() {
+        Some(libc::ESRCH) => Ok(true),
+        _ => Err(Error::Ambiguous),
+    }
+}
+
+fn group_pid(pid: u32) -> Result<libc::pid_t> {
+    libc::pid_t::try_from(pid)
+        .ok()
+        .filter(|pid| *pid > 1)
+        .ok_or(Error::IdentityMismatch)
+}
+
+#[cfg(target_os = "linux")]
+fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
+    let path = PathBuf::from(format!("/proc/{pid}/stat"));
+    let file = fs::File::open(path).map_err(|_| Error::IdentityMismatch)?;
+    if file.metadata().map_err(|_| Error::IdentityMismatch)?.uid() != uid() {
+        return Err(Error::IdentityMismatch);
+    }
+    let mut data = Vec::new();
+    file.take(4097)
+        .read_to_end(&mut data)
+        .map_err(|_| Error::IdentityMismatch)?;
+    if data.len() > 4096 {
+        return Err(Error::IdentityMismatch);
+    }
+    // Linux encloses comm in parentheses; comm itself may contain spaces or ')' characters.
+    let end = data
+        .iter()
+        .rposition(|&byte| byte == b')')
+        .ok_or(Error::IdentityMismatch)?;
+    let rest = str::from_utf8(&data[end + 1..]).map_err(|_| Error::IdentityMismatch)?;
+    let mut fields = rest.split_whitespace();
+    let state = fields.next().ok_or(Error::IdentityMismatch)?;
+    if matches!(state, "Z" | "X") {
+        return Err(Error::IdentityMismatch);
+    }
+    let (parent, group, session) = {
+        let mut field = || {
+            fields
+                .next()
+                .and_then(|value| value.parse::<u32>().ok())
+                .ok_or(Error::IdentityMismatch)
+        };
+        (field()?, field()?, field()?)
+    };
+    let ticks = fields
+        .nth(15)
+        .and_then(|value| value.parse::<u64>().ok())
+        .ok_or(Error::IdentityMismatch)?;
+    Ok((
+        Birth {
+            seconds_or_ticks: ticks,
+            micros: 0,
+        },
+        parent,
+        group,
+        session,
+    ))
+}
+
+#[cfg(target_os = "macos")]
+fn process_info(pid: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: The kernel receives writable storage of the exact requested size.
+    let length = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            info.as_mut_ptr().cast(),
+            size,
+        )
+    };
+    if length != size {
+        return Err(Error::IdentityMismatch);
+    }
+    // SAFETY: The kernel reported writing the full structure.
+    let info = unsafe { info.assume_init() };
+    if info.pbi_pid != pid as u32 || info.pbi_uid != uid() || info.pbi_start_tvsec == 0 {
+        return Err(Error::IdentityMismatch);
+    }
+    // SAFETY: getsid requires only the numeric process identifier.
+    let session =
+        u32::try_from(unsafe { libc::getsid(pid) }).map_err(|_| Error::IdentityMismatch)?;
+    Ok((
+        Birth {
+            seconds_or_ticks: info.pbi_start_tvsec,
+            micros: info.pbi_start_tvusec,
+        },
+        info.pbi_ppid,
+        info.pbi_pgid,
+        session,
+    ))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_info(_: libc::pid_t) -> Result<(Birth, u32, u32, u32)> {
+    Err(Error::Unsupported)
 }

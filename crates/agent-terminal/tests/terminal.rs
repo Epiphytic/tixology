@@ -123,6 +123,28 @@ fn terminal_fixture_process() {
         libc::cfmakeraw(&mut term);
         assert_eq!(libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &term), 0);
     }
+    if mode == "stubborn" {
+        // The alarm bounds the fixture lifetime even when stop fails.
+        unsafe {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            libc::signal(libc::SIGTERM, libc::SIG_IGN);
+            libc::alarm(4);
+        }
+        fs::write("stubborn-pid", std::process::id().to_string()).unwrap();
+        loop {
+            // SAFETY: Only this isolated fixture process waits here.
+            unsafe { libc::pause() };
+        }
+    }
+    if mode == "large-capture" {
+        let row = format!("{}\r\n", "x".repeat(490));
+        io::stdout().write_all(row.repeat(180).as_bytes()).unwrap();
+        io::stdout().flush().unwrap();
+        fs::write("large-ready", b"ready").unwrap();
+        let mut rest = [0];
+        let _ = io::stdin().read(&mut rest);
+        return;
+    }
     let bracket = mode == "tmux";
     let mut stdin = io::stdin().lock();
     if bracket {
@@ -155,6 +177,115 @@ fn terminal_fixture_process() {
     stdin.read_exact(&mut interrupt).unwrap();
     fs::write("interrupt", interrupt).unwrap();
     std::process::exit(7);
+}
+
+#[test]
+fn stop_confirms_stubborn_pane_has_exited_before_removing_session() {
+    let Some(executable) = tmux_binary() else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let mut session = Owned(
+        Session::start(
+            Backend::Tmux { executable },
+            &fixture.root(),
+            &fixture.command("stubborn"),
+            START,
+        )
+        .unwrap(),
+    );
+    let pid: libc::pid_t = str::from_utf8(&fixture.read("stubborn-pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let start = Instant::now();
+    session.0.stop().unwrap();
+    eprintln!("stubborn pane stop completed in {:?}", start.elapsed());
+    let gone_at_return = process_gone(pid);
+    if !gone_at_return {
+        until(|| process_gone(pid).then_some(()));
+    }
+    assert!(
+        gone_at_return,
+        "stop returned before the owned pane process exited"
+    );
+}
+
+fn process_gone(pid: libc::pid_t) -> bool {
+    // SAFETY: Signal 0 checks the fixture process without sending a signal.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+#[test]
+fn wide_tmux_observation_is_bounded_and_marks_truncation() {
+    let Some(executable) = tmux_binary() else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let mut session = Owned(
+        Session::start(
+            Backend::Tmux { executable },
+            &fixture.root(),
+            &fixture.command("large-capture"),
+            Geometry {
+                columns: 500,
+                rows: 200,
+            },
+        )
+        .unwrap(),
+    );
+    assert_eq!(fixture.read("large-ready"), b"ready");
+    let mut observer = session.0.attach().unwrap();
+    let start = Instant::now();
+    let observation = until(|| {
+        let observed = observer.read().unwrap();
+        observed.truncated.then_some(observed)
+    });
+    assert_eq!(observation.bytes.len(), 64 * 1024);
+    eprintln!(
+        "500x200 terminal with 180 rows of 490 characters captured {} bytes in {:?}",
+        observation.bytes.len(),
+        start.elapsed()
+    );
+    assert!(
+        observation
+            .bytes
+            .iter()
+            .filter(|&&byte| byte == b'x')
+            .count()
+            > 60 * 1024
+    );
+    observer.detach();
+    session.0.stop().unwrap();
+}
+
+#[test]
+fn stale_process_birth_keeps_running_pane_and_socket_intact() {
+    let Some(executable) = tmux_binary() else {
+        return;
+    };
+    let fixture = Fixture::new();
+    let mut original = Owned(
+        Session::start(
+            Backend::Tmux { executable },
+            &fixture.root(),
+            &fixture.command("direct"),
+            START,
+        )
+        .unwrap(),
+    );
+    assert_eq!(fixture.read("ready"), b"ready");
+    let mut saved = serde_json::to_value(original.0.checkpoint().unwrap()).unwrap();
+    let socket = Path::new(saved["directory"].as_str().unwrap()).join("s");
+    let birth = saved["birth"]["seconds_or_ticks"].as_u64().unwrap();
+    saved["birth"]["seconds_or_ticks"] = serde_json::json!(birth + 1);
+    let checkpoint: Checkpoint = serde_json::from_value(saved).unwrap();
+    let mut stale = Session::resume(&checkpoint).unwrap();
+    assert!(matches!(stale.stop(), Err(Error::IdentityMismatch)));
+    assert!(socket.exists());
+    assert_eq!(original.0.inspect().unwrap().state, State::Running);
+    original.0.stop().unwrap();
 }
 
 fn expect_io(fixture: &Fixture, session: &mut Session, bracket: bool) {
@@ -352,7 +483,7 @@ exec "$0.real" "$@"
     let mut session = Owned(
         Session::start(
             Backend::Tmux {
-                executable: wrapper,
+                executable: wrapper.clone(),
             },
             &fixture.root(),
             &fixture.command("tmux"),
@@ -368,6 +499,15 @@ exec "$0.real" "$@"
     fs::remove_file(refusal).unwrap();
     assert!(matches!(inspect, Err(Error::Ambiguous)));
     assert!(matches!(resume, Err(Error::Ambiguous)));
+    let moved = wrapper.with_file_name("tmux.saved");
+    let replacement = wrapper.with_file_name("tmux.replacement");
+    fs::write(&replacement, b"#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::rename(&wrapper, &moved).unwrap();
+    fs::rename(replacement, &wrapper).unwrap();
+    let replaced_executable = Session::resume(&checkpoint);
+    fs::rename(&moved, &wrapper).unwrap();
+    assert!(matches!(replaced_executable, Err(Error::IdentityMismatch)));
     assert_eq!(session.0.inspect().unwrap().state, State::Running);
     session.0.stop().unwrap();
 }

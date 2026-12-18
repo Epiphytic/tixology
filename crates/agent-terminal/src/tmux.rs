@@ -22,6 +22,7 @@ use crate::{
 
 const FORMAT: &str = "#{session_id}|#{window_id}|#{pane_id}|#{pid}|#{session_created}|#{pane_pid}|#{pane_tty}|#{@tix-terminal-cap}|#{pane_dead}|#{pane_dead_status}|#{pane_dead_signal}|#{pane_width}|#{pane_height}";
 const BUFFER: &str = "tix-terminal-delivery";
+const TERM_GRACE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +35,8 @@ pub(crate) struct Saved {
     socket_id: Identity,
     capability: [u8; 32],
     pane: Pane,
+    #[serde(default)]
+    birth: Option<process::Birth>,
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
@@ -148,9 +151,27 @@ impl Mux {
             if status.capability_hash != hash || status.pane.pane != raw {
                 return Err(Error::IdentityMismatch);
             }
-            Ok((socket_id, status.pane))
+            let birth = match status.status.state {
+                State::Exited(_) => None,
+                State::Running => {
+                    match process::pane_birth(status.pane.process, status.pane.server) {
+                        Ok(birth) => Some(birth),
+                        Err(error) => {
+                            let later = display(&executable, &socket, raw)?;
+                            if later.pane != status.pane
+                                || later.capability_hash != hash
+                                || later.status.state == State::Running
+                            {
+                                return Err(error);
+                            }
+                            None
+                        }
+                    }
+                }
+            };
+            Ok((socket_id, status.pane, birth))
         })();
-        let (socket_id, pane) = match startup {
+        let (socket_id, pane, birth) = match startup {
             Ok(identity) => identity,
             Err(error) => {
                 let saw_socket = socket.symlink_metadata().is_ok();
@@ -172,6 +193,7 @@ impl Mux {
                 socket_id,
                 capability,
                 pane,
+                birth,
             },
             stopped: false,
         })
@@ -253,15 +275,10 @@ impl Mux {
     pub(crate) fn observe(&self) -> Result<Observation> {
         let _guard = self.lock()?;
         self.verified()?;
-        let bytes = self.request(
-            &["capture-pane", "-p", "-t", &self.saved.pane.pane],
-            &[],
+        process::capture(
+            self.command(&["capture-pane", "-p", "-t", &self.saved.pane.pane])?,
             MAX_OUTPUT,
-        )?;
-        Ok(Observation {
-            bytes,
-            truncated: false,
-        })
+        )
     }
 
     pub(crate) fn stop(&mut self) -> Result<()> {
@@ -269,10 +286,53 @@ impl Mux {
             return self.finish_stop();
         }
         let _guard = self.lock()?;
-        self.verified()?;
+        self.terminate_pane()?;
         self.request(&["kill-session", "-t", &self.saved.pane.session], &[], 256)?;
         self.stopped = true;
         self.finish_stop()
+    }
+
+    /// Signals are scoped to the authenticated same-account pane's original
+    /// process group. Programs that create another group are outside that
+    /// ownership scope. POSIX group signalling on Linux and macOS checks
+    /// identity just before the syscall but cannot atomically compare a birth
+    /// identifier with the numeric group ID.
+    fn terminate_pane(&self) -> Result<()> {
+        if self.signal_live_pane(libc::SIGTERM)? && !self.wait_for_exit(TERM_GRACE)? {
+            self.signal_live_pane(libc::SIGKILL)?;
+            if !self.wait_for_exit(process::COMMAND_LIMIT)? {
+                return Err(Error::Timeout);
+            }
+        }
+        Ok(())
+    }
+
+    fn signal_live_pane(&self, signal: i32) -> Result<bool> {
+        let pane = &self.saved.pane;
+        match self.verified()?.state {
+            State::Exited(_) if process::pane_group_absent(pane.process)? => Ok(false),
+            State::Exited(_) => Err(Error::Ambiguous),
+            State::Running => {
+                let birth = self.saved.birth.ok_or(Error::IdentityMismatch)?;
+                process::signal_pane(pane.process, pane.server, birth, signal)?;
+                Ok(true)
+            }
+        }
+    }
+
+    fn wait_for_exit(&self, budget: Duration) -> Result<bool> {
+        let deadline = Instant::now() + budget;
+        loop {
+            if matches!(self.verified()?.state, State::Exited(_))
+                && process::pane_group_absent(self.saved.pane.process)?
+            {
+                return Ok(true);
+            }
+            if Instant::now() >= deadline {
+                return Ok(false);
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
     }
 
     fn finish_stop(&self) -> Result<()> {
@@ -297,13 +357,17 @@ impl Mux {
     }
 
     fn request(&self, args: &[&str], input: &[u8], limit: usize) -> Result<Vec<u8>> {
+        process::run(self.command(args)?, input, limit)
+    }
+
+    fn command(&self, args: &[&str]) -> Result<Command> {
         let socket = self.saved.directory.join("s");
         if socket_identity(&socket)? != self.saved.socket_id {
             return Err(Error::IdentityMismatch);
         }
         let mut command = client(&self.saved.executable, &socket, true);
         command.args(args);
-        process::run(command, input, limit)
+        Ok(command)
     }
 
     fn lock(&self) -> Result<File> {
@@ -315,9 +379,11 @@ impl Mux {
         {
             return Err(Error::IdentityMismatch);
         }
-        if self.saved.executable.as_os_str()
-            != process::checked_executable(&self.saved.executable)?.as_os_str()
-            || Identity::from(&fs::metadata(&self.saved.executable)?) != self.saved.executable_id
+        let executable = process::checked_executable(&self.saved.executable)
+            .map_err(|_| Error::IdentityMismatch)?;
+        let info = fs::metadata(&executable).map_err(|_| Error::IdentityMismatch)?;
+        if self.saved.executable.as_os_str() != executable.as_os_str()
+            || Identity::from(&info) != self.saved.executable_id
         {
             return Err(Error::IdentityMismatch);
         }
