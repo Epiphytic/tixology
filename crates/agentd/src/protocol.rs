@@ -18,12 +18,34 @@ const MAX_REQUEST: usize = 1024;
 const MAX_REPLY: usize = 65_536;
 
 #[derive(Deserialize, Serialize)]
-#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "command", rename_all = "snake_case", from = "RequestFields")]
 pub enum Request {
     Status,
     Reload,
     Notify { id: String },
     Stop,
+}
+
+// Internally tagged unit variants ignore remaining fields in serde. Decode
+// through struct variants so the empty commands also enforce their field set.
+#[derive(Deserialize)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+enum RequestFields {
+    Status {},
+    Reload {},
+    Notify { id: String },
+    Stop {},
+}
+
+impl From<RequestFields> for Request {
+    fn from(value: RequestFields) -> Self {
+        match value {
+            RequestFields::Status {} => Self::Status,
+            RequestFields::Reload {} => Self::Reload,
+            RequestFields::Notify { id } => Self::Notify { id },
+            RequestFields::Stop {} => Self::Stop,
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]

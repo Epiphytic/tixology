@@ -34,13 +34,11 @@ struct Service(Child);
 
 impl Service {
     fn start(root: &Path) -> Self {
-        let service = Self(
-            control(root)
-                .arg("run")
-                .stdin(Stdio::null())
-                .spawn()
-                .unwrap(),
-        );
+        Self::start_with(root, control(root))
+    }
+
+    fn start_with(root: &Path, mut command: Command) -> Self {
+        let service = Self(command.arg("run").stdin(Stdio::null()).spawn().unwrap());
         let deadline = Instant::now() + Duration::from_secs(4);
         while Instant::now() < deadline {
             if control(root)
@@ -186,4 +184,137 @@ fn corrupted_accepted_configuration_is_not_replaced() {
     assert!(!control(path).arg("run").output().unwrap().status.success());
     assert_eq!(fs::read(desired).unwrap(), b"broken state");
     assert!(!path.join("control.sock").exists());
+}
+
+#[test]
+fn schema_rejects_unknown_fields_on_unit_commands_without_applying_them() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+
+    let directory = root();
+    let path = directory.path();
+    config(path, br#"{"agents":[{"id":"first"}]}"#);
+    let mut service = Service::start(path);
+    let status = call(path, &["status"]);
+    config(path, br#"{"agents":[{"id":"second"}]}"#);
+
+    for command in ["status", "reload", "stop"] {
+        let mut stream = UnixStream::connect(path.join("control.sock")).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        writeln!(stream, r#"{{"command":"{command}","x":1}}"#).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap()["error"],
+            "invalid control request"
+        );
+        assert_eq!(call(path, &["status"]), status);
+    }
+
+    call(path, &["stop"]);
+    assert!(service.0.wait().unwrap().success());
+}
+
+#[test]
+fn restart_reclaims_only_its_reserved_abandoned_snapshot() {
+    let directory = root();
+    let path = directory.path();
+    config(path, br#"{"agents":[{"id":"first"}]}"#);
+    let mut previous = Service::start(path);
+    call(path, &["stop"]);
+    assert!(previous.0.wait().unwrap().success());
+    let accepted = fs::read(path.join("desired.json")).unwrap();
+    let pending = path.join(".desired.json.pending");
+    let unrelated = path.join(".tmp-unrelated");
+    for candidate in [&pending, &unrelated] {
+        fs::write(candidate, b"partial fixture").unwrap();
+        fs::set_permissions(candidate, Permissions::from_mode(0o600)).unwrap();
+    }
+
+    let mut restarted = Service::start(path);
+    assert!(!pending.exists());
+    assert_eq!(fs::read(&unrelated).unwrap(), b"partial fixture");
+    assert_eq!(fs::read(path.join("desired.json")).unwrap(), accepted);
+    call(path, &["stop"]);
+    assert!(restarted.0.wait().unwrap().success());
+}
+
+#[test]
+fn refuses_symlink_at_reserved_snapshot_path_without_touching_its_target() {
+    use std::os::unix::fs::symlink;
+
+    let directory = root();
+    let path = directory.path();
+    config(path, br#"{"agents":[{"id":"first"}]}"#);
+    let target = path.join("unrelated");
+    fs::write(&target, b"keep").unwrap();
+    let pending = path.join(".desired.json.pending");
+    symlink(&target, &pending).unwrap();
+
+    let mut service = control(path).arg("run").spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let status = loop {
+        if let Some(status) = service.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            service.kill().unwrap();
+            service.wait().unwrap();
+            panic!("daemon did not reject a symlink in its reserved snapshot path");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!status.success());
+    assert!(fs::symlink_metadata(pending).unwrap().is_symlink());
+    assert_eq!(fs::read(target).unwrap(), b"keep");
+}
+
+#[test]
+fn descriptor_pressure_does_not_force_daemon_restart() {
+    use std::os::unix::{net::UnixStream, process::CommandExt};
+
+    let directory = root();
+    let path = directory.path();
+    config(path, br#"{"agents":[{"id":"first"}]}"#);
+    let mut command = control(path);
+    // Lower the child-only descriptor limit below the daemon's client limit.
+    // The parent keeps its normal limits and can hold the excess connections.
+    unsafe {
+        command.pre_exec(|| {
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            limit.rlim_cur = limit.rlim_cur.min(24);
+            if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut service = Service::start_with(path, command);
+    let status = call(path, &["notify", "first"]);
+    let connections: Vec<_> = (0..32)
+        .map_while(|_| UnixStream::connect(path.join("control.sock")).ok())
+        .collect();
+    assert!(
+        connections.len() >= 24,
+        "could not establish descriptor pressure"
+    );
+    // Keep the burst open across several scheduler turns so the accept
+    // loop reaches the descriptor limit before any client times out.
+    thread::sleep(Duration::from_millis(150));
+    drop(connections);
+    assert!(
+        service.0.try_wait().unwrap().is_none(),
+        "daemon exited under descriptor pressure"
+    );
+    assert_eq!(call(path, &["status"]), status);
+    call(path, &["stop"]);
+    assert!(service.0.wait().unwrap().success());
 }

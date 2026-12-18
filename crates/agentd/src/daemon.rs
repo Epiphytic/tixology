@@ -1,17 +1,19 @@
 use std::{
     collections::BTreeMap,
+    io,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
 
 use tokio::{
-    net::UnixListener,
+    net::{UnixListener, UnixStream, unix::SocketAddr},
     signal::unix::{SignalKind, signal},
     sync::{mpsc, oneshot},
     task::{JoinHandle, JoinSet},
-    time::timeout,
+    time::{Instant, sleep_until, timeout},
 };
 
 use crate::{
@@ -21,6 +23,48 @@ use crate::{
 };
 
 const AGENT_MAILBOX: usize = 4;
+const FIRST_ACCEPT_BACKOFF: Duration = Duration::from_millis(10);
+const MAX_ACCEPT_BACKOFF: Duration = Duration::from_secs(1);
+
+struct AcceptBackoff {
+    until: Instant,
+    delay: Duration,
+}
+
+impl AcceptBackoff {
+    fn new() -> Self {
+        Self {
+            until: Instant::now(),
+            delay: FIRST_ACCEPT_BACKOFF,
+        }
+    }
+
+    async fn accept(&self, listener: &UnixListener) -> io::Result<(UnixStream, SocketAddr)> {
+        if self.until > Instant::now() {
+            sleep_until(self.until).await;
+        }
+        listener.accept().await
+    }
+
+    fn retry(&mut self, error: io::Error) -> io::Result<()> {
+        let transient = matches!(
+            error.kind(),
+            io::ErrorKind::Interrupted
+                | io::ErrorKind::WouldBlock
+                | io::ErrorKind::ConnectionAborted
+                | io::ErrorKind::ConnectionReset
+        ) || matches!(
+            error.raw_os_error(),
+            Some(libc::EMFILE | libc::ENFILE | libc::ENOBUFS | libc::ENOMEM)
+        );
+        if !transient {
+            return Err(error);
+        }
+        self.until = Instant::now() + self.delay;
+        self.delay = (self.delay * 2).min(MAX_ACCEPT_BACKOFF);
+        Ok(())
+    }
+}
 
 struct Agent {
     notify: mpsc::Sender<oneshot::Sender<()>>,
@@ -119,6 +163,7 @@ impl Supervisor {
 
 pub async fn run(root: &Root) -> Result<()> {
     let _lock = root.lock()?;
+    root.remove_abandoned_snapshot()?;
     let path = root.socket();
     SocketPath::remove_stale(&path).await?;
     let desired = root.desired()?;
@@ -131,14 +176,20 @@ pub async fn run(root: &Root) -> Result<()> {
 
     let (send, mut receive) = mpsc::channel::<protocol::Command>(MAX_CLIENTS);
     let mut clients = JoinSet::new();
+    let mut accept_backoff = AcceptBackoff::new();
     loop {
         tokio::select! {
             _ = term.recv() => break,
             _ = interrupt.recv() => break,
             _ = clients.join_next(), if !clients.is_empty() => {}
-            connection = listener.accept(), if clients.len() < MAX_CLIENTS => {
-                let (stream, _) = connection?;
-                clients.spawn(protocol::serve(stream, send.clone()));
+            connection = accept_backoff.accept(&listener), if clients.len() < MAX_CLIENTS => {
+                match connection {
+                    Ok((stream, _)) => {
+                        accept_backoff = AcceptBackoff::new();
+                        clients.spawn(protocol::serve(stream, send.clone()));
+                    }
+                    Err(error) => accept_backoff.retry(error)?,
+                }
             }
             Some(command) = receive.recv() => {
                 let result = match command.request {
@@ -176,4 +227,28 @@ pub async fn run(root: &Root) -> Result<()> {
     })
     .await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accept_backoff_caps_resource_failures_and_leaves_fatal_errors_visible() {
+        let mut backoff = AcceptBackoff::new();
+        assert_eq!(backoff.delay, FIRST_ACCEPT_BACKOFF);
+        for _ in 0..20 {
+            backoff
+                .retry(io::Error::from_raw_os_error(libc::EMFILE))
+                .unwrap();
+        }
+        assert_eq!(backoff.delay, MAX_ACCEPT_BACKOFF);
+        assert!(backoff.until <= Instant::now() + MAX_ACCEPT_BACKOFF);
+        let retry_at = backoff.until;
+        let fatal = backoff
+            .retry(io::Error::from_raw_os_error(libc::EBADF))
+            .unwrap_err();
+        assert_eq!(fatal.raw_os_error(), Some(libc::EBADF));
+        assert_eq!(backoff.until, retry_at);
+    }
 }

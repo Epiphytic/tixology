@@ -14,6 +14,35 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 
 const MAX_FILE_BYTES: usize = 65_536;
+const PENDING_DESIRED: &str = ".desired.json.pending";
+
+/// Invalid on-disk startup input requires operator correction before restart.
+#[derive(Debug)]
+pub struct InvalidConfiguration(crate::Error);
+
+impl std::fmt::Display for InvalidConfiguration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "invalid startup configuration: {}", self.0)
+    }
+}
+
+impl std::error::Error for InvalidConfiguration {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
+fn classify_config_error(error: crate::Error) -> crate::Error {
+    if error.downcast_ref::<io::Error>().is_some_and(|error| {
+        !matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidData
+        ) && error.raw_os_error() != Some(libc::ELOOP)
+    }) {
+        return error;
+    }
+    InvalidConfiguration(error).into()
+}
 pub const MAX_AGENTS: usize = 500;
 
 #[derive(Deserialize, Serialize)]
@@ -87,18 +116,11 @@ impl Root {
     pub fn desired(&self) -> Result<Desired> {
         let path = self.0.join("desired.json");
         match existing(&path)? {
-            Some(_) => {
-                let desired: Desired = serde_json::from_slice(&read_private(&path)?)?;
-                if desired.revision == 0 {
-                    return Err("invalid accepted configuration revision".into());
-                }
-                desired.config.validate()?;
-                Ok(desired)
-            }
+            Some(_) => read_desired(&path).map_err(classify_config_error),
             None => {
                 let desired = Desired {
                     revision: 1,
-                    config: self.config()?,
+                    config: self.config().map_err(classify_config_error)?,
                 };
                 self.persist(&desired)?;
                 Ok(desired)
@@ -115,11 +137,26 @@ impl Root {
         if bytes.len() > MAX_FILE_BYTES {
             return Err("accepted configuration exceeds its size limit".into());
         }
-        let mut file = tempfile::NamedTempFile::new_in(&self.0)?;
+        let mut file = tempfile::Builder::new()
+            .prefix(PENDING_DESIRED)
+            .rand_bytes(0)
+            .tempfile_in(&self.0)?;
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(path)?;
         File::open(&self.0)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Call after taking the singleton lock. Only reclaim the reserved
+    /// pending path, never arbitrary old temporary files.
+    pub fn remove_abandoned_snapshot(&self) -> Result<()> {
+        let path = self.0.join(PENDING_DESIRED);
+        if let Some(metadata) = existing(&path)? {
+            private_file(&metadata).map_err(classify_config_error)?;
+            fs::remove_file(path)?;
+            File::open(&self.0)?.sync_all()?;
+        }
         Ok(())
     }
 
@@ -147,6 +184,15 @@ impl Root {
     pub fn socket(&self) -> PathBuf {
         self.0.join("control.sock")
     }
+}
+
+fn read_desired(path: &Path) -> Result<Desired> {
+    let desired: Desired = serde_json::from_slice(&read_private(path)?)?;
+    if desired.revision == 0 {
+        return Err("invalid accepted configuration revision".into());
+    }
+    desired.config.validate()?;
+    Ok(desired)
 }
 
 pub fn existing(path: &Path) -> Result<Option<Metadata>> {
@@ -240,5 +286,25 @@ impl Drop for SocketPath {
         {
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_bad_startup_input_is_permanent() {
+        let missing = io::Error::from(io::ErrorKind::NotFound).into();
+        assert!(classify_config_error(missing).is::<InvalidConfiguration>());
+        let malformed = serde_json::from_slice::<Desired>(b"{")
+            .err()
+            .unwrap()
+            .into();
+        assert!(classify_config_error(malformed).is::<InvalidConfiguration>());
+        let invalid: crate::Error = "invalid accepted configuration revision".into();
+        assert!(classify_config_error(invalid).is::<InvalidConfiguration>());
+        let exhausted = io::Error::from_raw_os_error(libc::EMFILE).into();
+        assert!(classify_config_error(exhausted).is::<io::Error>());
     }
 }
