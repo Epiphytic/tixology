@@ -69,6 +69,23 @@ impl Ledger {
             if row.fence != request.fence || !bound {
                 return Err(Error::State);
             }
+            if request.effect == Effect::Inspect && observation.presence == Presence::Absent {
+                let Some(Inspection {
+                    target: InspectionTarget::Managed { owner, .. },
+                    ..
+                }) = &request.inspection
+                else {
+                    return Err(Error::Unknown);
+                };
+                let original = data.rows.get_mut(&owner.shortage).ok_or(Error::State)?;
+                tombstone(original);
+                let borrower = data
+                    .rows
+                    .get_mut(&request.fence.shortage)
+                    .ok_or(Error::State)?;
+                tombstone(borrower);
+                return Ok(borrower.clone());
+            }
             let (phase, resource) = match (&request.effect, observation.presence) {
                 (Effect::Create { units }, Presence::Present(resource))
                     if id(&resource.id) && resource.units == *units =>
@@ -102,9 +119,10 @@ impl Ledger {
                 {
                     (Phase::Drained, Some(resource))
                 }
-                (Effect::Destroy | Effect::Create { .. }, Presence::Absent) => {
-                    (Phase::Absent, None)
-                }
+                (
+                    Effect::Destroy | Effect::Create { .. } | Effect::Resize { .. },
+                    Presence::Absent,
+                ) => (Phase::Absent, None),
                 _ => return Err(Error::Unknown),
             };
             let row = data
@@ -124,4 +142,11 @@ impl Ledger {
             Ok(row.clone())
         })
     }
+}
+
+fn tombstone(row: &mut Allocation) {
+    row.phase = Phase::Absent;
+    row.pending = None;
+    row.probe = None;
+    row.units = 0;
 }
