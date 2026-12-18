@@ -1,0 +1,18 @@
+[package]
+name = "tixology-agent-kubernetes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tixology-agent-provider = { path = "../agent-provider" }
+tixology-identity = { path = "../identity", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"
