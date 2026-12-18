@@ -62,6 +62,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-adapters/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-transport/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-session/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
 	cargo test --locked --manifest-path crates/agentd/Cargo.toml
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology workflow_catalog::rehearsal::tests
@@ -89,6 +90,7 @@ lint:
 	cargo fmt --manifest-path crates/agent-adapters/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-transport/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-session/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-pool/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agentd/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-journal/Cargo.toml --all-targets -- -D warnings
@@ -104,6 +106,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-adapters/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-transport/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-session/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-pool/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agentd/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
