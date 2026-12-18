@@ -248,6 +248,9 @@ the old program and disables rollback to it.
 "$rescue" --root "$root" upgrade --no-rollback --candidate "$candidate" --sha256 "$expected"
 ```
 
+Verify or roll back a pending normal upgrade before attempting a different
+`--no-rollback` rescue. Keep the backup intact.
+
 The companion keeps the old bytes for inspection. Use the same flag
 when resuming an interrupted rescue. Verify the paused candidate before
 resuming work. A failed candidate can require another independently
@@ -271,3 +274,5 @@ five runs of the 32 MiB swap profile with a simulated format probe took
 a median 1.047 seconds to install and 499 ms to roll back. A disposable
 Ubuntu ARM64 systemd user service also completed a paused upgrade between
 distinct binaries, verified the candidate and restored the original digest.
+
+See the [static host qualification](milestone-02.md) for restart tests.
