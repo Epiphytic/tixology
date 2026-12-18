@@ -605,7 +605,9 @@ tx:history tx:includes tx:managedServiceExecutionChange .
 
 tx:managedServiceExecutionChange a tx:PullRequest ;
     rdfs:label "feat(services): authorize typed executor actions and reconcile signed callbacks" ;
-    tx:number 535 ; tx:state "open" ;
+    tx:number 535 ; tx:state "merged" ;
+    tx:mergeCommit commit:7aa0424fbcbc48bbd911047779c2d7c08b7d4fb2 ;
+    tx:mergedAt "2026-12-18T08:08:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/535> ;
     tx:workItem "plan-3a4cdb0673e0fbf600a73b87222273015713f132a79012ce0b127c7f622be375" ;
     tx:follows tx:managedWorkflowEvaluationChange, tx:managedOperationJournalChange ;
@@ -625,3 +627,27 @@ tx:bindServiceRecoveryRegistry a tx:Decision ;
     tx:affects tx:managedServiceExecution ;
     rdfs:comment "Changing the registry digest prevents recovery under the replacement definitions. Keep the original public keys and registry to verify existing attempts and require live grants for new dispatch." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/docs/managed-services/services.md> .
+
+tx:history tx:includes tx:managedHostPlacementChange .
+
+tx:managedHostPlacementChange a tx:PullRequest ;
+    rdfs:label "feat(placement): gate host wakes on capacity and exact signed claims" ;
+    tx:number 538 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/538> ;
+    tx:workItem "plan-afd8aca245a8317c7d0e296463b857e34f4c61d7ef5f33054bf03744bd46887d" ;
+    tx:follows tx:managedStaticHostsChange, tx:attestedClaimEligibilityChange ;
+    tx:affects tx:managedStaticHosts, tx:managedHostPlacement, tx:attestedClaimEligibility, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add host affinity, admission checks and exact claim recovery to the static host library. Document supervisor responsibilities and extend signed claim eligibility QA with a two-host race. Update both graphs and record the merge of PR 535." ;
+    tx:verification "All 23 host tests and the separate profile passed, along with strict Clippy and the agentd lockfile check. Two independently attested sessions raced for one task. Signed requests took 77.0 ms on native SQLite and 17.9 ms on local workerd on ARM64 macOS. Both hosts returned one winning lease with stable replay and enforced host labels for same-host follow-up and review on the other host." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/538/files>,
+        <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/docs/managed-services/static-hosts.md>,
+        <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/crates/agent-host/tests/registration/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/qa/host_placement.py>,
+        commit:bfd627b97a347617037a5fa39ef568492f1a6309 .
+
+tx:retainUncertainPlacement a tx:Decision ;
+    rdfs:label "Keep capacity reserved until the original lease outcome is known" ;
+    tx:recordedIn tx:managedHostPlacementChange ;
+    tx:affects tx:managedHostPlacement ;
+    rdfs:comment "Only Tix can settle a cross-host claim race. A lost response can conceal an accepted lease even when a later replay fails. Require reconciliation before reusing that slot." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/crates/agent-host/src/placement.rs> .
