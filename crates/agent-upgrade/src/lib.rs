@@ -61,6 +61,7 @@ enum Point {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PriorCheck {
     Probe,
+    RollbackRequired,
     Skip,
 }
 
@@ -110,6 +111,26 @@ impl Upgrade {
         )
     }
 
+    /// Stage a fresh supervised update only when the prior binary can
+    /// read the effective recovery format. Interrupted attempts require
+    /// explicit reconciliation rather than another supervised launch.
+    pub fn install_supervised(
+        &self,
+        candidate: &Path,
+        sha256: &str,
+        format_floor: u32,
+        probe: impl FnMut(&Path) -> io::Result<u32>,
+    ) -> io::Result<()> {
+        self.install_with(
+            candidate,
+            sha256,
+            format_floor,
+            PriorCheck::RollbackRequired,
+            probe,
+            |_| Ok(()),
+        )
+    }
+
     /// Install an operator-verified candidate without executing the prior binary.
     /// Retain the prior bytes for diagnosis and record that rollback is unavailable.
     pub fn install_without_rollback(
@@ -147,6 +168,16 @@ impl Upgrade {
         let mut retired_sha256 = None;
         if let Some(mut state) = self.load()? {
             floor = floor.max(state.status.format_floor);
+            if prior_check == PriorCheck::RollbackRequired
+                && (matches!(
+                    state.status.phase,
+                    Phase::Staged | Phase::Swapped | Phase::RollingBack
+                ) || expected == live)
+            {
+                return Err(invalid(
+                    "supervised update requires a fresh candidate and resolved state",
+                ));
+            }
             let retire_backup = match state.status.phase {
                 Phase::Staged | Phase::Swapped | Phase::Verified
                     if expected == state.status.candidate_sha256 =>
@@ -199,9 +230,14 @@ impl Upgrade {
         let prior = private_copy(self.executable(&self.daemon, false)?, &self.directory)?;
         self.check_digest(&prior, &live, true)?;
         let prior_format = match prior_check {
-            PriorCheck::Probe => {
+            PriorCheck::Probe | PriorCheck::RollbackRequired => {
                 let format = probe(&prior)?;
-                require_format(format, RECOVERY_FORMAT)?;
+                let prior_floor = if prior_check == PriorCheck::RollbackRequired {
+                    floor
+                } else {
+                    RECOVERY_FORMAT
+                };
+                require_format(format, prior_floor)?;
                 Some(format)
             }
             PriorCheck::Skip => None,

@@ -256,10 +256,15 @@ esac
         command = next(step["run"] for step in steps if step.get("id") == "suite")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            template = "/root/tix-unit.XXXXXXXX"
+            self.assertEqual(command.count(template), 1)
+            command = command.replace(template, str(root / "tix-unit.XXXXXXXX"))
             for tool in ("git", "cargo", "make", "sccache"):
                 path = root / tool
                 path.write_text("""#!/bin/bash
 echo "${0##*/} ${1:-}" >> "$RUNNER_TEMP/calls"
+test -d "$HOME" || exit 88
+echo "$HOME" >> "$RUNNER_TEMP/homes"
 case "${0##*/}" in
   git) echo "$REVISION";;
   make) if [[ "$1" == profile ]]; then echo "native signed read n=100 p95=2 ms"; fi;;
@@ -269,6 +274,7 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
                 path.chmod(0o700)
             for suite, failure, blocked in [
                 ("unit-tests", "make unit-tests", "make profile"),
+                ("unit-tests", "", ""),
                 ("profile", "make profile", ""),
                 ("lean", "cargo clippy", "cargo test"),
                 ("lean", "cargo test", ""),
@@ -276,11 +282,12 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
             ]:
                 with self.subTest(failure=failure):
                     (root / "calls").write_text("")
+                    (root / "homes").write_text("")
                     results = root / "phase-results"
                     for file in results.glob("*"):
                         file.unlink()
                     outcome = "failure" if failure else "success"
-                    env = dict(PATH=f"{tmp}:/usr/bin:/bin", GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp,
+                    env = dict(PATH=f"{tmp}:/usr/bin:/bin", GITHUB_WORKSPACE=tmp, RUNNER_TEMP=tmp, HOME=tmp,
                                SUITE=suite, FAIL=failure, REVISION="abc", OUTCOME=outcome, IMAGE="test@sha256:digest",
                                GITHUB_STEP_SUMMARY=str(root / "summary"))
 
@@ -290,6 +297,15 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
 
                     result = run(command)
                     self.assertEqual(result.returncode, 17 if failure else 0, result)
+                    homes = set((root / "homes").read_text().splitlines())
+                    if suite == "unit-tests":
+                        self.assertEqual(len(homes), 1)
+                        directory = Path(homes.pop())
+                        self.assertEqual(directory.parent, root)
+                        self.assertTrue(directory.name.startswith("tix-unit."))
+                        self.assertFalse(directory.exists())
+                    else:
+                        self.assertEqual(homes, {tmp})
                     self.assertFalse(list(root.glob("rust.*")))
                     if blocked:
                         self.assertNotIn(blocked, (root / "calls").read_text())
@@ -299,7 +315,7 @@ if [[ "${0##*/} $1" == "$FAIL" ]]; then echo 'fixture failed'; exit 17; fi
                     self.assertIn(outcome, report)
                     if failure:
                         self.assertIn("fixture failed", (results / "suite.log").read_text())
-                    else:
+                    elif suite == "profile":
                         self.assertIn("native signed read n=100 p95=2 ms", report)
 
 

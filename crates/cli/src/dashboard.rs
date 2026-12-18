@@ -1,6 +1,7 @@
 mod http;
 mod invalidation;
 mod local;
+mod managed_graph;
 #[cfg(test)]
 mod native_tests;
 
@@ -100,6 +101,19 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         .filter(|path| path.starts_with("/task/") && crate::validate_path(path).is_ok())
         .ok_or_else(|| input_error("dashboard root path is unavailable"))?;
     viewer.check_path(root_path)?;
+    let managed_graph = match env::var("TIX_DASHBOARD_MANAGED_GRAPH") {
+        Ok(value) => {
+            let mut graph =
+                managed_graph::Config::parse(&value, origin, project, &args.root, root_path)
+                    .map_err(input_error)?;
+            if let Viewer::Delegated(_, scope) = &viewer {
+                graph.restrict_to_branches(&scope.branches);
+            }
+            Some(graph)
+        }
+        Err(env::VarError::NotPresent) => None,
+        Err(_) => return Err(input_error("invalid managed graph observation mapping")),
+    };
     drop(credentials);
     if let Viewer::Delegated(pointer, _) = &viewer {
         lifecycle::attach(Some(&pointer.profile), std::process::id())?;
@@ -110,6 +124,7 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
     drop(launch_url);
     let mut state = View::new(origin, project, &args.root, local.as_ref());
     state.projection.pin_root(root_path);
+    state.projection.managed_graph = managed_graph;
     serve(listener, browser_session, |path| {
         let credentials = (path.starts_with("api/") && path != "api/pause")
             .then(|| viewer.credentials(origin).ok())

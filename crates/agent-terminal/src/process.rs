@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     fs,
     io::{self, Read, Write},
     os::{
@@ -91,18 +92,28 @@ pub(crate) fn would_block(error: &io::Error) -> bool {
 }
 
 pub(crate) fn run(command: Command, input: &[u8], limit: usize) -> Result<Vec<u8>> {
-    run_bounded(command, input, limit, false).map(|output| output.bytes)
+    run_bounded(command, input, limit, Retention::Reject).map(|output| output.bytes)
 }
 
 pub(crate) fn capture(command: Command, limit: usize) -> Result<Observation> {
-    run_bounded(command, &[], limit, true)
+    run_bounded(command, &[], limit, Retention::Prefix)
+}
+
+pub(crate) fn capture_tail(command: Command, limit: usize) -> Result<Observation> {
+    run_bounded(command, &[], limit, Retention::Tail)
+}
+
+enum Retention {
+    Reject,
+    Prefix,
+    Tail,
 }
 
 fn run_bounded(
     mut command: Command,
     input: &[u8],
     limit: usize,
-    truncate: bool,
+    retention: Retention,
 ) -> Result<Observation> {
     let mut child = command
         .process_group(0)
@@ -111,7 +122,7 @@ fn run_bounded(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Error::Startup)?;
-    match collect(&mut child, input, limit, truncate) {
+    match collect(&mut child, input, limit, retention) {
         Ok(output) => Ok(output),
         Err((error, reaped)) => {
             if !reaped {
@@ -127,7 +138,7 @@ fn collect(
     child: &mut Child,
     mut input: &[u8],
     limit: usize,
-    truncate: bool,
+    retention: Retention,
 ) -> std::result::Result<Observation, (Error, bool)> {
     let unreaped = |error: io::Error| (Error::Io(error), false);
     let mut stdin = child.stdin.take();
@@ -136,7 +147,7 @@ fn collect(
     }
     let mut stdout = child.stdout.take().expect("piped terminal backend stdout");
     nonblocking(&stdout).map_err(unreaped)?;
-    let mut output = Vec::new();
+    let mut output = VecDeque::new();
     let mut truncated = false;
     let mut eof = false;
     let until = Instant::now() + COMMAND_LIMIT;
@@ -158,14 +169,23 @@ fn collect(
             match stdout.read(&mut bytes) {
                 Ok(0) => eof = true,
                 Ok(count) => {
-                    let kept = count.min(limit - output.len());
-                    if kept < count {
-                        if !truncate {
-                            return Err((Error::OutputLimit, false));
-                        }
+                    let incoming = &bytes[..count];
+                    let free = limit - output.len();
+                    if incoming.len() <= free {
+                        output.extend(incoming);
+                    } else {
                         truncated = true;
+                        match retention {
+                            Retention::Reject => return Err((Error::OutputLimit, false)),
+                            Retention::Prefix => output.extend(&incoming[..free]),
+                            Retention::Tail => {
+                                let kept = incoming.len().min(limit);
+                                let discard = kept.saturating_sub(free);
+                                output.drain(..discard);
+                                output.extend(&incoming[incoming.len() - kept..]);
+                            }
+                        }
                     }
-                    output.extend_from_slice(&bytes[..kept]);
                 }
                 Err(error) if would_block(&error) => {}
                 Err(error) => return Err(unreaped(error)),
@@ -174,7 +194,7 @@ fn collect(
         if eof && let Some(status) = child.try_wait().map_err(unreaped)? {
             return if status.success() && input.is_empty() {
                 Ok(Observation {
-                    bytes: output,
+                    bytes: output.into(),
                     truncated,
                 })
             } else {

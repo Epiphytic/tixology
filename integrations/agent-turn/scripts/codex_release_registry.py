@@ -410,15 +410,15 @@ def get_reference(value, reference):
     return value["refs"][reference]
 
 
-def reserve(codex_home, *, scope, codex_version, resume=None, follow=False):
+def reserve(codex_home, *, scope, codex_version, resume=None, follow=False, pin=None):
     """Reverify the release and publish a durable reference before native startup."""
     check_scope(scope)
     if not matches(VERSION, codex_version):
         raise ValueError("invalid Codex version")
     with locked(codex_home) as state:
         if state is None:
-            if resume is not None:
-                raise ValueError("managed release state is unavailable")
+            if resume is not None or pin is not None:
+                raise ValueError("managed release pin state is unavailable")
             return None
         value = registry(state)
         staged = pending(state, value["rejected"])
@@ -429,7 +429,19 @@ def reserve(codex_home, *, scope, codex_version, resume=None, follow=False):
                 raise ValueError("managed release receipt does not match its reference")
             if resume["manifest_sha256"] != anchor(state, resume["commit"])["manifest_sha256"]:
                 raise ValueError("managed release receipt pin differs from its digest anchor")
-        if resume is not None and not follow:
+        if pin is not None:
+            if resume is not None or follow or not isinstance(pin, str):
+                raise ValueError("release pin requires a fresh launch")
+            sha, _, digest = pin.partition(":")
+            if not matches(SHA, sha) or not matches(DIGEST, digest):
+                raise ValueError("expected a commit:manifest_sha256 release pin")
+            try:
+                pinned = anchor(state, sha)
+            except FileNotFoundError:
+                raise ValueError("release pin is not installed") from None
+            if pinned["manifest_sha256"] != digest:
+                raise ValueError("release pin differs from its digest anchor")
+        elif resume is not None and not follow:
             sha = resume["commit"]
         else:
             sha = staged["commit"] if staged and staged["commit"] not in value["rejected"] else value["active"]

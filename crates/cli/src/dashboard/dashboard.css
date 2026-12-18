@@ -79,3 +79,6 @@ pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; 
     .task-row-identity { flex-wrap: wrap; }
     .task-row-identity .mono { flex-basis: 100%; order: 3; }
 }
+.managed h3, .managed button { overflow-wrap: anywhere; }
+.managed .controls { margin-top: 12px; }
+.managed h3 { font-family: ui-monospace, monospace; }

@@ -1,5 +1,6 @@
 mod diagnostics;
 mod probe;
+mod supervise;
 
 use std::{
     io,
@@ -70,6 +71,15 @@ enum Command {
         /// Preserve prior bytes without making them a rollback target.
         #[arg(long)]
         no_rollback: bool,
+        #[arg(long, default_value_t = RECOVERY_FORMAT)]
+        format_floor: u32,
+    },
+    /// Swap a rollback-capable candidate and test it under the recovery pause.
+    SuperviseUpgrade {
+        #[arg(long)]
+        candidate: PathBuf,
+        #[arg(long)]
+        sha256: String,
         #[arg(long, default_value_t = RECOVERY_FORMAT)]
         format_floor: u32,
     },
@@ -245,7 +255,7 @@ fn operate(
     daemon: &Path,
     command: Command,
     mut manage: impl FnMut(Action) -> Result<()>,
-    verify_binding: impl FnOnce(&Root, &Path) -> Result<()>,
+    verify_binding: impl Fn(&Root, &Path) -> Result<()>,
 ) -> Result<()> {
     let _recovery = recovery_guard::exclusive(root)?;
     recovery_guard::require_pause(root)?;
@@ -300,6 +310,22 @@ fn operate(
             }
             emit(&upgrade.status()?)
         }
+        Command::SuperviseUpgrade {
+            candidate,
+            sha256,
+            format_floor,
+        } => emit(&supervise::run(
+            root,
+            daemon,
+            supervise::Candidate {
+                path: &candidate,
+                sha256: &sha256,
+                format_floor,
+            },
+            &mut manage,
+            &verify_binding,
+            || supervise::health(root, SERVICE_DEADLINE),
+        )?),
         Command::Rollback { format_floor } => {
             let _stopped = root.lock()?;
             let _executable = swap_lock(root, daemon, verify_binding)?;
@@ -346,12 +372,17 @@ fn execute(cli: Cli) -> Result<()> {
         }
         other => {
             let daemon = sibling()?;
+            let bind = if matches!(other, Command::SuperviseUpgrade { .. }) {
+                manager::require_installed_binding
+            } else {
+                manager::verify_installed_binding
+            };
             operate(
                 &root,
                 &daemon,
                 other,
                 |action| manager::local_action_at(action, &root, &daemon),
-                manager::verify_installed_binding,
+                bind,
             )
         }
     }

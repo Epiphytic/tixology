@@ -64,3 +64,66 @@ On an Apple M5 Max the profile used 64 hosts and 4,096 reservations.
 The 400,097-byte checkpoint restored in 3.64 ms. The 99th percentile
 was 74.4 µs for enrollment, 63.1 µs for capacity updates and 2.21 µs
 for admission. These timings cover the local evaluator.
+
+## Place work before waking a session
+
+A wake notification tells the supervisor to check Tix. Keep the model
+asleep while checking the current task, session and local capacity.
+Each host can reserve its own resources. Only Tix can settle a race
+between hosts for the same task.
+
+Set a mandatory `project.host` field in the eligibility policy. Give the
+attestor a trusted mapping from host IDs to enrolled host public keys.
+Attest a separate session key for each assignment, with the host public
+key as worker. Scope its grant and attestation to the intended branch.
+The host label must come from the trusted enrollment. Never let an
+applicant choose its own host identity.
+
+| Constraint | Operator and supervisor behavior |
+|---|---|
+| Required or same host | Pin the one eligible host in the task requirements. |
+| Dedicated | Pin one host and reserve its entire enrolled budget. |
+| Independent reviewer | Exclude the builder host from the allowed set. Require independent reviewer identity and grant lineage in the review workflow. |
+| Sticky or preferred | Prefer the specified host among eligible candidates. Keep alternatives in the allowed set. |
+
+Dedicated work requires the full enrolled budget to be available.
+Refuse a smaller capacity report even on an idle host. Reserving only
+the advertised amount could let another task share the host after a
+later capacity increase.
+
+For OS-sensitive work, require the OS in Tix and check the enrolled OS,
+architecture, runtime and sandbox locally. Refresh signed capacity after
+a host generation change. Keep quarantined assignments on hold.
+
+Use the placement assessment to report the reason for a refusal. Before
+submitting an exact claim, atomically persist the pending reservation and
+registry checkpoint. Keep the operation ID, task version, grant, prior
+generation and session signer stable across retries. Treat a lost reply
+as uncertain. Preserve the reservation and replay the same request
+with `Placement::replay_pending`. Restore the original checkpoint and
+pending entry together. The adapter must verify that this entry is
+still pending through `is_pending`. The supervisor serializes writers.
+A refusal on replay leaves the slot held because the first request may
+have succeeded. Only a definitive refusal of the initial request permits
+release without reconciling a lease. If a pre-dispatch check fails
+after persistence, reconcile the saved entry before reusing the slot.
+
+Store accepted receipts privately. They contain lease tokens. Persist
+the acceptance and recheck connectivity, eligibility and freshness
+before handing a wake permit to the launcher. If persistence fails,
+stop scheduling and reconcile the checkpoint with the broker.
+
+## Exercise claim contention
+
+```sh
+for host in native workerd
+do
+  PYTHONPATH=crates/native/scripts uv run --with rdflib==7.4.0 --with cryptography python -B qa/claim_eligibility.py --host "$host"
+done
+```
+
+The signed broker fixture races two independently attested session keys
+against one protected task. It checks winning receipt replay and the
+eligibility of the same-host follow-up and the separate reviewer.
+On macOS ARM64 the two concurrent claims took 77.0 ms on native SQLite
+and 17.9 ms on local workerd. These times include request signing.

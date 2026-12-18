@@ -12,6 +12,7 @@ unit-tests:
 	python3 -B -m unittest discover -s qa -p test_graph_solvability_oracle.py
 	python3 -B qa/graph_solvability_oracle_digest.py --check
 	python3 -B qa/test_execution_brief.py
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_managed_resilience.py
 	python3 -B qa/test_agent_knowledge_trials.py
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_agent_knowledge_path_hook.py
 	python3 -m unittest discover -s qa -p test_composable_plan.py
@@ -59,6 +60,17 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-status-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-exec/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-terminal/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-adapters/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-transport/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-session/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-capture/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-screen-cli/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-rollout/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-provider/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-supervisor/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml
+	cargo test --locked --manifest-path qa/managed-supervision/Cargo.toml
 	cargo test --locked --manifest-path crates/agentd/Cargo.toml
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology workflow_catalog::rehearsal::tests
@@ -83,6 +95,17 @@ lint:
 	cargo fmt --manifest-path crates/agent-status-cli/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-exec/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-terminal/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-adapters/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-transport/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-session/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-capture/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-screen-cli/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-rollout/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-pool/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-provider/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-supervisor/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-supervisor-broker/Cargo.toml -- --check
+	cargo fmt --manifest-path qa/managed-supervision/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agentd/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-journal/Cargo.toml --all-targets -- -D warnings
@@ -95,6 +118,17 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-status-cli/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-exec/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-terminal/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-adapters/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-transport/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-session/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-capture/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-screen-cli/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-rollout/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-pool/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-provider/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-supervisor/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path qa/managed-supervision/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agentd/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
@@ -107,8 +141,10 @@ conformance-native:
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py sqlite
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_control.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py sqlite
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_resilience.py sqlite
 	python3 -B qa/agent_knowledge_handoff.py --host native
 	python3 -B qa/agent_knowledge_memory.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native
@@ -129,8 +165,10 @@ conformance-worker:
 	python3 qa/deployment.py worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_control.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_resilience.py workerd
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
 	python3 -B qa/agent_knowledge_memory.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host workerd

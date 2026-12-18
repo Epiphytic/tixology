@@ -66,11 +66,15 @@ class SplitQA(unittest.TestCase):
             "managed-workflows,managed-templates"
         )
         self.assertEqual(commands("unit-tests").splitlines().count(combined), 1)
-        for crate in ("agent-journal", "agent-services", "agent-host", "agent-upgrade", "agent-router", "agent-router-cli", "agent-command-cli", "agent-status-cli", "agent-exec", "agent-terminal", "agentd"):
+        for crate in ("agent-journal", "agent-services", "agent-host", "agent-upgrade", "agent-router", "agent-router-cli", "agent-command-cli", "agent-status-cli", "agent-exec", "agent-terminal", "agent-adapters", "agent-transport", "agent-session", "agent-capture", "agent-screen-cli", "agent-rollout", "agent-pool", "agent-provider", "agent-supervisor", "agent-supervisor-broker", "agentd"):
             manifest = f"--manifest-path crates/{crate}/Cargo.toml"
             self.assertIn(f"cargo test --locked {manifest}", commands("unit-tests"))
             self.assertIn(f"cargo fmt {manifest} -- --check", commands("lint"))
             self.assertIn(f"cargo clippy --locked {manifest} --all-targets -- -D warnings", commands("lint"))
+        proof = "--manifest-path qa/managed-supervision/Cargo.toml"
+        self.assertEqual(commands("unit-tests").splitlines().count(f"cargo test --locked {proof}"), 1)
+        self.assertIn(f"cargo fmt {proof} -- --check", commands("lint"))
+        self.assertIn(f"cargo clippy --locked {proof} --all-targets -- -D warnings", commands("lint"))
         self.assertIn("--test managed_resources", commands("unit-tests"))
         self.assertNotIn("cargo test", commands("lint"))
         self.assertIn("cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check", commands("lint"))
@@ -83,8 +87,10 @@ class SplitQA(unittest.TestCase):
             engine = "sqlite" if host == "native" else "workerd"
             self.assertEqual(ordinary.count("qa/managed_stream.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_commands.py " + engine), 1)
+            self.assertEqual(ordinary.count("qa/managed_supervisor.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_control.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_status.py " + engine), 1)
+            self.assertEqual(ordinary.count("qa/managed_resilience.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/run.py --host " + host), 1)
             self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)
             for fixture in ("fixture_overlap.py", "local.py"):

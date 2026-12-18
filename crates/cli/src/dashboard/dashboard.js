@@ -205,6 +205,50 @@ function changeCommandPage(section, after) {
     restart();
 }
 
+function managedResources(graph) {
+    const section = panel("Managed resources");
+    section.classList.add("managed");
+    if (graph.stale) {
+        delete selected.resource;
+        section.append(el("p", "The last observation is stale. Waiting for a fresh report.", "note"));
+        return section;
+    }
+    const labels = value => value.replaceAll("_", " ");
+    const nodes = new Map(graph.nodes.map(node => [node.id, node]));
+    const ticket = graph.nodes.find(node => node.kind === "ticket");
+    const details = el("div");
+    section.append(el("p", `${graph.scope} view · Observed ${time(graph.observedAtMs / 1000)}`, "subtle"), details);
+    function show(node, focus) {
+        selected.resource = node.id;
+        const name = item => labels(item.kind) + " " + item.id;
+        const title = el("h3", name(node));
+        title.tabIndex = -1;
+        details.replaceChildren(title);
+        const rows = [];
+        if (node.desired) rows.push(["Desired", labels(node.desired)]);
+        if (node.observed) rows.push(["Observed", labels(node.observed)]);
+        if (node.holdReason) rows.push(["Held for", labels(node.holdReason)]);
+        if (node.capacity) rows.push(["In use", node.capacity.used + " of " + node.capacity.total]);
+        if (rows.length) details.append(facts(rows));
+        const links = el("div", null, "controls");
+        for (const edge of graph.edges) {
+            const outgoing = edge.from === node.id;
+            if (!outgoing && edge.to !== node.id) continue;
+            const target = nodes.get(outgoing ? edge.to : edge.from);
+            const relation = labels(edge.kind);
+            const text = outgoing ? relation + " → " + name(target) : name(target) + " → " + relation;
+            const link = control(text, () => show(target, true));
+            link.dataset.resource = target.id;
+            links.append(link);
+        }
+        if (node !== ticket) links.append(control("Back to ticket", () => show(ticket, true)));
+        details.append(links);
+        if (focus) title.focus();
+    }
+    show(nodes.get(selected.resource) ?? ticket, false);
+    return section;
+}
+
 function task(data) {
     const title = heading(data.task.title, data.task.path);
     title.append(control("Agent runs", () => select("agents", data.task.id), "quiet"));
@@ -226,7 +270,10 @@ function task(data) {
         latest.append(el("p", data.catching_up ? "Reading comments." : "No accepted comments.", "subtle"));
     }
     const summary = el("div");
-    summary.append(state, latest);
+    summary.append(state);
+    if (data.managedGraph) summary.append(managedResources(data.managedGraph));
+    else delete selected.resource;
+    summary.append(latest);
     const evidence = el("div");
     evidence.append(commandHistory(data.command_history), timeline(data));
     board.append(evidence, summary);
@@ -268,9 +315,11 @@ function agents(data) {
 
 function render() {
     if (!last) return;
+    const focusResource = view.querySelector(".managed:focus-within");
     const focusHistory = view.querySelector(".command-history:focus-within");
     const renderers = { phase, task, agents };
     renderers[selected.kind](last);
+    if (focusResource) view.querySelector(".managed h3")?.focus();
     if (focusHistory) view.querySelector(".command-history h2")?.focus();
 }
 

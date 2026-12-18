@@ -1009,3 +1009,5 @@ fn dashboard_native_profile() {
         }
     }
 }
+
+mod managed;

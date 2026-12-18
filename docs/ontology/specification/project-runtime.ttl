@@ -306,6 +306,9 @@ tx:managedCommandExecution a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_exec_probe.c> .
 
 tx:managedTaskCommands a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/resilience.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_managed_resilience.py> ;
     rdfs:comment "A committed submission remains discoverable by its operation ID after loss of the HTTP 201 reply. Reusing that ID returns 409 even after restart and completion. Recover the active queue with pending and reconcile running operations with the executor before taking external action. Final receipts survive another broker restart while access remains valid." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_control.py> ;
     rdfs:seeAlso tx:managedHostStatus ;
@@ -416,6 +419,7 @@ tx:managedEventContracts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_events.rs> .
 
 tx:managedWorkflowEvaluation a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/services/review_decision.rs> ;
     rdfs:label "Evaluate managed resource workflows under a pinned definition" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:comment "Enable managed-workflows to evaluate explicit signals, approvals and timers in the workflow library. Pin the ordered bundle including child definitions by SHA-256. Validate reachability, guards, child references and both approval and child outcomes before registration. Require every entry path to a timer state to set a deadline. Reject early timers, backwards time, missing evidence digests and role conflicts without changing the snapshot. Keep the initiator and participants separate from reviewers. Wait for children under the same pin and propagate their outcomes. Return action intents for retries, escalation and compensation. Limit the catalog to 16 bundles, each with up to 24 definitions and 48 transitions per definition. Allow eight frames, 32 participants and reviewers combined, up to eight retries and delays from one millisecond to one day. Restore trusted snapshots with the original bundle, role history, deadlines, retry counts and child frames. Refuse a missing pin. The caller authenticates actors and evidence, supplies the clock, persists state and performs external actions. SQLite and local workerd adapters serve only the replay tests." ;
@@ -437,7 +441,40 @@ tx:managedLaunchTemplates a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/wire.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
+tx:managedAgentPool a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/model.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/hosts.rs> ;
+    rdfs:label "Scale logical host slots and retain signed assignment custody" ;
+    tx:partOf tx:managedStaticHosts ;
+    rdfs:seeAlso tx:managedHostPlacement, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/pool.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/README.md> ;
+    rdfs:comment "Use one durable pool writer per enrolled host. Scale logical slots within policy bounds while retaining reservations, cooldowns and named identities. Report installed, idle, cooling, busy and held slots separately from waiting tickets. Queue up to 128 candidates for named, pooled or ephemeral identities. Prefer the oldest candidate with available model and identity capacity. Enforce placement, host and model budgets and sliding start limits. The supervisor cancels unplaceable tickets and supplies fresh broker authority for each assignment." ;
+    rdfs:comment "Persist the pending exact claim and registry allocation before dispatch. Sync a staged snapshot before advancing the independently protected anchor by compare-and-set. Reopen only active or staged bytes matching that anchor and the signed registry checkpoint. Limit ordinary mutations to 15 staged snapshots. Reserve the sixteenth slot for a deterministic recovery snapshot advancing only the sequence. Reuse its digest across retries and restore the verified winner if a delayed compare-and-set succeeds first. Preserve unresolved initial staging until independent settlement. Hold recovered allocations. Only a fresh pickup permits supervised launch. Looking up the saved request or recording a verified late acceptance cannot wake a worker." ;
+    rdfs:comment "Require ordered operator-signed proofs bound to the reservation, followed by enrolled host cleanup. For completed work require completion then revocation. For accepted work held before launch require revocation then proof it never started and was settled. For unresolved requests require revocation then positive claim absence. Late acceptance invalidates earlier absence evidence. Elapsed time alone never frees a slot." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/schedule.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/release.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/durability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
+tx:managedHostPlacement a tx:Capability ;
+    rdfs:label "Reserve eligible host capacity and require an exact lease before waking a session" ;
+    tx:partOf tx:managedStaticHosts ;
+    rdfs:seeAlso tx:attestedClaimEligibility, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md> ;
+    rdfs:comment "Require mandatory project.host labels matching the allowed hosts and trusted readiness evidence binding the enrolled worker key and current host generation to a separate eligible session. Check connectivity, quarantine, platform, runtime, sandbox, capabilities and fresh capacity. Enforce required and same-host pins, reserve the entire enrolled budget for dedicated work and exclude the builder host for independent review. Rank eligible hosts by sticky or preferred affinity then stable ID. Reviewer identity and grant independence remain workflow checks." ;
+    rdfs:comment "The supervisor supplies authenticated evidence, serialized storage and a signed claim adapter. Persist the pending reservation with the registry checkpoint before requesting an exact Tix lease. Hold uncertain outcomes and replay only a matching pending request. A definitive initial refusal can release capacity, but replay refusal leaves it held. Persist the matching private lease receipt and recheck clock, eligibility, reservation, connectivity and freshness before returning a wake permit. The library does not launch a session." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/placement.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/host_placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/claim_eligibility.py> .
+
 tx:managedStaticHosts a tx:Capability ;
+    rdfs:seeAlso tx:managedAgentPool ;
+    rdfs:seeAlso tx:managedHostPlacement ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/lifecycle_fixture/host.rs> ;
     rdfs:label "Evaluate signed enrollment and reserve permanent host capacity" ;
     tx:partOf tx:managedResourceModel ;
@@ -450,6 +487,9 @@ tx:managedStaticHosts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration/reservation.rs> .
 
 tx:managedServiceExecution a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/services/operator_evidence.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/services.rs> ;
     rdfs:label "Authorize deterministic service actions and reconcile callbacks" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:seeAlso tx:managedWorkflowEvaluation, tx:managedCommandAuthority, tx:managedOperationJournal, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/services.md> ;
@@ -465,7 +505,63 @@ tx:managedServiceExecution a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/tests/workflow.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedSessionRecovery a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-04.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/linked_worktrees.rs> ;
+    rdfs:label "Retire model queues and authorize a fresh replacement session" ;
+    tx:partOf tx:managedModelSessions ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/recovery.md> ;
+    rdfs:comment "Opening a v1 queue migrates it to v2 and prevents reopening with a v1 reader. Retirement stops existing inboxes and preserves message IDs, digests and receipts. Checkpoint the assignment, host, generation, process evidence, nonzero artifact digest and up to 4096 bytes of untrusted progress. Check HEAD, the index, tracked files and untracked files under a 64 MiB aggregate file limit. Apply only per-directory .gitignore rules to untracked files and include the ignore files themselves even when self-ignored. Disable Git hooks, fsmonitor, optional locks, replacement objects, lazy fetching and transport protocols during capture. Verify process group exit and unchanged worktree before recording a started worker as stopped. Processes outside that group require independent controls." ;
+    rdfs:comment "Recover with a new queue, engine home, process and issuer-signed brief for the same task. Bind the expiring signed handoff to the checkpoint, destination worktree, old and new assignments, consecutive generations and brief. Require the checkpoint digest in recovery_from and a new lease generation when changing hosts. Native IDs identify prior work for reconciliation. Never restore a raw transcript or automatically resend interrupted input." ;
+    rdfs:comment "The trusted supervisor supplies shared settlement. Atomically reserve the handoff ID and source generation against live authority. Require independent source isolation for every started assignment, even after verified local process group exit, and for any host change or unverified shutdown. Reconcile uncertain effects and incomplete shutdown. Hold ambiguous consumption and preserve the reserved destination queue and journal even on denial. Recheck expiry and destination state before startup." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/src/retirement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/recovery/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/recovery/worktree.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/tests/retirement/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
+
+tx:managedModelSessions a tx:Capability ;
+    rdfs:seeAlso tx:managedSessionRollout ;
+    rdfs:seeAlso tx:managedSessionCapture ;
+    rdfs:seeAlso tx:managedSessionRecovery ;
+    rdfs:label "Gate native model turns on signed Tix assignments" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:seeAlso tx:managedLaunchTemplates, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/adapters.md> ;
+    rdfs:comment "Bind a private queue, worktree and engine home to one assignment. Require the live task grant issuer, distinct from the worker, to sign the assignment, authority digest, role and expiring brief. Check the Tix broker, signer, grant, claim and lease before launch, bootstrap and each queued turn. Compare the fresh execution brief to its pinned digest at bootstrap. Pass broker credentials only to the Tix subprocess. Processes under one OS account must trust each other." ;
+    rdfs:comment "Use the Codex app-server for Codex and Sol, requiring gpt-6.2-sol for Sol. Require both engines to confirm workspace-write sandboxing with network access disabled, no extra writable roots and explicit exclusion of /tmp and TMPDIR before sending input. Use restricted stream JSON for Claude with an isolated home, a neutral startup probe and plugin inventory without hooks. Pin the Claude subagent model to the launch model and check assistant model reports including subagent frames. Verify startup receipts against the engine, model, home and plugins. Require successful bootstrap completion before queued delivery." ;
+    rdfs:comment "Allow concurrent producers to enqueue up to 16384 bytes per stable ID in private SQLite. Count completed IDs toward the 256-ID limit. Identical reuse reports a duplicate and conflicting reuse fails. One owner dispatches one FIFO item per turn boundary. Persist dispatch before submission and require native acknowledgement and completion. Retain digests and receipts after discarding completed text. Hold uncertain delivery for reconciliation. Reopening the queue does not reattach a process." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/src/queue.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/codex.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/claude.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/tests/queue.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
+tx:managedCapacityProviders a tx:Capability ;
+    rdfs:label "Reserve scoped capacity and reconcile uncertain provisioning" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:seeAlso tx:managedStaticHosts, tx:managedCommandAuthority, <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/README.md> ;
+    rdfs:comment "Controllers coordinate through one private local SQLite ledger with the same policy. Discover configured provider features and limits. Prefer eligible static capacity and idle enrolled managed resources before new procurement. Recheck each immutable project shortage transactionally and reserve concurrency and integer cost before creation. Separate ledgers cannot coordinate or detect rollback." ;
+    rdfs:comment "Require an operator-signed Provision grant for the provider and a signed intent for each operation. The supervisor supplies trusted time and revocations. Keep up to 1024 shortages, 16384 unexpired requests and 16384 permanent revocations. Revocation overflow blocks mutation. Refuse planning on a blocked ledger, invalid time or a full set of live nonces. At the shortage limit, allow only matching active, uncancelled requests. Pin connector definitions and bind operations to ownership and idempotency keys. Credentials stay inside trusted connectors." ;
+    rdfs:comment "Require the expected host signature over the exact native resource before use. Renewal preserves lifecycle state. Verify drain before resize, destruction or release. For reuse, check the borrower and original managed owner or static host. Keep uncertain effects charged across cancellation, expiry and restart. Reconcile by signed observation only. Exclude cancelled owners from idle reuse and reject repeat reservations for cancelled or absent allocations. Preserve drain and cleanup for existing borrowers. Late cancelled arrivals require cleanup and cannot enroll. The library includes no production connectors." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/operations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/inspection.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedResourceModel a tx:Capability ;
+    rdfs:seeAlso tx:managedCapacityProviders ;
+    rdfs:seeAlso tx:managedModelSessions ;
     rdfs:seeAlso tx:managedServiceExecution ;
     rdfs:seeAlso tx:managedStaticHosts ;
     rdfs:seeAlso tx:managedEventContracts, tx:managedWorkflowEvaluation, tx:managedLaunchTemplates ;
@@ -506,7 +602,37 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
+tx:managedAgentSupervisor a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/idle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/evidence_tests.rs> ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/README.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/supervision.rs> ;
+    rdfs:label "Recover scoped supervisor decisions across worker and session loss" ;
+    tx:partOf tx:localAgentLifecycle ;
+    rdfs:seeAlso tx:managedStreamSubscriber, tx:managedTaskCommands, tx:managedAgentPool,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/supervisor.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/README.md> ;
+    rdfs:comment "A wake prompts the supervisor to read the authorized backlog. Route signed references for proposals, dependency changes, worker failures, stale work, review feedback, capacity alerts and instructions. Retain at most 256 events per stream generation, including acknowledged IDs for duplicate detection. Preserve the private journal across restarts and drain outstanding effects before rotating generations." ;
+    rdfs:comment "Allow one operator-defined action per event. Require an exact signed approval independent of the publisher, supervisor and target. Restart also requires a signed delegation for the specialist and startup choice. Before dispatch recheck current authority, fresh supervisor lifecycle evidence and the approved worker generation, revision and desired state. The trusted host supplies the ledger, clock, revocations and signing session." ;
+    rdfs:comment "Make at most one broker call per tick and persist the shared next-call deadline across restarts. Commit the operation before submission. After interruption read only that operation. Hold after eight consecutive unresolved reads, an unresolved deadline, a mismatched receipt or an unknown outcome. Valid ongoing receipts reset the failure count. For retry-limit or deadline holds, a locally authorized operator may invoke recover_result for one paced read without submission. Acknowledge pre-dispatch authority or target holds while retaining the decision and operation ID." ;
+    rdfs:comment "The broker adapter checks scope and receipts around a bounded tix-agent-command subprocess. Bind the approved choice, event, agent, generation and desired revision to the payload digest. Under lifecycle serialization the receiver verifies a current authenticated Running receipt against the exact operation, project, task, target, deadline, local policy and enrolled ledger. The external host must apply a separate matching operator-signed AgentControl. Preserve assignment custody until exit, revocation and cleanup are verified." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/broker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/bounds.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/liveness.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:localAgentLifecycle a tx:Capability ;
+    rdfs:seeAlso tx:managedAgentSupervisor ;
     rdfs:comment "If the service dies after persisting an epoch but before binding the socket, restart skips that epoch and rejects its signed messages. If it dies after committing a hold but before replying, restart preserves the hold and rejects replay of the committed control sequence." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_crash_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py> ;
@@ -527,7 +653,25 @@ tx:localAgentLifecycle a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/lifecycle_cli/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/lifecycle_profile.py> .
 
+tx:managedSessionRollout a tx:Capability ;
+    rdfs:label "Stage verified session upgrades and retain launch dependencies" ;
+    tx:partOf tx:managedModelSessions ;
+    rdfs:seeAlso tx:codexManagedReleaseLaunch, tx:localAgentRecovery, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/rollout.md> ;
+    rdfs:comment "A trusted supervisor supplies release resolution, versioned environment references, native launch and settlement. Keep a private database per enrolled host and stable slot with at most 64 outstanding attempts. Default to the latest verified installation. Select local builds or exact target digests explicitly. Record a scoped attempt before reservation and reconcile an uncertain result under the same identity. If the resolver returns a duplicate or unaddressable reference, preserve the uncertain attempt across reopen without assigning it a releasable lease. Block further staging until reconciliation. Require verified absence to discard an unresolved attempt." ;
+    rdfs:comment "Require a safe boundary even for immediate rollout. Support idle, after-assignment and deterministic canary gates. Block launch while a prior process may be live. Reverify dependencies, refresh environment references and persist startup before issuing a plan once. Only a matching verified native receipt changes the preferred target. Hold uncertain or failed starts. Retain launched dependencies until verified exit, settlement of retained handoffs and acknowledgment of registry release." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/src/rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/src/store.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/tests/rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-rollout/tests/reservations/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:localAgentRecovery a tx:Capability ;
+    rdfs:seeAlso tx:managedSessionRollout ;
+    rdfs:comment "For supervise-upgrade require a fresh candidate, resolved prior state and a rollback executable that can read the effective format floor. Start the candidate paused and check local recovery health. Confirm stop before verification or rollback. Restore the prior executable on rejection or deadline. Unknown health or uncertain stop requires explicit recovery. Leave the service stopped and paused after verification or rollback." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/supervise.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager.rs> ;
     rdfs:comment "When the installed service definition names a different state root or executable, refuse upgrade, rescue and rollback before executing the candidate or creating upgrade state. Preserve the executable and installed definition." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-02.md> ;
     rdfs:label "Recover and replace a paused local listener service offline" ;
@@ -548,6 +692,9 @@ tx:localAgentRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_recovery.py> .
 
 tx:localAgentListenerService a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/resilience.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_managed_resilience.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py> ;
     rdfs:seeAlso tx:localAgentRecovery ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs> ;
@@ -587,7 +734,33 @@ tx:managedHostStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_status.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedSessionCapture a tx:Capability ;
+    rdfs:label "Audit signed reads of model event metadata and interactive screens" ;
+    tx:partOf tx:runtime ;
+    rdfs:seeAlso tx:managedModelSessions, tx:managedPtySessions, tx:managedCommandAuthority,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/capture.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-screen-cli/README.md> ;
+    rdfs:comment "Enable observation before model startup. Record only event kind, sequence and host timestamp from frames read by the adapter. Keep message bodies, tool arguments and results and terminal bytes out of the private journal. Monitor bounded delivery for loss and storage failure. Preserve gap markers and report missing ranges on stale cursors. Assign each journal a fresh stream identity. Save the full monitor pin for archived reads. A closed monitor cannot serve reads. Reopen with open_for_read to audit access without recording observations or restart events. Enable SQLite secure_delete. Prune events and audits on recording, authorized access and maintenance with a maximum configured age of seven days and caps of 4096 events and 4096 audits. The supervisor must schedule sweeps for idle and closed journals. Silence cannot establish inactivity or success." ;
+    rdfs:comment "Require a fresh signed command for the assignment, stream generation, query and next access sequence. The supervisor supplies current policy, revocations and time and must protect the journal against rollback. Transcript permission reads 1 to 128 ordered metadata records per page. Screen permission separately allows a fresh read of 1 to 128 rows at offset zero. Audit only authorized accesses. Denials leave the journal and access sequence unchanged. Commit the audit before reading the terminal. A subsequent capture failure consumes the sequence." ;
+    rdfs:comment "tix-agent-screen reads a signed proof from standard input and uses a private policy pinning the assignment and local Unix socket. Return only complete lines matching the host allowlist, each at most 512 bytes, plus hidden count and truncation status. An empty list hides every line. Apply the same Unicode policy when constructing the allowlist before any audit and when validating replies. Reject controls, zero-width characters and disallowed bidirectional and default-ignorable code points. Limit input to redaction to 16 KiB. Allow 500 ms for the complete stdin proof and a separate 500 ms for the complete host request frame. Fetch current authority after receiving the frame. Authorized requests for native pipe sessions exit with code 3 because they have no interactive screen." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-capture/src/access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-capture/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/observer.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-screen-cli/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-screen-cli/src/wire.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-screen-cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-capture/tests/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-screen-cli/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-screen-cli/tests/screen.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedPtySessions a tx:Capability ;
+    rdfs:seeAlso tx:managedSessionCapture ;
+    rdfs:comment "The separate screen operation renders recent complete rows for both direct PTY and tmux, including available scrollback. Withhold uncertain leading fragments and direct PTY wrapped lines. Join tmux soft wraps before selecting the newest complete lines within 64 KiB and report byte truncation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/src/screen.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/tests/capture.rs> ;
     rdfs:label "Manage private tmux sessions and direct pseudoterminals" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/terminal.md> ;

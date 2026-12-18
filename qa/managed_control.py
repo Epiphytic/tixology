@@ -10,7 +10,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from time import monotonic, time
 
-from managed_commands import BASE, PATH, build_binary, clients, private_cli
+from managed_commands import BASE, PATH, build_binary, clients, install_helper, private_cli
 from managed_stream import OPERATOR, ONTOLOGY, PROJECT, TASK, native, signed, suite_worker
 from rdf_stage import hosted
 from signing import build_signer
@@ -39,7 +39,7 @@ def exercise(root, proxy, origin, restart, signer, cli, binary, harness):
             assert not any(secret in output for secret in secrets), "credential in output"
 
     invoke, _, note, payload, digest = clients(
-        root, origin, private_cli(root, cli), binary, harness, pin, audit)
+        root, origin, private_cli(root, cli), install_helper(root, binary), harness, pin, audit)
     issuer = partial(invoke, "issuer")
     target = partial(invoke, "target")
     request = dict(pin, payload=payload, digest=digest, operation="lost", expires_at=expires)

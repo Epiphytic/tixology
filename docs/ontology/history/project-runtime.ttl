@@ -364,6 +364,35 @@ tx:separateHostCapacityAndLifecycle a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/docs/managed-services/static-hosts.md>,
         <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/crates/agent-host/src/registry.rs> .
 
+tx:history tx:includes tx:managedSessionRolloutChange .
+
+tx:managedSessionRolloutChange a tx:PullRequest ;
+    rdfs:label "feat(upgrades): retain verified launches and supervise daemon rollback" ;
+    tx:number 543 ; tx:state "merged" ;
+    tx:mergeCommit commit:0693095e31b8e1b6e24fc04474798e69af5fcab2 ;
+    tx:mergedAt "2026-12-18T09:33:39Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/543> ;
+    tx:workItem "plan-e29baad2c6f69b293c7cfbc9a92e852f80234f8c7143aad4bf2819a63ed0849f" ;
+    tx:follows tx:localAgentRecoveryChange, tx:codexManagedReleaseLaunchChange ;
+    tx:affects tx:managedSessionRollout, tx:managedModelSessions, tx:localAgentRecovery, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks, tx:codexManagedReleaseRetention, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a library for staged session upgrades with caller-provided resolution and settlement. Introduce a deliberate one-launch Codex release pin in agent-turn 0.31.0. Add paused daemon verification with supervised rollback. Include rollout in unit tests and lint, update both graphs and record the merge of PR 542." ;
+    tx:verification "On macOS with Rust 1.100.1 and umask 0002, 11 rollout tests, 17 upgrade tests, the agentd suite, the CLI pin test, strict lint and 53 Python checks including split QA passed. All 11 rollout tests passed again at 50adc7ff. A duplicate reservation survived database reopen as an uncertain attempt, blocked staging and exposed no lease for release. Clearing it required proof of absence. Isolated Codex 0.178.0 checks measured fresh adoption at 978 ms, same-thread successor adoption at 489 ms and trusted selection at 60.83 ms. Checks covered exact pins, holds, rollback and cache preservation. Five synthetic 32 MiB daemon swaps recorded median install and rollback times of 871 and 567 ms respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/543/files>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/docs/managed-services/rollout.md>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/crates/agent-rollout/tests/rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/crates/agent-upgrade/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/crates/agentd/src/recovery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b85531cc22bfaef8c2d82be64319f819752fcbf2/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/50adc7ff77ff6474993319b891d3720af1791977/crates/agent-rollout/tests/reservations/mod.rs>,
+        commit:b85531cc22bfaef8c2d82be64319f819752fcbf2, commit:50adc7ff77ff6474993319b891d3720af1791977 .
+
+tx:retainRolloutUntilSettlement a tx:Decision ;
+    rdfs:label "Preserve launch dependencies until exit and handoff settlement" ;
+    tx:recordedIn tx:managedSessionRolloutChange ;
+    tx:affects tx:managedSessionRollout ;
+    rdfs:comment "An uncertain start can still leave a live process. Keep its reservation and the prior verified preference until the supervisor establishes the outcome. Require independent exit and handoff evidence before releasing launched dependencies." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/50adc7ff77ff6474993319b891d3720af1791977/crates/agent-rollout/src/rollout.rs> .
+
 tx:history tx:includes tx:localAgentRecoveryChange .
 
 tx:localAgentRecoveryChange a tx:PullRequest ;
@@ -576,6 +605,110 @@ tx:managedControlQualification a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/rdf_stage.py>,
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/test_split_qa.py> .
 
+tx:history tx:includes tx:managedModelSessionsChange .
+
+tx:managedModelSessionsChange a tx:PullRequest ;
+    rdfs:label "feat(adapters): gate Codex, Sol and Claude turns on signed Tix assignments" ;
+    tx:number 540 ; tx:state "merged" ;
+    tx:mergeCommit commit:87a626905c0adb2af3444d41584a52e4de2a0329 ;
+    tx:mergedAt "2026-12-18T08:47:08Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/540> ;
+    tx:workItem "plan-7f2e37bbedfdcbf86f65a8616b4e6956b1f6b101ebb542222faa22b784792e41" ;
+    tx:follows tx:managedLaunchTemplatesChange ;
+    tx:affects tx:managedResourceModel, tx:managedModelSessions, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add three libraries connecting a durable assignment queue to Tix authority checks and native Codex, Sol and Claude protocols. Document operator isolation and recovery responsibilities. Add the crates to unit tests and lint. Require Codex and Sol to confirm temporary directory exclusions and pin the Claude subagent model. Update both graphs and record the merge of PR 538." ;
+    tx:verification "With umask 0002, ten queue tests, thirteen transport tests and eight session bridge tests passed. Synthetic identities and local protocol peers exercised the live grant issuer check, repeated inbox access and a canonical 512 KiB payload with heavy escaping. Seven split QA checks, formatting and strict Clippy on Rust 1.100.1 passed. In isolated Codex 0.178.0 loopback trials the baseline wrote to the worktree, TMPDIR and a temporary plugin directory. With both exclusions confirmed in the startup receipt, only the worktree write succeeded. Native Sol and Claude loopback checks confirmed startup, plugin and task receipts." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/540/files>,
+        <https://github.com/Epiphytic/tixology/blob/bc3442e84876abd899ded3fdb9596583c4728130/docs/managed-services/adapters.md>,
+        <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-adapters/tests/queue.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-session/tests/session.rs>,
+        commit:1467973c19954888e08311d840253936f57d0926 .
+
+tx:holdUncertainModelInput a tx:Decision ;
+    rdfs:label "Reconcile uncertain native turns before resuming delivery" ;
+    tx:recordedIn tx:managedModelSessionsChange ;
+    tx:affects tx:managedModelSessions ;
+    rdfs:comment "A missing reply can conceal an accepted turn. Commit the sending state before submission, preserve receipts and hold the queue on interruption to avoid automatic duplicate delivery." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-adapters/src/queue.rs> .
+
+tx:history tx:includes tx:managedSessionRecoveryChange .
+
+tx:managedSessionRecoveryChange a tx:PullRequest ;
+    rdfs:label "feat(recovery): retire queues and fence signed session replacement" ;
+    tx:number 541 ; tx:state "merged" ;
+    tx:mergeCommit commit:6dd8b3d87c824d406e09f0d2bb8ec5c23ae38649 ;
+    tx:mergedAt "2026-12-18T09:06:02Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/541> ;
+    tx:workItem "plan-8e81159829da81d36a1c4f50626f91fdbc3dde609410c75414b828cfd60ef8aa" ;
+    tx:follows tx:managedModelSessionsChange ;
+    tx:affects tx:managedModelSessions, tx:managedSessionRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Add queue retirement, process group checks and private recovery journals. Bind replacement to a signed checkpoint handoff and fresh assignment. Disable repository callbacks and restrict capture exclusions to .gitignore. Require the trusted supervisor to supply shared settlement and independent isolation evidence for every started assignment. Update both graphs and record the merge of PR 540." ;
+    tx:verification "On ARM64 macOS and a disposable Lima Ubuntu 26.10 aarch64 guest with Rust 1.100.1 and umask 0002, 15 queue, 18 transport and 16 session tests plus strict Clippy passed on each platform. Capture tests verified that fsmonitor stayed inactive, configured excludes could not hide edits and self-ignored .gitignore changes affected the digest. Local children and simulated settlement covered SIGKILL, orphan holds, interrupted checkpoints, competing handoffs and takeover. In the earlier macOS run at a3ea146e, seven split QA checks passed and retiring and reopening 256 intents across process exit took about 14 ms and yielded 53708 bytes of serialized evidence." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/541/files>,
+        <https://github.com/Epiphytic/tixology/blob/811a461dba54bf6dd38e5729bc1b68fbd2d8d6a5/docs/managed-services/recovery.md>,
+        <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/crates/agent-adapters/tests/retirement/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/03ebea79a77f55245fe5cf223f3f0b95f30c9ddf/crates/agent-session/tests/session/recovery.rs>,
+        commit:a3ea146e95510408514214b888a7408cd7b715ef, commit:03ebea79a77f55245fe5cf223f3f0b95f30c9ddf .
+
+tx:requireSharedHandoffSettlement a tx:Decision ;
+    rdfs:label "Serialize replacement across candidate hosts" ;
+    tx:recordedIn tx:managedSessionRecoveryChange ;
+    tx:affects tx:managedSessionRecovery ;
+    rdfs:comment "A local journal cannot exclude another host. Lease expiry alone cannot establish that the previous worker stopped. A tool can detach before its original process group exits. Require definitive shared consumption and retain uncertain submissions for reconciliation before launching a fresh session." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/03ebea79a77f55245fe5cf223f3f0b95f30c9ddf/crates/agent-session/src/recovery.rs> .
+
+tx:history tx:includes tx:managedSessionReplacementQualification .
+
+tx:managedSessionReplacementQualification a tx:PullRequest ;
+    rdfs:label "test(sessions): qualify replacement across linked worktrees" ;
+    tx:number 544 ; tx:state "merged" ;
+    tx:mergeCommit commit:345a52c6b377d30f20b71ac20ad53b39e3ba90f9 ;
+    tx:mergedAt "2026-12-18T09:43:01Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/544> ;
+    tx:workItem "plan-2cee6ea2014bd308c3236decdfc2aaa6be04321946006dd7406edc0ad1bb2c0e" ;
+    tx:follows tx:managedSessionRolloutChange, tx:managedSessionRecoveryChange ;
+    tx:affects tx:managedSessionRecovery, tx:managedModelSessions, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Exercise signed replacement in two linked Git worktrees using distinct disposable executable versions and simulated settlement. Cover same-host replacement and reopening the assignment after supervisor loss before changing host and model. Verify a single handoff consumption, preserved pending input and completion evidence, no automatic replay, refusal of a second recovery and removal of both worktrees. Document milestone 04 checks, link the fixture from the specification and record the merge of PR 543. Runtime behavior is unchanged." ;
+    tx:verification "All 96 tests passed on each ARM64 host with Rust 1.100.1. The 19 session integration tests took 3.11 seconds on macOS and 1.15 seconds on Ubuntu. Isolated Codex 0.178.0 loopback on macOS measured initial adoption at 940 ms and a same-thread successor at 422 ms, with exact pinned resume, rejection and cache preservation. Separate signed SQLite tests on disposable Ubuntu used a real Codex PTY and synthetic provider. Both release and postcommit cases acquired once, recorded one informational Stop and one release, completed independent review and revoked four grants. The postcommit case killed the worker after the service committed the handoff. These local checks do not qualify the live dashboard." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/544/files>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/docs/managed-services/milestone-04.md>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/crates/agent-session/tests/session/linked_worktrees.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/crates/agent-session/tests/session/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/qa/b2_managed_startup.py>,
+        commit:fa9617f890df243527770ac878c83388430e8857 .
+
+tx:history tx:includes tx:managedSessionCaptureChange .
+
+tx:managedSessionCaptureChange a tx:PullRequest ;
+    rdfs:label "feat(capture): audit model events and authorized terminal screen reads" ;
+    tx:number 542 ; tx:state "merged" ;
+    tx:mergeCommit commit:b6a00f32e44c73dd6e8c3fd199db39de1e8e5807 ;
+    tx:mergedAt "2026-12-18T09:25:28Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/542> ;
+    tx:workItem "plan-fe818efc72062be84d438fd9c78026e33b093e84335bb85fb4a0d8ce741195be" ;
+    tx:follows tx:managedModelSessionsChange, tx:managedPtySessionsChange ;
+    tx:affects tx:runtime, tx:managedModelSessions, tx:managedPtySessions, tx:managedSessionCapture, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add bounded model event metadata capture, a private read audit and an operator CLI for authorized terminal screens. Isolate journal identities, support authorized reads after closure and sweep expired events and audits. Withhold uncertain screen fragments, share Unicode checks across allowlist construction and reply validation and bound request framing. Include capture and screen crates in tests and lint. Update both graphs and record the merge of PR 541." ;
+    tx:verification "At 025acdd6, six journal, 21 transport, 20 session, 16 terminal and six screen CLI tests plus strict lint passed on ARM64 macOS and a disposable Lima Ubuntu 26.10 aarch64 guest with Rust 1.100.1 and umask 0002. At c655275b, affected crate tests and strict lint passed locally on Rust 1.100.1. Both allowlist and reply tests rejected combining acute accent U+0301 and variation selector U+E0100. The earlier local profile at e9198319 took 10.81 seconds for 4097 durable writes and an authorized 128-record page, with a 110592-byte database and a one-record retention gap. The terminal fixture took 0.63 seconds for 127 rows of 240 Unicode characters plus a final status row, requesting 128 rows and checking truncation within 64 KiB." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/542/files>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/docs/managed-services/capture.md>,
+        <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-capture/tests/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-terminal/tests/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-screen-cli/tests/screen.rs>,
+        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-session/tests/session/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-screen-cli/src/lib.rs>,
+        commit:c655275b443b2104847591d665429314ba867257, commit:e9198319adeec52c526d0e4c822db6884c8f0c6f, commit:025acdd6e903cec0a22b28b0f4c92b425e69736b .
+
+tx:separateScreenAndTranscriptAccess a tx:Decision ;
+    rdfs:label "Authorize screens independently of transcript metadata" ;
+    tx:recordedIn tx:managedSessionCaptureChange ;
+    tx:affects tx:managedSessionCapture ;
+    rdfs:comment "Terminal rows can contain sensitive output. Let the trusted host approve fixed status lines and record each authorized attempt before observation. Keep model event metadata independent of screen contents and require separate proof for each read." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-capture/src/access.rs> .
+
 tx:history tx:includes tx:managedPtySessionsChange .
 
 tx:managedPtySessionsChange a tx:PullRequest ;
@@ -627,3 +760,153 @@ tx:bindServiceRecoveryRegistry a tx:Decision ;
     tx:affects tx:managedServiceExecution ;
     rdfs:comment "Changing the registry digest prevents recovery under the replacement definitions. Keep the original public keys and registry to verify existing attempts and require live grants for new dispatch." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/docs/managed-services/services.md> .
+
+tx:history tx:includes tx:managedAgentPoolChange .
+
+tx:managedAgentPoolChange a tx:PullRequest ;
+    rdfs:label "feat(pool): track bounded agent capacity and signed assignment custody" ;
+    tx:number 545 ; tx:state "merged" ;
+    tx:mergeCommit commit:d6b29e4da582fba8c0e7298e6efdd4cdcc2ec434 ;
+    tx:mergedAt "2026-12-18T09:50:11Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/545> ;
+    tx:workItem "plan-187761fe986c40945cfa707f249f6fc7b9dc3f869dac0548ae6b6c82fb533bf8" ;
+    tx:follows tx:managedHostPlacementChange ;
+    tx:affects tx:managedAgentPool, tx:managedStaticHosts, tx:managedHostPlacement, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add an enrolled host pool library for bounded logical capacity, exact claim scheduling, durable reservations and signed release evidence. Leave broker authentication, credential revocation, process launch and independent anchor storage to the supervisor and its adapters. Include the pool in tests and lint, update both graphs and record the merge of PR 544." ;
+    tx:verification "All 15 pool tests passed on macOS and Ubuntu ARM64. After 15 failed mutations and seven failed recovery attempts, reopen committed a successor changing only the sequence, cleared the 16 staged snapshots and allowed scaling. A separate test recovered a delayed winning mutation. In the earlier capacity profile at f8a46922, with disposable keys and an in-process broker, eight of nine concurrent requests received exact admissions for eight slots. The fixture verified release proofs before scaling to zero. The warm Apple Silicon debug test took 0.79 seconds with 0.90 seconds wall time and 50429952 bytes peak resident memory. The same workload took at most 0.32 seconds within the three pool tests on Ubuntu ARM64." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/545/files>,
+        <https://github.com/Epiphytic/tixology/blob/f8a4692242f8e8a6cb0cc063637582987710070b/docs/managed-services/pool.md>,
+        <https://github.com/Epiphytic/tixology/blob/f8a4692242f8e8a6cb0cc063637582987710070b/crates/agent-pool/tests/pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9f80dba4fbddd209f490c8c698160552b83eac0c/crates/agent-pool/tests/durability.rs>,
+        commit:f8a4692242f8e8a6cb0cc063637582987710070b, commit:9f80dba4fbddd209f490c8c698160552b83eac0c .
+
+tx:anchorPoolCustodyIndependently a tx:Decision ;
+    rdfs:label "Keep the pool checkpoint anchor independent of local snapshots" ;
+    tx:recordedIn tx:managedAgentPoolChange ;
+    tx:affects tx:managedAgentPool ;
+    rdfs:comment "Retain the prior snapshot until the independent authority commits the next digest. Match recovery to that digest so an abandoned write cannot advance the pool and a lost acknowledgment cannot discard committed custody." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9f80dba4fbddd209f490c8c698160552b83eac0c/crates/agent-pool/README.md> .
+
+tx:history tx:includes tx:managedHostPlacementChange .
+
+tx:managedHostPlacementChange a tx:PullRequest ;
+    rdfs:label "feat(placement): gate host wakes on capacity and exact signed claims" ;
+    tx:number 538 ; tx:state "merged" ;
+    tx:mergeCommit commit:dadf0dedf6837bc65bf4886c2335a0b077996291 ;
+    tx:mergedAt "2026-12-18T08:41:34Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/538> ;
+    tx:workItem "plan-afd8aca245a8317c7d0e296463b857e34f4c61d7ef5f33054bf03744bd46887d" ;
+    tx:follows tx:managedStaticHostsChange, tx:attestedClaimEligibilityChange ;
+    tx:affects tx:managedStaticHosts, tx:managedHostPlacement, tx:attestedClaimEligibility, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add host affinity, admission checks and exact claim recovery to the static host library. Document supervisor responsibilities and extend signed claim eligibility QA with a two-host race. Update both graphs and record the merge of PR 539." ;
+    tx:verification "All 22 regular host tests and the separately run profile passed (23 total), along with strict Clippy and the agentd lockfile check. Two independently attested sessions raced for one task. Signed requests took 77.0 ms on native SQLite and 17.9 ms on local workerd on ARM64 macOS. Both hosts returned one winning lease with stable replay and enforced host labels for same-host follow-up and review on the other host." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/538/files>,
+        <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/docs/managed-services/static-hosts.md>,
+        <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/crates/agent-host/tests/registration/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/qa/host_placement.py>,
+        commit:bfd627b97a347617037a5fa39ef568492f1a6309 .
+
+tx:retainUncertainPlacement a tx:Decision ;
+    rdfs:label "Keep capacity reserved until the original lease outcome is known" ;
+    tx:recordedIn tx:managedHostPlacementChange ;
+    tx:affects tx:managedHostPlacement ;
+    rdfs:comment "Only Tix can settle a cross-host claim race. A lost response can conceal an accepted lease even when a later replay fails. Require reconciliation before reusing that slot." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/crates/agent-host/src/placement.rs> .
+
+tx:history tx:includes tx:managedAgentSupervisorChange .
+
+tx:managedAgentSupervisorChange a tx:PullRequest ;
+    rdfs:label "feat(supervisor): recover scoped decisions across worker and session loss" ;
+    tx:number 547 ; tx:state "merged" ;
+    tx:mergeCommit commit:56afd66e9f6d4f3d0265da17282dec4b96dcbfbc ;
+    tx:mergedAt "2026-12-18T10:16:04Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/547> ;
+    tx:workItem "plan-a638687accc2322fde31a8da7a99a269fdaaf08a0877535353cbb57823b39c02" ;
+    tx:follows tx:localAgentLifecycleChange, tx:managedTaskCommandsChange ;
+    tx:affects tx:localAgentLifecycle, tx:managedAgentSupervisor, tx:managedTaskCommands, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a persistent supervisor inbox, independently approved decisions and a scoped command broker adapter. Persist broker pacing and verify the intended worker revision at the receiver. The host retains responsibility for separately signed lifecycle controls. Include both crates in unit tests and lint and run signed reply-loss checks in both conformance targets. Update both graphs and record the merge of PR 546." ;
+    tx:verification "Four broker tests and nine supervisor tests passed on each of macOS and Linux. The warm serial supervisor run on macOS took 3.64 seconds with 54853632 bytes peak resident memory including Cargo. Tests covered 256 retained events and two outstanding operations with eight failed reads each. On SQLite and local workerd the signed fixture discarded the submit reply and retrieved the original command in a new signing session. The adapter rejected an altered desired revision. A separate target accepted, started and finished the original operation. The final record matched a direct signed read, the queue emptied and revocation denied further access. No real host command ran. The Apple Silicon round trip took 630 ms on SQLite and 574 ms on local workerd excluding build, setup and revocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/547/files>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/docs/managed-services/supervisor.md>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/tests/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/tests/liveness.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/tests/bounds.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor-broker/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/qa/managed_supervisor.py>,
+        commit:e97262d2a2d738c721ad7afd4f89359740859e00 .
+
+tx:readSupervisorResultAfterInterruption a tx:Decision ;
+    rdfs:label "Resolve an uncertain submission by its original operation ID" ;
+    tx:recordedIn tx:managedAgentSupervisorChange ;
+    tx:affects tx:managedAgentSupervisor ;
+    rdfs:comment "A lost reply can hide a successful submission. Even a crash before broker receipt leaves the saved operation restricted to result reads. Require operator reconciliation when evidence remains inconclusive." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/src/custody.rs> .
+
+tx:history tx:includes tx:managedSupervisionQualification .
+
+tx:managedSupervisionQualification a tx:PullRequest ;
+    rdfs:label "test(managed-services): qualify hybrid supervision after the initiating session exits" ;
+    tx:number 549 ; tx:state "merged" ;
+    tx:mergeCommit commit:44444e4ea2b28b2b4b9fb91c615893c21e0f9eef ;
+    tx:mergedAt "2026-12-18T10:43:24Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/549> ;
+    tx:workItem "plan-09a25a5d2802aa01799cfddb0d924b04b15e7e028137335a45eb07f74a4aed5d" ;
+    tx:follows tx:managedAgentSupervisorChange, tx:managedAgentPoolChange, tx:managedServiceExecutionChange ;
+    tx:affects tx:managedAgentSupervisor, tx:managedAgentPool, tx:managedServiceExecution, tx:managedWorkflowEvaluation, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add offline qualification of signed proposal intake, build, independent review, operator escalation, durable completion and idle restarts across successive child processes. Use two logical host enrollments and local broker, model and operator fixtures. Include the qualification in unit tests and lint. Link evidence to the existing runtime contracts and record the merge of PR 548." ;
+    tx:verification "All five tests passed on macOS and Linux, along with formatting, strict Clippy and split QA. The warm serial macOS run took 3.17 seconds and 55263232 bytes peak resident memory including Cargo. Across six child processes the fixture verified three pool claims, one escalation submission and result read, one durable completion and both pools drained. IndependentReviewer rejected builder self-review despite equivalent Execute permissions. The signed verdict covered the artifact digest and both assignment bindings. The broker fixture rejected altered operator evidence and an unsigned receipt without a durable callback. A fresh builder pickup triggered one model port call. All 16 idle ticks made zero model or broker calls. The fixture uses a synthetic clock and does not exercise a deployed daemon, network service or live model provider." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/549/files>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/evidence_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/services/review_decision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/idle.rs>,
+        commit:c94a9d6381057e94c4049ff726d7b506d7ea59a8 .
+
+tx:history tx:includes tx:managedResilienceQualification .
+
+tx:managedResilienceQualification a tx:PullRequest ;
+    rdfs:label "test(agents): qualify supervisor isolation and crash recovery budgets" ;
+    tx:number 550 ; tx:state "merged" ;
+    tx:mergeCommit commit:892fa3d646e4f0e30019954620b33ccf26c21426 ;
+    tx:mergedAt "2026-12-18T10:54:50Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/550> ;
+    tx:workItem "plan-bc6a705634f39d54082869d83decc318faa098df634f25b0a4ca97d916d6cabc" ;
+    tx:follows tx:managedSupervisionQualification ;
+    tx:affects tx:managedTaskCommands, tx:localAgentListenerService, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a local crash and isolation fixture to native and Worker conformance. Measure a separate 100-listener daemon across kill and restart. Race two signed clients using the same nine operation names in separate projects. Restart the server with both queues pending and check cross-project denial, terminal receipts and empty queues. Add unit checks for the timing and usage limits. Link evidence to existing capabilities and record the merge of PR 549. Runtime behavior is unchanged." ;
+    tx:verification "Four unit tests and seven split QA checks passed. The fixture passed on macOS with SQLite and local workerd and on Linux with SQLite. Each project verified eight SHA-256 tasks and one simulated dependency failure. The fixture dispatcher recorded zero model calls and tokens, with no live provider involved. In macOS debug samples for SQLite and workerd respectively, daemon restarts took 6.24 and 4.38 ms, server restarts 140.82 and 1431.64 ms, and maximum signed submissions 149.02 and 13.67 ms. Two-second idle CPU deltas were zero at counter resolution and higher RSS samples were 4718592 and 4882432 bytes. A separate isolated Codex 0.178.0 registry check observed six hooks before and after refresh and a 16.96 ms reservation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/550/files>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/docs/managed-services/resilience.md>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/codex_release_registry_native.py>,
+        commit:1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d .
+
+tx:history tx:includes tx:managedCapacityProvidersChange .
+
+tx:managedCapacityProvidersChange a tx:PullRequest ;
+    rdfs:label "feat(provider): reserve scoped capacity and reconcile uncertain provisioning" ;
+    tx:number 551 ; tx:state "merged" ;
+    tx:mergeCommit commit:3920392537f4dbce79efcc830d065dcd289e25f0 ;
+    tx:mergedAt "2026-12-18T11:05:27Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/551> ;
+    tx:workItem "plan-897134849d4bd7115c37a6442051dfe269a5d3e8132bf272c3238e93437493e9" ;
+    tx:follows tx:managedStaticHostsChange, tx:managedCommandAuthorityChange ;
+    tx:affects tx:managedResourceModel, tx:managedCapacityProviders, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a shared local ledger for signed provider reservations, enrollment, reuse and reconciliation. Check cost, concurrency and ownership across competing controllers. Include the crate in unit tests and lint. Update both graphs and record the merge of PR 550." ;
+    tx:verification "Nine active tests passed on each of macOS and Linux. Tests covered blocked and full ledgers, rejection of cancelled idle capacity and fresh reservation after verified cleanup. Formatting, strict Clippy and split QA passed. A separate release-mode profile took 1.195 seconds for 256 reservations including signing and confirmed saturation at 256 slots and 1280 cost units. Tests used synthetic connectors only." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/551/files>,
+        <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/src/store.rs>,
+        commit:26a80d65cd2deb00b95244665c88e93e750f9c3e .
+
+tx:retainUncertainProviderCharges a tx:Decision ;
+    rdfs:label "Retain capacity charges until the original effect is resolved" ;
+    tx:recordedIn tx:managedCapacityProvidersChange ;
+    tx:affects tx:managedCapacityProviders ;
+    rdfs:comment "A lost response can hide a completed or delayed allocation. Inspect the original operation without sending it again. Accept absence only when the connector guarantees that the operation cannot create capacity later." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/README.md> .
