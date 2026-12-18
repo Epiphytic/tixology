@@ -889,7 +889,9 @@ tx:history tx:includes tx:managedCapacityProvidersChange .
 
 tx:managedCapacityProvidersChange a tx:PullRequest ;
     rdfs:label "feat(provider): reserve scoped capacity and reconcile uncertain provisioning" ;
-    tx:number 551 ; tx:state "open" ;
+    tx:number 551 ; tx:state "merged" ;
+    tx:mergeCommit commit:3920392537f4dbce79efcc830d065dcd289e25f0 ;
+    tx:mergedAt "2026-12-18T11:05:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/551> ;
     tx:workItem "plan-897134849d4bd7115c37a6442051dfe269a5d3e8132bf272c3238e93437493e9" ;
     tx:follows tx:managedStaticHostsChange, tx:managedCommandAuthorityChange ;

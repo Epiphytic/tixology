@@ -1000,3 +1000,18 @@ tx:managedReleaseLintCheck a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/516/files>,
         <https://github.com/Epiphytic/tixology/blob/b672c01521ff2deca4ea8ce67eb0c546ba953747/.github/scripts/test_workflows.py#L160-L175>,
         <https://github.com/Epiphytic/tixology/blob/b672c01521ff2deca4ea8ce67eb0c546ba953747/Makefile#L54-L63> .
+
+tx:history tx:includes tx:privateCiHomeChange .
+
+tx:privateCiHomeChange a tx:PullRequest ;
+    rdfs:label "fix(ci): isolate unit tests from mounted home permissions" ;
+    tx:number 552 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/552> ;
+    tx:workItem "finding-7803e60b113be0e3a404e725a42bfdc8a1c06d90e00b3463685944771186f4a6" ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Use a private temporary HOME for unit tests because the runner mount can have writable or foreign-owned ancestors. Preserve runtime permission checks. Record the isolation contract and PR 551 merge in the repository graphs." ;
+    tx:verification "Release run 50258144468 attempt 2 failed in ARM64 job 155074986949 when a HOME ancestor failed validation. On disposable Linux ARM64 at 5d849b87, all 17 upgrade tests failed with a writable home and passed with a private home. Broker, status, router and agentd suites also passed with a private home. All 32 workflow tests passed, including shell checks for cleanup on success and failure and unchanged HOME in other suites." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/552/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50258144468/job/155074986949>,
+        <https://github.com/Epiphytic/tixology/blob/84a90430f4462d71cae47240601387a977c9b6ec/.github/workflows/phase-checks.yml#L193-L205>,
+        <https://github.com/Epiphytic/tixology/blob/84a90430f4462d71cae47240601387a977c9b6ec/.github/scripts/test_workflows.py#L256-L320> .
