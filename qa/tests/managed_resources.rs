@@ -10,11 +10,22 @@ use tixology_ontology::managed_resources::{
     ResourceKind, artifacts_for_session, vocabulary,
 };
 
+#[path = "managed_resources/credential_audit.rs"]
+mod credential_audit;
+
 use Relation::*;
 use ResourceKind::*;
 
 fn resource(kind: ResourceKind, id: &str) -> ResourceId {
     ResourceId::new("fleet", kind, id).unwrap()
+}
+
+fn export_fixture(fleet: &ResourceGraph) -> Vec<u8> {
+    let mut writer = RdfSerializer::from_format(RdfFormat::NTriples).for_writer(Vec::new());
+    for triple in fleet.graph() {
+        writer.serialize_triple(triple).unwrap();
+    }
+    writer.finish().unwrap()
 }
 
 #[test]
@@ -125,6 +136,10 @@ fn fleet_round_trip_preserves_lineage_across_restart_and_retirement() {
     fleet
         .set_observed(&install_a, ObservedState::Running)
         .unwrap();
+    assert!(credential_audit::audit_fleet(
+        &export_fixture(&fleet),
+        credential_audit::Snapshot::Running
+    ));
     fleet
         .set_desired(&install_a, DesiredState::Retired)
         .unwrap();
@@ -137,13 +152,11 @@ fn fleet_round_trip_preserves_lineage_across_restart_and_retirement() {
         .set_observed(&install_a, ObservedState::Stopped)
         .unwrap();
 
-    let bytes = {
-        let mut writer = RdfSerializer::from_format(RdfFormat::NTriples).for_writer(Vec::new());
-        for triple in fleet.graph() {
-            writer.serialize_triple(triple).unwrap();
-        }
-        writer.finish().unwrap()
-    };
+    let bytes = export_fixture(&fleet);
+    assert!(credential_audit::audit_fleet(
+        &bytes,
+        credential_audit::Snapshot::Retired
+    ));
     let statements = RdfParser::from_format(RdfFormat::NTriples)
         .for_slice(&bytes)
         .map(|quad| Triple::from(quad.unwrap()));
