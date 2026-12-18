@@ -4083,11 +4083,11 @@ tx:jointWorkerDeliveryQualificationChange a tx:PullRequest ;
     tx:workItem "finding-a366d92121fab70dcb854a7bf000455bddd80bc1fd8954943f71b9a2951013e9" ;
     tx:follows tx:supervisorSetupGuideChange ;
     tx:affects tx:supervisorSetupGuide, tx:advisoryWorkerSelection, tx:managedSecretRecipients, tx:projectEligibilityPolicy, tx:repositoryOntologies ;
-    rdfs:comment "Extend the scoped recipient fixture and supervisor guide to exercise worker selection and handoff alongside independent delivery checks. Cover override limits, provider loss, lease expiry, takeover and mandatory session revocation. Record the qualification scope and merge of PR 576." ;
-    tx:verification "Signed synthetic runs passed on SQLite and local workerd with and without Codex sandbox preflight. Each run timed 20 matching scans over four tasks. The test broker ran the pinned consumer outside Codex. The fixture used one OS account and made no model requests." ;
+    rdfs:comment "Extend the scoped recipient fixture and supervisor guide to exercise worker selection and handoff alongside independent delivery checks. Cover override limits, provider loss, lease expiry, takeover and mandatory session revocation. Check execution denial against a valid reference and provider loss before lease expiry. Document direct delivery on Linux and record the merge of PR 579." ;
+    tx:verification "Signed synthetic runs at c874e105 passed on SQLite and local workerd with and without Codex sandbox preflight. The tightened checks passed on both backends with and without macOS Codex. Each run timed 20 matching scans over four tasks. The test broker ran the pinned consumer outside Codex. The fixture used one OS account and made no model requests." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/578/files>,
-        <https://github.com/Epiphytic/tixology/blob/c874e1058e8b930ab434fc2a0ea127ea2ad16ff3/docs/supervisor-setup.md>,
-        <https://github.com/Epiphytic/tixology/blob/c874e1058e8b930ab434fc2a0ea127ea2ad16ff3/qa/scoped_secret_recipient.py> .
+        <https://github.com/Epiphytic/tixology/blob/61b5d07828a9c9535d5802909cde1a451be16b7d/docs/supervisor-setup.md>,
+        <https://github.com/Epiphytic/tixology/blob/61b5d07828a9c9535d5802909cde1a451be16b7d/qa/scoped_secret_recipient.py> .
 
 tx:history tx:includes tx:nullDocumentReadinessChange .
 
