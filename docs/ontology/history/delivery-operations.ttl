@@ -3638,3 +3638,25 @@ tx:phaseRelease1410AfterRewindFix a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50128985037>,
         <https://github.com/Epiphytic/tixology/blob/043f27e15d32b058f188667f8ce9eaa7a87e0588/releases/v1.41.0.md>,
         commit:043f27e15d32b058f188667f8ce9eaa7a87e0588 .
+
+tx:history tx:includes tx:codexHookMarketplaceChange .
+
+tx:codexHookMarketplaceChange a tx:Change ;
+    rdfs:label "Protect canonical Codex hook paths across concurrent launches" ;
+    tx:workItem "finding-169228d95becbffb9e0cb8552281efa5af3fe3e6e5aa4d3546c89d7347c375bc" ;
+    tx:follows tx:codexLiveReleaseUpdatesChange ;
+    tx:affects tx:codexStablePluginStaging, tx:codexManagedReleaseRetention, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks, tx:repositoryOntologies ;
+    rdfs:comment "Add explicit per-home enrollment and restoration in agent-turn 0.30.0. Use an idle check and versioned native configuration writes. Recognize the reserved local marketplace during setup and verify the copy before launch selection. Preserve default live dispatch, explicit pins and native trust. Document both commands, integrate installer checks, update both graphs and record the merge of PR 503." ;
+    tx:verification "All 69 tests passed across hook marketplace, live updates, release launch, registry, staging, installer, schedule, assignment telemetry and hook upgrade suites. The isolated marketplace tests exercised bundle collection, compatible live dispatch, explicit pins, tampering and conflicting layers. With a disposable home and synthetic releases, Codex 0.178.0 preserved both original hook receipts across a concurrent launch and exact resume, refused a native Git marketplace upgrade and restored Git on disable. No operator home was migrated." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_hook_marketplace.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_hook_marketplace.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_marketplace_native.py> .
+
+tx:preserveCanonicalHookPaths a tx:Decision ;
+    rdfs:label "Separate native hook entry points from release selection" ;
+    tx:recordedIn tx:codexHookMarketplaceChange ;
+    tx:affects tx:codexLiveReleaseHooks, tx:codexManagedReleaseLaunch ;
+    rdfs:comment "Another plain Codex startup can remove a Git cache entry before its hook can select a release. Keep a verified local copy outside ordinary bundle collection. Require explicit enrollment while the home is idle because a process check cannot exclude a racing launch. Changes to hook registrations or skills still require a reviewed launch." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#protect-active-hook-paths>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/codex_hook_marketplace_native.py> .

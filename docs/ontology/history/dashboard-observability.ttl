@@ -621,7 +621,9 @@ tx:history tx:includes tx:dashboardB2RuntimeQualificationChange .
 
 tx:dashboardB2RuntimeQualificationChange a tx:PullRequest ;
     rdfs:label "fix(qa): verify B2 startup with the committed plugin and execution brief" ;
-    tx:number 503 ; tx:state "open" ;
+    tx:number 503 ; tx:state "merged" ;
+    tx:mergeCommit commit:f58c2c28ed7b0465ca095254636e3ced0073d2fa ;
+    tx:mergedAt "2026-12-17T23:59:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/503> ;
     tx:workItem "finding-c4e87d752d2660fa6947a86e7167aac36b31d0d4a73a5c522ced007c368739e9" ;
     tx:follows tx:dashboardCombinedB2QualificationChange ;
