@@ -21,8 +21,8 @@ use crate::{
     registry::token,
 };
 
-pub const MAX_LEDGER_AGENTS: usize = 128;
-pub const MAX_LEDGER_BYTES: usize = 256 * 1024;
+pub const MAX_LEDGER_AGENTS: usize = 500;
+pub const MAX_LEDGER_BYTES: usize = 512 * 1024;
 pub const MAX_RECOVERY_ATTEMPTS: u8 = 8;
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

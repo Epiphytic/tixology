@@ -220,3 +220,125 @@ fn restart_fences_epoch_and_preserves_recovery_budget_and_current_assignment() {
     assert_eq!(status.agents[0].recovery_attempts, 2);
     assert_eq!(status.control_sequence, 4);
 }
+
+#[test]
+fn ledger_capacity_matches_the_daemon_and_preserves_every_agent_on_restart() {
+    use std::time::Instant;
+
+    let mut ledger = AgentLedger::new(policy(), NOW).unwrap();
+    let start = Instant::now();
+    for sequence in 1..=501 {
+        let mut assignment = assignment();
+        assignment.task = format!("task-{sequence:059}");
+        assignment.lease.id = format!("lease-{sequence:058}");
+        assignment.lease.generation = u64::MAX;
+        assignment.lease.expires_at = u64::MAX;
+        let mut value = control(
+            1,
+            1,
+            sequence,
+            ControlAction::Register {
+                desired_revision: u64::MAX,
+                assignment: Some(assignment),
+            },
+        );
+        value.agent = format!("agent-{sequence:058}");
+        if sequence == 501 {
+            assert_eq!(apply(&mut ledger, value), Err(Error::Limit));
+        } else {
+            apply(&mut ledger, value).unwrap();
+        }
+    }
+    let enrollment = start.elapsed();
+    let snapshot = ledger.checkpoint().unwrap();
+    let start = Instant::now();
+    let mut ledger = AgentLedger::recover(policy(), &snapshot, NOW).unwrap();
+    let recovery = start.elapsed();
+    assert_eq!(ledger.status(NOW).unwrap().agents.len(), 500);
+    assert_eq!(ledger.status(NOW).unwrap().control_sequence, 500);
+    let start = Instant::now();
+    for sequence in 1..=500 {
+        let mut report = announce(2, 1, 1, 0);
+        report.agent = format!("agent-{sequence:058}");
+        ledger
+            .apply_report(&sign_agent_report(&key(2), report).unwrap(), NOW)
+            .unwrap();
+    }
+    eprintln!(
+        "500 maximum-ID agents: signed registration {enrollment:?}, {}-byte checkpoint recovery {recovery:?}, 500 signed reports {:?}",
+        snapshot.len(),
+        start.elapsed()
+    );
+}
+
+#[test]
+fn stale_lease_evidence_cannot_be_reissued_in_a_new_agent_generation() {
+    let mut ledger = registered();
+    let mut stale = assignment();
+    stale.lease.generation -= 1;
+    let stale = control(
+        1,
+        2,
+        2,
+        ControlAction::Release {
+            desired_revision: 2,
+            assignment: Some(stale),
+        },
+    );
+    assert_eq!(apply(&mut ledger, stale), Err(Error::Generation));
+    assert_eq!(ledger.status(NOW).unwrap().agents[0].generation, 1);
+
+    let release = control(
+        1,
+        1,
+        2,
+        ControlAction::Release {
+            desired_revision: 2,
+            assignment: Some(assignment()),
+        },
+    );
+    apply(&mut ledger, release).unwrap();
+    assert_eq!(ledger.status(NOW).unwrap().agents[0].desired_revision, 2);
+    assert_eq!(ledger.status(NOW).unwrap().agents[0].generation, 1);
+    assert_eq!(
+        ledger.status(NOW).unwrap().agents[0].assignment,
+        Some(assignment())
+    );
+}
+
+#[test]
+fn ledger_rejects_wrong_policy_corrupt_checkpoint_and_invalid_report_windows() {
+    let mut ledger = registered();
+    let checkpoint = ledger.checkpoint().unwrap();
+    let mut changed = policy();
+    changed.cadence_ms += 1;
+    assert!(matches!(
+        AgentLedger::recover(changed, &checkpoint, NOW),
+        Err(Error::Scope)
+    ));
+    assert!(matches!(
+        AgentLedger::recover(policy(), &checkpoint, NOW - 1),
+        Err(Error::Clock)
+    ));
+    let mut broken: serde_json::Value = serde_json::from_slice(&checkpoint).unwrap();
+    broken["agents"]["agent"]["recovery_attempts"] = 3.into();
+    assert!(matches!(
+        AgentLedger::recover(policy(), &serde_json::to_vec(&broken).unwrap(), NOW),
+        Err(Error::InvalidCheckpoint)
+    ));
+
+    let normal = announce(1, 1, 1, 0);
+    let signed = sign_agent_report(&key(2), normal.clone()).unwrap();
+    assert_eq!(
+        ledger.apply_report(&signed, NOW + 5_000),
+        Err(Error::Expired)
+    );
+    let mut overlong = normal;
+    overlong.expires_at += 1;
+    assert_eq!(
+        ledger.apply_report(&sign_agent_report(&key(2), overlong).unwrap(), NOW),
+        Err(Error::Clock)
+    );
+    ledger.apply_report(&signed, NOW).unwrap();
+    assert!(ledger.status(NOW - 1).is_err());
+}

@@ -142,6 +142,7 @@ impl AgentEntry {
                     require(newer, Error::Generation)?;
                 }
                 validate_desired(*desired_revision, assignment.as_ref(), policy, now)?;
+                self.require_current_lease(assignment.as_ref())?;
                 if assignment.as_ref().map(|item| &item.task)
                     != self.assignment.as_ref().map(|item| &item.task)
                 {
@@ -162,6 +163,7 @@ impl AgentEntry {
                 require(newer, Error::Generation)?;
                 require(*desired_revision >= self.desired_revision, Error::Stale)?;
                 validate_desired(*desired_revision, assignment.as_ref(), policy, now)?;
+                self.require_current_lease(assignment.as_ref())?;
                 if self.recovery_attempts >= policy.max_recovery_attempts {
                     next.desired = DesiredState::Held;
                 } else {
@@ -178,6 +180,20 @@ impl AgentEntry {
             ControlAction::Register { .. } => return Err(Error::Conflict),
         }
         Ok(next)
+    }
+
+    fn require_current_lease(&self, assignment: Option<&AgentAssignment>) -> Result<()> {
+        if let (Some(previous), Some(next)) = (&self.assignment, assignment)
+            && previous.task == next.task
+        {
+            require(
+                next.lease.generation > previous.lease.generation
+                    || (next.lease.generation == previous.lease.generation
+                        && next.lease.id == previous.lease.id),
+                Error::Generation,
+            )?;
+        }
+        Ok(())
     }
 
     fn set_desired(

@@ -146,10 +146,10 @@ impl AgentLedger {
             return Err(Error::Unsupported);
         }
         if report.state == ObservedState::Working
-            && !agent
+            && agent
                 .assignment
                 .as_ref()
-                .is_some_and(|assignment| assignment.lease.expires_at > now)
+                .is_none_or(|assignment| assignment.lease.expires_at <= now)
         {
             return Err(Error::Lifecycle);
         }
