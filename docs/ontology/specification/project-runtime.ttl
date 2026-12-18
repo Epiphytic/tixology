@@ -602,7 +602,20 @@ tx:managedLocalVmWorkers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/tests/vm/fixture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedTerraformPlans a tx:Capability ;
+    rdfs:label "Apply a reviewed Terraform capacity plan under an exclusive workspace lock" ;
+    tx:partOf tx:managedCapacityProviders ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terraform/README.md> ;
+    rdfs:comment "Pin the backend, workspace, lineage, address and reviewer for one allocation. Require a separate signed review for each single create or delete. Bind the saved plan digest, projected changes, prior state digest and serial, unrelated entries, ownership and validity window. Under lock verify the plan bytes, projection and state before dispatch. Require fresh drain evidence for the exact owned resource before deletion." ;
+    rdfs:comment "After interruption read completion and state under lock using the original operation and review digest. Never reapply a pending plan. Applied requires the exact resulting digest, serial increment of one and unchanged unrelated entries. A definitive NoEffect proof must permanently prevent later execution. Allow unrelated advances only with a nondecreasing serial, no matching owner elsewhere and either an absent create target or the exact drained delete target." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terraform/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terraform/src/model.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terraform/tests/plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terraform/tests/plan/fixture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:seeAlso tx:managedTerraformPlans ;
     rdfs:seeAlso tx:managedLocalVmWorkers ;
     rdfs:seeAlso tx:managedKubernetesWorkers ;
     rdfs:seeAlso tx:managedCloudInstances ;

@@ -972,7 +972,9 @@ tx:history tx:includes tx:managedLocalVmWorkersChange .
 
 tx:managedLocalVmWorkersChange a tx:PullRequest ;
     rdfs:label "feat(provider): isolate ephemeral local VM capacity" ;
-    tx:number 558 ; tx:state "open" ;
+    tx:number 558 ; tx:state "merged" ;
+    tx:mergeCommit commit:8cbbeb12d1934b6036dc661f643ae50cbf5cfd30 ;
+    tx:mergedAt "2026-12-18T12:19:32Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/558> ;
     tx:workItem "plan-8796705956f8d0ea03188109cf9f69444eb6bd37c9bb834fdc0b4fc71a127c18" ;
     tx:follows tx:managedCapacityProvidersChange ;
@@ -984,3 +986,20 @@ tx:managedLocalVmWorkersChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/25c6e0f25fa2417fe42f67327d6fcde00e149797/crates/agent-localvm/tests/vm.rs>,
         <https://github.com/Epiphytic/tixology/blob/25c6e0f25fa2417fe42f67327d6fcde00e149797/crates/agent-localvm/tests/vm/fixture.rs>,
         <https://github.com/Epiphytic/tixology/blob/25c6e0f25fa2417fe42f67327d6fcde00e149797/Makefile> .
+
+tx:history tx:includes tx:managedTerraformPlansChange .
+
+tx:managedTerraformPlansChange a tx:PullRequest ;
+    rdfs:label "feat(provider): apply reviewed Terraform plans under a backend lock" ;
+    tx:number 559 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/559> ;
+    tx:workItem "plan-16322f98a15083fee452d62127330bd726c1733679a831fc53ad89de8e7db5cf" ;
+    tx:follows tx:managedCapacityProvidersChange ;
+    tx:affects tx:managedTerraformPlans, tx:managedCapacityProviders, tx:repositoryOntologies ;
+    rdfs:comment "Add a reviewed Terraform plan adapter and wire its tests and lint into split QA. Keep application bound to exact state. Permit definitive NoEffect recovery after unrelated state advances so a permanently blocked operation can settle without replay. Document these guarantees and record the PR 558 merge." ;
+    tx:verification "Six offline signed ledger tests passed on ARM64 macOS and Linux with a simulated backend. They covered plan substitution, lock contention, interrupted operations, unrelated state drift, fresh drain checks and separate deletion approval. Seven split QA checks, formatting and strict Clippy passed. No Terraform process or live backend was used." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/559/files>,
+        <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/crates/agent-terraform/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/crates/agent-terraform/tests/plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/crates/agent-terraform/tests/plan/fixture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/73775533c621fa4b37af390074bf0c8e94a8d1ba/Makefile> .
