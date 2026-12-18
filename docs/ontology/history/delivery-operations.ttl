@@ -3937,7 +3937,9 @@ tx:history tx:includes tx:queueReadsAndDependencyReviewChange .
 
 tx:queueReadsAndDependencyReviewChange a tx:PullRequest ;
     rdfs:label "feat(cli): simplify queue reads, release review and dependency changes" ;
-    tx:number 566 ; tx:state "open" ;
+    tx:number 566 ; tx:state "merged" ;
+    tx:mergeCommit commit:28e0e7574b0269e7a3cc947ab15f3514fba4668d ;
+    tx:mergedAt "2026-12-18T13:24:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/566> ;
     tx:affects tx:cli, tx:taskProgressHandoffs, tx:cliCompatibilityDoctor, tx:cliHttpRecovery,
         tx:workerCredentialLifecycle, tx:postReleaseCodexAdoption, tx:phaseStatusSnapshot,
@@ -3956,3 +3958,38 @@ tx:queueReadsAndDependencyReviewChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/.github/scripts/test_post_release_codex_adoption.py>,
         <https://github.com/Epiphytic/tixology/blob/7b67b95f15db9c930943cfd3b891c4c7a90cb5de/deploy/cloudflare/tests/test_publish_ontology.py>,
         commit:7b67b95f15db9c930943cfd3b891c4c7a90cb5de .
+
+tx:history tx:includes tx:phaseRelease1440AfterInventoryRepair .
+
+tx:phaseRelease1440AfterInventoryRepair a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 with managed agent inventory" ;
+    tx:number 564 ; tx:state "closed" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/564> ;
+    tx:follows tx:managedAgentInventoryAndRefreshCheck, tx:managedProviderConformanceChange ;
+    tx:supersedes tx:phaseRelease1440AfterStagedReadFix ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Qualification of PR 560 exposed the missing manage-agents inventory entry and a separate native refresh timeout of uncertain cause. Regenerate the unpublished v1.44.0 notes through PR 563 to include the inventory repair, bounded fixture diagnostics and intervening provider changes. PR 564 closed without merging before the orphan fixture repair in PR 565." ;
+    tx:verification "Preparation run 50300291482 succeeded. phase.validate confirmed PR 564 and the 46 first-parent entries from v1.43.0 through 39d2f44e. The 8148-byte notes have SHA-256 6dc425c29b853222220d779b39c8f10dfae6fc3cea02f8e0c5fb57fb6f600464." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/564>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50300291482>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964179>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964623>,
+        <https://github.com/Epiphytic/tixology/blob/84d947eb2730130af115a231bfd23c8de1302978/releases/v1.44.0.md>,
+        commit:84d947eb2730130af115a231bfd23c8de1302978 .
+
+tx:history tx:includes tx:phaseRelease1440AfterQueueUsability .
+
+tx:phaseRelease1440AfterQueueUsability a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 with queue usability and qualification fixes" ;
+    tx:number 567 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/567> ;
+    tx:follows tx:adoptedOrphanShutdownCheck, tx:queueReadsAndDependencyReviewChange ;
+    tx:supersedes tx:phaseRelease1440AfterInventoryRepair, tx:phaseRelease1440AfterStagedReadFix ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "PR 560 failed qualification before tagging. The closed PR 564 candidate predates the Linux orphan fixture repair and CLI usability changes. Regenerate the unpublished v1.44.0 notes through PR 566. Record its merge and retain the earlier candidates in both graphs." ;
+    tx:verification "Preparation run 50304546395 succeeded. phase.validate confirmed PR 567 and all 48 first-parent entries from v1.43.0 through 28e0e757. The 8506-byte notes have SHA-256 c0f8f9a906097c0102b00bf6dbb05e6acbf980245ad1388b53cfff3daf911e0a." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/567/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50304546395>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964302>,
+        <https://github.com/Epiphytic/tixology/blob/31fd49967f0c351889d3e72fca88ee6fb45de8fe/releases/v1.44.0.md>,
+        commit:31fd49967f0c351889d3e72fca88ee6fb45de8fe .
