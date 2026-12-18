@@ -26,7 +26,7 @@ def containers():
     return subprocess.check_output(["podman", "ps", "--all", "--quiet", "--no-trunc"]).splitlines()
 
 
-def run_crash(root, executor, definition, state):
+def run_crash(executor, definition, state):
     payload = '{"choice":"wait"}'
     request = dict(command="probe", operation=uuid.uuid4().hex,
                    digest=sha256(payload.encode()).hexdigest(), payload=payload)
@@ -129,12 +129,19 @@ def exercise(root, origin, executor, definition, cli, binary, harness):
             assert completed.returncode == 0 and record["state"] == "succeeded", record
             assert b"running" in completed.stderr
             assert execute(command, operation).returncode != 0 and not containers()
+        elif ";" in choice:
+            assert record["state"] == "rejected", record
+            assert b"running" not in completed.stderr
         else:
             assert record["state"] in ("outcome_unknown", "failed"), record
             if cancel:
                 assert elapsed < 12
-            if ";" in choice:
-                assert b"running" not in completed.stderr
+            if choice == "flood":
+                summaries = [json.loads(p.read_text()) for p in state.glob("tix-exec-*.json")]
+                row, = [r for r in summaries if r["digest"] == digest]
+                assert row["capture"]["stdout_truncated"]
+                assert row["capture"]["stdout_bytes"] > 65536
+                assert "private-log-marker" not in str(row)
 
     run("build", "compile")
     run("probe", "test")
@@ -142,7 +149,7 @@ def exercise(root, origin, executor, definition, cli, binary, harness):
     run("probe", "flood")
     run("probe", "wait", cancel=True)
     run("probe", "wait")
-    run_crash(root, executor, definition, state)
+    run_crash(executor, definition, state)
 
 
 if __name__ == "__main__":
