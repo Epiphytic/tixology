@@ -525,6 +525,7 @@ tx:managedServiceExecution a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedSessionRecovery a tx:Capability ;
+    rdfs:comment "A live orphan or unreadable process identity cannot establish shutdown. The Linux recovery test disables dumpability in the orphan and checks IdentityMismatch when running without root privileges. The dedicated subreaper waits only for the adopted PID under the four-second deadline, confirms a successful exit and then verifies shutdown." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-04.md> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/linked_worktrees.rs> ;
     rdfs:label "Retire model queues and authorize a fresh replacement session" ;
