@@ -3750,3 +3750,20 @@ tx:phaseRelease1430AfterLintCheck a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50223250296>,
         <https://github.com/Epiphytic/tixology/blob/78006e61fd04339916a365a89f2d9915cbe50eb2/releases/v1.43.0.md>,
         commit:78006e61fd04339916a365a89f2d9915cbe50eb2 .
+
+tx:history tx:includes tx:recreatedWorktreeDiagnostics .
+
+tx:recreatedWorktreeDiagnostics a tx:PullRequest ;
+    rdfs:label "test(cli): diagnose recreated worktree enrollment failures safely" ;
+    tx:number 521 ; tx:state "merged" ;
+    tx:mergeCommit commit:8692547b4d71531927487e32303fdc62bed3b1b8 ;
+    tx:mergedAt "2026-12-18T05:06:05Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/521> ;
+    tx:workItem "finding-36b1b3be227b913180fa07d53db090840a6e720f1c430ca985b8a90bc6c0d014" ;
+    tx:affects tx:cli, tx:gitScopedIdentities, tx:repositoryOntologies ;
+    rdfs:comment "Isolate recreated checkout probes from ambient credentials and check local registration before public key lookup. Classify failures without printing process output, paths, profiles or digest values. Keep the production scope identity and enrollment rules unchanged. Update both graphs and record the merge of PR 520." ;
+    tx:verification "All 16 scoped_defaults tests passed on macOS and Linux ARM64 with Ubuntu 24.04.5 on ext4. The recreation test passed 100 repeated Linux runs. Synthetic tests check redaction and show that identical paths, device numbers and inode numbers reproduce the same digest. The original incident cause remains unconfirmed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/521/files>,
+        <https://github.com/Epiphytic/tixology/blob/42841e131212db29f1767813c5553b8adf9bb56d/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/42841e131212db29f1767813c5553b8adf9bb56d/crates/cli/tests/scoped_defaults/recreated.rs>,
+        commit:42841e131212db29f1767813c5553b8adf9bb56d .

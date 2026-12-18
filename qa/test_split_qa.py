@@ -66,7 +66,7 @@ class SplitQA(unittest.TestCase):
             "managed-workflows,managed-templates"
         )
         self.assertEqual(commands("unit-tests").splitlines().count(combined), 1)
-        for crate in ("agent-journal", "agent-host"):
+        for crate in ("agent-journal", "agent-host", "agentd"):
             manifest = f"--manifest-path crates/{crate}/Cargo.toml"
             self.assertIn(f"cargo test --locked {manifest}", commands("unit-tests"))
             self.assertIn(f"cargo fmt {manifest} -- --check", commands("lint"))

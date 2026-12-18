@@ -1983,7 +1983,9 @@ tx:history tx:includes tx:expandedAtomicRdfPublication .
 
 tx:expandedAtomicRdfPublication a tx:PullRequest ;
     rdfs:label "fix(rdf): preserve signed history while expanding atomic publication" ;
-    tx:number 520 ; tx:state "open" ;
+    tx:number 520 ; tx:state "merged" ;
+    tx:mergeCommit commit:a33c74f173d92fb775c22fa13f81f5b108ca9179 ;
+    tx:mergedAt "2026-12-18T04:57:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/520> ;
     tx:workItem "finding-2b0a3619dcd84d516cedbaa3512efe6fac8ac0cf52c1629d5667fe3648c0ed34" ;
     tx:follows tx:mutableOntologyStatementCapacityChange ;

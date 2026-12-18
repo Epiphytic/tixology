@@ -385,7 +385,21 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
+tx:localAgentListenerService a tx:Capability ;
+    rdfs:label "Local listener service for an execution account" ;
+    tx:partOf tx:runtime ;
+    rdfs:comment "Install tix-agentd separately and enable it under the systemd user manager or a GUI LaunchAgent. Disable stops the service and turns off persistence. Uninstall preserves the executable and state. One process per private state root serves a Unix socket with up to 32 clients and a three-second timeout. Status exposes PID, revision and listener counts. Notify addresses one asynchronous task with a four-message mailbox. Listeners acknowledge local notifications without launching code or subscribing remotely. The initial private config.json accepts up to 64 KiB and 500 unique IDs of 1 to 64 ASCII letters, digits, dots, underscores or hyphens. Valid reloads advance the revision in desired.json and retain unchanged tasks. Invalid reloads leave listeners intact. Restart restores accepted state, resets counters and rejects corrupt snapshots." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/agentd.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/local.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_profile.py> .
+
 tx:runtime a tx:Capability ;
+    rdfs:seeAlso tx:localAgentListenerService ;
     rdfs:comment "The shared registry routes classify discover, read, payload, receipt, mirror export, mirror read, mirror receipt, checkpoint export and checkpoint status as read-only POST requests on both hosts.\n\nA shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
     rdfs:label "Project runtimes and forest" ;
     rdfs:seeAlso tx:manifestRegistry, tx:localWorkerdFixtureIsolation,
