@@ -304,8 +304,19 @@ tx:managedWorkflowEvaluation a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_workflows.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed-workflows/replay.py> .
 
+tx:managedLaunchTemplates a tx:Capability ;
+    rdfs:label "Resolve managed launch settings and retain each field source" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:comment "Enable managed-templates in the workflow crate. Starting with host defaults, apply project settings, optional workflow settings, the exact template chain from oldest parent to selected version, then instance and assignment overrides. Reject duplicate versions, missing parents and cycles. Enforce host allowlists and permitted override fields. Each budget dimension may only narrow. Track sources for runtime, model, plugins, startup, environment, budget and idle behavior. Use versioned environment references and reject duplicate names. When reading a patch, reject repeated plugin names even with identical digests and stop at the 33rd plugin. Permanent, pooled and ephemeral agents require an agent runtime and model. Ephemeral agents require the matching assignment and stop on idle. Services use a service runtime with the model disabled. Limit catalogs to 128 versions, chains to 16 versions, plugins and environment references to 32 each and idle periods to one day. Verify the trusted domain-separated SHA-256 digest of the canonical configuration and provenance, limited to 65536 bytes. Recheck current host restrictions on recovery without selecting newer template versions. Refuse an archived instance or assignment override if the host revoked its permission. The host handles authorization, artifact verification, credential retrieval and launch." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/templates.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/catalog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/resolve.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/wire.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
+
 tx:managedResourceModel a tx:Capability ;
-    rdfs:seeAlso tx:managedEventContracts, tx:managedWorkflowEvaluation ;
+    rdfs:seeAlso tx:managedEventContracts, tx:managedWorkflowEvaluation, tx:managedLaunchTemplates ;
     rdfs:label "Model project resources and trace artifacts to a session" ;
     tx:partOf tx:projectPurpose ;
     rdfs:comment "The ontology library with the render feature models project snapshots separately from ticket and repository graphs. Use a canonical IRI under urn:tixology:managed:resource/ with encoded project, fixed kind and encoded public ID. Distinguish provider ownership from host placement. An agent may supervise an agent or service. Ownership and supervision confer no authority. Track installation intent (active or retired) independently of observation (running or stopped). Preserve placements and assignments across replacement sessions. On reload, reject duplicate assertions, dangling or cross-project links, invalid types or states, cycles in supervision or previousSession and incomplete artifact lineage. Follow artifactRun, runCommand and commandSession to return only the outputs of the requested session. Keep heartbeat samples outside RDF. Within one supervisor lifetime only activation allocates a bounded slot or replaces its generation. Accept increasing sequences for that generation, retain only the latest and free the slot on matching retirement. This contract does not provision hosts." ;
