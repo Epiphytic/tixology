@@ -3831,7 +3831,9 @@ tx:history tx:includes tx:phaseRelease1440AfterQualificationRepairs .
 
 tx:phaseRelease1440AfterQualificationRepairs a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.44.0 after qualification repairs" ;
-    tx:number 539 ; tx:state "open" ;
+    tx:number 539 ; tx:state "merged" ;
+    tx:mergeCommit commit:5d849b87358ce0ce8267b142ecaf33e47512548b ;
+    tx:mergedAt "2026-12-18T08:35:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/539> ;
     tx:follows tx:agentListenerCounterLintRepair, tx:managedServiceRewindRepair, tx:managedServiceExecutionChange ;
     tx:supersedes tx:phaseRelease1440 ;
