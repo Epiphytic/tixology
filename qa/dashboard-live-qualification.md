@@ -283,7 +283,9 @@ Use `qa/b2_dashboard_driver.py --dev` with a reviewed scope and digest.
 Use a clean guest checkout. Do not mount host files or forward SSH agents.
 Use a fresh private directory immediately under `/tmp` for `XDG_RUNTIME_DIR`.
 Use its private `home` subdirectory for `HOME`. Set both modes to 0700.
-Start a private session bus at `unix:path=$XDG_RUNTIME_DIR/bus`.
+Start a private session bus with only `--address=unix:path=$XDG_RUNTIME_DIR/bus`.
+Keep the namespace free of abstract sockets throughout the run. The
+driver rejects them during preflight because mount masks cannot hide them.
 Start an empty Secret Service there. Create four new profiles in that store.
 Use short-lived grants only for the fixture branch. Keep the CLI and
 fault CLI paths and SHA-256 values fixed. Verify grant retirement before

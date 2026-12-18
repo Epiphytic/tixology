@@ -301,6 +301,11 @@ class DevGuestTests(unittest.TestCase):
                     Mock(returncode=1, stdout="none"), subprocess.CalledProcessError(1, "bwrap")
                 ]), self.assertRaisesRegex(ValueError, "worker credential isolation failed"):
                     driver.dev_keyring()
+                with patch.object(Path, "read_text", side_effect=[
+                    "1 0 8:1 / / rw - ext4 /dev/root rw\n",
+                    "0000: 0002 0000 10000 0001 01 123 @private-bus\n",
+                ]), self.assertRaisesRegex(ValueError, "abstract"):
+                    driver.dev_keyring()
                 for key in (*env, "SSH_AUTH_SOCK"):
                     with self.subTest(key=key), patch.dict(os.environ, {key: "invalid"}), self.assertRaises(ValueError):
                         driver.dev_keyring()

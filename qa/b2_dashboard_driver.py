@@ -750,6 +750,9 @@ def dev_keyring():
                     for line in Path("/proc/self/mountinfo").read_text().splitlines()),
             "remove host and shared mounts")
     require({name for _, name in socket.if_nameindex()} == {"lo"}, "isolate the guest network namespace")
+    # Mount masks cannot hide abstract sockets in this network namespace.
+    require(not any(fields[7].startswith("@") for line in Path("/proc/net/unix").read_text(errors="replace").splitlines() if len(fields := line.split(maxsplit=7)) == 8),
+        "remove abstract sockets from the guest network namespace")
     answers = socket.getaddrinfo(urlsplit(DEV[0]).hostname, 443, type=socket.SOCK_STREAM)
     require({row[4][0] for row in answers} == {"127.0.0.2"}, "use the fixed Dev TLS relay")
     for key in ("HOME", "XDG_RUNTIME_DIR"):
