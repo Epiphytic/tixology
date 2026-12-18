@@ -93,6 +93,37 @@ exceeds its limit. Check the claim and revision before you use a report
 as evidence for the current work. Use `tix renew` to extend a lease.
 Use `tix report` to capture a finding.
 
+## Register a phase and inspect a detached review
+
+Use a phase ID for `tix phase status PHASE`. For a task group, use
+`tix read GROUP` and `tix graph dependencies --task GROUP`.
+To register an existing subtree, use a signer with workflow approval
+authority on the subtree.
+
+```sh
+tix phase register delivery --path /task/delivery/
+tix phase status delivery
+```
+
+If registration stops before you get the result, check the phase status
+before another request.
+
+Use `tix review inspect ID` to check the handoff, revision and accepted
+artifact. A coordinator with write authority can close the review.
+The coordinator must be independent of the builder and reviewer.
+Check the merge before you submit the evidence. Keep one operation ID
+for this closeout.
+
+```sh
+tix review closeout ID --handoff-operation-id "$HANDOFF" --operation-id "$OP" \
+  --revision "$REVISION" --artifact-head "$HEAD_SHA" --merge-commit "$MERGE_SHA" \
+  --evidence "$EVIDENCE"
+tix review inspect ID --operation-id "$OP"
+```
+
+The CLI checks the signed receipt after the write. If the result is
+uncertain, use the same signer to inspect the receipt before any retry.
+
 ## Diagnose compatibility
 
 Run `tix doctor` to check the running CLI, selected agent-turn version,

@@ -26,6 +26,46 @@ up to 100 changes. The report evaluates the current and proposed graphs
 from the same snapshot. A graph check never creates or removes an edge.
 Use the normal review and mutation operations for any eventual repair.
 
+## Propose a dependency replacement
+
+For an eligible native task, use the same file for preview and proposal.
+Use only `depends_on` changes. Supply one consumer and up to 100 distinct
+targets. For example, replace one prerequisite with another.
+
+```json
+{"changes":[
+  {"op":"remove","kind":"depends_on","from":"delivery","to":"old-build"},
+  {"op":"add","kind":"depends_on","from":"delivery","to":"new-build"}
+]}
+```
+
+```sh
+tix graph check --proposed plan.json --json
+tix graph suggest --proposed plan.json --expected-revision "$DEPENDENCY_REVISION"
+```
+
+Review the proposed outcome. Copy the exact `dependency_revision` from
+that report. If the field is absent, do not submit the proposal.
+The signer needs task root read access and permission to suggest the edit.
+Use an open, unassigned native task with no lease or protected work.
+An independent signer with approval and write access checks the proposal
+before running `tix approve ID`. Approval checks the graph and the revision
+again. If the graph changed, start with a new preview.
+
+## Read more findings
+
+`visibility` describes the readable scope. A complete view can have
+more than 64 findings. If `findings_truncated` is true, use
+`next_findings_offset` from the applicable assessment.
+
+```sh
+tix graph check --json --findings-offset 64
+```
+
+Use the same proposal file for each page of a proposed assessment.
+The offset applies to both assessments. Each request reads a new snapshot.
+Start again if the graph changes.
+
 ## Results
 
 The JSON report contains `version` (`1`), `current`, and `proposed`.
