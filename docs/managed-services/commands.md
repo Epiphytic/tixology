@@ -115,7 +115,11 @@ printf '{}\n' | tix request POST "$route/grants/build-1/revoke" --json -
 
 The client polls for results. A follow budget that ends before a terminal
 state returns exit code 3 and the last validated record. Check the operation
-again later. A stale version or a reused operation ID produces HTTP 409.
+again later. Exit code 4 means the outcome of a write is uncertain. Check
+`result` with the original operation ID before another write. This can
+happen when the broker cannot confirm the write, a submitted request
+times out or its receipt fails validation. The client never retries that
+write automatically. A stale version or a reused operation ID produces HTTP 409.
 Every transition presents the grant ID, lease generation, payload digest
 and expected version. A receipt is readable only by the original participants
 with continuing access. Revoking a grant prevents access even to old results.
