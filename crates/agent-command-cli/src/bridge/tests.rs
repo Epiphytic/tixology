@@ -13,13 +13,33 @@ const TARGET: &str = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c
 const ISSUER: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 const GENERATION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PAYLOAD: &str = r#"{"choice":"quick"}"#;
+const DEFINITION: &str = r#"{
+    "commands":{
+        "probe":{
+            "image":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "workdir":"/app","argv":["/app/tool","fixed"],
+            "choices":{"quick":["--quick"],"full":["--full"]},"env":{"LANG":"C"}
+        },
+        "other":{
+            "image":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "workdir":"/app","argv":["/app/tool","fixed"],
+            "choices":{"only-available-to-other-command":[]},"env":{}
+        }
+    },
+    "timeout_seconds":30,"stdout_bytes":65536,"stderr_bytes":65536,
+    "memory_mib":128,"cpus":1,"pids":32,"tmpfs_mib":16,"uid":65532,"gid":65532
+}"#;
 
 fn record(state: &str, version: u64, result: Option<&str>) -> Value {
+    record_for(state, version, result, PAYLOAD)
+}
+
+fn record_for(state: &str, version: u64, result: Option<&str>, payload: &str) -> Value {
     json!({
         "grant": "grant", "issuer": ISSUER, "target": TARGET, "audience": "worker",
         "command": "probe", "generation": GENERATION, "operation": "operation",
-        "expires_at": 4_000_000_000_000u64, "payload": PAYLOAD,
-        "digest": digest(PAYLOAD), "version": version,
+        "expires_at": 4_000_000_000_000u64, "payload": payload,
+        "digest": digest(payload), "version": version,
         "state": state, "result": result, "updated_at": 1_800_000_000_000u64,
     })
 }
@@ -90,14 +110,18 @@ esac
             audience: "worker".into(),
             command: "probe".into(),
             generation: GENERATION.into(),
-            executor_definition_sha256: None,
+            executor_definition_sha256: Some(digest(DEFINITION)),
         };
+        let binding = executor::definition_binding(&policy, DEFINITION.as_bytes()).unwrap();
+        let definition = dir.join("definition.json");
+        write(&definition, DEFINITION.as_bytes(), 0o600);
         let broker = Broker::new(policy, dir.clone(), Duration::from_secs(1)).unwrap();
         let prepared = Prepared {
             executable,
-            definition: dir.join("definition.json"),
+            definition,
             state: dir,
             recover,
+            choices: binding.choices,
             timeout: Duration::from_secs(2),
             poll: Duration::from_millis(200),
             cleanup: Duration::from_millis(500),
@@ -176,6 +200,7 @@ fn unknown_run_receipt_never_launches_executor() {
 
 #[test]
 fn recover_from_projected_fence_loss_can_only_launch_recovery() {
+    let payload = r#"{"choice":"removed-choice"}"#;
     let f = Fixture::new(
         r#"test "$5" = --recover || exit 1
 read -r input
@@ -183,9 +208,14 @@ printf '%s\n' "$input" >"$4/recovered"
 printf '%s\n' '{"event":"result","outcome":"unknown","detail":"sensitive"}'
 "#,
         &[
-            record("outcome_unknown", 3, None),
-            record("outcome_unknown", 3, None),
-            record("outcome_unknown", 4, Some("executor outcome unknown")),
+            record_for("outcome_unknown", 3, None, payload),
+            record_for("outcome_unknown", 3, None, payload),
+            record_for(
+                "outcome_unknown",
+                4,
+                Some("executor outcome unknown"),
+                payload,
+            ),
         ],
         true,
     );
@@ -197,6 +227,48 @@ printf '%s\n' '{"event":"result","outcome":"unknown","detail":"sensitive"}'
             .filter(|line| line.starts_with("POST"))
             .all(|line| line.ends_with("/unknown"))
     );
+}
+
+#[test]
+fn invalid_choices_are_rejected_without_accept_run_or_executor() {
+    for (state, version, payload) in [
+        ("submitted", 1, r#"{"choice":"test;id"}"#),
+        ("accepted", 2, r#"{"choice":"quick","argv":["id"]}"#),
+        ("submitted", 1, r#"{"choice":"quick","choice":"quick"}"#),
+        ("accepted", 2, r#"{"choice":17}"#),
+        ("submitted", 1, r#"{}"#),
+        ("submitted", 1, r#"["quick"]"#),
+        (
+            "accepted",
+            2,
+            r#"{"choice":"only-available-to-other-command"}"#,
+        ),
+    ] {
+        let f = Fixture::new(
+            r#"/usr/bin/touch "$4/unsafe-start""#,
+            &[
+                record_for(state, version, None, payload),
+                record_for(
+                    "rejected",
+                    version + 1,
+                    Some("executor rejected invalid command choice"),
+                    payload,
+                ),
+            ],
+            false,
+        );
+        assert_eq!(f.run().unwrap().state, State::Rejected);
+        assert_eq!(
+            f.requests(),
+            "GET /tasks/task/managed-commands/operation\nPOST /tasks/task/managed-commands/operation/reject\n"
+        );
+        let proof: Value =
+            serde_json::from_slice(&fs::read(f.prepared.state.join("body-2")).unwrap()).unwrap();
+        assert_eq!(proof["version"], version);
+        assert_eq!(proof["digest"], digest(payload));
+        assert_eq!(proof["result"], "executor rejected invalid command choice");
+        assert!(!f.prepared.state.join("unsafe-start").exists());
+    }
 }
 
 #[test]
@@ -269,21 +341,18 @@ fn cancelled_before_start_never_launches_executor() {
 #[test]
 fn pinned_definition_requires_exact_bytes_and_available_command() {
     let mut f = Fixture::new("exit 1", &[], false);
-    let definition = r#"{"commands":{"probe":{"image":"probe-image"}},"timeout_seconds":30}"#;
-    assert!(executor::definition_timeout(&f.broker.policy, definition.as_bytes()).is_err());
-    f.broker.policy.executor_definition_sha256 = Some(digest(definition));
+    f.broker.policy.executor_definition_sha256 = None;
+    assert!(executor::definition_binding(&f.broker.policy, DEFINITION.as_bytes()).is_err());
+    f.broker.policy.executor_definition_sha256 = Some(digest(DEFINITION));
+    let binding = executor::definition_binding(&f.broker.policy, DEFINITION.as_bytes()).unwrap();
+    assert_eq!(binding.timeout_seconds, 30);
     assert_eq!(
-        executor::definition_timeout(&f.broker.policy, definition.as_bytes()).unwrap(),
-        30
+        binding.choices.into_iter().collect::<Vec<_>>(),
+        ["full", "quick"]
     );
-    assert!(
-        executor::definition_timeout(
-            &f.broker.policy,
-            definition.replace("probe-image", "other").as_bytes()
-        )
-        .is_err()
-    );
-    let different = definition.replace("\"probe\"", "\"other\"");
+    let altered = DEFINITION.replace("--quick", "--alternate");
+    assert!(executor::definition_binding(&f.broker.policy, altered.as_bytes()).is_err());
+    let different = DEFINITION.replace("\"probe\"", "\"renamed\"");
     f.broker.policy.executor_definition_sha256 = Some(digest(&different));
-    assert!(executor::definition_timeout(&f.broker.policy, different.as_bytes()).is_err());
+    assert!(executor::definition_binding(&f.broker.policy, different.as_bytes()).is_err());
 }

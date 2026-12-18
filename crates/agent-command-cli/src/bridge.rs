@@ -15,6 +15,8 @@ use crate::{
 
 use executor::{Fence, Outcome, Prepared};
 
+const INVALID_CHOICE: &str = "executor rejected invalid command choice";
+
 #[derive(Args)]
 pub(crate) struct Options {
     #[arg(value_parser = operation_id)]
@@ -41,7 +43,7 @@ pub(crate) fn execute(
     let result = record.result.as_deref().filter(|result| {
         matches!(
             *result,
-            "executor succeeded" | "executor failed" | "executor outcome unknown"
+            "executor succeeded" | "executor failed" | "executor outcome unknown" | INVALID_CHOICE
         )
     });
     print(
@@ -60,6 +62,21 @@ fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Re
     } else {
         if !before_expiry(&current)? {
             return Err(invalid("broker command has expired"));
+        }
+        if !matches!(current.state, State::Submitted | State::Accepted) {
+            return Err(invalid(
+                "broker state does not permit starting the executor",
+            ));
+        }
+        if !prepared.allows_choice(&current.payload) {
+            return advance(
+                broker,
+                &current,
+                "reject",
+                State::Rejected,
+                Some(INVALID_CHOICE),
+                None,
+            );
         }
         if current.state == State::Submitted {
             current = advance(broker, &current, "accept", State::Accepted, None, None)?;

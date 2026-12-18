@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
@@ -8,11 +9,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::checks::Record;
-use crate::policy::{Policy, open_regular};
+use crate::policy::{Policy, identifier, open_regular};
 use crate::transport::{nonblocking, stop, would_block};
 use crate::{Result, invalid};
 
@@ -26,6 +27,7 @@ pub(super) struct Prepared {
     pub(super) definition: PathBuf,
     pub(super) state: PathBuf,
     pub(super) recover: bool,
+    pub(super) choices: BTreeSet<String>,
     pub(super) timeout: Duration,
     pub(super) poll: Duration,
     pub(super) cleanup: Duration,
@@ -43,6 +45,28 @@ pub(super) enum Fence {
     Live,
     Cancel,
     Lost,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    choice: String,
+}
+
+#[derive(Deserialize)]
+struct Definition {
+    commands: BTreeMap<String, DefinitionCommand>,
+    timeout_seconds: u64,
+}
+
+#[derive(Deserialize)]
+struct DefinitionCommand {
+    choices: BTreeMap<String, Vec<String>>,
+}
+
+pub(super) struct DefinitionBinding {
+    pub(super) timeout_seconds: u64,
+    pub(super) choices: BTreeSet<String>,
 }
 
 impl Prepared {
@@ -79,7 +103,7 @@ impl Prepared {
         definition
             .take(MAX_DEFINITION_BYTES + 1)
             .read_to_end(&mut bytes)?;
-        let seconds = definition_timeout(policy, &bytes)?;
+        let binding = definition_binding(policy, &bytes)?;
 
         trusted_path(&options.state, uid)?;
         let state = fs::symlink_metadata(&options.state)?;
@@ -91,10 +115,17 @@ impl Prepared {
             definition: options.definition.clone(),
             state: options.state.clone(),
             recover: options.recover,
-            timeout: Duration::from_secs(seconds + 90),
+            choices: binding.choices,
+            timeout: Duration::from_secs(binding.timeout_seconds + 90),
             poll: Duration::from_secs(1),
             cleanup: Duration::from_secs(30),
         })
+    }
+
+    pub(super) fn allows_choice(&self, payload: &str) -> bool {
+        payload.trim_start().starts_with('{')
+            && serde_json::from_str::<Choice>(payload)
+                .is_ok_and(|choice| self.choices.contains(&choice.choice))
     }
 
     pub(super) fn run(&self, record: &Record, fence: impl FnMut() -> Fence) -> Outcome {
@@ -239,7 +270,7 @@ fn trusted_path(path: &Path, owner: u32) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn definition_timeout(policy: &Policy, bytes: &[u8]) -> Result<u64> {
+pub(super) fn definition_binding(policy: &Policy, bytes: &[u8]) -> Result<DefinitionBinding> {
     let expected = policy
         .executor_definition_sha256
         .as_deref()
@@ -249,23 +280,28 @@ pub(super) fn definition_timeout(policy: &Policy, bytes: &[u8]) -> Result<u64> {
     {
         return Err(invalid("executor definition differs from the policy"));
     }
-    let definition: Value =
+    let mut definition: Definition =
         serde_json::from_slice(bytes).map_err(|_| invalid("invalid executor definition JSON"))?;
-    if !definition
-        .get("commands")
-        .and_then(Value::as_object)
-        .and_then(|commands| commands.get(&policy.command))
-        .is_some_and(Value::is_object)
+    let command = definition
+        .commands
+        .remove(&policy.command)
+        .ok_or_else(|| invalid("executor definition does not contain the pinned command"))?;
+    if !(1..=32).contains(&command.choices.len())
+        || !command.choices.keys().all(|choice| identifier(choice, 64))
     {
         return Err(invalid(
-            "executor definition does not contain the pinned command",
+            "executor definition has invalid pinned command choices",
         ));
     }
-    definition
-        .get("timeout_seconds")
-        .and_then(Value::as_u64)
-        .filter(|seconds| (1..=300).contains(seconds))
-        .ok_or_else(|| invalid("executor definition has no valid execution timeout"))
+    if !(1..=300).contains(&definition.timeout_seconds) {
+        return Err(invalid(
+            "executor definition has no valid execution timeout",
+        ));
+    }
+    Ok(DefinitionBinding {
+        timeout_seconds: definition.timeout_seconds,
+        choices: command.choices.into_keys().collect(),
+    })
 }
 
 #[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
