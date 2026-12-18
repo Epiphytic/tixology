@@ -2019,6 +2019,12 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Secrets(claim_commands::SecretsCommand::Runtime(runtime)) = &options.command
+        && let Err((code, error)) = runtime.fence_controller_channel()
+    {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+        return ExitCode::from(code);
+    }
     if let Command::Agent(agent) = &options.command {
         return agent.run(explicit_agent_scope_override);
     }
@@ -2191,7 +2197,11 @@ fn command_capabilities(command: &Command) -> Option<Value> {
         ],
         Command::ClaimNext {
             capabilities: true, ..
-        } => &["bound-claim-next-v1", agent::EXECUTION_BRIEF_PROTOCOL],
+        } => &[
+            "bound-claim-next-v1",
+            agent::EXECUTION_BRIEF_PROTOCOL,
+            "managed-secret-recipient-v1",
+        ],
         _ => return None,
     };
     Some(json!({"protocols": protocols}))
@@ -2325,7 +2335,7 @@ fn run(
         ));
     }
     if inherited_session
-        && matches!(
+        && (matches!(
             options.command,
             Command::Session(session::Control::Run { .. })
                 | Command::Key(_)
@@ -2335,8 +2345,7 @@ fn run(
                 | Command::Login
                 | Command::Logout
                 | Command::Subagent(agent::SubagentCommand::New(_))
-                | Command::Secrets(claim_commands::SecretsCommand::Runtime(_))
-        )
+        ) || matches!(&options.command, Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) if !cmd.allowed_in_signing_session()))
     {
         return Err(input_error(
             "this command cannot run inside a signing session",

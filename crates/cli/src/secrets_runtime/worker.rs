@@ -28,6 +28,8 @@ const IPC_LIMIT: usize = MAX_BODY + 1024;
 enum Action {
     Fetch { reference: String, refresh: bool },
     Get { reference: String },
+    Consume { reference: String },
+    Probe,
     Evict,
 }
 
@@ -64,6 +66,7 @@ struct Worker<'a> {
     ticket: String,
     generation: String,
     target: &'a Target<'a>,
+    managed: Option<managed::Claim<'a>>,
     cache: HashMap<String, Cached>,
     pending: HashMap<String, SecretFrame>,
 }
@@ -115,6 +118,10 @@ impl Worker<'_> {
             && binding.deployment == self.target.deployment
             && binding.ticket == self.ticket
             && binding.lease_generation == self.generation
+            && self.managed.as_ref().map_or_else(
+                || binding.recipient.is_none(),
+                |claim| claim.matches(binding),
+            )
     }
 
     fn accept(
@@ -128,7 +135,10 @@ impl Worker<'_> {
                 "secret delivery does not belong to the active claim",
             ));
         }
-        let verified = open(self.target, &frame)?;
+        let verified = match &self.managed {
+            Some(claim) => claim.open(&frame)?,
+            None => open(self.target, &frame)?,
+        };
         let expiry = verified.expires_at;
         if authorize(self.target, binding)?.min(expiry) <= now()? {
             return Err(failure("secret authorization expired"));
@@ -219,6 +229,9 @@ impl Worker<'_> {
     }
 
     fn make_request(&mut self, reference: &str, preemptive: bool) -> Output<SecretFrame> {
+        if let Some(claim) = &self.managed {
+            return claim.request(reference, preemptive);
+        }
         let catalog = self.catalog()?;
         let entry = catalog
             .catalog
@@ -247,6 +260,7 @@ impl Worker<'_> {
                 .checkout_expires_at
                 .ok_or_else(|| failure("missing checkout deadline"))?
                 .min(time.saturating_add(entry.max_ttl.clamp(1, 3600))),
+            recipient: None,
         };
         if binding.expires_at <= time {
             return Err(failure("secret manager checkout expired"));
@@ -268,6 +282,13 @@ impl Worker<'_> {
     }
 
     fn fetch(&mut self, reference: &str, refresh: bool, preemptive: bool) -> Output<()> {
+        if self
+            .managed
+            .as_ref()
+            .is_some_and(|claim| !claim.live() || !claim.contains(reference))
+        {
+            return Err(failure("secret reference is outside the active claim"));
+        }
         if refresh {
             self.pending.remove(reference);
         } else if self.cache.contains_key(reference) && self.get(reference).is_ok() {
@@ -322,11 +343,17 @@ impl Worker<'_> {
     ) -> Output<Option<FetchFailure>> {
         let binding = request.binding();
         while Instant::now() < limit && now()? < binding.expires_at {
+            if self.managed.as_ref().is_some_and(|claim| !claim.live()) {
+                return Ok(Some(FetchFailure::Ineligible));
+            }
             if let Ok(mut socket) = self.target.connect()
                 && transmit(&mut socket, request).is_ok()
             {
                 let mut forwarded = false;
                 while Instant::now() < limit {
+                    if self.managed.as_ref().is_some_and(|claim| !claim.live()) {
+                        return Ok(Some(FetchFailure::Ineligible));
+                    }
                     match receive(&mut socket) {
                         Ok(Incoming::Frame(frame)) => {
                             let requested = frame.binding() == binding;
@@ -409,10 +436,39 @@ impl Worker<'_> {
             }
             Action::Get { reference } => {
                 validate_id(reference).map_err(input_error)?;
+                if self.managed.is_some() {
+                    return Err(failure(
+                        "scoped secret delivery requires the pinned consumer",
+                    ));
+                }
                 let frame = Box::new(self.get(reference)?);
                 Ok(LocalResponse::Delivery { frame })
             }
+            Action::Consume { reference } => {
+                validate_id(reference).map_err(input_error)?;
+                if self.managed.is_none() {
+                    return Err(failure("no active scoped secret recipient"));
+                }
+                self.fetch(reference, false, false)?;
+                let frame = self.get(reference)?;
+                self.managed
+                    .as_ref()
+                    .expect("checked scoped recipient")
+                    .consume(&frame)?;
+                Ok(LocalResponse::Ok)
+            }
+            Action::Probe => {
+                let claim = self
+                    .managed
+                    .as_ref()
+                    .ok_or_else(|| failure("no active scoped secret recipient"))?;
+                if !claim.live() {
+                    return Err(failure("scoped secret session ended"));
+                }
+                Ok(LocalResponse::Ok)
+            }
             Action::Evict => {
+                self.managed.take();
                 self.cache.clear();
                 self.pending.clear();
                 Ok(LocalResponse::Ok)
@@ -644,6 +700,7 @@ pub(super) fn session(
             ticket,
             generation,
             target,
+            managed: None,
             cache: HashMap::new(),
             pending: HashMap::new(),
         };
@@ -681,6 +738,90 @@ pub(super) fn session(
     }
     let _ = lifecycle::collect(false);
     result
+}
+
+pub(super) fn managed_session(
+    target: &Target<'_>,
+    ticket: String,
+    generation: String,
+    args: managed::Args,
+) -> Output<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    validate_id(&ticket).map_err(input_error)?;
+    validate_id(&generation).map_err(input_error)?;
+    let alive = Arc::new(AtomicBool::new(true));
+    let monitor = Arc::clone(&alive);
+    thread::spawn(move || {
+        // The supervisor sends no data. EOF, an error, or any byte ends custody.
+        let _ = io::stdin().lock().read(&mut [0]);
+        monitor.store(false, Ordering::Release);
+    });
+    let Some(claim) = managed::Claim::prepare(target, &ticket, &generation, args, alive)? else {
+        return announce(&json!({"status":"not_required"}));
+    };
+    let references = claim.prefetch();
+    reap_abandoned(Path::new("/tmp"));
+    let directory = socket_directory()?;
+    let socket = directory.0.join("sock");
+    let listener = UnixListener::bind(&socket).map_err(failure)?;
+    listener.set_nonblocking(true).map_err(failure)?;
+    let capability = Zeroizing::new(random_id()?);
+    let mut worker = Worker {
+        ticket,
+        generation,
+        target,
+        managed: Some(claim),
+        cache: HashMap::new(),
+        pending: HashMap::new(),
+    };
+    for reference in references {
+        worker.fetch(&reference, false, true)?;
+    }
+    let confirm = |worker: &Worker<'_>| -> Output<()> {
+        let claim = worker
+            .managed
+            .as_ref()
+            .ok_or_else(|| failure("scoped secret session ended"))?;
+        let cutoff = Some(Instant::now() + Duration::from_secs(3));
+        crate::recovery_budget::with_attempt(cutoff, |_| claim.confirm())
+    };
+    confirm(&worker)?;
+    announce(&json!({"status":"ready","socket":socket,"capability":capability.as_str()}))?;
+    let mut last_check = Instant::now();
+    while worker.managed.as_ref().is_some_and(managed::Claim::live) {
+        if last_check.elapsed() >= Duration::from_secs(5) {
+            confirm(&worker)?;
+            last_check = Instant::now();
+        }
+        worker.prune(false);
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = handle_connection(&mut worker, stream, &capability);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(_) => return Err(failure("scoped secret session listener failed")),
+        }
+    }
+    Ok(())
+}
+
+fn announce(message: &Value) -> Output<()> {
+    let mut output = io::stdout().lock();
+    serde_json::to_writer(&mut output, message)
+        .map_err(|_| failure("could not report secret session readiness"))?;
+    output
+        .write_all(
+            b"
+",
+        )
+        .and_then(|()| output.flush())
+        .map_err(|_| failure("could not report secret session readiness"))
 }
 
 fn local(target: &Target<'_>, action: Action) -> Output<LocalResponse> {
@@ -741,6 +882,23 @@ pub(super) fn fetch(target: &Target<'_>, reference: String, refresh: bool) -> Ou
             reason.unwrap_or_else(|| "secret delivery unavailable".into()),
         )),
         _ => Err(failure("secret delivery unavailable")),
+    }
+}
+
+pub(super) fn consume(target: &Target<'_>, reference: String) -> Output<()> {
+    match local(target, Action::Consume { reference })? {
+        LocalResponse::Ok => Ok(()),
+        LocalResponse::Unavailable {
+            reason: Some(reason),
+        } => Err(failure(reason)),
+        _ => Err(failure("scoped secret consumer is unavailable")),
+    }
+}
+
+pub(super) fn probe(target: &Target<'_>) -> Output<()> {
+    match local(target, Action::Probe)? {
+        LocalResponse::Ok => Ok(()),
+        _ => Err(failure("scoped secret recipient is unavailable")),
     }
 }
 
@@ -894,6 +1052,7 @@ mod tests {
             ticket: "t".into(),
             generation: "g".into(),
             target: &target,
+            managed: None,
             cache: HashMap::new(),
             pending: HashMap::new(),
         };
@@ -907,6 +1066,7 @@ mod tests {
             checkout_generation: "c".into(),
             request_id: "preemptive-r".into(),
             expires_at: now().unwrap() + 80,
+            recipient: None,
         };
         let event = target.sign(&binding, "").unwrap();
         worker
@@ -928,6 +1088,7 @@ mod tests {
             ticket: "t".into(),
             generation: "g".into(),
             target: &target,
+            managed: None,
             cache: HashMap::new(),
             pending: HashMap::new(),
         };
@@ -943,6 +1104,7 @@ mod tests {
                 checkout_generation: "c".into(),
                 request_id: request_id.into(),
                 expires_at: binding_expiry,
+                recipient: None,
             };
             let plain = Envelope {
                 binding: binding.clone(),
@@ -1052,6 +1214,7 @@ mod tests {
             checkout_generation: "b".repeat(64),
             request_id: "fixture".into(),
             expires_at,
+            recipient: None,
         };
         let envelope = Envelope {
             binding: binding.clone(),

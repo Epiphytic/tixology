@@ -12,6 +12,7 @@ import tempfile
 
 import attempt_telemetry
 import assignment
+import managed_secrets
 import stop_supervisor
 
 from activity import begin_host
@@ -67,9 +68,11 @@ def attached_host(binary, command):
     os.execvpe(command[0], command, env)
 
 
-def launch(binary, runner, command, env=None, *, activity_host=None, binding=None):
+def launch(binary, runner, command, env=None, *, activity_host=None, binding=None,
+           scope_secrets=False, secret_config=None, secret_preflight=None):
     if binding is None:
-        return launch_host(binary, runner, command, env, activity_host, binding)
+        return launch_host(binary, runner, command, env, activity_host, binding,
+                           secret_config=secret_config)
 
     path = Path(env["TIXOLOGY_TURN_BINDING"])
     if read_binding(path, activity=True) != binding:
@@ -78,10 +81,21 @@ def launch(binary, runner, command, env=None, *, activity_host=None, binding=Non
         if read_binding(path, activity=True) != binding:
             raise ValueError("the launch binding changed after verified intake")
         require_idle_host(path)
+        if CONTEXT in env:
+            snapshot, _ = read_snapshot(Path(env[CONTEXT]))
+            if not (scope_secrets and binding.get("generation")):
+                managed_secrets.require_no_secrets(binary, env, binding, snapshot)
+                return launch_host(binary, runner, command, env, activity_host, binding)
+            with managed_secrets.start(binary, env, binding, snapshot["revision"], secret_config) as session:
+                if session.receipt is not None:
+                    command, env = session.configure(command, env, binary, secret_preflight)
+                return launch_host(binary, runner, command, env, activity_host, binding,
+                                   secret_session=session)
         return launch_host(binary, runner, command, env, activity_host, binding)
 
 
-def launch_host(binary, runner, command, env, activity_host, binding):
+def launch_host(binary, runner, command, env, activity_host, binding, *,
+                secret_config=None, secret_session=None):
     activity = None
     commands = None
     capture_stdout = False
@@ -126,6 +140,8 @@ def launch_host(binary, runner, command, env, activity_host, binding):
         fds = native_launch_fds(command, env) if runner == "--attached-host" else ()
         if runner == "--supervised-loop" and os.environ.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
             fds = native_launch_fds(command[command.index("--") + 1:])
+        if runner == "--supervised-loop" and secret_config is not None:
+            fds += (secret_config[1],)
         if binding is not None:
             heartbeat = LeaseHeartbeat(binary, env, binding)
             read_fd, write_fd = os.pipe()
@@ -152,6 +168,8 @@ def launch_host(binary, runner, command, env, activity_host, binding):
                 raise SystemExit(128 + cancelled)
         elif opencode and cancelled and child.poll() is None:
             child.send_signal(cancelled)
+        if secret_session is not None:
+            secret_session.ensure_ready()
         if gate_write is not None:
             os.write(gate_write, b"1")
     except BaseException:
@@ -286,6 +304,8 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--loop", type=Path, metavar="PRIVATE_STATE_DIRECTORY")
     parser.add_argument("--max-tickets", type=int)
+    parser.add_argument("--secret-consumer-policy", type=Path, metavar="PRIVATE_POLICY_JSON")
+    parser.add_argument("--secret-controller-fd", type=int, metavar="INHERITED_FD")
     parser.add_argument("--require-compaction", action="store_true",
                         help="hold assignments when a native in-session reset cannot be acknowledged")
     stop_policy = parser.add_mutually_exclusive_group()
@@ -299,6 +319,7 @@ def main(arguments):
                         help="public signer key from this worker’s original enrollment receipt")
     separator = arguments.index("--") if "--" in arguments else len(arguments)
     options = parser.parse_args(arguments[:separator])
+    secret_config = managed_secrets.configuration(options.secret_consumer_policy, options.secret_controller_fd)
     host = arguments[separator + 1:]
     if not host:
         parser.error("provide a host command after --")
@@ -332,6 +353,8 @@ def main(arguments):
             session = [binary, "session", "run"]
             if options.loop and sys.platform == "darwin" and Path(host[0]).name == "codex":
                 session.append("--no-prompt")
+            if secret_config is not None:
+                raise ValueError("start the scoped signing session before passing a private secret controller")
             os.execv(binary, [*session, "--", sys.executable,
                               str(Path(__file__).resolve()), "--in-session", *arguments])
     if options.expected_signer is not None:
@@ -396,8 +419,14 @@ def main(arguments):
             # hook can retain the native session reference after this returns.
             selected = pending
             pending = None
+            def secret_preflight(binary, command, env, **extra):
+                signing_preflight(binary, command, env, worker_hooks=True, expected_signer=options.expected_signer,
+                                  verified_brief=brief, release=release, **extra)
+
             try:
-                return launch(binary, "--attached-host", command, env, activity_host=host, binding=binding)
+                return launch(binary, "--attached-host", command, env, activity_host=host, binding=binding,
+                              scope_secrets=managed_secrets.PROTOCOL in protocols, secret_config=secret_config,
+                              secret_preflight=secret_preflight)
             finally:
                 if release is not None:
                     release_registry().cancel(selected.home, release.reference)
@@ -408,14 +437,15 @@ def main(arguments):
         finally:
             discard_pending()
     if options.loop:
-        return launch(binary, "--supervised-loop", arguments)
+        return launch(binary, "--supervised-loop", arguments, secret_config=secret_config)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if selected and host_name in HOSTS:
         path = Path(selected)
         binding = read_binding(path, activity=True)
         assignment.require_generation(binding)
         env = launch_environment(host, path, managed=False)
-        snapshot = current_brief(binary, binding, env) if FORMAT in claim_protocols(binary) else None
+        protocols = claim_protocols(binary)
+        snapshot = current_brief(binary, binding, env) if FORMAT in protocols else None
         if snapshot is None:
             pinned = read_context(binary, binding, env, view="context")
             revision = pinned["revision"]
@@ -446,8 +476,14 @@ def main(arguments):
                 if release.selection is not None:
                     release_registry().cancel(release.home, release.selection.reference)
                 raise
+            def secret_preflight(binary, scoped, env, **extra):
+                signing_preflight(binary, scoped, env, worker_hooks=True, expected_signer=options.expected_signer,
+                                  verified_brief="execution_brief" in snapshot, release=release.selection, **extra)
+
             try:
-                return launch(binary, "--attached-host", command, release.env, activity_host=host, binding=binding)
+                return launch(binary, "--attached-host", command, release.env, activity_host=host, binding=binding,
+                              scope_secrets=managed_secrets.PROTOCOL in protocols, secret_config=secret_config,
+                              secret_preflight=secret_preflight)
             finally:
                 if release.selection is not None:
                     release_registry().cancel(release.home, release.selection.reference)

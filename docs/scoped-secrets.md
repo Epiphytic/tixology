@@ -78,14 +78,71 @@ for an unavailable provider, a stale or foreign claim, a revision mismatch, or
 an unverifiable response. A positive result requires a matching receipt from the
 local supervised provider and more than two seconds before claim expiry. The check does not fetch credentials.
 
-The managed Codex launcher uses a signing-only broker. It cannot currently
-consume credentials through a native secret session, including one started
-before the launcher. The broker can sign the readiness request, but the
-existing consumer command needs native custody to decrypt the selected
-credential. Keep using standalone `tix secrets session` with a native profile
-for explicitly authorized consumers outside managed Codex. Automatic Codex
-delivery requires a custody path that preserves the worker's sandbox and the
-broker's signing-only boundary.
+## Managed Codex consumers
+
+Agent-turn 0.33.0 can start a private recipient for each required reference
+on macOS. The worker broker signs only. An independent manager authorizes
+a short-lived decryption key for the exact claim, revision and reference.
+Use a supervised manager under separate custody. Keep its provider state,
+recipes and credentials out of the worker account. A fresh claim or resume
+must pass authorization again. Tasks without references need no controller.
+
+1. Add `r:scopedRecipient "true"` to the private recipe and keep the
+   authorized worker in its recipient list. Run `tix secrets supervise`
+   with the manager's checkouts and recipes. Use a scalar bundle.
+2. Put a version 1 policy in a dedicated private directory outside the
+   workspace (directory mode 0700, policy mode 0600). Pin a root-owned native
+   executable at a canonical absolute path outside worker control. Replace
+   the placeholder with the SHA-256 of its bytes. Use fixed arguments and
+   a timeout of 1 to 30 seconds. Enable prefetch only when the provider
+   recipe also permits it.
+
+   ```json
+   {
+     "version": 1,
+     "consumers": {
+       "registry-read": {
+         "argv": ["/opt/registry/bin/pull-approved-image"],
+         "sha256": "EXECUTABLE_SHA256",
+         "timeout_seconds": 15,
+         "prefetch": false
+       }
+     }
+   }
+   ```
+
+3. Start the worker signing session first. Run the trusted supervisor
+   inside `tix --profile worker session run -- /absolute/path/to/supervisor`.
+   Automatic session creation refuses an inherited controller descriptor.
+   The supervisor creates a private Unix socket pair. Pass one end
+   to the independent manager outside the worker signing session. The
+   manager runs `tix secrets recipient-controller --fd FD --recipes FILE
+   --policy-sha256 DIGEST`. Pin the SHA-256 of the exact policy file bytes.
+   Pass the peer to `agent-launch.py` with `--secret-controller-fd FD` and
+   `--secret-consumer-policy /absolute/path/to/policy.json` before the host
+   separator. Each process inherits only its own endpoint. Close the
+   supervisor's extra copies. The worker host must never inherit the FD.
+   Use the same CLI build for the manager controller and the worker.
+   Drain the assignment and restart the controller when upgrading this
+   private protocol.
+4. Inside the authorized assignment run `tix secrets consume registry-read`.
+   The pinned program receives the value on stdin with an empty environment.
+   Its output is discarded. Choose a program that never logs the value or
+   leaves it in files. The worker cannot select a different command or read
+   the bundle through the managed session.
+
+Every required reference must use a scoped recipe before you enable
+managed delivery. A mix of legacy and scoped recipes blocks the launch.
+Standalone native sessions remain available for legacy recipes. Other
+managed hosts, including Claude and OpenCode, cannot start protected
+assignments through this launcher. Use a supported worker for those tasks.
+
+Protected launches require verified socket restrictions and denial of
+access to the policy directory. Linux Codex launches with required references
+are currently refused. A missing controller, changed policy, expired claim
+or lost authorization prevents delivery. Provider cleanup remains necessary
+for credentials already used. See `qa/scoped_secret_recipient.py` for the
+synthetic socket-pair fixture on SQLite and local workerd.
 
 For tasks with mandatory eligibility, the server also checks the trusted claim session before listing the claim's catalog, authorizing a prefetch or delivery, and releasing a cached bundle. Configure any model or host replacement as a new trusted session and revoke the prior session when it stops meeting the task's requirements. Policy changes can also invalidate existing evidence. The worker may see `WORKER_INELIGIBLE` with a generic message. Claim-selection flags such as `--ignore-worker-requirements` only skip optional preferences. Recovery requires a currently eligible session and a current claim. Credentials already passed to a running consumer remain subject to provider revocation and expiry.
 

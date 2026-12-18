@@ -31,6 +31,7 @@ struct Recipe {
     revoke: Option<Vec<String>>,
     idempotent: bool,
     preemptive: bool,
+    scoped_recipient: bool,
 }
 
 enum Provider {
@@ -129,6 +130,7 @@ fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
             .transpose()?;
         let idempotent = flag(&mut fields, "idempotent")?;
         let preemptive = flag(&mut fields, "preemptive")?;
+        let scoped_recipient = flag(&mut fields, "scopedRecipient")?;
         if !fields.is_empty()
             || recipients.is_empty()
             || recipes
@@ -141,6 +143,7 @@ fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
                         revoke,
                         idempotent,
                         preemptive,
+                        scoped_recipient,
                     },
                 )
                 .is_some()
@@ -282,7 +285,8 @@ impl Recipe {
                 read_limited(file, MAX_SECRET).map_err(|_| unavailable())?
             }
             Provider::Ciphertext(ciphertext) => {
-                let key = SecretKey::from_hex(target.secret).map_err(|_| unavailable())?;
+                let key =
+                    SecretKey::from_hex(target.native_secret()?).map_err(|_| unavailable())?;
                 let recipient = PublicKey::from_hex(&target.key).map_err(|_| unavailable())?;
                 Zeroizing::new(
                     nip44::decrypt_to_bytes(&key, &recipient, ciphertext)
@@ -326,6 +330,18 @@ impl Recipe {
             audit("revoke_failed", operation, &self.version);
         }
     }
+}
+
+pub(super) fn managed_recipients(path: &Path) -> Output<BTreeMap<String, BTreeSet<String>>> {
+    let (recipes, _) = recipes(path)?;
+    Ok(recipes
+        .into_iter()
+        .filter_map(|(reference, recipe)| {
+            recipe
+                .scoped_recipient
+                .then_some((reference, recipe.recipients))
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -380,7 +396,8 @@ fn issue(
         outcome(target, binding, "missing", "unavailable");
         return Ok(None);
     };
-    if !recipe.recipients.contains(&binding.worker)
+    if recipe.scoped_recipient != binding.recipient.is_some()
+        || !recipe.recipients.contains(&binding.worker)
         || (binding.request_id.starts_with("preemptive-") && !recipe.preemptive)
     {
         outcome(target, binding, &recipe.version, "denied");
@@ -429,6 +446,9 @@ fn issue(
         return Ok(None);
     };
     let encrypted = (|| -> Output<(SecretFrame, i64)> {
+        if recipe.scoped_recipient && !matches!(result.bundle, Bundle::Value { .. }) {
+            return Err(failure("scoped secret delivery requires a value bundle"));
+        }
         let expires_at = result.expires_at.unwrap_or(binding.expires_at);
         if expires_at.min(target.check_manager(binding)?) <= now()? {
             return Err(failure("provider result expired"));
@@ -580,14 +600,19 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
     let path = path.ok_or_else(|| input_error("supply --recipes to serve configured checkouts"))?;
     let (recipes, recipe_digest) = recipes(path)?;
     let mut recipients = BTreeMap::new();
+    let mut scoped = BTreeMap::new();
     for checkout in &checkouts {
         let recipe = recipes.get(&checkout.reference).ok_or_else(|| {
             input_error(format!("missing private recipe for {}", checkout.reference))
         })?;
         recipients.insert(checkout.reference.clone(), recipe.recipients.clone());
+        if recipe.scoped_recipient {
+            scoped.insert(checkout.reference.clone(), recipe.preemptive);
+        }
     }
     let _signals = crate::session::SignalHandler::install()?;
-    let Some(mut managed) = Supervision::start(target, checkouts, recipe_digest, recipients)?
+    let Some(mut managed) =
+        Supervision::start(target, checkouts, recipe_digest, recipients, scoped)?
     else {
         return Ok(());
     };
@@ -760,6 +785,7 @@ mod tests {
                 checkout_generation: "c".into(),
                 request_id: "failed".into(),
                 expires_at: time + 60,
+                recipient: None,
             };
             let request = |binding: SecretBinding| {
                 let event = target.sign(&binding, "").unwrap();
@@ -788,6 +814,7 @@ mod tests {
                     ]),
                     idempotent: false,
                     preemptive: false,
+                    scoped_recipient: false,
                 },
             )]);
             assert!(issue(&target, request(binding), &recipes, &mut issued).is_err());
@@ -815,6 +842,7 @@ mod tests {
                 checkout_generation: "c".into(),
                 request_id: request_id.into(),
                 expires_at: time + 60,
+                recipient: None,
             };
             let event = target.sign(&binding, "").unwrap();
             issued.insert(

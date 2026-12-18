@@ -476,8 +476,27 @@ pub fn sign_secret_event(
     .map(SecretEvent)
 }
 
-/// Public metadata carried and signed by both sides of an issuance.
-/// Field order is part of the canonical JSON used to construct the binding tag.
+/// A separate public recipient pinned to an approved work revision and consumer policy.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecretRecipient {
+    pub key: String,
+    pub revision: i64,
+    pub policy_digest: String,
+}
+
+impl SecretRecipient {
+    pub fn valid_for(&self, worker: &str, manager: &str) -> bool {
+        worker != manager
+            && self.key != worker
+            && self.key != manager
+            && (1..=9_007_199_254_740_991).contains(&self.revision)
+            && event_hex::<32>(&self.policy_digest).is_ok()
+            && event_hex::<32>(&self.key).is_ok_and(|key| VerifyingKey::from_bytes(&key).is_ok())
+    }
+}
+
+/// Public metadata signed by both sides of an issuance. Field order is canonical.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretBinding {
@@ -490,6 +509,16 @@ pub struct SecretBinding {
     pub checkout_generation: String,
     pub request_id: String,
     pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<SecretRecipient>,
+}
+
+impl SecretBinding {
+    pub fn recipient_key(&self) -> &str {
+        self.recipient
+            .as_ref()
+            .map_or(self.worker.as_str(), |recipient| recipient.key.as_str())
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -515,10 +544,27 @@ impl SecretFrame {
 
     pub fn verify(&self, now: i64) -> Result<(), Error> {
         let binding = self.binding();
+        if binding
+            .recipient
+            .as_ref()
+            .is_some_and(|recipient| !recipient.valid_for(&binding.worker, &binding.manager))
+        {
+            return Err(Error::Event);
+        }
         let bytes = serde_json::to_vec(binding).map_err(|_| Error::Event)?;
         let (event, delivery, signer, recipient) = match self {
-            Self::Request { event, .. } => (event, false, &binding.worker, &binding.manager),
-            Self::Delivery { event, .. } => (event, true, &binding.manager, &binding.worker),
+            Self::Request { event, .. } => (
+                event,
+                false,
+                binding.recipient_key(),
+                binding.manager.as_str(),
+            ),
+            Self::Delivery { event, .. } => (
+                event,
+                true,
+                binding.manager.as_str(),
+                binding.recipient_key(),
+            ),
         };
         if delivery {
             let bytes = base64::engine::general_purpose::STANDARD

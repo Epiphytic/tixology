@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, HashMap};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use tixology_identity::SecretBinding;
 
 use crate::{
     Failure, Operation,
@@ -12,19 +13,9 @@ use crate::{
 const MAX_TTL: i64 = 3600;
 const MAX_RECIPIENTS: usize = 64;
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SecretBinding {
-    pub deployment: String,
-    pub ticket: String,
-    pub worker: String,
-    pub lease_generation: String,
-    pub reference: String,
-    pub manager: String,
-    pub checkout_generation: String,
-    pub request_id: String,
-    pub expires_at: i64,
-}
+#[cfg(test)]
+mod recipient_tests;
+mod recipients;
 
 /// Authenticated host-only data binding issuance to a public project URL.
 #[derive(Clone, Copy)]
@@ -723,6 +714,12 @@ impl Operation<'_> {
     }
 
     fn active_binding(&self, binding: &SecretBinding) -> Result<i64, Failure> {
+        let expires_at = self.binding_scope(binding)?;
+        self.check_recipient(binding)
+            .map(|recipient_expiry| expires_at.min(recipient_expiry))
+    }
+
+    fn binding_scope(&self, binding: &SecretBinding) -> Result<i64, Failure> {
         validate_id(&binding.reference)?;
         validate_id(&binding.request_id)?;
         if binding.expires_at <= self.req.now || !is_nostr_principal(&binding.checkout_generation) {
@@ -730,6 +727,19 @@ impl Operation<'_> {
         }
         let (path, lease_expiry) =
             self.live_worker(&binding.ticket, &binding.worker, &binding.lease_generation)?;
+        if let Some(recipient) = &binding.recipient {
+            if !recipient.valid_for(&binding.worker, &binding.manager)
+                || self.effective_work_revision(&binding.ticket)? != Some(recipient.revision)
+            {
+                return Err(Failure::forbidden());
+            }
+            let task = self.work_revision_content(&binding.ticket, recipient.revision)?;
+            if !Self::secret_names(Self::effective_secret_entries(&task)?)?
+                .contains(&binding.reference.as_str())
+            {
+                return Err(Failure::forbidden());
+            }
+        }
         let entry = self
             .secret_catalog(&path, &binding.worker, Some(&[binding.reference.as_str()]))?
             .remove(&binding.reference)
@@ -855,6 +865,7 @@ impl Operation<'_> {
             || loser.reference != winner.reference
             || loser.manager != winner.manager
             || loser.checkout_generation != winner.checkout_generation
+            || loser.recipient != winner.recipient
             || loser_row["status"] != "delivered"
         {
             return Err(Failure::forbidden());

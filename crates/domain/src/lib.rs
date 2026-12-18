@@ -71,7 +71,8 @@ mod task_revisions;
 mod ticket_duplicates;
 pub mod ticket_fields;
 mod ticket_list;
-pub use secrets::{SecretBinding, SecretTransport};
+pub use secrets::SecretTransport;
+pub use tixology_identity::SecretBinding;
 mod role_preflight;
 #[cfg(test)]
 mod role_preflight_tests;
@@ -305,6 +306,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0130_managed_task_commands.sql"),
     include_str!("../../../migrations/0131_managed_task_status.sql"),
     include_str!("../../../migrations/0132_task_turn_tail.sql"),
+    include_str!("../../../migrations/0133_scoped_secret_recipients.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -791,6 +793,18 @@ fn dispatch_route(
         ("GET", ["secrets", "relay"]) => {
             return operation
                 .authorize_secret_relay()
+                .map(|body| Reply { status: 200, body });
+        }
+        (
+            "POST",
+            [
+                "secrets",
+                "authorize-recipient" | "revoke-recipient" | "recipient-status" | "recipient-check",
+            ],
+        ) if req.route == path => {
+            operation.consume_event()?;
+            return operation
+                .recipient_authority(parts[1], transport)
                 .map(|body| Reply { status: 200, body });
         }
         (

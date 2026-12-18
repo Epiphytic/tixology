@@ -1,4 +1,5 @@
--- Undo migrations 128 through 132 before replaying the older schema.
+-- Undo migrations 128 through 133 before replaying the older schema.
+DROP TABLE IF EXISTS scoped_secret_recipients;
 DROP INDEX IF EXISTS task_turn_updates_turns;
 DROP TABLE IF EXISTS managed_status_refreshes;
 DROP TABLE IF EXISTS managed_status_hosts;

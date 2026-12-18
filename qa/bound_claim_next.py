@@ -55,7 +55,7 @@ def exercise(origin, directory, cli, upgrade=None):
     call(1, ["trace", "enable"])
     before_probe = json.loads(call(1, ["trace", "report"]))["coverage"]["events"]
     assert json.loads(call(1, ["claim-next", "--capabilities"])) == {
-        "protocols": ["bound-claim-next-v1", "execution-brief-v1"],
+        "protocols": ["bound-claim-next-v1", "execution-brief-v1", "managed-secret-recipient-v1"],
     }
     after_probe = json.loads(call(1, ["trace", "report"]))["coverage"]["events"]
     for actor, scope in ((2, "alpha"), (3, "beta")):

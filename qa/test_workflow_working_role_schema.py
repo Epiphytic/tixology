@@ -93,9 +93,10 @@ class WorkingRoleSchema(unittest.TestCase):
                                   (117, "knowledge_memory")]:
                 db.executescript((fixtures / f"restore_{name}_schema_{version}.sql").read_text())
                 with self.subTest(version=version), closing(sqlite3.connect(":memory:")) as replay:
-                    self.assertIsNone(db.execute(
-                        "SELECT 1 FROM sqlite_schema WHERE name='task_turn_updates_turns'"
-                    ).fetchone())
+                    for object_name in ("task_turn_updates_turns", "scoped_secret_recipients"):
+                        self.assertIsNone(db.execute(
+                            "SELECT 1 FROM sqlite_schema WHERE name=?", [object_name],
+                        ).fetchone())
                     db.backup(replay)
                     replay.execute("PRAGMA foreign_keys = ON")
                     for migration in migrations:

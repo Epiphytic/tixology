@@ -4073,3 +4073,20 @@ tx:signCopiesAfterPublication a tx:Decision ;
     tx:affects tx:cliReleasePublication, tx:standaloneMacSigning ;
     rdfs:comment "Keep build jobs away from the signing identity. Verify GitHub provenance for both original downloads before signing either copy. The optional archive carries separate Developer ID signatures. The installer continues to verify the original attested assets." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/scripts/apple_release.py> .
+
+tx:history tx:includes tx:managedSecretRecipientsChange .
+
+tx:managedSecretRecipientsChange a tx:PullRequest ;
+    rdfs:label "feat(secrets): authorize isolated recipients for managed workers" ;
+    tx:number 574 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/574> ;
+    tx:affects tx:managedSecretRecipients, tx:secretDelivery, tx:claimSecretReadiness, tx:signingSession, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Agent-turn 0.33.0 keeps the worker broker signing-only by separating manager approval from per-reference decryption. Require fresh authority on acquisition and resume, pin the stdin consumer and check sandbox restrictions before protected macOS launches. Refuse protected Linux Codex and other unsupported hosts. Document mixed recipe refusal. Document the signing session prerequisite and coordinated controller and worker upgrades. Mark request starts so a subsequent writer cannot complete an abandoned authorization or retirement. Isolate controller descriptors and recover a shared connection after late replies without extending the authorization deadline. Model exact no-reference readiness in native lifecycle and OpenCode fixtures. Add migration 0133 and update four rewind fixtures. Record the contract and the merge of PR 573." ;
+    tx:verification "Signed synthetic recipient lifecycle checks passed on SQLite and local workerd. Four macOS Codex 0.178 sandbox and argument checks passed without model inference. The interrupted request regression failed before the framing fix and passed afterward. Late reply and trickle deadline regressions and 14 OpenCode lifecycle cases passed. The initial seven managed CLI checks, domain and identity tests, 125 agent_turn checks, seven telemetry checks, 16 schema checks and Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/574/files>,
+        <https://github.com/Epiphytic/tixology/blob/23dc9a19981f91106a036414d409d896ae999333/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/qa/scoped_secret_recipient.py>,
+        <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/qa/managed_secret_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/crates/cli/src/secrets_runtime/managed/channel.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/crates/cli/src/secrets_runtime/managed/controller.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/qa/native_other_host_lifecycle.py> .

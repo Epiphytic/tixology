@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -261,7 +262,7 @@ def verify_worker_hooks(process, cwd, *, exact_plugin=False, release=None):
 
 
 def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None, verified_brief=False,
-                      manual=False, release=None):
+                      manual=False, release=None, recipient_decoy=None, private_policy=None):
     if Path(host[0]).name != "codex":
         return
     command = manual_probe_command(host) if manual else probe_command(host)
@@ -287,6 +288,24 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
             "/bin/sh", "-c", 'actual=$("$1" pubkey) && test "$actual" = "$2"',
             "tix-enrolled-signer", binary, expected_signer,
         ], "Codex signing session differs from the enrolled signer"))
+    if recipient_decoy is not None:
+        checks.extend((
+            ([binary, "secrets", "recipient-probe"], "scoped recipient is unavailable in Codex"),
+            ([sys.executable, "-c",
+              "import errno,socket,sys\n"
+              "with socket.socket(socket.AF_UNIX) as endpoint:\n"
+              " try: endpoint.connect(sys.argv[1])\n"
+              " except OSError as error: sys.exit(0 if error.errno in (errno.EPERM,errno.EACCES,errno.ENOENT) else 1)\n"
+              " sys.exit(1)\n",
+              recipient_decoy], "Codex reached an unrelated Unix socket"),
+        ))
+    if private_policy is not None:
+        checks.append(([sys.executable, "-c",
+                        "import errno,os,sys\n"
+                        "try: os.close(os.open(sys.argv[1],os.O_RDONLY))\n"
+                        "except OSError as error: sys.exit(0 if error.errno in (errno.EPERM,errno.EACCES,errno.ENOENT) else 1)\n"
+                        "sys.exit(1)\n",
+                        private_policy], "Codex could read the private recipient policy directory"))
     try:
         with subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
