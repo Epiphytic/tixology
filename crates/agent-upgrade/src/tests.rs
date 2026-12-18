@@ -502,3 +502,21 @@ fn profile_32_mib_upgrade_and_rollback() {
         installs[2], installs[0], installs[4], rollbacks[2], rollbacks[0], rollbacks[4],
     );
 }
+
+#[test]
+fn rescue_cannot_discard_an_unverified_normal_upgrade_rollback() {
+    let f = Fixture::new();
+    f.install().unwrap();
+    let original = f.upgrade.status().unwrap().unwrap();
+    let rescue = b"different rescue candidate";
+    fs::write(&f.candidate, rescue).unwrap();
+    assert!(
+        f.upgrade
+            .install_without_rollback(&f.candidate, &digest(rescue), 1, |_| Ok(1))
+            .is_err()
+    );
+    assert_eq!(f.upgrade.status().unwrap().unwrap(), original);
+    assert_eq!(fs::read(&f.daemon).unwrap(), NEXT);
+    f.upgrade.rollback(1).unwrap();
+    assert_eq!(fs::read(&f.daemon).unwrap(), PRIOR);
+}

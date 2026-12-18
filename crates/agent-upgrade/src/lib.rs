@@ -165,7 +165,9 @@ impl Upgrade {
                 }
                 Phase::RolledBack if live == state.status.prior_sha256 => false,
                 Phase::Staged | Phase::Swapped
-                    if prior_check == PriorCheck::Skip && live == state.status.candidate_sha256 =>
+                    if prior_check == PriorCheck::Skip
+                        && state.status.prior_format.is_none()
+                        && live == state.status.candidate_sha256 =>
                 {
                     if state.status.phase == Phase::Staged {
                         self.require_consumed_stage(&state)?;
