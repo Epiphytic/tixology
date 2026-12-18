@@ -100,3 +100,75 @@ sample held 11 descriptors. Idle CPU was below measurement resolution.
 | Ubuntu | 1 | 23.38 | 14.63 | 3.42 | 2863104 |
 | Ubuntu | 100 | 25.86 | 6.28 | 3.82 | 3002368 |
 | Ubuntu | 500 | 25.69 | 5.08 | 3.14 | 3579904 |
+
+## Track a signed lifecycle
+
+Lifecycle tracking is optional. Keep the service stopped for initialization.
+Install a private mode 0600 `lifecycle-policy.json` under the state root.
+Provide the trusted operator public key, the operator-signed host enrollment,
+`cadence_ms`, `ttl_ms` and `max_recovery_attempts`. The cadence must be
+positive and shorter than the TTL. Use at most 60,000 ms for the TTL and
+one to eight recovery attempts. Use distinct operator and host keys.
+Keep both private keys outside the service. Protect the root against
+replacement or rollback, including when restoring a backup.
+
+```sh
+"$bin" --root "$root" lifecycle-init
+"$bin" --root "$root" start
+"$bin" --root "$root" lifecycle-status builder
+"$bin" --root "$root" lifecycle-control < signed-registration.json
+"$bin" --root "$root" lifecycle-report < signed-report.json
+```
+
+Use a configured listener ID. Initialization creates a ledger once.
+The policy and ledger must match on every restart. Changing the policy
+requires a planned migration. Keep active IDs in the listener config.
+Remove retired listeners from the configuration when no longer needed.
+The ledger retains up to 1,024 retired records separately from 500 active
+agents. IDs remain reserved. Preserve the ledger when a limit is reached.
+A backward clock adjustment can delay restart until time catches up.
+Each start persists a new supervisor epoch before accepting requests.
+Get the current epoch and control sequence from status before signing.
+
+The operator signs controls with `sign_agent_control`. Start registration
+at generation one. Use the next global control sequence and include the
+desired revision and any assignment with lease evidence. The operator
+can hold, release, drain, request recovery or retire an agent. Recovery
+advances the generation. Exceeding the configured recovery budget holds
+the agent. The ledger records decisions and never launches a process.
+
+An external host reporter calls `sign_agent_report` on its configured
+cadence. Include the epoch, generation, increasing per-agent sequence,
+observation, runtime versions, progress, acknowledged revision and an
+issue and expiry time in Unix milliseconds. Compare the acknowledged
+revision to the desired revision to identify pending changes. Check
+progress separately from liveness. Status becomes late after a missed
+cadence and uncertain at expiry. Neither changes the operator's assignment.
+Lease status reflects the supplied evidence. Consult Tix for live authority.
+
+Reports stay in memory. Restart discards observations while preserving
+controls and recovery counts. A fresh signed report must use the new epoch.
+The [fixture signer](../../crates/agent-host/examples/lifecycle_fixture.rs)
+uses public test keys. Use it only in disposable local tests.
+
+```sh
+cargo build --release --locked --manifest-path crates/agentd/Cargo.toml
+cargo build --release --locked --manifest-path crates/agent-host/Cargo.toml --example lifecycle_fixture
+uv run --script qa/lifecycle_profile.py crates/agentd/target/release/tix-agentd \
+  crates/agent-host/target/release/examples/lifecycle_fixture
+```
+
+One ARM64 macOS run measured the following. Sending includes a separate
+fixture signer and CLI process per report. The daemon used no measurable
+CPU during the 5.1-second idle interval. Ledger contents and modification
+time stayed unchanged during reports and expiry.
+
+| Agents | Send all (ms) | Daemon CPU (ms) | RSS (bytes) | Restart (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 8.68 | 0.16 | 3211264 | 52.46 |
+| 100 | 762.35 | 14.16 | 3817472 | 49.10 |
+| 500 | 4068.49 | 68.81 | 5373952 | 58.34 |
+
+At 500 agents the sequential fixture exceeds its one-second cadence.
+Allow enough time for a full reporting cycle and scheduling delays when
+choosing a cadence for a host.

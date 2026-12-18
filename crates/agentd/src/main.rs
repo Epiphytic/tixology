@@ -1,9 +1,10 @@
 mod daemon;
 mod files;
+mod lifecycle;
 mod manager;
 mod protocol;
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{io::Read, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use files::Root;
@@ -35,6 +36,14 @@ enum Command {
     Reload,
     /// Send a pilot event to one listener task.
     Notify { id: String },
+    /// Initialize an offline lifecycle ledger using lifecycle-policy.json.
+    LifecycleInit,
+    /// Read lifecycle status for a configured listener.
+    LifecycleStatus { id: String },
+    /// Evaluate a signed lifecycle report supplied as JSON on stdin.
+    LifecycleReport,
+    /// Apply an operator-signed lifecycle command supplied as JSON on stdin.
+    LifecycleControl,
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -78,12 +87,35 @@ fn execute(cli: Cli) -> Result<()> {
         Command::Run { .. } => return runtime()?.block_on(daemon::run(&root)),
         Command::Status => Request::Status,
         Command::Notify { id } => Request::Notify { id },
+        Command::LifecycleInit => {
+            println!("{}", serde_json::to_string(&lifecycle::initialize(&root)?)?);
+            return Ok(());
+        }
+        Command::LifecycleStatus { id } => Request::LifecycleStatus { id },
+        Command::LifecycleReport => Request::LifecycleReport {
+            signed: read_signed_stdin()?,
+        },
+        Command::LifecycleControl => Request::LifecycleControl {
+            signed: read_signed_stdin()?,
+        },
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,
     };
     let status = runtime()?.block_on(protocol::client(&root, request))?;
     println!("{}", serde_json::to_string(&status)?);
     Ok(())
+}
+
+fn read_signed_stdin<T: serde::de::DeserializeOwned>() -> Result<T> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .lock()
+        .take((protocol::MAX_SIGNED_INPUT + 1) as u64)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > protocol::MAX_SIGNED_INPUT {
+        return Err("signed input exceeds its size limit".into());
+    }
+    Ok(serde_json::from_slice(&bytes)?)
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime> {

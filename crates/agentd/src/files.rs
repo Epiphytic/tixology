@@ -10,11 +10,15 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use tixology_agent_host::MAX_LEDGER_BYTES;
 
 use crate::Result;
 
 const MAX_FILE_BYTES: usize = 65_536;
 const PENDING_DESIRED: &str = ".desired.json.pending";
+const LIFECYCLE_POLICY: &str = "lifecycle-policy.json";
+const LIFECYCLE_LEDGER: &str = "lifecycle-ledger.json";
+const PENDING_LIFECYCLE: &str = ".lifecycle-ledger.json.pending";
 
 /// Invalid on-disk startup input requires operator correction before restart.
 #[derive(Debug)]
@@ -32,7 +36,7 @@ impl std::error::Error for InvalidConfiguration {
     }
 }
 
-fn classify_config_error(error: crate::Error) -> crate::Error {
+pub(crate) fn classify_config_error(error: crate::Error) -> crate::Error {
     if error.downcast_ref::<io::Error>().is_some_and(|error| {
         !matches!(
             error.kind(),
@@ -129,33 +133,90 @@ impl Root {
     }
 
     pub fn persist(&self, desired: &Desired) -> Result<()> {
-        let path = self.0.join("desired.json");
+        let bytes = serde_json::to_vec(desired)?;
+        self.write_snapshot(
+            "desired.json",
+            PENDING_DESIRED,
+            &bytes,
+            MAX_FILE_BYTES,
+            false,
+        )
+    }
+
+    pub fn lifecycle_policy(&self) -> Result<Option<Vec<u8>>> {
+        self.optional_private_file(LIFECYCLE_POLICY, MAX_FILE_BYTES)
+    }
+
+    pub fn lifecycle_checkpoint(&self) -> Result<Option<Vec<u8>>> {
+        self.optional_private_file(LIFECYCLE_LEDGER, MAX_LEDGER_BYTES)
+    }
+
+    pub fn persist_lifecycle(&self, bytes: &[u8], initial: bool) -> Result<()> {
+        let exists = existing(&self.0.join(LIFECYCLE_LEDGER))?.is_some();
+        if initial == exists {
+            return Err(if initial {
+                "lifecycle ledger already exists"
+            } else {
+                "lifecycle ledger is missing"
+            }
+            .into());
+        }
+        self.write_snapshot(
+            LIFECYCLE_LEDGER,
+            PENDING_LIFECYCLE,
+            bytes,
+            MAX_LEDGER_BYTES,
+            initial,
+        )
+    }
+
+    fn optional_private_file(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
+        let path = self.0.join(name);
+        existing(&path)?
+            .map(|_| read_bounded_private(&path, limit))
+            .transpose()
+    }
+
+    fn write_snapshot(
+        &self,
+        name: &str,
+        pending: &str,
+        bytes: &[u8],
+        limit: usize,
+        exclusive: bool,
+    ) -> Result<()> {
+        let path = self.0.join(name);
         if let Some(metadata) = existing(&path)? {
             private_file(&metadata)?;
         }
-        let bytes = serde_json::to_vec(desired)?;
-        if bytes.len() > MAX_FILE_BYTES {
-            return Err("accepted configuration exceeds its size limit".into());
+        if bytes.len() > limit {
+            return Err("accepted state exceeds its size limit".into());
         }
         let mut file = tempfile::Builder::new()
-            .prefix(PENDING_DESIRED)
+            .prefix(pending)
             .rand_bytes(0)
             .tempfile_in(&self.0)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.as_file().sync_all()?;
-        file.persist(path)?;
+        if exclusive {
+            file.persist_noclobber(path)?;
+        } else {
+            file.persist(path)?;
+        }
         File::open(&self.0)?.sync_all()?;
         Ok(())
     }
 
-    /// Call after taking the singleton lock. Only reclaim the reserved
-    /// pending path, never arbitrary old temporary files.
+    /// Call after taking the singleton lock. Only reclaim reserved pending
+    /// paths with private ownership and permissions.
     pub fn remove_abandoned_snapshot(&self) -> Result<()> {
-        let path = self.0.join(PENDING_DESIRED);
-        if let Some(metadata) = existing(&path)? {
-            private_file(&metadata).map_err(classify_config_error)?;
-            fs::remove_file(path)?;
-            File::open(&self.0)?.sync_all()?;
+        for pending in [PENDING_DESIRED, PENDING_LIFECYCLE] {
+            let path = self.0.join(pending);
+            if let Some(metadata) = existing(&path)? {
+                private_file(&metadata).map_err(classify_config_error)?;
+                fs::remove_file(path)?;
+                File::open(&self.0)?.sync_all()?;
+            }
         }
         Ok(())
     }
@@ -215,15 +276,18 @@ pub fn private_file(metadata: &Metadata) -> Result<()> {
 }
 
 pub fn read_private(path: &Path) -> Result<Vec<u8>> {
+    read_bounded_private(path, MAX_FILE_BYTES)
+}
+
+fn read_bounded_private(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     private_file(&file.metadata()?)?;
     let mut data = Vec::new();
-    file.take((MAX_FILE_BYTES + 1) as u64)
-        .read_to_end(&mut data)?;
-    if data.len() > MAX_FILE_BYTES {
+    file.take((limit + 1) as u64).read_to_end(&mut data)?;
+    if data.len() > limit {
         return Err("state file exceeds its size limit".into());
     }
     Ok(data)

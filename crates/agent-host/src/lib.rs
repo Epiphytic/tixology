@@ -1,8 +1,10 @@
+mod agent_ledger;
 mod checkpoint;
 mod registry;
 mod signing;
 mod types;
 
+pub use agent_ledger::*;
 #[cfg(not(target_arch = "wasm32"))]
 pub use checkpoint::sign_checkpoint;
 pub use checkpoint::{Checkpoint, CheckpointAnchor};
