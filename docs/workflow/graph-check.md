@@ -1,9 +1,8 @@
 # Check a task graph
 
 Run `tix graph check --brief` to check the current project.
-A terminal shows the brief report by default. A pipe or file gets JSON.
-Use `--brief` to keep the text format in scripts.
-Use `--json` for the versioned report in a terminal. The CLI sends one signed
+The default is the brief text report, including in a pipe.
+Use `--json` for the versioned report. The CLI sends one signed
 request to the project's `POST /graph/check` route. The service
 evaluates a consistent snapshot.
 

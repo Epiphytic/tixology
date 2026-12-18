@@ -131,6 +131,13 @@ local hook files, inherited signing session, and service protocols.
 Use `--offline` to skip service requests and `--json` for automation.
 [Doctor reference](../../docs/workflow/cli-doctor.md).
 
+If credential cleanup is pending, run `tix credentials cleanup-status`.
+This command reads the records from the last cleanup attempt.
+If a signing session expires, restore the same signer. Inspect the
+receipt of each uncertain write before you retry it.
+For a final HTTP 503 with `current_revision`, read the current policy
+again before you prepare a replacement.
+
 ## Capture a finding
 
 Use `tix add "Finding title"` in a bound turn or supply `--parent ID`.
@@ -549,7 +556,10 @@ the manifest before printing the result. The spool is released when the
 process exits.
 
 Use `tix import turtle /spec/docs/ handbook handbook.ttl --check` for a
-signed capacity check. It reads the service limits without publishing.
+signed capacity check. Use a signer with permission to publish to the
+destination. The command reads the service limits without publishing.
+A successful check can report `fits: false`. In CI, pipe the report to
+`jq -e .fits` to stop on overflow.
 Check `.fits` and `.remaining`. Negative values show the excess.
 The `.current` field is null if the CLI cannot verify the current sizes.
 For modular graphs, use the [repository check](../../docs/ontology/README.md#check-the-capacity-of-a-candidate-commit).
