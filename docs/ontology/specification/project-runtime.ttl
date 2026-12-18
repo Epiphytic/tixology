@@ -334,7 +334,19 @@ tx:managedLaunchTemplates a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/wire.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
+tx:managedStaticHosts a tx:Capability ;
+    rdfs:label "Evaluate signed enrollment and reserve permanent host capacity" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:comment "Model up to 64 permanent macOS or Linux hosts per project. Verify operator signatures and require distinct host IDs, dedicated accounts and host keys. Accept host-signed totals only for a ready host with the current generation, an advancing capacity sequence and a validity window of at most 60 seconds. Bound total slots, CPU and memory by existing reservations and enrolled maxima. Check operating system, architecture, sandbox, runtime, capabilities and remaining capacity before reserving one host per live project work ID. Require the reservation revision to release it. A signed operator drain stops admissions. Require an idle drained host for maintenance. Return or retire only while idle and draining or in maintenance. Return advances the generation and requires a fresh report. Retirement is final. Restore an operator-signed checkpoint against an independently protected revision and digest. Callers verify actual installations and persist state. The library performs no provisioning, process launch or shutdown." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/signing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/checkpoint.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration/reservation.rs> .
+
 tx:managedResourceModel a tx:Capability ;
+    rdfs:seeAlso tx:managedStaticHosts ;
     rdfs:seeAlso tx:managedEventContracts, tx:managedWorkflowEvaluation, tx:managedLaunchTemplates ;
     rdfs:label "Model project resources and trace artifacts to a session" ;
     tx:partOf tx:projectPurpose ;
