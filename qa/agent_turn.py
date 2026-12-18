@@ -611,6 +611,8 @@ class AgentTurn(unittest.TestCase):
             "    print(json.dumps(dict(task=dict(id=binding['ticket']), claim_id=binding['claim'],\n"
             "                          generation=binding['generation'], revision=revision, resumed=resumed,\n"
             "                          token='FIXTURE_LEASE_SECRET', execution_brief=result)))\n"
+            "if sys.argv[1:3] == ['secrets', 'claim-readiness']:\n"
+            "    print(json.dumps({'status': 'not_required'})); sys.exit(0)\n"
             "if sys.argv[1:] == ['claim-next', '--capabilities']:\n"
             "    if os.environ.get('TEST_EXECUTION_BRIEF'):\n"
             "        print(json.dumps({'protocols': ['bound-claim-next-v1', 'execution-brief-v1']})); sys.exit(0)\n"
