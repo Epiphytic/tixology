@@ -669,3 +669,21 @@ tx:separateManagedObservationAudiences a tx:Decision ;
     tx:affects tx:managedResourceDashboard ;
     rdfs:comment "A viewer can read the full history of every granted task directly. Have the external reporter remove sensitive fields before publication and keep observation tasks outside the displayed subtree. A shared ancestor grant can expose all audiences." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/86742916e4d8d8708a12cfb1663f18070b164634/docs/managed-services/dashboard.md> .
+
+tx:history tx:includes tx:linuxDevDashboardIsolationChange .
+
+tx:linuxDevDashboardIsolationChange a tx:PullRequest ;
+    rdfs:label "test(worker): qualify scoped dev recovery inside a disposable Linux VM" ;
+    tx:number 573 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/573> ;
+    tx:follows tx:dashboardCombinedB2QualificationChange ;
+    tx:affects tx:dashboardCombinedB2Qualification, tx:agentActivityDashboardQualification, tx:dashboardLiveQualification, tx:repositoryOntologies ;
+    rdfs:comment "Allow the combined scoped dashboard recovery fixture to use a disposable Linux guest. Check guest isolation before signed requests and hide native credentials from the worker after the broker starts. Preserve macOS VM checks, local loopback operation, reviewed scope and recovery journal requirements. Update the qualification contract and record the merge of PR 572." ;
+    tx:verification "The test_b2_dashboard_driver.py suite passed 11 tests and skipped two on each of macOS and a Linux guest. Tests check Linux preconditions and worker isolation arguments, rejection of unsafe configurations and the macOS gate. The earlier d18managed01 attempt failed before release and was closed separately with grants revoked. Live Dev run d18managed02 on a Linux guest at a2d55ca5 started in 6356 ms with 15 trusted hooks. One lost reply and two successful HTTP exchanges produced one command. Recovery took 1414 ms. Actor-scoped review completed. Three grants were retired and the issuer grant was retired separately. Four read checks were denied. Four of 14 activity events remained unattributed. After masking /run and extending device and session checks at c4c8b699, d18managed03 started in 3946 ms with 15 trusted hooks and three synthetic provider calls. One lost reply and two successful HTTP exchanges yielded a single command recovered in 1592 ms. Independent review and closeout completed. Three grants were retired and the issuer grant was revoked separately. Four of 14 activity events remained unattributed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/573/files>,
+        <https://github.com/Epiphytic/tixology/blob/c4c8b69971f3d3fe91732c3fcf2ea21bb6de37a3/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/c4c8b69971f3d3fe91732c3fcf2ea21bb6de37a3/qa/test_b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/c4c8b69971f3d3fe91732c3fcf2ea21bb6de37a3/qa/dashboard-live-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/a2d55ca53ad21580b943a7841cab78c12ca6f78c/qa/b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/a2d55ca53ad21580b943a7841cab78c12ca6f78c/qa/test_b2_dashboard_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/a2d55ca53ad21580b943a7841cab78c12ca6f78c/qa/dashboard-live-qualification.md> .

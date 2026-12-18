@@ -4053,7 +4053,9 @@ tx:history tx:includes tx:standaloneMacSigningChange .
 
 tx:standaloneMacSigningChange a tx:PullRequest ;
     rdfs:label "feat(release): isolate Developer ID signing after main release attestation" ;
-    tx:number 572 ; tx:state "open" ;
+    tx:number 572 ; tx:state "merged" ;
+    tx:mergeCommit commit:282e86ae0e334c622679030dc97360003f681f7a ;
+    tx:mergedAt "2026-12-18T21:48:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/572> ;
     tx:follows tx:macOSDeveloperIDChange ;
     tx:affects tx:cliReleasePublication, tx:standaloneMacSigning, tx:repositoryOntologies ;
