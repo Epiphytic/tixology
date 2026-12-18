@@ -195,6 +195,7 @@ async fn deliver(
     filter: Arc<WatchFilter>,
     credential_expires_at: Option<i64>,
 ) {
+    let managed = filter.is_managed();
     let access_ended = (4003, "access ended");
     let expired = || credential_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires);
     let expiry = wait_for_credential_expiry(credential_expires_at);
@@ -254,7 +255,7 @@ async fn deliver(
                         break access_ended;
                     }
                 }
-                let payload = if filter.is_managed() {
+                let payload = if managed {
                     r#"{"type":"wake"}"#.to_owned()
                 } else if event.path == "/approvals/" {
                     r#"{"status":"approvals"}"#.to_owned()
@@ -269,7 +270,7 @@ async fn deliver(
                 if !matches!(sent, Ok(Ok(()))) {
                     return;
                 }
-                if filter.is_managed() {
+                if managed {
                     break (1000, "refresh required");
                 }
             }

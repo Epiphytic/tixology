@@ -1038,9 +1038,10 @@ impl Project {
             }
         };
         let managed = filter.is_managed();
+        // Closing sockets can still have an outstanding wake or close frame.
+        // Keep counting them against the cap until workerd releases them.
         if managed
-            && live_watches(self.state.get_websockets_with_tag(MANAGED_WATCH_TAG)).count()
-                >= MAX_MANAGED_WATCHES
+            && self.state.get_websockets_with_tag(MANAGED_WATCH_TAG).len() >= MAX_MANAGED_WATCHES
         {
             return error_response("project managed watch limit reached", 429);
         }
