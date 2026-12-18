@@ -33,7 +33,7 @@ In the administrator account create a parent and check the initial policy.
 Use these examples only on an empty project with policy revision zero.
 
 ```sh
-printf '%s\\n' '{"id":"release","path":"/task/release/","title":"Release fixtures"}' |
+printf '%s\n' '{"id":"release","path":"/task/release/","title":"Release fixtures"}' |
   tix request POST /nodes --json -
 tix secrets authoring-policy
 ```
