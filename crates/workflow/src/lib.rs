@@ -17,6 +17,8 @@ pub mod budget;
 pub mod composition;
 
 pub mod governance;
+#[cfg(feature = "managed-authority")]
+pub mod managed_authority;
 #[cfg(feature = "managed-events")]
 pub mod managed_events;
 pub mod quality;
