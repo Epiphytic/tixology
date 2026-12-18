@@ -64,3 +64,61 @@ fresh private directory under the supervisor's enrollment procedure.
    it. Stale capacity can prevent new admission while existing custody is
    reconciled and released with fresh evidence. Elapsed time and missing
    replies cannot release capacity.
+
+## Transfer ownership of one native slot
+
+Use an independently protected `OwnershipAuthority` alongside the pool's
+`DurableAuthority`. The ownership authority retains a separate monotonic
+compare-and-set record for the exact `SlotPin`. Initialize its guardian
+genesis explicitly before enabling either scheduler. The guardian projection
+at `scheduler-anchors/slot-N.json` uses this format.
+
+```json
+{"epoch":0,"digest":"0000000000000000000000000000000000000000000000000000000000000000","owner":"guardian"}
+```
+
+Later records use the digest verified by `SignedTransfer::anchor` and an
+owner of `rust` or `guardian`. The authority protects this record against
+rollback and exposes it to the guardian through a trusted adapter. Both
+schedulers require an anchor. Keep the anchor outside the slot directory and
+retain it independently of any backups of that directory.
+
+1. Dispose of any unresolved custody through the incumbent scheduler. Open
+   the canonical native pool directory with `migration::Slot::open`. Provision
+   owned `guardian.lock` and `slot-N/launch.lock` files with group and other
+   write disabled. Create a dedicated idle pool with `Pool::create_for_slot`,
+   using the same project, host, and operator and a slot range of zero to one.
+   `Slot::owner` supports read-only shadow checks without broker calls.
+2. Obtain an operator-signed `Transfer` over the exact predecessor ownership,
+   successor epoch and owner, native slot and generation, fresh clean
+   inventory digest, and the drained pool target returned by `migration_target`.
+   `Slot::transfer` locks the guardian first and the slot second, then invokes
+   the trusted inventory observer. The observer checks current local and
+   broker evidence under those locks and refuses ambiguous custody. Hash the
+   inventory observations independently of migration journals and lock files.
+3. Transfer first stages the signed record in the private
+   `scheduler-owner.json` and creates `managed-owner.json` before advancing
+   the independent anchor. The guardian refuses dispatch whenever the
+   managed marker exists. Managed `Slot::pickup` requires the signed record,
+   anchor, marker, and original pool instance to agree. It holds `launch.lock`
+   through the reservation and broker call. The ordinary `Pool::pickup`
+   entry point refuses slot-bound pools.
+4. After an interrupted CAS, `Slot::reconcile` publishes only the precise
+   record confirmed by the independent anchor. A CAS that has not committed
+   leaves both schedulers held. To resume the transition, reuse the exact
+   signed request while its deadline and observed inventory still match.
+   Preserve an unresolved staged record if the outcome remains unknown.
+5. For rollback, settle all claims with the existing signed pool proofs,
+   cancel any outstanding tickets, and scale the pool to zero. Sign the
+   rollback using the exact resulting pool anchor and current clean native
+   inventory. The guardian resumes only after its new external anchor and
+   retained `guardian-owner.json` receipt agree and the managed marker has
+   cleared. A crash during publication leaves the marker in place until
+   reconciliation verifies the committed rollback.
+
+The migration test uses a disposable slot-4 directory and an independent
+test authority. It exercises a child exit after the exact claim request,
+recovery of held custody, and signed settlement before rollback. Set
+`TIX_MS06_PYTHON_GUARD` to the repository's `scheduler_guard.py` to exercise
+the Python guard on that same fixture. The test uses synthetic broker
+receipts and a logical pool. Its lock and process checks run locally.

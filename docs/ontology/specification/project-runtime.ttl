@@ -441,7 +441,25 @@ tx:managedLaunchTemplates a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/wire.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
+tx:nativeSlotSchedulerMigration a tx:Capability ;
+    rdfs:label "Transfer a native slot between guardian and managed scheduling" ;
+    tx:partOf tx:managedAgentPool ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/migration.md> ;
+    rdfs:comment "Inspect local evidence and compare shadow ownership without claiming work or replaying outboxes. Stage hash-checked guardian and launcher changes outside the pool for review. Local inventory cannot authorize transfer. Require independent ownership history and a trusted observer to confirm fresh clean inventory under guardian then launch locks." ;
+    rdfs:comment "Bind the operator signature to the exact slot, generation, predecessor, successor epoch and owner, inventory and drained pool. Stage the receipt and block guardian launches before advancing the independent anchor by compare-and-set. Hold both paths on unresolved outcomes. Reconcile only a confirmed commit or retry the identical unexpired request with matching inventory." ;
+    rdfs:comment "Hold the launch lock through managed reservation and the broker call. Require matching signed ownership, anchor, marker and pool. Return custody only after settlement, cancellation of pending tickets, scale to zero and signed rollback. The guardian requires its matching committed receipt and anchor with the managed marker cleared." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/migration/files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/migration_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/migration_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/scheduler_guard.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_scheduler_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedAgentPool a tx:Capability ;
+    rdfs:comment "For a pool bound to one native slot, refuse ordinary pickup and require the slot ownership checks before dispatch." ;
+    rdfs:seeAlso tx:nativeSlotSchedulerMigration ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/model.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/hosts.rs> ;
