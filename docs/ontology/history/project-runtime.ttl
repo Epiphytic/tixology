@@ -846,7 +846,9 @@ tx:history tx:includes tx:managedSupervisionQualification .
 
 tx:managedSupervisionQualification a tx:PullRequest ;
     rdfs:label "test(managed-services): qualify hybrid supervision after the initiating session exits" ;
-    tx:number 549 ; tx:state "open" ;
+    tx:number 549 ; tx:state "merged" ;
+    tx:mergeCommit commit:44444e4ea2b28b2b4b9fb91c615893c21e0f9eef ;
+    tx:mergedAt "2026-12-18T10:43:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/549> ;
     tx:workItem "plan-09a25a5d2802aa01799cfddb0d924b04b15e7e028137335a45eb07f74a4aed5d" ;
     tx:follows tx:managedAgentSupervisorChange, tx:managedAgentPoolChange, tx:managedServiceExecutionChange ;
@@ -861,3 +863,22 @@ tx:managedSupervisionQualification a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/services/review_decision.rs>,
         <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/idle.rs>,
         commit:c94a9d6381057e94c4049ff726d7b506d7ea59a8 .
+
+tx:history tx:includes tx:managedResilienceQualification .
+
+tx:managedResilienceQualification a tx:PullRequest ;
+    rdfs:label "test(agents): qualify supervisor isolation and crash recovery budgets" ;
+    tx:number 550 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/550> ;
+    tx:workItem "plan-bc6a705634f39d54082869d83decc318faa098df634f25b0a4ca97d916d6cabc" ;
+    tx:follows tx:managedSupervisionQualification ;
+    tx:affects tx:managedTaskCommands, tx:localAgentListenerService, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a local crash and isolation fixture to native and Worker conformance. Measure a separate 100-listener daemon across kill and restart. Race two signed clients using the same nine operation names in separate projects. Restart the server with both queues pending and check cross-project denial, terminal receipts and empty queues. Add unit checks for the timing and usage limits. Link evidence to existing capabilities and record the merge of PR 549. Runtime behavior is unchanged." ;
+    tx:verification "Four unit tests and seven split QA checks passed. The fixture passed on macOS with SQLite and local workerd and on Linux with SQLite. Each project verified eight SHA-256 tasks and one simulated dependency failure. The fixture dispatcher recorded zero model calls and tokens, with no live provider involved. In macOS debug samples for SQLite and workerd respectively, daemon restarts took 6.24 and 4.38 ms, server restarts 140.82 and 1431.64 ms, and maximum signed submissions 149.02 and 13.67 ms. Two-second idle CPU deltas were zero at counter resolution and higher RSS samples were 4718592 and 4882432 bytes. A separate isolated Codex 0.178.0 registry check observed six hooks before and after refresh and a 16.96 ms reservation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/550/files>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/docs/managed-services/resilience.md>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/codex_release_registry_native.py>,
+        commit:1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d .
