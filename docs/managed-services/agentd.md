@@ -122,7 +122,11 @@ replacement or rollback, including when restoring a backup.
 
 Use a configured listener ID. Initialization creates a ledger once.
 The policy and ledger must match on every restart. Changing the policy
-requires a planned migration. Keep registered IDs in the listener config.
+requires a planned migration. Keep active IDs in the listener config.
+Remove retired listeners from the configuration when no longer needed.
+The ledger retains up to 1,024 retired records separately from 500 active
+agents. IDs remain reserved. Preserve the ledger when a limit is reached.
+A backward clock adjustment can delay restart until time catches up.
 Each start persists a new supervisor epoch before accepting requests.
 Get the current epoch and control sequence from status before signing.
 
@@ -161,9 +165,9 @@ time stayed unchanged during reports and expiry.
 
 | Agents | Send all (ms) | Daemon CPU (ms) | RSS (bytes) | Restart (ms) |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 7.38 | 0.19 | 3227648 | 55.71 |
-| 100 | 603.84 | 13.15 | 4145152 | 56.50 |
-| 500 | 3145.31 | 90.59 | 6406144 | 52.59 |
+| 1 | 8.68 | 0.16 | 3211264 | 52.46 |
+| 100 | 762.35 | 14.16 | 3817472 | 49.10 |
+| 500 | 4068.49 | 68.81 | 5373952 | 58.34 |
 
 At 500 agents the sequential fixture exceeds its one-second cadence.
 Allow enough time for a full reporting cycle and scheduling delays when
