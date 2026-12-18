@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -145,10 +145,11 @@ impl Queue {
         if self.status()?.state != State::New {
             return Err(Error::Held);
         }
+        let started = Instant::now();
         brief.verify(&self.assignment, now_ms)?;
         self.check_authority(authority, Gate::Startup)?;
         self.update_phase("starting")?;
-        let outcome = self.start_inner(transport, authority, brief);
+        let outcome = self.start_inner(transport, authority, brief, now_ms, started);
         self.hold_on_error(outcome)
     }
 
@@ -157,6 +158,8 @@ impl Queue {
         transport: &mut impl Transport,
         authority: &mut impl Authority,
         brief: &SignedBrief,
+        now_ms: u64,
+        started: Instant,
     ) -> Result<StartupReceipt> {
         let launch = &self.assignment.launch;
         let startup = transport.start(launch).map_err(native_error)?;
@@ -173,6 +176,10 @@ impl Queue {
             [encode(&startup)?],
         )?;
         self.check_authority(authority, Gate::Bootstrap)?;
+        let elapsed = u64::try_from(started.elapsed().as_millis()).map_err(|_| Error::Brief)?;
+        if now_ms.saturating_add(elapsed) >= brief.brief.expires_at_ms {
+            return Err(Error::Brief);
+        }
         let input = format!("{}\n\n{}", brief.brief.role_prompt, brief.brief.tix_brief);
         let accepted = self.submit(transport, &startup, &input)?;
         self.store.conn.execute(

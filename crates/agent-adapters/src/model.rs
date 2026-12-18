@@ -37,6 +37,8 @@ pub struct Assignment {
     pub signer: String,
     pub operator: String,
     pub generation: u64,
+    /// Digest of the complete live Tix claim binding verified by Authority.
+    pub authority_digest: [u8; 32],
     pub launch: Launch,
 }
 
@@ -47,6 +49,7 @@ impl Assignment {
             || !token(&self.project)
             || !valid_principal(&self.signer)
             || !valid_principal(&self.operator)
+            || self.authority_digest == [0; 32]
             || !(1..=i64::MAX as u64).contains(&self.generation)
             || !token(&launch.model)
             || launch.plugins.len() > 32
