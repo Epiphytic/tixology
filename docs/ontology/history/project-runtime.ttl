@@ -576,6 +576,31 @@ tx:managedControlQualification a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/rdf_stage.py>,
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/test_split_qa.py> .
 
+tx:history tx:includes tx:managedModelSessionsChange .
+
+tx:managedModelSessionsChange a tx:PullRequest ;
+    rdfs:label "feat(adapters): gate Codex, Sol and Claude turns on signed Tix assignments" ;
+    tx:number 540 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/540> ;
+    tx:workItem "plan-7f2e37bbedfdcbf86f65a8616b4e6956b1f6b101ebb542222faa22b784792e41" ;
+    tx:follows tx:managedLaunchTemplatesChange ;
+    tx:affects tx:managedResourceModel, tx:managedModelSessions, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add three libraries connecting a durable assignment queue to Tix authority checks and native Codex, Sol and Claude protocols. Document operator isolation and recovery responsibilities. Add the crates to unit tests and lint. Update both graphs and record the merge of PR 535." ;
+    tx:verification "With umask 0002, ten queue tests, eleven transport tests and eight session bridge tests passed. Synthetic identities and local protocol peers exercised the live grant issuer check, repeated inbox access and a canonical 512 KiB payload with heavy escaping. Seven split QA checks, formatting and strict Clippy on Rust 1.100.1 passed. Earlier CLI loopback checks preceded the final review changes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/540/files>,
+        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/docs/managed-services/adapters.md>,
+        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-adapters/tests/queue.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-session/tests/session.rs>,
+        commit:f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2 .
+
+tx:holdUncertainModelInput a tx:Decision ;
+    rdfs:label "Reconcile uncertain native turns before resuming delivery" ;
+    tx:recordedIn tx:managedModelSessionsChange ;
+    tx:affects tx:managedModelSessions ;
+    rdfs:comment "A missing reply can conceal an accepted turn. Commit the sending state before submission, preserve receipts and hold the queue on interruption to avoid automatic duplicate delivery." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-adapters/src/queue.rs> .
+
 tx:history tx:includes tx:managedPtySessionsChange .
 
 tx:managedPtySessionsChange a tx:PullRequest ;
@@ -605,7 +630,9 @@ tx:history tx:includes tx:managedServiceExecutionChange .
 
 tx:managedServiceExecutionChange a tx:PullRequest ;
     rdfs:label "feat(services): authorize typed executor actions and reconcile signed callbacks" ;
-    tx:number 535 ; tx:state "open" ;
+    tx:number 535 ; tx:state "merged" ;
+    tx:mergeCommit commit:7aa0424fbcbc48bbd911047779c2d7c08b7d4fb2 ;
+    tx:mergedAt "2026-12-18T08:08:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/535> ;
     tx:workItem "plan-3a4cdb0673e0fbf600a73b87222273015713f132a79012ce0b127c7f622be375" ;
     tx:follows tx:managedWorkflowEvaluationChange, tx:managedOperationJournalChange ;
