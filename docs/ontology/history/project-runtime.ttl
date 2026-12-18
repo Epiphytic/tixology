@@ -612,21 +612,21 @@ tx:managedSessionRecoveryChange a tx:PullRequest ;
     tx:workItem "plan-8e81159829da81d36a1c4f50626f91fdbc3dde609410c75414b828cfd60ef8aa" ;
     tx:follows tx:managedModelSessionsChange ;
     tx:affects tx:managedModelSessions, tx:managedSessionRecovery, tx:repositoryOntologies ;
-    rdfs:comment "Add queue retirement, process group checks and private recovery journals. Bind replacement to a signed checkpoint handoff and fresh assignment. Leave distributed settlement and independent isolation evidence to the trusted supervisor. Update both graphs and record the merge of PR 540." ;
-    tx:verification "On macOS with Rust 1.100.1 and umask 0002, 15 queue, 18 transport and 14 session tests passed along with strict lint and seven split QA checks. Local children and simulated settlement covered SIGKILL, orphan holds, interrupted checkpoints, competing handoffs and takeover. Retiring and reopening 256 intents across process exit took about 14 ms and yielded 53708 bytes of serialized evidence." ;
+    rdfs:comment "Add queue retirement, process group checks and private recovery journals. Bind replacement to a signed checkpoint handoff and fresh assignment. Disable repository callbacks and restrict capture exclusions to .gitignore. Require the trusted supervisor to supply shared settlement and independent isolation evidence for every started assignment. Update both graphs and record the merge of PR 540." ;
+    tx:verification "On ARM64 macOS and a disposable Lima Ubuntu 26.10 aarch64 guest with Rust 1.100.1 and umask 0002, 15 queue, 18 transport and 16 session tests plus strict Clippy passed on each platform. Capture tests verified that fsmonitor stayed inactive, configured excludes could not hide edits and self-ignored .gitignore changes affected the digest. Local children and simulated settlement covered SIGKILL, orphan holds, interrupted checkpoints, competing handoffs and takeover. In the earlier macOS run at a3ea146e, seven split QA checks passed and retiring and reopening 256 intents across process exit took about 14 ms and yielded 53708 bytes of serialized evidence." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/541/files>,
-        <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/docs/managed-services/recovery.md>,
+        <https://github.com/Epiphytic/tixology/blob/811a461dba54bf6dd38e5729bc1b68fbd2d8d6a5/docs/managed-services/recovery.md>,
         <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/crates/agent-adapters/tests/retirement/mod.rs>,
         <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/crates/agent-transport/tests/native.rs>,
-        <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/crates/agent-session/tests/session/recovery.rs>,
-        commit:a3ea146e95510408514214b888a7408cd7b715ef .
+        <https://github.com/Epiphytic/tixology/blob/03ebea79a77f55245fe5cf223f3f0b95f30c9ddf/crates/agent-session/tests/session/recovery.rs>,
+        commit:a3ea146e95510408514214b888a7408cd7b715ef, commit:03ebea79a77f55245fe5cf223f3f0b95f30c9ddf .
 
 tx:requireSharedHandoffSettlement a tx:Decision ;
     rdfs:label "Serialize replacement across candidate hosts" ;
     tx:recordedIn tx:managedSessionRecoveryChange ;
     tx:affects tx:managedSessionRecovery ;
-    rdfs:comment "A local journal cannot exclude another host. Lease expiry alone cannot establish that the previous worker stopped. Require definitive shared consumption and retain uncertain submissions for reconciliation before launching a fresh session." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/a3ea146e95510408514214b888a7408cd7b715ef/crates/agent-session/src/recovery.rs> .
+    rdfs:comment "A local journal cannot exclude another host. Lease expiry alone cannot establish that the previous worker stopped. A tool can detach before its original process group exits. Require definitive shared consumption and retain uncertain submissions for reconciliation before launching a fresh session." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/03ebea79a77f55245fe5cf223f3f0b95f30c9ddf/crates/agent-session/src/recovery.rs> .
 
 tx:history tx:includes tx:managedPtySessionsChange .
 
