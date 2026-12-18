@@ -319,7 +319,9 @@ tx:history tx:includes tx:localAgentListenerServiceChange .
 
 tx:localAgentListenerServiceChange a tx:PullRequest ;
     rdfs:label "feat(agentd): supervise local listeners across service restarts" ;
-    tx:number 522 ; tx:state "open" ;
+    tx:number 522 ; tx:state "merged" ;
+    tx:mergeCommit commit:d8efc03c03009b6dc8922cabccb43b47fd395546 ;
+    tx:mergedAt "2026-12-18T05:12:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/522> ;
     tx:workItem "plan-7c5a0f7d516eefdb4f19b80c6b784ed5479dadf6d3aad6e012e72e8d96781572" ;
     tx:follows tx:managedStaticHostsChange ;
@@ -338,3 +340,26 @@ tx:separateListenerStateFromCounters a tx:Decision ;
     tx:affects tx:localAgentListenerService ;
     rdfs:comment "Restoring the last accepted snapshot prevents an invalid edit from replacing the listener set after a crash. Notification counts belong to individual running tasks. All tasks share one operating system identity and address space. Separate trust boundaries require separate accounts or virtual machines." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/docs/managed-services/agentd.md> .
+
+tx:history tx:includes tx:managedTaskStreamsChange .
+
+tx:managedTaskStreamsChange a tx:PullRequest ;
+    rdfs:label "feat(stream): deliver signed managed task events and replay checkpoints" ;
+    tx:number 523 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/523> ;
+    tx:workItem "plan-3100ce885e0dfc5e1358d6bd4f02bd388fcec4cc33f85308448073d732864d09" ;
+    tx:follows tx:managedEventContractsChange ;
+    tx:affects tx:managedTaskStreams, tx:watches, tx:managedEventContracts, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add event and checkpoint signing, migration 128, scoped HTTP replay and one-shot WebSocket notifications on native and Worker. Only explicit publications enter the feed. Update both graphs, record the merge of PR 522 and recover 14 specification statements by combining workflow package comments while preserving every paragraph on its subject and all other triples." ;
+    tx:verification "The signed qa/managed_stream.py fixture passed on SQLite and local workerd for nine reference kinds, duplicate and out-of-order delivery, cursor scope, restart, checkpoint recovery and revocation during a subscription. On an Apple M5 Max the release-mode in-memory SQLite profile took 91.020 ms for 256 signed writes, 348 microseconds to refuse the next write and 382 microseconds to replay 64 events. This measurement excludes HTTP and durable storage." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/523/files>,
+        <https://github.com/Epiphytic/tixology/blob/7df3d0638834e03c821f75b42667e038582f32cb/docs/managed-services/events.md>,
+        <https://github.com/Epiphytic/tixology/blob/7df3d0638834e03c821f75b42667e038582f32cb/qa/managed_stream.py>,
+        <https://github.com/Epiphytic/tixology/blob/7df3d0638834e03c821f75b42667e038582f32cb/crates/domain/tests/authority/managed_stream.rs> .
+
+tx:managedReferenceReplayAuthority a tx:Decision ;
+    rdfs:label "Use signed references to prompt an authoritative read" ;
+    tx:recordedIn tx:managedTaskStreamsChange ;
+    tx:affects tx:managedTaskStreams, tx:watches ;
+    rdfs:comment "A socket wake tells readers to resume scoped HTTP replay. A cursor grants no access and a command reference grants no authority to execute. The publisher supplies complete replacement state when retiring a prefix. Readers verify the snapshot and save progress with applied state." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7df3d0638834e03c821f75b42667e038582f32cb/docs/managed-services/events.md> .

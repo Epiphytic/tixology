@@ -300,7 +300,21 @@ tx:managedOperationJournal a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-journal/tests/ops_consistency.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-journal/tests/ops_crash.rs> .
 
+tx:managedTaskStreams a tx:Capability ;
+    rdfs:label "Replay signed references from a task publisher" ;
+    tx:partOf tx:watches ;
+    rdfs:comment "POST /projects/{project}/tasks/{task}/managed-events accepts explicitly published version 1 references only. Ordinary edits create no events. Command references confer no execution authority. Recheck publisher read and write access and reader read access on replay. Require contiguous sequences from one, recognize exact retries and return 409 for gaps or conflicting writes. Bound signed bodies to 8192 bytes, projects to 128 streams, generations to 4096 events and outstanding bodies to 256 per stream. Return 429 at capacity. Subscribe to /watch under the feed before GET. A matching commit sends one wake. Subscribe again after wake, timeout or disconnect. GET returns up to 64 events per page with a cursor bound to reader, project, task, publisher and generation. POST /checkpoint accepts a signed replacement snapshot of up to 32 distinct references. Retire covered bodies and retain receipts until rotation. On resync_required verify and apply the checkpoint before resuming. Rotate only after checkpointing the entire current generation." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/events.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/managed_stream.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_stream.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_stream/replay.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0128_managed_task_streams.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/managed_stream.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_stream.py> .
+
 tx:managedEventContracts a tx:Capability ;
+    rdfs:seeAlso tx:managedTaskStreams ;
     rdfs:seeAlso tx:managedCommandAuthority, tx:managedOperationJournal ;
     rdfs:label "Validate managed events, replay and command receipts" ;
     tx:partOf tx:managedResourceModel ;
