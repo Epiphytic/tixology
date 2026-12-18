@@ -424,7 +424,22 @@ try:
         print("skip")
         raise SystemExit
     source = data.get("marketplaces", {}).get("tixology", {})
-    if (source.get("ref") or source.get("source_type") == "local"
+    # A local hook marketplace preserves native paths. Only the exact reserved
+    # source can stage updates. The launcher also verifies its complete inventory.
+    managed = False
+    if enabled and source.get("source_type") == "local" and set(source) == {"source_type", "source"}:
+        import hashlib
+        import json
+        import re
+        root = Path(source["source"])
+        match = re.fullmatch(r"hook-marketplace-([a-f0-9]{40})", root.name)
+        if match and source["source"] == str(state / root.name) and root.resolve(strict=True) == root:
+            sha = match[1]
+            anchor = json.loads((state / f"release-{sha}.json").read_bytes())
+            managed = (anchor.get("commit") == sha and anchor.get("tag", "").startswith("v")
+                       and hashlib.sha256((root / "manifest.json").read_bytes()).hexdigest()
+                       == anchor.get("manifest_sha256"))
+    if not managed and (source.get("ref") or source.get("source_type") == "local"
             or source.get("source") not in (None, "https://github.com/Epiphytic/tixology.git",
                                             "https://github.com/Epiphytic/tixology")):
         print("hold:operator marketplace pin or customized source")
@@ -432,7 +447,7 @@ try:
         print("hold:invalid Codex home path")
     else:
         print("stage:" + str(state))
-except (OSError, ValueError, AttributeError):
+except (OSError, ValueError, TypeError, AttributeError, RuntimeError):
     print("hold:cannot read the Codex enrollment or marketplace")
 PYTHON
 }

@@ -254,7 +254,7 @@ def raise_walk_error(error):
     raise error
 
 
-def inventory(root, files):
+def inventory(root, files, *, allow_bytecode=False):
     expected = {str(parent) for name in files for parent in PurePosixPath(name).parents
                 if parent != PurePosixPath(".")}
     count = 0
@@ -265,11 +265,15 @@ def inventory(root, files):
             path = current / name
             directory(path)
             relative = path.relative_to(root).as_posix()
+            if allow_bytecode and name == "__pycache__":
+                continue
             if relative not in expected:
                 raise ValueError("staged release has an extra directory")
             expected.remove(relative)
         for name in entries:
             path = current / name
+            if allow_bytecode and current.name == "__pycache__" and path.suffix == ".pyc" and not path.is_symlink():
+                continue
             record = files.get(path.relative_to(root).as_posix())
             if not record:
                 raise ValueError("staged release has an extra file")
@@ -307,6 +311,35 @@ def verify(state, row, codex_version=None):
         files["integrations/agent-turn/" + name] = record
     inventory(root, files)
     return root, manifest["files"]
+
+
+HOOK_MARKETPLACE = json.dumps({
+    "name": "tixology",
+    "plugins": [{"name": "agent-turn", "source": {"source": "local", "path": "./integrations/agent-turn"},
+                 "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"}}],
+}, sort_keys=True).encode()
+
+
+def verify_hook_copy(root, row):
+    verify(root.parent, dict(row, candidate=root.name,
+                             marketplace_sha256=hashlib.sha256(HOOK_MARKETPLACE).hexdigest()))
+
+
+def hook_marketplace(home, source):
+    """Only a stable, verified Tix copy can follow releases from a local marketplace."""
+    if set(source) != {"source_type", "source"} or source["source_type"] != "local":
+        return False
+    state = home / "tixology-releases"
+    path = Path(source["source"])
+    sha = path.name.removeprefix("hook-marketplace-")
+    if not matches(SHA, sha) or source["source"] != str(state / ("hook-marketplace-" + sha)):
+        return False
+    directory(state, private=True)
+    row = anchor(state, sha)
+    if not row["tag"].startswith("v") or sha in registry(state)["rejected"]:
+        return False
+    verify_hook_copy(path, row)
+    return True
 
 
 def cache_paths(state, row):
