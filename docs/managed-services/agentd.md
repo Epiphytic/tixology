@@ -172,3 +172,84 @@ time stayed unchanged during reports and expiry.
 At 500 agents the sequential fixture exceeds its one-second cadence.
 Allow enough time for a full reporting cycle and scheduling delays when
 choosing a cadence for a host.
+
+## Recover a listener offline
+
+Build and install the independent recovery program beside the daemon in
+the protected executable directory. Use the same account and state root
+as the installed service. The commands below need neither a Tix session
+nor a working plugin or network connection.
+
+```sh
+cargo build --locked --release --manifest-path crates/agentd/Cargo.toml --bins
+rescue="$(dirname "$bin")/tix-agent-recover"
+test ! -e "$rescue" && test ! -L "$rescue" &&
+  install -m 700 crates/agentd/target/release/tix-agent-recover "$rescue"
+"$rescue" --root "$root" doctor
+"$rescue" --root "$root" pause
+"$rescue" --root "$root" restart
+"$rescue" --root "$root" inspect
+"$rescue" --root "$root" resume
+```
+
+Pause persists across a crash. The paused daemon can report status while
+refusing writes. A cold paused start leaves the accepted configuration and
+lifecycle epoch untouched. Inspect any ownership conflict before proceeding.
+Never clear locks or signal a PID copied from an old diagnostic.
+
+To inspect interrupted operations, pause and stop the managed service.
+Supply an absolute journal path and the trusted instance, minimum generation
+and minimum watermark from independent records.
+
+```sh
+"$rescue" --root "$root" stop
+"$rescue" --root "$root" reconcile --journal "$journal" \
+  --instance "$instance" --generation "$generation" --watermark "$watermark"
+```
+
+Inspection returns aggregate counts. It preserves the database and WAL.
+SQLite can maintain the shared memory index. The inspector bounds each
+database, WAL and shared memory file at 128 MiB. Preserve the directory
+when validation fails. Use the [journal recovery procedure](journal.md)
+to reconcile uncertain effects with their external systems. The companion
+never acknowledges deliveries, releases claims or retries effects.
+
+### Replace the stopped executable
+
+Obtain the candidate and expected SHA-256 digest from a trusted release
+process. Verify provenance independently before launching any candidate.
+A matching checksum cannot establish who published the file. Use an
+absolute path. Keep the service paused throughout the operation.
+
+```sh
+"$rescue" --root "$root" upgrade --candidate "$candidate" --sha256 "$expected"
+"$rescue" --root "$root" start
+"$rescue" --root "$root" verify
+"$rescue" --root "$root" start
+"$rescue" --root "$root" resume
+```
+
+Verification checks the paused candidate's ability to read the accepted
+state and stops it before recording success. If interrupted, inspect the
+stopped installation with `reconcile` and follow its suggested next step.
+To restore the previous executable, pause and stop the service, run
+`rollback`, then `start` and `resume`. Rollback checks the retained bytes
+and recovery format. It never executes the failed candidate.
+
+### Reproduce the offline checks
+
+```sh
+cargo build --locked --manifest-path crates/agentd/Cargo.toml --bins
+cargo build --locked --release --manifest-path crates/agentd/Cargo.toml --bins
+uv run --script qa/agentd_recovery.py crates/agentd/target/release \
+  crates/agentd/target/debug/tix-agentd
+cargo test --locked --release --manifest-path crates/agent-upgrade/Cargo.toml \
+  profile_32_mib_upgrade_and_rollback -- --ignored --nocapture
+```
+
+The fixture copies both programs to a private directory and checks an
+unmanaged listener with no working plugin or server. On Apple M5 Max,
+five runs of the 32 MiB swap profile with a simulated format probe took
+a median 1.047 seconds to install and 499 ms to roll back. A disposable
+Ubuntu ARM64 systemd user service also completed a paused upgrade between
+distinct binaries, verified the candidate and restored the original digest.
