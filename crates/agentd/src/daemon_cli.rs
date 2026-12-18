@@ -166,7 +166,41 @@ pub fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{ffi::OsStr, fs, os::unix::fs::PermissionsExt};
+    use std::{
+        ffi::OsStr,
+        fs,
+        os::unix::fs::PermissionsExt,
+        process::{Command as Process, Output},
+    };
+
+    const LAUNCHD_COMPLETED: &str = "launchd startup assertions completed";
+
+    fn run_launchd_fixture(name: &str) -> Output {
+        Process::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                name,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .output()
+            .unwrap()
+    }
+
+    fn launchd_fixture_completed(output: &Output) -> bool {
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|line| line.ends_with(LAUNCHD_COMPLETED))
+    }
+
+    #[test]
+    fn launchd_fixture_rejects_a_filter_that_runs_no_test() {
+        let output = run_launchd_fixture("daemon_cli::tests::absent_launchd_fixture");
+        assert!(output.status.success());
+        assert!(!launchd_fixture_completed(&output));
+    }
 
     fn run_command(path: &std::path::Path, managed: bool) -> Cli {
         let mut args = vec![
@@ -183,6 +217,20 @@ mod tests {
 
     #[test]
     fn launchd_stops_on_invalid_configuration_but_retries_other_startup_errors() {
+        // A sibling test's fork can retain flock's open file description until exec.
+        let output = run_launchd_fixture("daemon_cli::tests::launchd_startup_assertions");
+        assert!(
+            launchd_fixture_completed(&output),
+            "isolated launchd assertions did not complete ({}), stdout={:?}, stderr={:?}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
+
+    #[test]
+    #[ignore = "run alone by the launchd startup test"]
+    fn launchd_startup_assertions() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
@@ -197,5 +245,6 @@ mod tests {
         fs::set_permissions(lock_path, fs::Permissions::from_mode(0o600)).unwrap();
         let _lock = protected.lock().unwrap();
         assert_eq!(exit_status(run_command(root, true)), ExitCode::FAILURE);
+        println!("{LAUNCHD_COMPLETED}");
     }
 }

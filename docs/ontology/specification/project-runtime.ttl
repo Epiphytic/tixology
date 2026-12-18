@@ -784,6 +784,8 @@ tx:localAgentRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_recovery.py> .
 
 tx:localAgentListenerService a tx:Capability ;
+    rdfs:comment "The launchd startup fixture checks that invalid configuration stops retries under launchd while lock contention remains retryable. Run these assertions in a single-test child process and require both successful exit and the final assertion marker. A filter matching zero tests fails verification." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/resilience.md> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_resilience.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_managed_resilience.py> ;
