@@ -319,7 +319,9 @@ tx:history tx:includes tx:localAgentRecoveryChange .
 
 tx:localAgentRecoveryChange a tx:PullRequest ;
     rdfs:label "feat(agentd): recover paused services and verify offline upgrades" ;
-    tx:number 526 ; tx:state "open" ;
+    tx:number 526 ; tx:state "merged" ;
+    tx:mergeCommit commit:a22b7e310780ad99330d21273cea9548cd7f33fe ;
+    tx:mergedAt "2026-12-18T06:00:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/526> ;
     tx:workItem "plan-13afcfd220a4cc202da4772e84722bdb0c4d0f7ebfe4a617793495063db8908a" ;
     tx:follows tx:localAgentLifecycleChange ;
@@ -391,6 +393,31 @@ tx:separateListenerStateFromCounters a tx:Decision ;
     tx:affects tx:localAgentListenerService ;
     rdfs:comment "Restoring the last accepted snapshot prevents an invalid edit from replacing the listener set after a crash. Notification counts belong to individual running tasks. All tasks share one operating system identity and address space. Separate trust boundaries require separate accounts or virtual machines." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/docs/managed-services/agentd.md> .
+
+tx:history tx:includes tx:managedStreamSubscriberChange .
+
+tx:managedStreamSubscriberChange a tx:PullRequest ;
+    rdfs:label "feat(router): route signed references to a durable local inbox" ;
+    tx:number 527 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/527> ;
+    tx:workItem "plan-3b3c53a8c63610c7551ffcbbc1df8acf224867a7da006bc2cd9c6fe701d5edf4" ;
+    tx:follows tx:managedTaskStreamsChange ;
+    tx:affects tx:managedStreamSubscriber, tx:managedTaskStreams, tx:cli, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a separate subscriber library and CLI to verify signed task stream pages and persist the cursor, inbox, hold reason and wake in local SQLite. Include both crates in unit tests and lint. Update both graphs and record the merge of PR 526." ;
+    tx:verification "All 18 Rust tests and seven split QA checks passed. Strict Clippy passed for both crates. In single ARM64 macOS runs the signed fixture processed 50 offline references in 0.572 seconds on SQLite and 0.519 seconds on local workerd. Each run coalesced 47 edits, preserved two comments and advanced through a response to sequence 50 with one wake and three pending items. Two idle rounds after acknowledgment produced no further wake. Revoking the reader grant held the cursor at 50." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/527/files>,
+        <https://github.com/Epiphytic/tixology/blob/4964a468044e43dcdda98cca53dbdc7f785c89e3/docs/managed-services/routing.md>,
+        <https://github.com/Epiphytic/tixology/blob/4964a468044e43dcdda98cca53dbdc7f785c89e3/qa/managed_routing.py>,
+        <https://github.com/Epiphytic/tixology/blob/4964a468044e43dcdda98cca53dbdc7f785c89e3/crates/agent-router/tests/router.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4964a468044e43dcdda98cca53dbdc7f785c89e3/crates/agent-router-cli/tests/router.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4964a468044e43dcdda98cca53dbdc7f785c89e3/qa/test_split_qa.py> .
+
+tx:durableRoutingAttention a tx:Decision ;
+    rdfs:label "Preserve pending references across replay and wake acknowledgment" ;
+    tx:recordedIn tx:managedStreamSubscriberChange ;
+    tx:affects tx:managedStreamSubscriber ;
+    rdfs:comment "One recoverable wake lets a consumer drain a burst without losing distinct references. Consumers must read authoritative state and check current authority before acting. A checkpoint cannot discard pending attention. A generation change requires explicit reconciliation and a new pin." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4964a468044e43dcdda98cca53dbdc7f785c89e3/docs/managed-services/routing.md> .
 
 tx:history tx:includes tx:managedTaskStreamsChange .
 
