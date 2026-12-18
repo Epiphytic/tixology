@@ -80,7 +80,7 @@ def signed_post(origin, signer, route, payload, status=200, samples=None, *,
 
 def validate(post, commit_route, *, error=None, samples=None):
     advance = commit_route.removesuffix("/commit") + "/advance"
-    for _ in range(512):
+    for _ in range(1024):
         started = monotonic()
         reply = post(advance, {}, status=(200, error) if error else 200)
         if samples is not None:

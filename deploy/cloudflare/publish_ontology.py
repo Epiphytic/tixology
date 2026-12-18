@@ -346,6 +346,10 @@ class SignedPublication:
         limits = [caps.get(key) for key in keys] + [caps.get("manifest_wire", {}).get("max_begin_body_bytes")]
         if any(type(limit) is not int or limit < 1 for limit in limits):
             raise ValueError("invalid rdf-stage-v1 publication limits")
+        # Raising service limits must not change an immutable v1 history
+        # snapshot's shard boundaries and invalidate its signed descriptor.
+        limits[1] = min(limits[1], 2 * 1024**2)
+        limits[2] = min(limits[2], 8192)
         packed = self.prepare(HISTORY, source, raw, allow_overflow=True)
         if packed is None:
             return False

@@ -1114,9 +1114,9 @@ python3 -B qa/rdf_staging_bounds.py --native crates/native/target/release/tixolo
   --worker-config crates/worker/build/qualified.toml
 ```
 
-The greedy fixture packs 31 parts of 256 short statements, 32 parts of one
-48 KiB statement, and a 224-statement tail of 16 KiB. Together these reach
-64 parts, 2 MiB and 8,192 distinct statements. A signed read verifies every
+The greedy fixture packs 39 parts of 256 short statements, 24 parts of one
+48 KiB statement, and a 232-statement tail of 16 KiB. Together these reach
+64 parts, 2.5 MiB and 10,240 distinct statements. A signed read verifies every
 published byte. Traversal reaches depth two with 64 entities on the first
 page and one on the second. Depth three and page size 65 must fail.
 

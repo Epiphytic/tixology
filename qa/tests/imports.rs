@@ -14,7 +14,7 @@ fn envelope(format: &str, destination: &str, source: &str, content: &str) -> Val
 
 fn validate_staged_rdf(project: &Project, stage: &str, expected: u16) -> Value {
     let path = format!("{stage}/advance");
-    for _ in 0..512 {
+    for _ in 0..1024 {
         let auth = project.signed(1, "POST", &path, b"");
         let (status, body) = project.send("POST", &path, b"", Some(&auth));
         let progress = serde_json::from_str::<Value>(&body).unwrap();
@@ -1353,8 +1353,8 @@ fn staged_capabilities_describe_legacy_and_wire_limits() {
     assert_eq!(caps["protocol"], "rdf-stage-v1");
     assert_eq!(caps["publication"]["validation"], "generation-v1");
     assert_eq!(caps["max_parts"], 64);
-    assert_eq!(caps["max_bytes"], 2 * 1024 * 1024);
-    assert_eq!(caps["max_statements"], 8192);
+    assert_eq!(caps["max_bytes"], 2_621_440);
+    assert_eq!(caps["max_statements"], 10_240);
     assert_eq!(caps["max_part_bytes"], 48 * 1024);
     assert_eq!(
         caps["transfer_reservation"],
@@ -1450,21 +1450,27 @@ fn staged_capabilities_describe_legacy_and_wire_limits() {
     let max_parts = publication["max_parts"].as_u64().unwrap() as u32;
     let max_bytes = publication["max_bytes"].as_u64().unwrap() as u32;
     let max_statements = publication["max_statements"].as_u64().unwrap() as u32;
-    for (parts, bytes, statements, status) in [
-        (max_parts, 24, 1, 409),
-        (max_parts + 1, 24, 1, 413),
-        (max_parts, max_bytes / max_parts, 1, 409),
-        (max_parts, max_bytes / max_parts + 1, 1, 413),
-        (max_parts, 4096, max_statements / max_parts, 409),
-        (max_parts, 4096, max_statements / max_parts + 1, 413),
+    for (parts, bytes, statements, extra_bytes, extra_statements, status) in [
+        (max_parts, 24, 1, 0, 0, 409),
+        (max_parts + 1, 24, 1, 0, 0, 413),
+        (max_parts, max_bytes / max_parts, 1, 0, 0, 409),
+        (max_parts, max_bytes / max_parts, 1, 1, 0, 413),
+        (max_parts, 4096, max_statements / max_parts, 0, 0, 409),
+        (max_parts, 4096, max_statements / max_parts, 0, 1, 413),
     ] {
-        let opened = p.check(
-            1,
-            "POST",
-            STAGE,
-            Some(begin("", parts, bytes, statements)),
-            200,
+        let mut request = begin("", parts, bytes, statements);
+        let mut manifest = request["manifest"].as_str().unwrap().to_owned();
+        let last = manifest.len() - 80;
+        manifest.replace_range(
+            last..last + 16,
+            &format!(
+                "{:08x}{:08x}",
+                bytes + extra_bytes,
+                statements + extra_statements
+            ),
         );
+        request["manifest"] = json!(manifest);
+        let opened = p.check(1, "POST", STAGE, Some(request), 200);
         let path = format!("{STAGE}/{}", opened["id"].as_str().unwrap());
         let error = p.check(1, "POST", &format!("{path}/commit"), None, status);
         let expected = if status == 413 {

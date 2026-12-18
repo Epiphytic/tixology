@@ -679,6 +679,20 @@ class HistoryPublication(unittest.TestCase):
             with self.subTest(limit=key):
                 self.assertFalse(fit(**{key: value}))
 
+    def test_immutable_history_partition_survives_larger_stage_limits(self):
+        caps = {"protocol": "rdf-stage-v1", "max_parts": 64, "max_bytes": 2621440,
+                "max_statements": 10240, "max_part_bytes": 49152,
+                "manifest_wire": {"max_begin_body_bytes": 65536}}
+        publisher = publication.SignedPublication(["tix"], "a" * 40, None)
+        # v1 history partitioning is part of the signed manifest identity.
+        for size, count, fits in [(2097152, 8192, True), (2097153, 8192, False),
+                                  (2097152, 8193, False)]:
+            parts = [(32768, 128)] * 63 + [(size - 63 * 32768, count - 63 * 128)]
+            with self.subTest(size=size, count=count), \
+                 patch.object(publisher, "request", return_value=caps), \
+                 patch.object(publisher, "prepare", return_value=SimpleNamespace(sizes=parts, manifest="00")):
+                self.assertEqual(publisher.fits(self.source, GRAPH), fits)
+
     def test_cli_local_blank_limit_can_trigger_sharding(self):
         caps = {"protocol": "rdf-stage-v1", "max_parts": 64, "max_bytes": 2097152,
                 "max_statements": 8192, "max_part_bytes": 49152,
