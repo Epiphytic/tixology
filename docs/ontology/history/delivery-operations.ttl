@@ -3847,3 +3847,31 @@ tx:phaseRelease1440AfterQualificationRepairs a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144029>,
         <https://github.com/Epiphytic/tixology/blob/1ff6f458ae29530829897f57d5df3ac788cce214/releases/v1.44.0.md>,
         commit:1ff6f458ae29530829897f57d5df3ac788cce214 .
+
+tx:history tx:includes tx:agentOperatorCliChange .
+
+tx:agentOperatorCliChange a tx:PullRequest ;
+    rdfs:label "feat(cli): manage local listeners and reconcile scoped agent operations" ;
+    tx:number 548 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/548> ;
+    tx:workItem "plan-ca7fcc6bb9262c3d402bae456f4a492ce90038c1de4229cfcb49b5becae47c3a" ;
+    tx:follows tx:managedAgentSupervisorChange ;
+    tx:affects tx:cli, tx:agentOperatorCli, tx:agentWorkflows, tx:agentOperatorGuidance, tx:localAgentListenerService, tx:localAgentRecovery, tx:managedTaskCommands, tx:managedHostStatus, tx:managedStreamSubscriber, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Expose local service management, recovery, status, command and routing helpers through tix agent. Document the separate helper installation and add manage-agents to agent-turn 0.32.0. Route signed conformance fixtures through the CLI. Update both graphs and record the merge of PR 547." ;
+    tx:verification "317 CLI tests passed with 24 ignored. All 20 operation plans matched installed help. Fourteen plugin guidance, telemetry and discovery checks, strict Clippy and formatting passed. Signed command, control, status and supervisor fixtures passed on SQLite and local workerd. Reopening the cursor retained two actionable references from three events. The fixture scaled four running listeners to five and back. The 171-request exercise recovered 32 receipts in 7.301 seconds on SQLite and 7.813 seconds on workerd. Supervisor reply loss recovery took 0.610 and 0.732 seconds respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/548/files>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/docs/managed-services/operator.md>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/crates/cli/src/agent_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/qa/managed_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/qa/managed_control.py>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/qa/managed_status.py>,
+        <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/qa/managed_supervisor.py>,
+        commit:a0b38715ad1803fc5b80b35e33c63a8f4ba484b6 .
+
+tx:preserveAgentHelperScope a tx:Decision ;
+    rdfs:label "Preserve the authority of each selected helper" ;
+    tx:recordedIn tx:agentOperatorCliChange ;
+    tx:affects tx:agentOperatorCli, tx:agentOperatorGuidance ;
+    rdfs:comment "Keep identity and target selection in the scoped helper configuration. Previewing an operation confers no authority. A local daemon restart preserves assignment custody and requires a separate handoff to replace a model session." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/docs/managed-services/operator.md> .

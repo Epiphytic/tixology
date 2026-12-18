@@ -7,12 +7,11 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
 
-from managed_commands import OPERATOR, ONTOLOGY, TASK, build_binary, private_cli
+from managed_commands import OPERATOR, ONTOLOGY, TASK, build_binary, install_helper, private_cli
 from managed_stream import native, signed, suite_worker
 from signing import build_signer
 
@@ -63,9 +62,8 @@ def exercise(root, origin, cli, binary, harness, daemon, fixture):
     binding = setup(api)
     data = root / "daemon"
     data.mkdir(mode=0o700)
-    installed = root / "tix-agentd"
-    shutil.copyfile(daemon, installed)
-    installed.chmod(0o700)
+    installed = install_helper(root, daemon)
+    binary = install_helper(root, binary)
     pin = dict(binding, origin=origin, project="project", task=TASK, tix=str(private_cli(root, cli)))
     private(root / "reader", dict(pin, profile="reader", actor="reader"))
     private(root / "reporter", dict(pin, profile="reporter", actor="reporter",
@@ -73,6 +71,8 @@ def exercise(root, origin, cli, binary, harness, daemon, fixture):
 
     def invoke(role, *args):
         command = [str(binary), "--policy", str(root / role), *args]
+        if args == ("list",):
+            command = [pin["tix"], "agent", "list-shared", "--policy", str(root / role)]
         result = subprocess.run(
             [harness, "--exact", "session::tests::isolated_exact_claim_session", "--quiet", "--nocapture"],
             cwd=root, capture_output=True, timeout=40, env={
@@ -86,7 +86,11 @@ def exercise(root, origin, cli, binary, harness, daemon, fixture):
         )
         assert result.returncode == 0, (role, args, result.stderr)
         assert b"private-command-data" not in result.stdout and b"private-lease" not in result.stdout
-        return json.loads(result.stdout.removeprefix(b"\nrunning 1 test\n"))
+        row = json.loads(result.stdout.removeprefix(b"\nrunning 1 test\n"))
+        if args == ("list",):
+            assert row["action"] == "list-shared" and row["outcome"] == "ok"
+            return row["result"]
+        return row
 
     reader = partial(invoke, "reader")
     report = partial(invoke, "reporter", "report")
@@ -108,6 +112,26 @@ def exercise(root, origin, cli, binary, harness, daemon, fixture):
             if (data / "control.sock").exists():
                 break
             sleep(.02)
+        def local_agent(action):
+            row = json.loads(subprocess.check_output(
+                [pin["tix"], "agent", action, "--root", data], timeout=5))
+            assert row["schema"] == "tix.agent.v1" and row["outcome"] == "ok"
+            return row["result"]
+
+        assert local_agent("list")["pid"] == daemon_process.pid
+        previous = local_agent("effective-config")
+        assert previous["agents"] == sorted(agents)
+        staged = data / "staged"
+        private(staged, dict(agents=[dict(id=name) for name in [*agents, "extra"]]))
+        staged.replace(data / "config.json")
+        assert local_agent("effective-config") == previous
+        local_agent("scale")
+        scaled = local_agent("effective-config")
+        assert scaled["revision"] > previous["revision"] and "extra" in scaled["agents"]
+        private(staged, dict(agents=[dict(id=name) for name in agents]))
+        staged.replace(data / "config.json")
+        local_agent("configure")
+        assert local_agent("effective-config")["agents"] == sorted(agents)
         epoch = call("lifecycle-status", "idle")["epoch"]
 
         def signed_local(agent, sequence, kind="control", **fields):
@@ -115,7 +139,18 @@ def exercise(root, origin, cli, binary, harness, daemon, fixture):
             message = dict(project="project", host="host", agent=agent, generation=1, epoch=epoch,
                            sequence=sequence, issued_at=now, expires_at=now+policy["ttl_ms"], **fields)
             body = subprocess.check_output([fixture, kind], input=json.dumps(message).encode())
-            call("lifecycle-" + kind, payload=body)
+            if kind == "report":
+                call("lifecycle-report", payload=body)
+                return
+            path = root / f"control-{sequence}"
+            private(path, json.loads(body))
+            action = "sleep" if fields["action"] == "hold" else "enroll"
+            command = [pin["tix"], "agent", action, "--root", data, "--signed", path]
+            preview = json.loads(subprocess.check_output([*command, "--dry-run"], timeout=5))
+            assert preview["outcome"] == "planned" and preview["result"] is None
+            response = json.loads(subprocess.check_output(command, timeout=5))
+            assert response["action"] == action and response["outcome"] == "ok"
+            assert response["args"] == preview["args"] and response["signed_input"]
 
         assignment = dict(task=TASK, runtime="sol", lease=dict(id="private-lease", generation=42,
                                                               expires_at=ms()+120000))

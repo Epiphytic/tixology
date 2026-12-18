@@ -15,6 +15,15 @@ RECORD_FINDINGS = "skills/record-findings/SKILL.md"
 
 
 class FindingGuidance(unittest.TestCase):
+    def test_agent_operations_cover_recovery_and_authority(self):
+        path = PLUGIN / "skills/manage-agents/SKILL.md"
+        self.assertTrue(path.is_file())
+        guide = path.read_text()
+        for term in ("tix agent --dry-run", "reconcile", "result", "operation ID",
+                     "signed", "generation", "resume", "scale", "follow"):
+            self.assertIn(term, guide)
+
+
     def test_plugin_guide_distinguishes_turn_updates_from_new_work(self):
         guide = (PLUGIN / "README.md").read_text()
         self.assertIn("[`agent-turn:record-findings`](skills/record-findings/SKILL.md)", guide)
@@ -152,6 +161,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:record-findings", skills)
         self.assertIn("agent-turn:tix-knowledge", skills)
         self.assertIn("agent-turn:dashboard-invite", skills)
+        self.assertIn("agent-turn:manage-agents", skills)
 
 
 if __name__ == "__main__":
