@@ -3,7 +3,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::process::{CommandExt, ExitStatusExt},
     },
     process::{Child, Command, ExitStatus, Stdio},
@@ -14,6 +14,9 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::os::fd::FromRawFd;
 
 use crate::{
     CommandSpec, Error, Exit, Geometry, MAX_OUTPUT, Observation, Result, State, Status, process,
@@ -175,28 +178,77 @@ impl Drop for Pty {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const PTY_FLAGS: libc::c_int = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+
 fn open(geometry: Geometry) -> Result<(File, File)> {
-    let mut master = -1;
-    let mut slave = -1;
-    let mut size = geometry.winsize();
-    // SAFETY: openpty receives writable descriptors and a valid window size.
-    let result = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            &raw mut size,
-        )
-    };
-    if result < 0 {
+    let (master, slave) = open_pair()?;
+    let size = geometry.winsize();
+    // SAFETY: The slave descriptor is live and size points to an initialized winsize.
+    if unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
         return Err(io::Error::last_os_error().into());
     }
-    // SAFETY: openpty returned these two independently owned descriptors.
-    let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
-    process::cloexec(&master)?;
-    process::cloexec(&slave)?;
     Ok((master, slave))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn open_pair() -> Result<(File, File)> {
+    #[cfg(target_os = "linux")]
+    // SAFETY: posix_openpt takes only the open flags.
+    let master = unsafe { take_descriptor(libc::posix_openpt(PTY_FLAGS)) }?;
+    #[cfg(target_os = "macos")]
+    // SAFETY: This static C string names the Darwin PTY allocator.
+    let master = unsafe { take_descriptor(libc::open(c"/dev/ptmx".as_ptr(), PTY_FLAGS)) }?;
+
+    let fd = master.as_raw_fd();
+    // SAFETY: fd is an owned, live PTY master throughout these calls.
+    if unsafe { libc::grantpt(fd) != 0 || libc::unlockpt(fd) != 0 } {
+        return Err(io::Error::last_os_error().into());
+    }
+    let slave = open_peer(fd)?;
+    Ok((master, slave))
+}
+
+#[cfg(target_os = "linux")]
+fn open_peer(master: libc::c_int) -> Result<File> {
+    // SAFETY: master is live and TIOCGPTPEER takes open flags. Linux 4.13
+    // added this ioctl. Propagate failure rather than opening an inheritable fd.
+    unsafe { take_descriptor(libc::ioctl(master, libc::TIOCGPTPEER, PTY_FLAGS)) }
+}
+
+#[cfg(target_os = "macos")]
+fn open_peer(master: libc::c_int) -> Result<File> {
+    // Darwin sys/ttycom.h encodes TIOCPTYGNAME as _IOC(IOC_OUT, 't', 83, 128).
+    const TIOCPTYGNAME: libc::c_ulong = 0x4080_7453;
+    let mut name = [0_u8; 128];
+    // SAFETY: master is live and name is the required writable 128-byte buffer.
+    if unsafe { libc::ioctl(master, TIOCPTYGNAME, name.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let name = std::ffi::CStr::from_bytes_until_nul(&name)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid PTY peer path"))?;
+    // SAFETY: name is the NUL-terminated path returned by the kernel. The
+    // master remains open, reserving this slave until after the open.
+    unsafe { take_descriptor(libc::open(name.as_ptr(), PTY_FLAGS | libc::O_NOFOLLOW)) }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn open_pair() -> Result<(File, File)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "atomic PTY peer open unavailable",
+    )
+    .into())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+// A nonnegative fd must be newly owned by this call.
+unsafe fn take_descriptor(fd: libc::c_int) -> Result<File> {
+    if fd < 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    // SAFETY: Each caller passes a fresh descriptor from open or TIOCGPTPEER.
+    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 fn exit(status: ExitStatus) -> Exit {
@@ -253,6 +305,22 @@ fn read_output(mut file: File, output: &Mutex<History>, stop: &AtomicBool) {
             }
             Err(error) if process::would_block(&error) => thread::sleep(Duration::from_millis(5)),
             Err(_) => return,
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pty_pair_is_close_on_exec_as_soon_as_it_is_opened() {
+        let (master, slave) = open_pair().unwrap();
+        for terminal in [master, slave] {
+            // SAFETY: The terminal owns this descriptor throughout the call.
+            let flags = unsafe { libc::fcntl(terminal.as_raw_fd(), libc::F_GETFD) };
+            assert!(flags >= 0);
+            assert_ne!(flags & libc::FD_CLOEXEC, 0);
         }
     }
 }

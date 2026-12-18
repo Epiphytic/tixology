@@ -73,14 +73,6 @@ pub(crate) fn environment(command: &mut Command) {
     }
 }
 
-pub(crate) fn cloexec(file: &impl AsRawFd) -> io::Result<()> {
-    // SAFETY: This descriptor is live and owned by the caller.
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 pub(crate) fn nonblocking(file: &impl AsRawFd) -> io::Result<()> {
     let fd = file.as_raw_fd();
     // SAFETY: This descriptor is live and we change only its status flags.
