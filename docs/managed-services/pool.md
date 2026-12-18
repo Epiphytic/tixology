@@ -36,9 +36,9 @@ cargo test --locked --manifest-path "$manifest"
   --test pool concurrent_pickups_stay_within_host_budget_and_scale_to_zero -- --exact
 ```
 
-On Apple Silicon the warm debug test took 0.64 seconds, with 0.72 seconds
-wall time and 50,200,576 bytes peak resident memory. Nine concurrent
+On Apple Silicon the warm debug test took 0.79 seconds, with 0.90 seconds
+wall time and 50,429,952 bytes peak resident memory. Nine concurrent
 requests competed for eight slots. Eight received exact admissions.
 The test checked the release proofs before scaling back to zero. The
-same test took 0.27 seconds or less as part of the three pool tests on
+same test took 0.32 seconds or less as part of the three pool tests on
 Ubuntu ARM64. These fixtures use disposable keys and an in-process broker.
