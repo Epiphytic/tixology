@@ -150,7 +150,7 @@ relations! {
     Installs => "installs": (Installation, Agent | Service),
     OnHost => "onHost": (Installation, Host),
     UsesTemplate => "usesTemplate": (Agent, AgentTemplate),
-    SupervisedBy => "supervisedBy": (Agent, Agent),
+    SupervisedBy => "supervisedBy": (Agent | Service, Agent),
     AssignedInstallation => "assignedInstallation": (Assignment, Installation),
     SessionAssignment => "sessionAssignment": (Session, Assignment),
     PreviousSession => "previousSession": (Session, Session),

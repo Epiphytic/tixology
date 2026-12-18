@@ -79,6 +79,7 @@ fn fleet_round_trip_preserves_lineage_across_restart_and_retirement() {
         (&template, ProvidedBy, &provider),
         (&agent_a, SupervisedBy, &supervisor),
         (&agent_b, SupervisedBy, &supervisor),
+        (&service, SupervisedBy, &supervisor),
         (&agent_a, UsesTemplate, &template),
         (&agent_b, UsesTemplate, &template),
         (&supervisor_install, Installs, &supervisor),
@@ -108,6 +109,7 @@ fn fleet_round_trip_preserves_lineage_across_restart_and_retirement() {
     }
     let before = fleet.graph().len();
     assert!(fleet.link(&host_a, OwnedBy, &provider).is_err());
+    assert!(fleet.link(&supervisor, SupervisedBy, &service).is_err());
     assert!(
         fleet
             .link(
@@ -148,6 +150,11 @@ fn fleet_round_trip_preserves_lineage_across_restart_and_retirement() {
     let decoded = ResourceGraph::from_triples(statements).unwrap();
     let reloaded = decoded.graph().clone();
     assert_eq!(&reloaded, fleet.graph());
+    assert!(reloaded.contains(TripleRef::new(
+        service.iri(),
+        &SupervisedBy.predicate(),
+        supervisor.iri(),
+    )));
     assert!(reloaded.contains(TripleRef::new(
         install_a.iri(),
         &vocabulary("desiredState"),
