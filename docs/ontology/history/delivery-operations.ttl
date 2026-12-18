@@ -3578,19 +3578,19 @@ tx:macOSDeveloperIDChange a tx:PullRequest ;
     rdfs:comment "Check the configured certificate fingerprint before runner selection. Sign and verify both Mac binaries before GitHub attestation. Support optional local signing after the installer verifies the stable GitHub download. Save the public fingerprint for scheduled installations. Document runner provisioning and signing session reuse in a shell. Update both graphs and record the merge of PR 490." ;
     tx:verification "The three DeveloperID tests check workflow order, fingerprint validation and the signing policy. Six LocalSigning tests check schedule configuration, platform and source restrictions, verification order, matching signatures and preservation of the previous installation on failure. The repair test skips an older release, restores the current version from a new attested download and skips the next download. The signing tests simulate codesign." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/491/files>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md> .
+        <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/qa/test_update_schedule.py>,
+        <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/crates/cli/README.md> .
 
 tx:signMacBeforeAttestation a tx:Decision ;
     rdfs:label "Keep the Developer ID key on an isolated release runner" ;
     rdfs:comment "Select the certificate by fingerprint. Keep the Apple designated requirement across renewals. Check the exact certificate separately before GitHub attests the signed bytes. Keep the existing runner selection when signing is disabled." ;
     tx:recordedIn tx:macOSDeveloperIDChange ;
     tx:affects tx:cliReleasePublication ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/sign-macos.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/README.md#sign-macos-releases-with-developer-id> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/.github/scripts/sign-macos.sh>,
+        <https://github.com/Epiphytic/tixology/blob/16d40dd3459709aace1b7409b1ffa0566ee45058/README.md#sign-macos-releases-with-developer-id> .
 
 tx:signLocalCopyAfterAttestation a tx:Decision ;
     rdfs:label "Verify the GitHub download before optional local signing" ;
@@ -4035,7 +4035,11 @@ tx:history tx:includes tx:cliOidcProviderChange .
 
 tx:cliOidcProviderChange a tx:PullRequest ;
     rdfs:label "fix(cli): remove affected rsa dependency from OIDC verification" ;
-    tx:number 571 ; tx:state "open" ;
+    tx:number 571 ; tx:state "merged" ;
+    tx:mergeCommit commit:20253718fc7117b153e63418c52642162914fb75 ;
+    tx:mergedAt "2026-12-18T21:41:33Z"^^xsd:dateTime ;
+    tx:verification "GitHub marked Dependabot alert 2 fixed at 2026-12-18T21:41:42Z without dismissal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/security/dependabot/2> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/571> ;
     tx:affects tx:cliFederatedProfiles, tx:signingProfiles, tx:repositoryOntologies ;
     rdfs:comment "Switch the CLI jsonwebtoken feature from rust_crypto to aws_lc_rs to remove the rsa crate from the CLI dependency graph. Preserve issuer, audience, token type and signature checks. Document the RS256 key size requirement and record the merge of PR 570." ;
@@ -4044,3 +4048,26 @@ tx:cliOidcProviderChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/f4f0d9118c97f8fd2c25c13c7bc4531862e27d74/crates/cli/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/f4f0d9118c97f8fd2c25c13c7bc4531862e27d74/crates/cli/Cargo.lock>,
         <https://github.com/Epiphytic/tixology/blob/f4f0d9118c97f8fd2c25c13c7bc4531862e27d74/crates/cli/src/oidc.rs#L848-L902> .
+
+tx:history tx:includes tx:standaloneMacSigningChange .
+
+tx:standaloneMacSigningChange a tx:PullRequest ;
+    rdfs:label "feat(release): isolate Developer ID signing after main release attestation" ;
+    tx:number 572 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/572> ;
+    tx:follows tx:macOSDeveloperIDChange ;
+    tx:affects tx:cliReleasePublication, tx:standaloneMacSigning, tx:repositoryOntologies ;
+    rdfs:comment "Remove the Developer ID step and signer runner selection from Actions. Add a standalone verifier and signer for copies of the two Mac binaries, with an optional separate attachment on marked releases. Preserve original assets and installer behavior. Retain the earlier decision with commit-specific evidence and record the PR 571 merge and alert resolution." ;
+    tx:verification "All 81 tests across the workflow, phase, release, release input, publication, CI image, Codex adoption and Apple release script suites passed. These checks do not establish a signer deployment or archive publication." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/572/files>,
+        <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/scripts/test_apple_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/scripts/test_publish.py> .
+
+tx:signCopiesAfterPublication a tx:Decision ;
+    rdfs:label "Keep the Developer ID identity outside Actions" ;
+    tx:recordedIn tx:standaloneMacSigningChange ;
+    tx:supersedes tx:signMacBeforeAttestation ;
+    tx:affects tx:cliReleasePublication, tx:standaloneMacSigning ;
+    rdfs:comment "Keep build jobs away from the signing identity. Verify GitHub provenance for both original downloads before signing either copy. The optional archive carries separate Developer ID signatures. The installer continues to verify the original attested assets." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4a81d26cdfce616321ece46e0d5f2162654ebc34/.github/scripts/apple_release.py> .
