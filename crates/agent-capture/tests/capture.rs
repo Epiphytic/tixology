@@ -331,7 +331,7 @@ fn retention_and_restart_gaps_keep_stable_monotonic_paging() {
             .iter()
             .map(|audit| audit.sequence)
             .collect::<Vec<_>>(),
-        [2, 3]
+        [3]
     );
     assert_eq!(capture.next_access_sequence().unwrap(), 4);
 }
@@ -374,4 +374,81 @@ fn configured_event_limit_profiles_full_window_and_reports_overflow_gap() {
         start.elapsed(),
         fs::metadata(&fixture.path).unwrap().len()
     );
+}
+
+#[test]
+fn post_close_reads_do_not_add_gap_and_idle_sweep_expires_audits() {
+    let fixture = Fixture::new();
+    let limits = Limits {
+        max_events: 8,
+        max_audits: 8,
+        max_age_ms: 10,
+    };
+    let mut journal = CaptureJournal::create(&fixture.path, &fixture.pin, limits, 1).unwrap();
+    assert_eq!(journal.record(EventKind::StartupProbe, 2).unwrap(), 1);
+    drop(journal);
+
+    let mut journal =
+        CaptureJournal::open_for_read(&fixture.path, &fixture.pin, limits, 3).unwrap();
+    assert_eq!(journal.record(EventKind::Assistant, 3), Err(Error::Closed));
+    let query = AccessQuery {
+        access_sequence: 1,
+        kind: ReadKind::Transcript,
+        after: 0,
+        limit: 5,
+    };
+    let page = fixture
+        .call(query, Permission::Transcript, false, |access| {
+            journal.transcript(query, access, 3)
+        })
+        .unwrap();
+    assert_eq!(page.events.len(), 1);
+    assert_eq!(page.events[0].kind, EventKind::StartupProbe);
+    assert_eq!(page.next, 1);
+    assert_eq!(journal.audit_page(0, 5).unwrap().len(), 1);
+
+    let fingerprint = journal.audit_page(0, 5).unwrap()[0].reader_fingerprint;
+    assert!(
+        fs::read(&fixture.path)
+            .unwrap()
+            .windows(32)
+            .any(|bytes| bytes == fingerprint)
+    );
+    journal.sweep_retention(13).unwrap();
+    assert!(
+        !fs::read(&fixture.path)
+            .unwrap()
+            .windows(32)
+            .any(|bytes| bytes == fingerprint)
+    );
+    assert!(journal.audit_page(0, 5).unwrap().is_empty());
+    assert_eq!(journal.next_access_sequence().unwrap(), 2);
+    assert_eq!(journal.sweep_retention(12), Err(Error::Clock));
+    let query = AccessQuery {
+        access_sequence: 2,
+        ..query
+    };
+    let page = fixture
+        .call(query, Permission::Transcript, false, |access| {
+            journal.transcript(query, access, 13)
+        })
+        .unwrap();
+    assert!(page.events.is_empty());
+    assert_eq!(
+        page.gap,
+        Some(RetentionGap {
+            from: 1,
+            through: 1
+        })
+    );
+}
+
+#[test]
+fn screen_literals_refuse_bidi_and_invisible_formatting() {
+    for invisible in [
+        '\u{061c}', '\u{200b}', '\u{200d}', '\u{202e}', '\u{2066}', '\u{feff}',
+    ] {
+        assert!(ScreenPolicy::new(vec![format!("normal{invisible}text")]).is_err());
+    }
+    assert!(ScreenPolicy::new(vec!["可視テキスト ✓".into()]).is_ok());
 }

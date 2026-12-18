@@ -42,6 +42,7 @@ pub struct CaptureJournal {
     pub(crate) pin: Pin,
     pub(crate) limits: Limits,
     _lock: Lock,
+    record_enabled: bool,
 }
 
 impl CaptureJournal {
@@ -58,6 +59,16 @@ impl CaptureJournal {
     pub fn open(path: &Path, pin: &Pin, limits: Limits, now_ms: u64) -> Result<Self> {
         let mut journal = Self::initialize(path, pin, limits, now_ms, false)?;
         journal.record(EventKind::GapRestart, now_ms)?;
+        Ok(journal)
+    }
+
+    /// Reopen an inactive journal for authorized reads and retention sweeps.
+    /// Takes the same exclusive owner lock, preserves the event sequence, and
+    /// permits durable access audits. Observation writes require `open`.
+    pub fn open_for_read(path: &Path, pin: &Pin, limits: Limits, now_ms: u64) -> Result<Self> {
+        let mut journal = Self::initialize(path, pin, limits, now_ms, false)?;
+        state(&journal.conn, now_ms)?;
+        journal.record_enabled = false;
         Ok(journal)
     }
 
@@ -115,6 +126,7 @@ impl CaptureJournal {
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
         conn.busy_timeout(Duration::ZERO)?;
         conn.pragma_update(None, "synchronous", "FULL")?;
+        conn.pragma_update(None, "secure_delete", true)?;
         if create {
             let tx = conn.transaction()?;
             tx.execute_batch(SCHEMA)?;
@@ -148,11 +160,15 @@ impl CaptureJournal {
             pin: pin.clone(),
             limits,
             _lock: lock,
+            record_enabled: true,
         })
     }
 
     /// Record one typed observation using caller-provided trusted time.
     pub fn record(&mut self, kind: EventKind, now_ms: u64) -> Result<u64> {
+        if !self.record_enabled {
+            return Err(Error::Closed);
+        }
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -167,8 +183,28 @@ impl CaptureJournal {
             params![sequence, state.now],
         )?;
         prune_events(&tx, sequence, now_ms, self.limits)?;
+        prune_audits(&tx, state.audit_head, now_ms, self.limits)?;
         tx.commit()?;
         unsigned(sequence)
+    }
+
+    /// Expire rows even when capture and authorized reads are idle. The host
+    /// schedules this on the current journal owner or opens an inactive journal
+    /// with `open_for_read`. Use the same trusted nondecreasing Unix clock as
+    /// recording and access. Neither sequence is advanced by maintenance.
+    pub fn sweep_retention(&mut self, now_ms: u64) -> Result<()> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let head = state(&tx, now_ms)?;
+        prune_events(&tx, head.event_head, now_ms, self.limits)?;
+        prune_audits(&tx, head.audit_head, now_ms, self.limits)?;
+        tx.execute(
+            "UPDATE capture SET observed=?1 WHERE singleton=1 AND observed<?1",
+            [head.now],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Read durable access evidence from the trusted local host only.
@@ -224,16 +260,38 @@ pub(crate) fn prune_events(
     now_ms: u64,
     limits: Limits,
 ) -> Result<()> {
-    let expiry = now_ms
+    conn.execute(
+        "DELETE FROM events WHERE seq<=?1 OR at_ms<=?2",
+        params![
+            head - i64::from(limits.max_events),
+            expiry_cutoff(now_ms, limits)?
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn prune_audits(
+    conn: &Connection,
+    head: i64,
+    now_ms: u64,
+    limits: Limits,
+) -> Result<()> {
+    conn.execute(
+        "DELETE FROM audits WHERE seq<=?1 OR at_ms<=?2",
+        params![
+            head - i64::from(limits.max_audits),
+            expiry_cutoff(now_ms, limits)?
+        ],
+    )?;
+    Ok(())
+}
+
+fn expiry_cutoff(now_ms: u64, limits: Limits) -> Result<i64> {
+    Ok(now_ms
         .checked_sub(limits.max_age_ms)
         .map(integer)
         .transpose()?
-        .unwrap_or(-1);
-    conn.execute(
-        "DELETE FROM events WHERE seq<=?1 OR at_ms<=?2",
-        params![head - i64::from(limits.max_events), expiry],
-    )?;
-    Ok(())
+        .unwrap_or(-1))
 }
 
 fn pin_digest(pin: &Pin, limits: Limits) -> Result<[u8; 32]> {

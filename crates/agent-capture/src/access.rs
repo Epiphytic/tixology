@@ -8,8 +8,8 @@ use tixology_workflow::{
 };
 
 use crate::{
-    CaptureJournal, Error, Event, MAX_PAGE, Page, Pin, Result, RetentionGap,
-    store::{Head, decode, encode, integer, prune_events, state, unsigned},
+    CaptureJournal, Error, Event, Limits, MAX_PAGE, Page, Pin, Result, RetentionGap,
+    store::{Head, decode, encode, integer, prune_audits, prune_events, state, unsigned},
 };
 
 pub const MAX_SCREEN_BYTES: usize = 16 * 1024;
@@ -69,9 +69,7 @@ impl ScreenPolicy {
             || lines.iter().any(|line| {
                 line.is_empty()
                     || line.len() > MAX_APPROVED_LINE_BYTES
-                    || line
-                        .chars()
-                        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+                    || line.chars().any(disallowed_screen_literal)
             })
         {
             return Err(Error::Invalid);
@@ -102,6 +100,22 @@ impl ScreenPolicy {
     }
 }
 
+// Reject bidi controls and default-ignorable Unicode code points, even if
+// the operator included them in an otherwise approved literal.
+fn disallowed_screen_literal(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}'..='\u{1160}'
+                | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+                | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}'
+                | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 impl CaptureJournal {
     pub fn next_access_sequence(&self) -> Result<u64> {
         let prior: i64 = self.conn.query_row(
@@ -128,7 +142,7 @@ impl CaptureJournal {
         }
         prune_events(&tx, head.event_head, now_ms, self.limits)?;
         let page = read_page(&tx, query, head.event_head)?;
-        audit(&tx, self.limits.max_audits, query, head, &reader)?;
+        audit(&tx, self.limits, query, head, &reader)?;
         tx.commit()?;
         Ok(page)
     }
@@ -150,7 +164,7 @@ impl CaptureJournal {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let head = state(&tx, now_ms)?;
         prune_events(&tx, head.event_head, now_ms, self.limits)?;
-        audit(&tx, self.limits.max_audits, query, head, &reader)?;
+        audit(&tx, self.limits, query, head, &reader)?;
         tx.commit()?;
         policy.apply(&capture()?, query.limit)
     }
@@ -189,7 +203,7 @@ impl CaptureJournal {
 
 fn audit(
     conn: &Connection,
-    limit: u32,
+    limits: Limits,
     query: AccessQuery,
     state: Head,
     reader: &[u8; 32],
@@ -206,8 +220,7 @@ fn audit(
         "UPDATE capture SET audit_head=?1,observed=?2 WHERE singleton=1",
         params![seq, state.now],
     )?;
-    conn.execute("DELETE FROM audits WHERE seq<=?1", [seq - i64::from(limit)])?;
-    Ok(())
+    prune_audits(conn, seq, unsigned(state.now)?, limits)
 }
 
 fn read_page(conn: &Connection, query: AccessQuery, head: i64) -> Result<Page> {

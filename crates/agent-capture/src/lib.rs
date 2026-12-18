@@ -1,5 +1,8 @@
 //! Bounded private metadata capture. Model text and raw screen bytes are not
 //! stored. The host supplies live policy, revocations, and trusted clock.
+//! Authorized reads commit their audit before returning data. Rejected
+//! requests do not consume the signed access sequence or write journal rows.
+//! Count or rate-limit denials in the trusted request handler if needed.
 
 mod access;
 mod store;
@@ -25,6 +28,8 @@ pub enum Error {
     Invalid,
     #[error("capture journal is in use")]
     Busy,
+    #[error("capture observer is closed")]
+    Closed,
     #[error("capture journal storage failed")]
     Storage,
     #[error("capture access denied")]
@@ -43,7 +48,8 @@ impl From<rusqlite::Error> for Error {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Pin {
     /// A host-assigned numeric identifier. Never derive this from user text.
     pub assignment: u64,
@@ -73,6 +79,7 @@ pub enum EventKind {
     User,
     Assistant,
     Startup,
+    StartupProbe,
     Tool,
     Compaction,
     Lifecycle,
