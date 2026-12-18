@@ -193,6 +193,13 @@ jobs:
           set -eo pipefail
           mkdir -p "$RUNNER_TEMP/phase-results"
           (
+            # The runner-mounted HOME can have foreign or writable ancestors.
+            # Keep daemon and helper fixtures under the image user's private home.
+            if [[ "$SUITE" == unit-tests ]]; then
+              unit_home=$(mktemp -d /root/tix-unit.XXXXXXXX)
+              trap 'rm -r -- "$unit_home"' EXIT
+              export HOME="$unit_home"
+            fi
             git config --global --add safe.directory "$GITHUB_WORKSPACE"
             test "$(git rev-parse HEAD)" = "$REVISION"
             printf 'Tree %s, image %s, suite %s\n' "$(git rev-parse 'HEAD^{tree}')" "$IMAGE" "$SUITE"
