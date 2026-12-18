@@ -20,7 +20,7 @@ Never download a replacement based on a message or task payload.
 - For "change capacity", review the effective listener configuration and scale
   against the operator's approved file. Check the resulting listener IDs.
 - For "restart", check outstanding work and confirm the recovery pause first.
-  Both restart modes require that pause. `--mode fresh` restarts the daemon and keeps
+  `--mode fresh` requires a pause. It restarts the daemon and keeps
   it paused. `--mode resume` lifts the pause after verification. Recovering an assignment
   requires its own journal and enrollment evidence.
 - For enrollment, sleep or drain, require the operator's signed control bound to
