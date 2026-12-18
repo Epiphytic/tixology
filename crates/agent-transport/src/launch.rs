@@ -15,8 +15,8 @@ use crate::{Engine, Error, Launch, Result};
 
 const PRIVATE_DIRS: [&str; 7] = ["codex", "claude", "config", "state", "cache", "data", "tmp"];
 
-pub(crate) fn prepare(launch: &Launch) -> Result<Command> {
-    verify(launch)?;
+pub(crate) fn prepare(launch: &Launch) -> Result<(Command, Vec<PathBuf>)> {
+    let manifests = verify(launch)?;
     let executable = identity_path(&launch.executable, PathKind::Executable)?;
     let mut locked = OpenOptions::new()
         .mode(0o600)
@@ -84,10 +84,10 @@ pub(crate) fn prepare(launch: &Launch) -> Result<Command> {
                 .map_err(|_| Error::Io)?;
         }
     }
-    Ok(command)
+    Ok((command, manifests))
 }
 
-fn verify(launch: &Launch) -> Result<()> {
+fn verify(launch: &Launch) -> Result<Vec<PathBuf>> {
     if !identifier(&launch.model)
         || launch.model.contains('@')
         || (launch.engine == Engine::Sol && launch.model != "gpt-6.2-sol")
@@ -103,7 +103,10 @@ fn verify(launch: &Launch) -> Result<()> {
     }
     let home = identity_path(&launch.home, PathKind::Directory)?;
     let worktree = identity_path(&launch.worktree, PathKind::Directory)?;
-    if !separate(&home, &worktree) || !separate(&home, &launch.executable) {
+    if !separate(&home, &worktree)
+        || !separate(&home, &launch.executable)
+        || launch.executable.starts_with(&worktree)
+    {
         return Err(Error::InvalidLaunch);
     }
     let metadata = fs::metadata(&home).map_err(|_| Error::InvalidLaunch)?;
@@ -117,6 +120,7 @@ fn verify(launch: &Launch) -> Result<()> {
         return Err(Error::InvalidLaunch);
     }
     let mut ids = BTreeSet::new();
+    let mut manifests = Vec::new();
     for plugin in &launch.plugins {
         let (name, origin) = plugin.id.split_once('@').ok_or(Error::InvalidLaunch)?;
         if !identifier(name)
@@ -129,17 +133,22 @@ fn verify(launch: &Launch) -> Result<()> {
         match &plugin.source {
             Some(path) => {
                 let source = identity_path(path, PathKind::Directory)?;
-                if !separate(&source, &home)
-                    || (launch.engine == Engine::Claude && origin != "inline")
-                {
+                if !separate(&source, &home) || source.starts_with(&worktree) {
                     return Err(Error::InvalidLaunch);
+                }
+                if launch.engine == Engine::Claude {
+                    if origin != "inline" || !separate(&source, &worktree) {
+                        return Err(Error::InvalidLaunch);
+                    }
+                } else {
+                    manifests.push(local_marketplace(&source, name, origin, &worktree)?);
                 }
             }
             None if launch.engine == Engine::Claude && origin == "builtin" => {}
             None => return Err(Error::InvalidLaunch),
         }
     }
-    Ok(())
+    Ok(manifests)
 }
 
 fn separate(left: &Path, right: &Path) -> bool {
@@ -199,11 +208,19 @@ pub(crate) fn identifier(text: &str) -> bool {
 }
 
 /// Require a selected marketplace entry to refer to a trusted local directory.
-pub(crate) fn local_marketplace(root: &Path, plugin: &str, marketplace: &str) -> Result<PathBuf> {
+fn local_marketplace(
+    root: &Path,
+    plugin: &str,
+    marketplace: &str,
+    worktree: &Path,
+) -> Result<PathBuf> {
     let manifest = identity_path(
         &root.join(".agents/plugins/marketplace.json"),
         PathKind::File,
     )?;
+    if manifest.starts_with(worktree) {
+        return Err(Error::InvalidLaunch);
+    }
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -251,6 +268,9 @@ pub(crate) fn local_marketplace(root: &Path, plugin: &str, marketplace: &str) ->
     if normalized.as_os_str().is_empty() {
         return Err(Error::InvalidLaunch);
     }
-    identity_path(&root.join(normalized), PathKind::Directory)?;
+    let source = identity_path(&root.join(normalized), PathKind::Directory)?;
+    if !separate(&source, worktree) {
+        return Err(Error::InvalidLaunch);
+    }
     Ok(manifest)
 }

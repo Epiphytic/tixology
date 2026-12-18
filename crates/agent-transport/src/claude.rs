@@ -1,13 +1,13 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
 };
 
 use serde_json::{Value, json};
 
 use crate::{
-    Error, Launch, Result, TurnOutcome, native_id,
+    Engine, Error, Launch, Result, StartupReceipt, TurnOutcome, native_id,
     wire::{Budget, Wire},
 };
 
@@ -18,6 +18,12 @@ pub(crate) struct Claude {
     model: String,
     plugins: BTreeMap<String, Option<PathBuf>>,
     results: BTreeSet<String>,
+}
+
+struct InitIdentity {
+    session_id: String,
+    model: String,
+    plugins: BTreeSet<String>,
 }
 
 impl Claude {
@@ -33,6 +39,7 @@ impl Claude {
                 "--output-format",
                 "stream-json",
                 "--replay-user-messages",
+                "--forward-subagent-text",
                 "--no-session-persistence",
                 "--setting-sources",
                 "",
@@ -63,7 +70,8 @@ impl Claude {
         &mut self,
         wire: &mut Wire,
         budget: &mut Budget,
-    ) -> Result<(String, String, BTreeSet<String>)> {
+        home: &Path,
+    ) -> Result<StartupReceipt> {
         wire.send(
             &json!({
                 "type":"control_request","request_id":"startup","request":{"subtype":"initialize"}
@@ -77,15 +85,17 @@ impl Claude {
         {
             return Err(Error::Unsupported);
         }
-        let turn = self.submit(wire, budget, PROBE)?;
+        let (turn, identity) = self.send_prompt(wire, budget, PROBE)?;
         if self.wait(wire, budget, &turn)? != TurnOutcome::Succeeded {
             return Err(Error::Unsupported);
         }
-        Ok((
-            self.session.clone(),
-            self.model.clone(),
-            self.plugins.keys().cloned().collect(),
-        ))
+        Ok(StartupReceipt {
+            engine: Engine::Claude,
+            session_id: identity.session_id,
+            model: identity.model,
+            plugins: identity.plugins,
+            home: home.to_owned(),
+        })
     }
 
     pub(crate) fn submit(
@@ -94,6 +104,15 @@ impl Claude {
         budget: &mut Budget,
         prompt: &str,
     ) -> Result<String> {
+        self.send_prompt(wire, budget, prompt).map(|(turn, _)| turn)
+    }
+
+    fn send_prompt(
+        &self,
+        wire: &mut Wire,
+        budget: &mut Budget,
+        prompt: &str,
+    ) -> Result<(String, InitIdentity)> {
         let turn = uuid()?;
         wire.send(
             &json!({
@@ -102,28 +121,27 @@ impl Claude {
             }),
             budget,
         )?;
-        let mut verified_init = false;
+        let mut init = None;
         loop {
             let frame = read(wire, budget)?;
             let kind = frame["type"].as_str().ok_or(Error::Protocol)?;
             self.require_session(&frame)?;
             match kind {
                 "system" if frame["subtype"] == "init" => {
-                    if verified_init {
+                    if init.is_some() {
                         return Err(Error::Protocol);
                     }
-                    self.verify_init(&frame)?;
-                    verified_init = true;
+                    init = Some(self.verify_init(&frame)?);
                 }
                 "user" if frame["isReplay"] == true => {
-                    if !verified_init
-                        || frame["uuid"].as_str() != Some(&turn)
+                    let identity = init.ok_or(Error::Protocol)?;
+                    if frame["uuid"].as_str() != Some(&turn)
                         || !frame["parent_tool_use_id"].is_null()
                         || !same_prompt(&frame["message"], prompt)
                     {
                         return Err(Error::Protocol);
                     }
-                    return Ok(turn);
+                    return Ok((turn, identity));
                 }
                 "result" | "assistant" | "control_response" => return Err(Error::Protocol),
                 _ => {}
@@ -142,11 +160,11 @@ impl Claude {
             let frame = read(wire, budget)?;
             self.require_session(&frame)?;
             match frame["type"].as_str().ok_or(Error::Protocol)? {
-                "assistant" if frame["parent_tool_use_id"].is_null() => {
+                "assistant" => {
                     if frame["message"]["model"].as_str() != Some(&self.model) {
                         return Err(Error::IdentityMismatch);
                     }
-                    model_seen = true;
+                    model_seen |= frame["parent_tool_use_id"].is_null();
                 }
                 "result" => {
                     let result = native_id(&frame["uuid"])?;
@@ -183,8 +201,10 @@ impl Claude {
         Err(Error::Protocol)
     }
 
-    fn verify_init(&self, frame: &Value) -> Result<()> {
-        if frame["model"].as_str() != Some(&self.model) || frame["permissionMode"] != "dontAsk" {
+    fn verify_init(&self, frame: &Value) -> Result<InitIdentity> {
+        let session_id = native_id(&frame["session_id"])?;
+        let model = frame["model"].as_str().ok_or(Error::IdentityMismatch)?;
+        if model != self.model || frame["permissionMode"] != "dontAsk" {
             return Err(Error::IdentityMismatch);
         }
         let inventory = frame["plugins"].as_array().ok_or(Error::IdentityMismatch)?;
@@ -202,7 +222,11 @@ impl Claude {
         if seen.len() != self.plugins.len() {
             return Err(Error::IdentityMismatch);
         }
-        Ok(())
+        Ok(InitIdentity {
+            session_id,
+            model: model.to_owned(),
+            plugins: seen.into_iter().map(ToOwned::to_owned).collect(),
+        })
     }
 }
 

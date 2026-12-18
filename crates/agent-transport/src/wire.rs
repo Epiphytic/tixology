@@ -8,9 +8,11 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{Error, Result};
+use crate::{Error, MAX_PROMPT, Result};
 
-const MAX_FRAME: usize = 1024 * 1024;
+// A prompt byte can expand into a six-byte JSON escape. Claude echoes the
+// complete prompt in its acknowledgement, so the limit applies in both directions.
+const MAX_FRAME: usize = MAX_PROMPT * 6 + 4096;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 4096;
 

@@ -1,11 +1,13 @@
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use serde_json::{Value, json};
 
 use crate::{
-    Error, Launch, Result, TurnOutcome,
-    launch::local_marketplace,
-    native_id,
+    Error, Launch, Result, StartupReceipt, TurnOutcome, native_id,
     wire::{Budget, Wire},
 };
 
@@ -37,7 +39,8 @@ impl Codex {
         wire: &mut Wire,
         budget: &mut Budget,
         launch: &Launch,
-    ) -> Result<(String, String, BTreeSet<String>)> {
+        manifests: &[PathBuf],
+    ) -> Result<StartupReceipt> {
         let initialized = self.request(
             wire,
             budget,
@@ -47,20 +50,24 @@ impl Codex {
                 "capabilities":{"experimentalApi":true}
             }),
         )?;
-        if !same_path(&initialized["codexHome"], &launch.home.join("codex")) {
+        let codex_home = reported_path(&initialized["codexHome"]).ok_or(Error::IdentityMismatch)?;
+        if codex_home != launch.home.join("codex") {
             return Err(Error::IdentityMismatch);
         }
+        let home = codex_home
+            .parent()
+            .ok_or(Error::IdentityMismatch)?
+            .to_owned();
         wire.send(&json!({"method":"initialized","params":{}}), budget)?;
         let mut added = BTreeSet::new();
-        for plugin in &launch.plugins {
+        for (plugin, manifest) in launch.plugins.iter().zip(manifests) {
             let source = plugin.source.as_ref().ok_or(Error::InvalidLaunch)?;
             let (name, origin) = plugin.id.split_once('@').ok_or(Error::InvalidLaunch)?;
-            let manifest = local_marketplace(source, name, origin)?;
             if added.insert((source, origin)) {
                 let installed =
                     self.request(wire, budget, "marketplace/add", json!({"source":source}))?;
                 if installed["marketplaceName"].as_str() != Some(origin)
-                    || !same_path(&installed["installedRoot"], source)
+                    || reported_path(&installed["installedRoot"]).as_ref() != Some(source)
                 {
                     return Err(Error::IdentityMismatch);
                 }
@@ -89,7 +96,10 @@ impl Codex {
         )?;
         let model = receipt["model"].as_str().ok_or(Error::IdentityMismatch)?;
         if model != launch.model
-            || !same_path(&receipt["cwd"], &launch.worktree)
+            || receipt["thread"]
+                .get("model")
+                .is_some_and(|thread_model| thread_model.as_str() != Some(model))
+            || reported_path(&receipt["cwd"]).as_ref() != Some(&launch.worktree)
             || receipt["approvalPolicy"] != "never"
             || receipt["sandbox"]["type"] != "workspaceWrite"
             || receipt["sandbox"]["networkAccess"] != false
@@ -113,11 +123,13 @@ impl Codex {
         {
             return Err(Error::IdentityMismatch);
         }
-        Ok((
-            native_id(&receipt["thread"]["id"])?,
-            model.to_owned(),
+        Ok(StartupReceipt {
+            engine: launch.engine,
+            session_id: native_id(&receipt["thread"]["id"])?,
+            model: model.to_owned(),
             plugins,
-        ))
+            home,
+        })
     }
 
     pub(crate) fn inventory(
@@ -262,12 +274,10 @@ fn completion(params: &Value, session: &str, turn: &str) -> Result<TurnOutcome> 
     }
 }
 
-fn same_path(value: &Value, expected: &Path) -> bool {
-    value.as_str().is_some_and(|value| {
-        let path = Path::new(value);
-        path.is_absolute()
-            && path
-                .canonicalize()
-                .is_ok_and(|canonical| canonical == expected)
-    })
+fn reported_path(value: &Value) -> Option<PathBuf> {
+    let path = Path::new(value.as_str()?);
+    if !path.is_absolute() {
+        return None;
+    }
+    path.canonicalize().ok()
 }

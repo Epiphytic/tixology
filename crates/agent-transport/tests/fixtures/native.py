@@ -64,6 +64,9 @@ def sdk(command):
          uuid="stale" if mode == "wrong-ack" and rejected(prompt) else command["uuid"],
          message=command["message"])
     send(type="assistant", session_id=session, message={"model": "claude-sonnet-4-6"})
+    if mode == "wrong-child-model" and rejected(prompt) and "--forward-subagent-text" in sys.argv:
+        send(type="assistant", session_id=session, parent_tool_use_id="synthetic-tool",
+             message={"model": "wrong"})
     send(type="result", session_id="other" if mode == "wrong-completion" and rejected(prompt) else session,
          subtype="success", is_error=False,
          uuid="result-1" if mode == "duplicate-result" else f"result-{index}")
@@ -77,7 +80,7 @@ def rpc(command):
     if method == "initialized":
         return
     if method == "marketplace/add":
-        response = {"marketplaceName": "local", "installedRoot": str(Path.cwd().parent / "plugin")}
+        response = {"marketplaceName": "local", "installedRoot": params["source"]}
     if method == "plugin/installed":
         plugin = dict(id="fixture@local", name="fixture", enabled=installed, installed=installed)
         market = dict(name="local", path=str(Path.cwd().parent / "plugin" / "marketplace.json"), plugins=[plugin])
@@ -92,7 +95,8 @@ def rpc(command):
     if method == "thread/start":
         assert params["approvalPolicy"] == "never" and params["sandbox"] == "workspace-write"
         model = params["model"]
-        response = {"thread": {"id": "session-1"}, "model": "wrong" if mode == "wrong-model" else model,
+        response = {"thread": {"id": "session-1", "model": "wrong" if mode == "wrong-thread-model" else model},
+                    "model": "wrong" if mode == "wrong-model" else model,
                     "cwd": str(Path.cwd()), "approvalPolicy": "never",
                     "sandbox": {"type": "workspaceWrite", "networkAccess": False, "writableRoots": []}}
     if method == "turn/start":

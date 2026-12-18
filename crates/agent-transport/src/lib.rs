@@ -49,10 +49,16 @@ pub struct Plugin {
 
 #[derive(Clone, Debug)]
 pub struct StartupReceipt {
+    /// The launch backend. Sol is a Codex session reporting the pinned Sol model.
     pub engine: Engine,
+    /// The session identity reported by the native CLI.
     pub session_id: String,
+    /// The active model reported by the native CLI.
     pub model: String,
+    /// The installed plugin identities reported by the native CLI.
     pub plugins: BTreeSet<String>,
+    /// The launch home. Codex also reports its configuration directory inside
+    /// this home. Claude's native init does not report a home path.
     pub home: PathBuf,
 }
 
@@ -98,7 +104,8 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-const MAX_PROMPT: usize = 64 * 1024;
+// The signed brief, its envelope allowance, the role prompt, and two separators.
+pub(crate) const MAX_PROMPT: usize = 512 * 1024 + 128 + 1024 + 2;
 const MAX_TURNS: usize = 1024;
 
 pub struct Session {
@@ -120,7 +127,7 @@ enum Native {
 impl Session {
     /// Verify identity and consume a fresh home before allowing caller input.
     pub fn start(launch: &Launch) -> Result<Self> {
-        let mut command = launch::prepare(launch)?;
+        let (mut command, manifests) = launch::prepare(launch)?;
         let mut native = match launch.engine {
             Engine::Claude => Native::Claude(Claude::command(&mut command, launch)?),
             Engine::Codex | Engine::Sol => {
@@ -130,20 +137,14 @@ impl Session {
         };
         let mut wire = Wire::spawn(command)?;
         let mut budget = Budget::new(launch.startup_timeout);
-        let (session_id, model, plugins) = match &mut native {
-            Native::Codex(codex) => codex.start(&mut wire, &mut budget, launch)?,
-            Native::Claude(claude) => claude.start(&mut wire, &mut budget)?,
+        let startup = match &mut native {
+            Native::Codex(codex) => codex.start(&mut wire, &mut budget, launch, &manifests)?,
+            Native::Claude(claude) => claude.start(&mut wire, &mut budget, &launch.home)?,
         };
         Ok(Self {
             wire,
             native,
-            startup: StartupReceipt {
-                engine: launch.engine,
-                session_id,
-                model,
-                plugins,
-                home: launch.home.clone(),
-            },
+            startup,
             worktree: launch.worktree.clone(),
             turn_timeout: launch.turn_timeout,
             pending: None,

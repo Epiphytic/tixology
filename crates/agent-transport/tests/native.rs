@@ -1,6 +1,6 @@
 use std::{
     fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     time::{Duration, Instant},
 };
 
@@ -181,5 +181,107 @@ fn approvals_and_timeouts_poison_the_native_channel() {
                 1
             );
         }
+    }
+}
+
+#[test]
+fn refuses_executables_in_the_writable_worktree() {
+    for engine in [Engine::Codex, Engine::Claude] {
+        let mut fixture = Fixture::new(engine, "normal");
+        let nested = fixture.launch.worktree.join("mock");
+        fs::rename(&fixture.launch.executable, &nested).unwrap();
+        fixture.launch.executable = nested;
+        assert!(matches!(
+            Session::start(&fixture.launch),
+            Err(Error::InvalidLaunch)
+        ));
+        assert_eq!(fs::read_dir(&fixture.launch.home).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn refuses_plugin_sources_in_the_writable_worktree() {
+    for engine in [Engine::Codex, Engine::Claude] {
+        let mut fixture = Fixture::new(engine, "normal");
+        let source = fixture.launch.plugins[0].source.take().unwrap();
+        let nested = fixture.launch.worktree.join("plugin");
+        fs::rename(source, &nested).unwrap();
+        fixture.launch.plugins[0].source = Some(nested);
+        assert!(matches!(
+            Session::start(&fixture.launch),
+            Err(Error::InvalidLaunch)
+        ));
+        assert_eq!(fs::read_dir(&fixture.launch.home).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn refuses_marketplace_entries_that_resolve_to_the_writable_worktree() {
+    for alias in [false, true] {
+        let mut fixture = Fixture::new(Engine::Codex, "normal");
+        let root = fixture.launch.worktree.parent().unwrap().join("market");
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        let nested = root.join("work");
+        fs::rename(&fixture.launch.worktree, &nested).unwrap();
+        fixture.launch.worktree = nested;
+        let agents = root.join(".agents");
+        let marketplace = agents.join("plugins");
+        for path in [&agents, &marketplace] {
+            fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let path = if alias {
+            symlink(&fixture.launch.worktree, root.join("work-alias")).unwrap();
+            "./work-alias"
+        } else {
+            "./work"
+        };
+        let manifest = marketplace.join("marketplace.json");
+        fs::write(
+            &manifest,
+            format!(r#"{{"name":"local","plugins":[{{"name":"fixture","source":{{"source":"local","path":"{path}"}}}}]}}"#),
+        ).unwrap();
+        fs::set_permissions(manifest, fs::Permissions::from_mode(0o600)).unwrap();
+        fixture.launch.plugins[0].source = Some(root);
+        assert!(matches!(
+            Session::start(&fixture.launch),
+            Err(Error::InvalidLaunch)
+        ));
+        assert_eq!(fs::read_dir(&fixture.launch.home).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn conflicting_codex_thread_model_cannot_authorize_startup() {
+    for engine in [Engine::Codex, Engine::Sol] {
+        let fixture = Fixture::new(engine, "wrong-thread-model");
+        assert!(matches!(
+            Session::start(&fixture.launch),
+            Err(Error::IdentityMismatch)
+        ));
+    }
+}
+
+#[test]
+fn claude_checks_subagent_model_frames() {
+    let fixture = Fixture::new(Engine::Claude, "wrong-child-model");
+    let mut session = Session::start(&fixture.launch).unwrap();
+    let ack = session.submit(PROMPT).unwrap();
+    assert!(matches!(session.wait(&ack), Err(Error::Uncertain)));
+}
+
+#[test]
+fn transports_a_maximal_startup_brief_with_json_escaping() {
+    const STARTUP_BYTES: usize = 512 * 1024 + 128 + 1024 + 2;
+    let prompt = "\0".repeat(STARTUP_BYTES);
+    for engine in [Engine::Codex, Engine::Sol, Engine::Claude] {
+        let fixture = Fixture::new(engine, "normal");
+        let mut session = Session::start(&fixture.launch).unwrap();
+        assert!(matches!(
+            session.submit(&(prompt.clone() + "x")),
+            Err(Error::InvalidLaunch)
+        ));
+        let ack = session.submit(&prompt).unwrap();
+        assert_eq!(session.wait(&ack).unwrap().outcome, TurnOutcome::Succeeded);
+        assert_eq!(fixture.prompts().last(), Some(&prompt));
     }
 }
