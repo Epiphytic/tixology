@@ -131,6 +131,7 @@ pub struct Cluster {
     pub deletes: Vec<DeletePod>,
     next_uid: u64,
     pub drop_create: bool,
+    pub reject_create: bool,
     pub drop_delete: bool,
     pub hide_gone: bool,
 }
@@ -142,6 +143,9 @@ impl KubernetesApi for Cluster {
     fn create(&mut self, req: &CreatePod, deadline: Instant) -> Option<Snapshot> {
         assert!(Instant::now() < deadline);
         self.creates.push(req.clone());
+        if self.reject_create {
+            return None;
+        }
         self.next_uid += 1;
         let pod = Pod {
             worker: Worker {
@@ -170,6 +174,11 @@ impl KubernetesApi for Cluster {
         assert!(Instant::now() < deadline);
         let evidence = match self.pods.get(&req.address.name) {
             Some(pod) => Evidence::Pod(Box::new(pod.clone())),
+            None if self.reject_create
+                && self.creates.iter().any(|create| create.lookup == *req) =>
+            {
+                Evidence::NeverCreated
+            }
             None if !self.hide_gone => match self.gone.get(&req.address.name) {
                 Some(worker)
                     if req.uid.as_ref() == Some(&worker.uid) && worker.owner == req.owner =>
