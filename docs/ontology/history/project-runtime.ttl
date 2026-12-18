@@ -585,21 +585,21 @@ tx:managedModelSessionsChange a tx:PullRequest ;
     tx:workItem "plan-7f2e37bbedfdcbf86f65a8616b4e6956b1f6b101ebb542222faa22b784792e41" ;
     tx:follows tx:managedLaunchTemplatesChange ;
     tx:affects tx:managedResourceModel, tx:managedModelSessions, tx:verification, tx:repositoryOntologies ;
-    rdfs:comment "Add three libraries connecting a durable assignment queue to Tix authority checks and native Codex, Sol and Claude protocols. Document operator isolation and recovery responsibilities. Add the crates to unit tests and lint. Update both graphs and record the merge of PR 535." ;
-    tx:verification "With umask 0002, ten queue tests, eleven transport tests and eight session bridge tests passed. Synthetic identities and local protocol peers exercised the live grant issuer check, repeated inbox access and a canonical 512 KiB payload with heavy escaping. Seven split QA checks, formatting and strict Clippy on Rust 1.100.1 passed. Earlier CLI loopback checks preceded the final review changes." ;
+    rdfs:comment "Add three libraries connecting a durable assignment queue to Tix authority checks and native Codex, Sol and Claude protocols. Document operator isolation and recovery responsibilities. Add the crates to unit tests and lint. Require Codex and Sol to confirm temporary directory exclusions and pin the Claude subagent model. Update both graphs and record the merge of PR 538." ;
+    tx:verification "With umask 0002, ten queue tests, thirteen transport tests and eight session bridge tests passed. Synthetic identities and local protocol peers exercised the live grant issuer check, repeated inbox access and a canonical 512 KiB payload with heavy escaping. Seven split QA checks, formatting and strict Clippy on Rust 1.100.1 passed. In isolated Codex 0.178.0 loopback trials the baseline wrote to the worktree, TMPDIR and a temporary plugin directory. With both exclusions confirmed in the startup receipt, only the worktree write succeeded. Native Sol and Claude loopback checks confirmed startup, plugin and task receipts." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/540/files>,
-        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/docs/managed-services/adapters.md>,
-        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-adapters/tests/queue.rs>,
-        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-transport/tests/native.rs>,
-        <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-session/tests/session.rs>,
-        commit:f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2 .
+        <https://github.com/Epiphytic/tixology/blob/bc3442e84876abd899ded3fdb9596583c4728130/docs/managed-services/adapters.md>,
+        <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-adapters/tests/queue.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-session/tests/session.rs>,
+        commit:1467973c19954888e08311d840253936f57d0926 .
 
 tx:holdUncertainModelInput a tx:Decision ;
     rdfs:label "Reconcile uncertain native turns before resuming delivery" ;
     tx:recordedIn tx:managedModelSessionsChange ;
     tx:affects tx:managedModelSessions ;
     rdfs:comment "A missing reply can conceal an accepted turn. Commit the sending state before submission, preserve receipts and hold the queue on interruption to avoid automatic duplicate delivery." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/f4d0f3d4c6ec4aa4bd9fc757f28359a0f6ccd6f2/crates/agent-adapters/src/queue.rs> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1467973c19954888e08311d840253936f57d0926/crates/agent-adapters/src/queue.rs> .
 
 tx:history tx:includes tx:managedPtySessionsChange .
 
@@ -657,7 +657,9 @@ tx:history tx:includes tx:managedHostPlacementChange .
 
 tx:managedHostPlacementChange a tx:PullRequest ;
     rdfs:label "feat(placement): gate host wakes on capacity and exact signed claims" ;
-    tx:number 538 ; tx:state "open" ;
+    tx:number 538 ; tx:state "merged" ;
+    tx:mergeCommit commit:dadf0dedf6837bc65bf4886c2335a0b077996291 ;
+    tx:mergedAt "2026-12-18T08:41:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/538> ;
     tx:workItem "plan-afd8aca245a8317c7d0e296463b857e34f4c61d7ef5f33054bf03744bd46887d" ;
     tx:follows tx:managedStaticHostsChange, tx:attestedClaimEligibilityChange ;
