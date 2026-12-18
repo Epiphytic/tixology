@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use tixology::Node;
 
+use crate::graph_check::edit;
 use crate::{
     Db, Failure, Operation,
     authority::{APPROVE, READ, SUGGEST, WRITE, scoped_actions},
@@ -28,6 +29,7 @@ const MAX_DESCRIPTION_BYTES: usize = 16 * 1024;
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Change {
+    DependencyEdit(edit::Suggestion),
     TicketEdit {
         target_id: String,
         expected_version: i64,
@@ -536,6 +538,10 @@ impl Operation<'_> {
 
     fn prepare_proposal(&self, change: &Change) -> Result<(Scopes, Value), Failure> {
         match change {
+            Change::DependencyEdit(edit) => {
+                let plan = edit.prepare(self, false)?;
+                Ok((plan.scopes, plan.before))
+            }
             Change::OntologyPatch(_) => unreachable!(),
             Change::StagedOntologyEdit { .. } => Err(Failure::bad_request(
                 "staged ontology proposals must be submitted through an RDF upload",
@@ -771,6 +777,13 @@ impl Operation<'_> {
 
     fn plan_approval(&self, id: &str, change: Change) -> Result<Approval, Failure> {
         match change {
+            Change::DependencyEdit(edit) => {
+                let plan = edit.prepare(self, true)?;
+                if plan.scopes != self.load_proposal(id)?.scopes()? {
+                    return Err(Failure::new(409, "proposal scope changed"));
+                }
+                Ok(Approval::Dependencies(plan))
+            }
             Change::OntologyPatch(patch) => {
                 let (edit, graph, current) = self.resolve_patch(&patch, false)?;
                 if current != self.load_proposal(id)?.scopes()? {
@@ -861,6 +874,7 @@ impl Operation<'_> {
 
     fn apply_approval(&self, action: Approval) -> Result<Vec<Value>, Failure> {
         match action {
+            Approval::Dependencies(plan) => Ok(vec![plan.apply(self)?]),
             Approval::Create(node, document, priority) => {
                 let result = self.insert_validated_node(document, node, priority, None, None)?;
                 Ok(vec![json!({"id":result["id"],"version":result["version"]})])
@@ -905,6 +919,7 @@ impl Operation<'_> {
 }
 
 enum Approval {
+    Dependencies(edit::Plan),
     StagedRdf(String),
     Create(Node, Value, u8),
     Edit(StoredNode, UpdateNode),

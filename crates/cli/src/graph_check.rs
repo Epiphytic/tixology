@@ -17,6 +17,20 @@ mod dependencies;
 pub(super) enum Command {
     /// Print bounded upstream or downstream dependencies as JSON
     Dependencies(dependencies::Dependencies),
+    /// Submit a reviewed dependency edit for independent approval
+    ///
+    /// Preview with tix graph check --proposed FILE --json and copy dependency_revision.
+    /// Supply 1 to 100 distinct depends_on changes for one open, unassigned native task
+    /// outside managed workflows and phases. A separate writer with approval rights
+    /// reviews the proposal and runs tix approve ID.
+    Suggest {
+        /// Same changes file as graph check, or - for standard input
+        #[arg(long)]
+        proposed: PathBuf,
+        /// Exact dependency_revision from the preview
+        #[arg(long)]
+        expected_revision: String,
+    },
     /// Check completion of the current graph and an optional hypothetical edit
     #[command(
         after_long_help = "Read the current outcome with: tix graph check --json | jq -r '.current.outcome'"
@@ -25,6 +39,10 @@ pub(super) enum Command {
         /// JSON request body with hypothetical changes, or - for standard input
         #[arg(long)]
         proposed: Option<PathBuf>,
+        /// Skip N findings in each assessment (64 per page). Visibility refers to
+        /// read scope. Repeat against an unchanged graph using next_findings_offset.
+        #[arg(long)]
+        findings_offset: Option<u32>,
         /// Print the versioned JSON report (the default when stdout is redirected)
         #[arg(long, conflicts_with = "brief")]
         json: bool,
@@ -49,6 +67,7 @@ struct Assessment {
     findings: Vec<Finding>,
     #[serde(default)]
     findings_truncated: bool,
+    next_findings_offset: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -163,7 +182,14 @@ fn write_assessment(
         }
     }
     if assessment.findings_truncated {
-        writeln!(output, "  More findings omitted")?;
+        if let Some(offset) = assessment.next_findings_offset {
+            writeln!(
+                output,
+                "  More findings available with --findings-offset {offset}"
+            )?;
+        } else {
+            writeln!(output, "  More findings omitted")?;
+        }
     }
     Ok(())
 }
@@ -175,13 +201,47 @@ impl Command {
         project: &str,
         credentials: &Credentials,
     ) -> std::result::Result<(), CliError> {
-        let (proposed, json, brief) = match self {
+        let (proposed, findings_offset, json, brief) = match self {
             Self::Check {
                 proposed,
+                findings_offset,
                 json,
                 brief,
-            } => (proposed, json, brief),
+            } => (proposed, findings_offset, json, brief),
             Self::Dependencies(args) => return args.run(origin, project, credentials),
+            Self::Suggest {
+                proposed,
+                expected_revision,
+            } => {
+                if expected_revision.len() != 64
+                    || !expected_revision
+                        .bytes()
+                        .all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+                {
+                    return Err(input_error(
+                        "copy dependency_revision from tix graph check --proposed FILE --json",
+                    ));
+                }
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Edit {
+                    changes: Vec<serde_json::Value>,
+                }
+                let input: Edit =
+                    serde_json::from_slice(&read_json(&proposed).map_err(input_error)?)
+                        .map_err(input_error)?;
+                let body = serde_json::to_vec(&serde_json::json!({
+                    "kind":"dependency_edit","changes":input.changes,
+                    "expected_revision":expected_revision
+                }))
+                .map_err(input_error)?;
+                if body.len() > crate::MAX_BODY {
+                    return Err(input_error("dependency proposal exceeds 64 KiB"));
+                }
+                let request = Request::new(Method::POST, "/proposals", Some(body));
+                let url = request.url(origin, project).map_err(input_error)?;
+                return crate::send(request, url, credentials);
+            }
         };
         let body = match proposed {
             Some(path) => {
@@ -197,6 +257,17 @@ impl Command {
                 body
             }
             None => b"{}".to_vec(),
+        };
+        let body = if let Some(offset) = findings_offset {
+            let mut input: serde_json::Value =
+                serde_json::from_slice(&body).map_err(input_error)?;
+            if input.get("findings_offset").is_some() {
+                return Err(input_error("set findings_offset only once"));
+            }
+            input["findings_offset"] = offset.into();
+            serde_json::to_vec(&input).map_err(input_error)?
+        } else {
+            body
         };
         let request = Request::new(Method::POST, "/graph/check", Some(body));
         let result = read_graph(request, origin, project, credentials)?;
@@ -251,6 +322,27 @@ fn read_graph(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestion_needs_the_reviewed_revision() {
+        use clap::Parser;
+        let args = ["tix", "graph", "suggest", "--proposed", "edit.json"];
+        assert!(crate::Options::try_parse_from(args).is_err());
+        assert!(
+            crate::Options::try_parse_from(
+                args.into_iter()
+                    .chain(["--expected-revision", &"a".repeat(64)])
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn findings_offset_is_accepted() {
+        use clap::Parser;
+        crate::Options::try_parse_from(["tix", "graph", "check", "--findings-offset", "64"])
+            .unwrap();
+    }
 
     #[test]
     fn ux_stage_one_graph_preserves_output_and_exit_codes() {

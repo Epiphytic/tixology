@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{Failure, Operation, authority::READ, validate_id};
 
 pub(super) mod dependencies;
 mod diagnosis;
+pub(super) mod edit;
 pub(super) mod guard;
 mod snapshot;
 
@@ -16,25 +17,27 @@ const MAX_CHANGES: usize = 100;
 #[serde(deny_unknown_fields)]
 struct Input {
     changes: Option<Vec<Change>>,
+    #[serde(default)]
+    findings_offset: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Change {
+pub(super) struct Change {
     op: Edit,
     kind: Kind,
     from: String,
     to: String,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Edit {
     Add,
     Remove,
 }
 
-#[derive(Clone, Copy, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Serialize, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
     DependsOn,
@@ -90,11 +93,16 @@ impl Operation<'_> {
             let limited = unknown("complete", "snapshot_limit");
             return Ok(report(limited.clone(), input.changes.map(|_| limited)));
         };
-        let current = diagnosis::evaluate(snapshot.project(
-            &snapshot.edges,
-            self.req.now,
-            snapshot::DIAGNOSTIC_LIMITS,
-        ));
+        let current = diagnosis::evaluate_page(
+            input.findings_offset,
+            snapshot.project(&snapshot.edges, self.req.now, snapshot::DIAGNOSTIC_LIMITS),
+        );
+        let revision = input
+            .changes
+            .as_deref()
+            .map(|changes| edit::preview(self, &snapshot, changes))
+            .transpose()?
+            .flatten();
         let proposed = input
             .changes
             .map(|changes| {
@@ -117,13 +125,16 @@ impl Operation<'_> {
                         }
                     }
                 }
-                Ok(diagnosis::evaluate(snapshot.project(
-                    &edges,
-                    self.req.now,
-                    snapshot::DIAGNOSTIC_LIMITS,
-                )))
+                Ok(diagnosis::evaluate_page(
+                    input.findings_offset,
+                    snapshot.project(&edges, self.req.now, snapshot::DIAGNOSTIC_LIMITS),
+                ))
             })
             .transpose()?;
-        Ok(report(current, proposed))
+        let mut result = report(current, proposed);
+        if let Some(revision) = revision {
+            result["dependency_revision"] = json!(revision);
+        }
+        Ok(result)
     }
 }

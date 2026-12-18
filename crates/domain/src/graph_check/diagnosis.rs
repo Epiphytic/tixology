@@ -27,7 +27,12 @@ fn name(outcome: Outcome) -> &'static str {
     }
 }
 
-pub(super) fn evaluate(projection: Option<Projection>) -> Value {
+#[cfg(test)]
+fn evaluate(projection: Option<Projection>) -> Value {
+    evaluate_page(0, projection)
+}
+
+pub(super) fn evaluate_page(offset: u32, projection: Option<Projection>) -> Value {
     let Some(mut projection) = projection else {
         return unknown("complete", "snapshot_limit");
     };
@@ -47,7 +52,7 @@ pub(super) fn evaluate(projection: Option<Projection>) -> Value {
     let overall = findings
         .first()
         .map_or(Outcome::Feasible, |(_, outcome)| *outcome);
-    let truncated = findings.len() > MAX_FINDINGS;
+    let truncated = findings.len().saturating_sub(offset as usize) > MAX_FINDINGS;
 
     let mut links: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for rule in &projection.graph.rules {
@@ -74,13 +79,18 @@ pub(super) fn evaluate(projection: Option<Projection>) -> Value {
     }
     let findings: Vec<_> = findings
         .into_iter()
+        .skip(offset as usize)
         .take(MAX_FINDINGS)
         .map(|(goal, outcome)| describe(goal, outcome, &links, &projection.assumptions))
         .collect();
-    json!({
+    let mut result = json!({
         "outcome":name(overall), "visibility":"complete",
         "findings":findings, "findings_truncated":truncated
-    })
+    });
+    if truncated {
+        result["next_findings_offset"] = json!(offset as usize + MAX_FINDINGS);
+    }
+    result
 }
 
 type Links<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;

@@ -15,7 +15,7 @@ const MAX_TASKS: usize = 500;
 const MAX_PHASES: usize = 100;
 const MAX_RELATIONSHIPS: usize = 4_000;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Task {
     id: String,
     open: i64,
@@ -27,7 +27,7 @@ struct Task {
     scheduled_deferral: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct Phase {
     id: String,
     stage: Option<String>,
@@ -424,6 +424,24 @@ impl Snapshot {
             projection.rule(goal, requires);
         }
         Some(projection)
+    }
+}
+
+impl Snapshot {
+    pub(super) fn revision_material(&self) -> Result<Vec<u8>, Failure> {
+        let mut members = self
+            .members
+            .iter()
+            .map(|member| (&member.phase_id, &member.task_id))
+            .collect::<Vec<_>>();
+        members.sort_unstable();
+        serde_json::to_vec(&(
+            &self.tasks,
+            &self.phases,
+            members,
+            self.edges.iter().collect::<Vec<_>>(),
+        ))
+        .map_err(|_| Failure::internal())
     }
 }
 
