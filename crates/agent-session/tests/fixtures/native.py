@@ -15,6 +15,7 @@ for line in sys.stdin:
     if "--input-format" in sys.argv:
         session = sys.argv[sys.argv.index("--session-id") + 1]
         model = sys.argv[sys.argv.index("--model") + 1]
+        assert os.environ["CLAUDE_CODE_SUBAGENT_MODEL"] == model
         if msg["type"] == "control_request":
             print(json.dumps({"type": "control_response", "response": {
                 "subtype": "success", "request_id": msg["request_id"]}}), flush=True)
@@ -52,7 +53,11 @@ for line in sys.stdin:
         result = {
             "thread": {"id": "session-1"}, "model": msg["params"]["model"],
             "cwd": str(Path.cwd()), "approvalPolicy": "never",
-            "sandbox": {"type": "workspaceWrite", "networkAccess": False, "writableRoots": []},
+            "sandbox": {
+                "type": "workspaceWrite", "networkAccess": False, "writableRoots": [],
+                "excludeSlashTmp": "sandbox_workspace_write.exclude_slash_tmp=true" in sys.argv,
+                "excludeTmpdirEnvVar": "sandbox_workspace_write.exclude_tmpdir_env_var=true" in sys.argv,
+            },
         }
     elif method == "turn/start":
         text = msg["params"]["input"][0]["text"]

@@ -28,6 +28,10 @@ impl Codex {
             "web_search=\"disabled\"",
             "-c",
             "sandbox_workspace_write.network_access=false",
+            "-c",
+            "sandbox_workspace_write.exclude_slash_tmp=true",
+            "-c",
+            "sandbox_workspace_write.exclude_tmpdir_env_var=true",
             "app-server",
             "--listen",
             "stdio://",
@@ -95,15 +99,18 @@ impl Codex {
             }),
         )?;
         let model = receipt["model"].as_str().ok_or(Error::IdentityMismatch)?;
+        let sandbox = &receipt["sandbox"];
         if model != launch.model
             || receipt["thread"]
                 .get("model")
                 .is_some_and(|thread_model| thread_model.as_str() != Some(model))
             || reported_path(&receipt["cwd"]).as_ref() != Some(&launch.worktree)
             || receipt["approvalPolicy"] != "never"
-            || receipt["sandbox"]["type"] != "workspaceWrite"
-            || receipt["sandbox"]["networkAccess"] != false
-            || !receipt["sandbox"]["writableRoots"]
+            || sandbox["type"] != "workspaceWrite"
+            || sandbox["networkAccess"] != false
+            || sandbox["excludeSlashTmp"] != true
+            || sandbox["excludeTmpdirEnvVar"] != true
+            || !sandbox["writableRoots"]
                 .as_array()
                 .is_some_and(Vec::is_empty)
             || (launch.loopback.is_some() && receipt["modelProvider"] != "tix_loopback")

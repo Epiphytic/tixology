@@ -285,3 +285,25 @@ fn transports_a_maximal_startup_brief_with_json_escaping() {
         assert_eq!(fixture.prompts().last(), Some(&prompt));
     }
 }
+
+#[test]
+fn codex_requires_both_native_temporary_directory_exclusions() {
+    for engine in [Engine::Codex, Engine::Sol] {
+        for mode in ["allow-slash-tmp", "allow-tmpdir", "missing-temp-policy"] {
+            let fixture = Fixture::new(engine, mode);
+            assert!(matches!(
+                Session::start(&fixture.launch),
+                Err(Error::IdentityMismatch)
+            ));
+            assert!(fixture.prompts().is_empty());
+        }
+    }
+}
+
+#[test]
+fn claude_receives_the_pinned_subagent_model() {
+    let fixture = Fixture::new(Engine::Claude, "verify-subagent-pin");
+    let session = Session::start(&fixture.launch).unwrap();
+    assert_eq!(session.startup().model, CLAUDE_MODEL);
+    session.stop().unwrap();
+}

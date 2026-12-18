@@ -30,6 +30,7 @@ impl Claude {
     pub(crate) fn command(command: &mut Command, launch: &Launch) -> Result<Self> {
         let session = uuid()?;
         command
+            .env("CLAUDE_CODE_SUBAGENT_MODEL", &launch.model)
             .args([
                 "-p",
                 "--bare",

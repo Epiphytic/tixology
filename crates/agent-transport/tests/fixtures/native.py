@@ -9,7 +9,7 @@ import time
 allowed = {
     "PATH", "HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME",
     "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "TMPDIR",
-    "LANG", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "LANG", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "CLAUDE_CODE_SUBAGENT_MODEL",
     # The macOS system Python launcher generates build-tool variables after exec.
     "CPATH", "LIBRARY_PATH", "MANPATH", "SDKROOT", "__CF_USER_TEXT_ENCODING",
 }
@@ -37,6 +37,8 @@ def rejected(prompt):
 def sdk(command):
     global index
     session = sys.argv[sys.argv.index("--session-id") + 1]
+    if mode == "verify-subagent-pin":
+        assert os.environ["CLAUDE_CODE_SUBAGENT_MODEL"] == sys.argv[sys.argv.index("--model") + 1]
     if command["type"] == "control_request":
         send(type="control_response", response={"subtype": "success", "request_id": command["request_id"]})
         return
@@ -99,6 +101,11 @@ def rpc(command):
                     "model": "wrong" if mode == "wrong-model" else model,
                     "cwd": str(Path.cwd()), "approvalPolicy": "never",
                     "sandbox": {"type": "workspaceWrite", "networkAccess": False, "writableRoots": []}}
+        if mode != "missing-temp-policy":
+            response["sandbox"]["excludeSlashTmp"] = (
+                "sandbox_workspace_write.exclude_slash_tmp=true" in sys.argv and mode != "allow-slash-tmp")
+            response["sandbox"]["excludeTmpdirEnvVar"] = (
+                "sandbox_workspace_write.exclude_tmpdir_env_var=true" in sys.argv and mode != "allow-tmpdir")
     if method == "turn/start":
         prompt = params["input"][0]["text"]
         observe(prompt)

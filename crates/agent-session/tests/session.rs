@@ -348,9 +348,10 @@ fn bootstrap_authority_accepts_the_full_tix_payload_limit() {
 }
 
 #[test]
-fn bridges_sol_and_claude_with_pinned_external_plugins() {
+fn bridges_codex_sol_and_claude_with_pinned_external_plugins() {
     use tixology_agent_session::ManagedSession;
     for (engine, model, id) in [
+        (Engine::Codex, "gpt-6.2", "fixture@local"),
         (Engine::Sol, "gpt-6.2-sol", "fixture@local"),
         (Engine::Claude, "claude-sonnet-4-6", "fixture@inline"),
     ] {
@@ -358,7 +359,7 @@ fn bridges_sol_and_claude_with_pinned_external_plugins() {
         let root = fixture._dir.path().canonicalize().unwrap();
         let path = root.join("plugin");
         fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
-        if engine == Engine::Sol {
+        if matches!(engine, Engine::Codex | Engine::Sol) {
             let manifest = path.join(".agents/plugins");
             fs::DirBuilder::new()
                 .mode(0o700)
@@ -387,6 +388,7 @@ fn bridges_sol_and_claude_with_pinned_external_plugins() {
         )
         .unwrap();
         let startup = session.start(&fixture.signed_brief()).unwrap();
+        assert_eq!(startup.engine, engine);
         assert_eq!(startup.model, model);
         assert!(startup.plugins.contains(id));
         session.enqueue("turn", "operator input").unwrap();
