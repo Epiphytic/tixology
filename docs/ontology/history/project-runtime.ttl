@@ -1026,3 +1026,20 @@ tx:managedProviderConformanceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/qa/provider-conformance/tests/static.rs>,
         <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/qa/provider-conformance/tests/matrix/optional.rs>,
         <https://github.com/Epiphytic/tixology/blob/d4289833077ae4e08d41a87a8550dfbd18100d5f/qa/test_split_qa.py> .
+
+tx:history tx:includes tx:adoptedOrphanShutdownCheck .
+
+tx:adoptedOrphanShutdownCheck a tx:PullRequest ;
+    rdfs:label "test(agent-transport): reap the adopted orphan before verifying shutdown" ;
+    tx:number 565 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/565> ;
+    tx:follows tx:phaseRelease1440AfterStagedReadFix ;
+    tx:affects tx:managedSessionRecovery, tx:managedModelSessions, tx:repositoryOntologies ;
+    rdfs:comment "Exercise a temporarily unreadable orphan identity in the Linux fixture. Reap only the known child and check its exit status before verifying shutdown. Keep production identity verification unchanged. Document the recovery test and record the merge of PR 563." ;
+    tx:verification "Linux ARM64 release job 155137964302 reported IdentityMismatch. The unchanged test passed 100 ordinary runs. Setting PR_SET_DUMPABLE to zero reproduced the failure class. The exact CI cause remains unknown. At 692b6167 the deterministic fixture passed 100 Linux runs in 4.588 seconds. At 8051ae3b the test checks the captured result after reaping. A targeted Linux root run confirmed the live group returned Ok(false). Nonroot coverage confirmed IdentityMismatch. All 21 transport tests, strict Clippy and formatting passed on macOS and Linux ARM64." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/565/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964302>,
+        <https://github.com/Epiphytic/tixology/blob/6b3daad7920290d11516448539476150c2fe90f7/crates/agent-transport/tests/native.rs#L413>,
+        <https://github.com/Epiphytic/tixology/blob/692b61676807e1dfeb38ea9906fc38ac66ec1492/crates/agent-transport/tests/native.rs#L368-L483>,
+        <https://github.com/Epiphytic/tixology/blob/8051ae3bcaac6d2a7a74685a9ca8b7aada8767bb/crates/agent-transport/tests/native.rs#L368-L485>,
+        <https://github.com/Epiphytic/tixology/blob/8051ae3bcaac6d2a7a74685a9ca8b7aada8767bb/crates/agent-transport/tests/fixtures/native.py#L159-L162> .
