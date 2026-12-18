@@ -3737,7 +3737,9 @@ tx:phaseRelease1430 a tx:PullRequest ;
 
 tx:phaseRelease1430AfterLintCheck a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.43.0" ;
-    tx:number 517 ; tx:state "open" ;
+    tx:number 517 ; tx:state "merged" ;
+    tx:mergeCommit commit:0903cdde4e364325287f93104571f1f59c5c3a34 ;
+    tx:mergedAt "2026-12-18T04:21:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/517> ;
     tx:follows tx:managedReleaseLintCheck ;
     tx:supersedes tx:phaseRelease1430 ;

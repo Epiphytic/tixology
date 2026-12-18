@@ -259,3 +259,29 @@ tx:boundManagedFixtureAudit a tx:Decision ;
     rdfs:comment "A valid resource IRI can encode credential text. Compare the synthetic exports with an explicit public identifier list and reject unexpected text even in comments. Check the complete vocabulary source including labels and comments. Production hosts remain responsible for choosing public IDs independently of credentials." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/qa/tests/managed_resources/credential_audit.rs>,
         <https://github.com/Epiphytic/tixology/blob/ecb93078a7527125cf8a203d0c335173070aa21f/docs/managed-services/milestone-01.md> .
+
+tx:history tx:includes tx:managedOperationJournalChange .
+
+tx:managedOperationJournalChange a tx:PullRequest ;
+    rdfs:label "feat(agent): journal managed operations and reconcile interrupted effects" ;
+    tx:number 518 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/518> ;
+    tx:workItem "plan-3c701c556910eee58a7ff2ee18e31f52fdfc745767e590c3bcb4cdbb44bf4f8e" ;
+    tx:follows tx:managedServiceContractQualification ;
+    tx:affects tx:managedEventContracts, tx:managedOperationJournal, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a local Unix SQLite journal for signed commands, effect attempts, receipts and delivery. Validate the journal identity, schema, replay records and relationships between commands, receipts, outgoing messages and evidence on reopen. Include journal tests, formatting and Clippy in split QA. Update both graphs and record the merge of PR 517. Combine workflow specification comments to recover 13 statements while preserving every paragraph on its subject and every other triple." ;
+    tx:verification "All 21 journal tests and seven split QA tests passed, along with formatting and strict Clippy. The crash fixture used SIGKILL at nine boundaries with local effect and receiver doubles. Tests covered competing claims and rejection of inconsistent stored operations. The separate release profile measured five committed transitions per command with full synchronization on an Apple M5 Max. For 16 commands with 512-byte payloads, median and p99 were 21.9 and 24.5 milliseconds. For 128 commands with 65536-byte payloads, median and p99 were 44.4 and 69.4 milliseconds, filling 256 record slots. These samples exclude remote calls." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/518/files>,
+        <https://github.com/Epiphytic/tixology/blob/e9c7d04736333335139e77d3cff545d7c76bd611/crates/agent-journal/tests/ops_crash.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e9c7d04736333335139e77d3cff545d7c76bd611/crates/agent-journal/tests/ops_consistency.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e9c7d04736333335139e77d3cff545d7c76bd611/crates/agent-journal/tests/ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e9c7d04736333335139e77d3cff545d7c76bd611/qa/test_split_qa.py>,
+        commit:e9c7d04736333335139e77d3cff545d7c76bd611 .
+
+tx:holdInterruptedJournalAttempts a tx:Decision ;
+    rdfs:label "Require evidence before retrying interrupted effects and deliveries" ;
+    tx:recordedIn tx:managedOperationJournalChange ;
+    tx:affects tx:managedOperationJournal ;
+    rdfs:comment "An external system may have accepted an action before the caller lost its response. Persist the attempt before dispatch and reconcile it with independently verified evidence. A timeout cannot prove absence. Keep the watermark outside the database and reconcile any interval beyond it before resuming from an older copy." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e9c7d04736333335139e77d3cff545d7c76bd611/docs/managed-services/journal.md>,
+        <https://github.com/Epiphytic/tixology/blob/e9c7d04736333335139e77d3cff545d7c76bd611/crates/agent-journal/src/ops/effects.rs> .

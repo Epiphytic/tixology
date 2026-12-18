@@ -50,7 +50,8 @@ that every effect and delivery completed.
 
 | Durable observation | Safe action |
 | --- | --- |
-| Pending command | Recheck Tix intent, obtain signed input and claim with current authority and deadline. |
+| Pending command at attempt 32 | Preserve the evidence for operator review. The journal refuses further attempts. |
+| Pending command below attempt 32 | Recheck Tix intent, obtain signed input and claim with current authority and deadline. |
 | Held command | Read the attempt with `held_effect`. Query the external system without dispatching. |
 | Confirmed result | Recover the outgoing receipt. Do not execute the command again. |
 | Held delivery | Read the attempt with `held_delivery` and check the receiver for the message ID. |
