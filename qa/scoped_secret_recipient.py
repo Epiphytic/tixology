@@ -43,6 +43,7 @@ def exercise(origin, signer, cli, broker, root):
     project = "scoped-recipient"
     worker = public(signer, 3)
     manager = public(signer, 2)
+    trusted = public(signer, 5)
     names = ("build", "publish")
 
     def send(method, route, body=None, *, expect=200, actor=1):
@@ -56,12 +57,43 @@ def exercise(origin, signer, cli, broker, root):
         "expected_revision": 0, "enabled": True, "references": {name: name for name in names},
         "defaults": {f"/task/{name}/": [name] for name in names},
     })
+    from worker_selection import selection_query
+    constrained = {"harness": "codex", "custom.cpu": "fast"}
+    matching = {"version": 1, "capabilities": constrained}
+    alternate = {"version": 1, "capabilities": {"harness": "claude"}}
+    alternate_key = public(signer, 4)
+    send("POST", "/grants", {"id": "alternate", "parent_id": "root-task", "recipient": alternate_key,
+                             "branch": "/task/", "actions": ["read", "claim"]}, expect=201)
     leases = {}
     for name in (*names, "plain", "expiry"):
         path = "/task/build/expiry/" if name == "expiry" else f"/task/{name}/"
-        send("POST", "/nodes", {"id": name, "path": path, "title": name}, expect=201)
-        if name != "expiry":
-            leases[name] = send("POST", f"/tasks/{name}/claim", {"lease_seconds": 120}, actor=3)
+        document = {"execution_requirements": constrained} if name == "build" else {}
+        send("POST", "/nodes", {"id": name, "path": path, "title": name, "document": document}, expect=201)
+    ready = "/tasks/ready"
+    def available(actor, selection=None):
+        route = selection_query(ready, selection) if selection else ready
+        return {task["id"] for task in send("GET", route, actor=actor)}
+
+    assert available(3) == {"plain", "publish", "expiry"}
+    assert available(4, alternate) == available(3)
+    start = time.monotonic()
+    for _ in range(20):
+        assert available(3, matching) == {"plain", "publish", "expiry", "build"}
+    print(f"20 matching scans over 4 tasks: {(time.monotonic() - start) * 1000:.1f} ms")
+    send("POST", "/tasks/build/claim", {"lease_seconds": 60, "worker_selection": alternate}, actor=4, expect=409)
+    override = alternate | {"ignore_preferences": True}
+    leases["build"] = send("POST", "/tasks/build/claim", {"lease_seconds": 120, "worker_selection": matching}, actor=3)
+    handoff = {"parent_id": "build", "idempotency_key": "handoff-test", "assignee": alternate_key,
+               "task": {"id": "child", "path": "/task/build/child/", "title": "Second worker",
+                        "document": {"execution_requirements": constrained}},
+               "grants": [{"id": "child-worker", "parent_id": "root-task", "branch": "/task/build/child/",
+                           "actions": ["read", "claim"]}]}
+    send("POST", "/tasks/handoff", handoff, expect=201)
+    send("POST", "/tasks/child/claim", {"lease_seconds": 60, "worker_selection": alternate}, actor=4, expect=409)
+    second = send("POST", "/tasks/child/claim", {"lease_seconds": 120, "worker_selection": override}, actor=4)
+    assert leases["build"]["generation"] != second["generation"]
+    for name in ("publish", "plain"):
+        leases[name] = send("POST", f"/tasks/{name}/claim", {"lease_seconds": 120}, actor=3)
 
     workspace = root / "workspace"
     settings = root / "settings"
@@ -85,17 +117,21 @@ def exercise(origin, signer, cli, broker, root):
         source = private(settings / f"{name}.json", json.dumps({"bundle": {"value": values[name]}}))
         fixture_inputs.add(source)
         recipe_text.append(f'<urn:fixture:{name}> r:reference "{name}" ; r:version "v1" ; '
-                           f'r:recipient "{worker}" ; r:scopedRecipient "true" ; '
+                           f'r:recipient "{worker}" ; r:recipient "{trusted}" ; r:scopedRecipient "true" ; '
                            f'r:preemptive "{str(name == "build").lower()}" ; r:file "{source}" .')
         scope = {"scope_kind": "project", "scope_path": "", "reference": name}
         send("POST", "/secrets/designate", scope | {"manager": manager, "max_ttl": 60,
-                                                   "purpose": name, "recipients": [worker]})
+                                                   "purpose": name, "recipients": [worker, trusted]})
         checkout.append(scope | {"ttl": 60})
     recipes = private(settings / "recipes.ttl", "\n".join(recipe_text))
     checkouts = private(settings / "checkout.json", json.dumps(checkout))
     env = {"HOME": str(workspace), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(root / "manager-state"),
            "XDG_CONFIG_HOME": str(root / "worker-config"), "PYTHONDONTWRITEBYTECODE": "1",
-           "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_PROJECT": project, "TIXOLOGY_PROFILE": "fixture"}
+           "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_PROJECT": project, "TIXOLOGY_PROFILE": "fixture", "TIX_TEST_LEASE_STORE": str(root / "lease-store"),
+           "TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE": "1"}
+    if codex := os.getenv("TIX_QA_CODEX"):
+        env.update(TIX_QA_CODEX=codex, CODEX_HOME=str(workspace / "codex"))
+        Path(env["CODEX_HOME"]).mkdir(mode=0o700)
     manager_env = {**env, "HOME": str(settings), "TIXOLOGY_SECRET_KEY": f"{2:064x}"}
     manager_env.pop("TIXOLOGY_PROFILE")
     logs = []
@@ -105,11 +141,12 @@ def exercise(origin, signer, cli, broker, root):
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **options)
 
     def run(phase, ticket, endpoint=None, selected=policy, on_ready=None):
-        lease = leases[ticket]
+        lease = leases.get(ticket) if ticket.startswith("codex-") else leases[ticket]
         fd = endpoint.fileno() if endpoint else -1
         child_args = [sys.executable, str(Path(__file__).resolve()), "--child", phase, str(cli),
-                      ticket, lease["generation"], str(lease["revision"]), str(selected), str(fd)]
-        worker_env = {**env, "XDG_STATE_HOME": str(root / "worker-state"), "TIX_TEST_SESSION_KEY": "3",
+                      ticket, lease["generation"] if lease else "", str(lease["revision"]) if lease else "",
+                      str(selected), str(fd)]
+        worker_env = {**env, "XDG_STATE_HOME": str(root / "worker-state"), "TIX_TEST_SESSION_KEY": "5" if ticket == "trusted" else "3",
                       "TIX_TEST_SESSION_COMMAND": json.dumps(child_args)}
         started = time.monotonic()
         with subprocess.Popen([broker, "--exact", "session::tests::isolated_exact_claim_session", "--nocapture"],
@@ -134,34 +171,49 @@ def exercise(origin, signer, cli, broker, root):
                 raise
         out = prefix.decode() + out
         logs.append(out + err)
-        assert session.returncode == 0, (phase, session.returncode, out, err)
+        assert session.returncode == 0, (phase, session.returncode)
         print(f"{phase} {ticket}: {(time.monotonic() - started) * 1000:.1f} ms", flush=True)
         return out
 
+    def gate():
+        check = subprocess.run([cli, "secrets", "task-readiness", "build", "--worker", worker],
+                               cwd=workspace, capture_output=True, text=True, timeout=8,
+                               env=manager_env | {"TIXOLOGY_SECRET_KEY": f"{1:064x}"})
+        logs.append(check.stdout + check.stderr)
+        return json.loads(check.stdout)["status"]
+
+    assert gate() != "ready"
     with ExitStack() as stack:
         provider = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
         stack.callback(lambda: logs.extend(finish(provider)))
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline and provider.poll() is None:
-            status = send("POST", "/tasks/build/secret-readiness", {"worker": worker})
-            if status["references"][0].get("checkout_generation"):
+            if gate() == "ready":
                 break
             time.sleep(0.1)
         else:
-            raise AssertionError(("scoped provider never acquired checkout", provider.poll(), finish(provider)))
+            raise AssertionError(("scoped provider never acquired checkout", provider.poll()))
         left, right = socket.socketpair()
         stack.enter_context(left)
         with right:
             controller = child("secrets", "recipient-controller", "--fd", str(right.fileno()),
                                "--recipes", recipes, "--policy-sha256", checksum, pass_fds=(right.fileno(),))
         stack.callback(lambda: logs.extend(finish(controller)))
-        # Provider readiness is confirmed separately via the supervised manager.
-        time.sleep(0.3)
+        send("POST", "/tasks/build/secret-readiness", {"worker": worker}, actor=3, expect=403)
+        denied = send("POST", "/tasks/child/secret-readiness", {"worker": alternate_key})
+        assert denied["references"][0]["status"] != "ready", denied
         run("plain", "plain")
         run("denied", "build")
         run("denied", "build", left, wrong)
         for name in names:
-            run("consume", name, left)
+            if env.get("TIX_QA_CODEX"):
+                probe = "codex-" + name
+                send("POST", "/nodes", {"id": probe, "path": f"/task/{name}/{probe}/", "title": probe,
+                                        "document": {"execution_requirements": constrained}}, expect=201)
+                transcript = run("consume", probe, left)
+                assert "Codex sandbox confirmed" in transcript
+            else:
+                run("consume", name, left)
             assert paths[name].read_text() == values[name]
         death = run("death", "publish", left)
         [socket_path] = [Path(line.removeprefix("closed-parent ")) for line in death.splitlines()
@@ -175,11 +227,32 @@ def exercise(origin, signer, cli, broker, root):
         run("expiry", "expiry", left)
 
         def takeover():
-            replacement = send("POST", "/tasks/build/force", {"lease_seconds": 60})
+            replacement = send("POST", "/tasks/build/force", {"lease_seconds": 60, "worker_selection": matching})
             assert replacement["generation"] != leases["build"]["generation"]
 
         run("takeover", "build", left, on_ready=takeover)
         run("denied", "build", left)
+        definition = {"type": "label", "matching": "any", "mode": "mandatory",
+                      "allowed_values": ["metal", "cpu"]}
+        send("PUT", "/eligibility-policy", {"version": 1, "expected_revision": 0,
+                                            "fields": {"project.renderer": definition}})
+        send("POST", "/nodes", {"id": "trusted", "path": "/task/publish/trusted/", "title": "Trusted",
+                                 "document": {"execution_requirements": {"project.renderer": "metal"}}}, expect=201)
+        selection = {"version": 1, "capabilities": {"project.renderer": "metal"}, "ignore_preferences": True}
+        request = {"lease_seconds": 60, "worker_selection": selection}
+        send("POST", "/grants", {"id": "trusted-session", "parent_id": "root-task", "recipient": trusted,
+                                 "branch": "/task/publish/trusted/", "actions": ["read", "claim"]}, expect=201)
+        send("POST", "/tasks/trusted/claim", request, actor=5, expect=409)
+        route = "/eligibility-policy/sessions/" + trusted
+        send("PUT", route, {"worker": alternate_key, "branch": "/task/publish/trusted/",
+                            "policy_revision": 1, "capabilities": {"project.renderer": "metal"},
+                            "ttl_seconds": 45})
+        leases["trusted"] = send("POST", "/tasks/trusted/claim", request, actor=5)
+        run("revoke", "trusted", left, on_ready=lambda: send("POST", route + "/revoke"))
+        run("denied", "trusted", left)
+        logs.extend(finish(provider))
+        assert gate() != "ready"
+        run("denied", "publish", left)
     for value in values.values():
         assert all(value not in item for item in logs), "canary appeared in output"
         for path in root.rglob("*"):
@@ -188,6 +261,15 @@ def exercise(origin, signer, cli, broker, root):
 
 
 def driver(phase, cli, ticket, generation, revision, policy, fd):
+    reference = ticket.removeprefix("codex-")
+    if reference != ticket:
+        proof = Path.cwd() / (ticket + ".json")
+        receipt = json.loads(subprocess.check_output([
+            cli, "claim", ticket, "--lease-seconds", "90", "--turn-binding", str(proof),
+            "--worker-capabilities", json.dumps({"harness": "codex", "custom.cpu": "fast"}),
+        ], timeout=10))
+        generation, revision = receipt["generation"], receipt["revision"]
+        os.environ["TIXOLOGY_TURN_BINDING"] = str(proof)
     binding = {"ticket": ticket, "generation": generation}
     config = (Path(policy), int(fd)) if int(fd) > 2 else None
     if config:
@@ -197,7 +279,7 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
             if phase == "plain":
                 assert session.receipt is None
                 return
-            assert phase in {"consume", "death", "expiry", "takeover"}, "unauthorized worker acquired a recipient"
+            assert phase in {"consume", "death", "expiry", "takeover", "revoke"}, "unauthorized worker acquired a recipient"
             assert session.receipt is not None
             path = session.receipt["path"]
             env = {**os.environ, managed_secrets.SOCKET: path,
@@ -209,16 +291,24 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
                 assert not result.stdout and (code != 0 or not result.stderr), "unexpected consumer output"
 
             invoke("recipient-probe")
+            if phase == "consume" and (codex := env.get("TIX_QA_CODEX")):
+                from codex_preflight import signing_preflight
+                _, env = session.configure(
+                    [codex, "exec", "--strict-config", "--sandbox", "read-only", "Preflight only"],
+                    env, cli,
+                    lambda *args, **kw: signing_preflight(*args, **kw, verified_brief=True))
+                print("Codex sandbox confirmed", flush=True)
+
             if phase == "death":
                 print(f"closed-parent {path}", flush=True)
                 os._exit(0)
-            if phase in {"expiry", "takeover"}:
+            if phase in {"expiry", "takeover", "revoke"}:
                 print("custody-ready", flush=True)
                 assert session.process.wait(timeout=12) in (0, 1)
             else:
-                invoke("consume", "publish" if ticket == "build" else "build", code=1)
+                invoke("consume", "publish" if reference == "build" else "build", code=1)
                 invoke("exec", ticket, "--", "/usr/bin/false", code=2)
-                invoke("consume", ticket)
+                invoke("consume", reference)
         assert not Path(path).exists()
     except ValueError:
         if phase != "denied":
