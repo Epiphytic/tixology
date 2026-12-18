@@ -810,6 +810,7 @@ dependencies = [
  "serde_yaml_ng",
  "sha2",
  "tixology-identity",
+ "tixology-ontology",
  "tixology-workflow",
  "tungstenite",
 ]
@@ -828,6 +829,16 @@ dependencies = [
  "sha2",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "tixology-ontology"
+version = "0.1.0"
+dependencies = [
+ "oxrdf",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
 ]
 
 [[package]]

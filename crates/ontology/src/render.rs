@@ -398,7 +398,7 @@ fn rdf(project: &str, graph: Graph) -> Rdf {
     rdf
 }
 
-fn iri_segment(value: &str) -> String {
+pub(super) fn iri_segment(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         match byte {

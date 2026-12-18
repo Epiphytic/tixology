@@ -6,3 +6,6 @@ pub mod navigation;
 mod render;
 #[cfg(feature = "render")]
 pub use render::{RenderError, render};
+
+#[cfg(feature = "render")]
+pub mod managed_resources;
