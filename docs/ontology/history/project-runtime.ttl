@@ -1063,3 +1063,18 @@ tx:turnHistoryIndexRewindRepair a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/9dc1ae157216e11053a3156fbedd45dbddbee6c1/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/9dc1ae157216e11053a3156fbedd45dbddbee6c1/crates/worker/tests/local.py#L904-L934>,
         commit:9dc1ae157216e11053a3156fbedd45dbddbee6c1 .
+
+tx:history tx:includes tx:launchdStartupLockIsolationChange .
+
+tx:launchdStartupLockIsolationChange a tx:PullRequest ;
+    rdfs:label "test(agentd): isolate launchd startup lock assertions" ;
+    tx:number 579 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/579> ;
+    tx:workItem "finding-2ef03aaafe6ee4e4069e343f0a2517c72669dd0ed09a401706b41a5804188506" ;
+    tx:follows tx:phaseRelease1450 ;
+    tx:affects tx:localAgentListenerService, tx:repositoryOntologies ;
+    rdfs:comment "Linux ARM64 release job 155507167782 reported EAGAIN during lock acquisition. Isolate the fixture because a sibling test can retain a lock descriptor between fork and exec. Require a completion marker to detect an empty test selection. Preserve daemon behavior, link the fixture and record the merge of PR 576." ;
+    tx:verification "The zero-test regression failed before the check and passed afterward. The locked agentd suite and strict Clippy passed on macOS ARM64." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50401993024/job/155507167782>,
+        <https://github.com/Epiphytic/tixology/blob/d9e57109e377a7410f5d8265e10c3a07c67694e5/crates/agentd/src/daemon_cli.rs>,
+        <https://github.com/Epiphytic/tixology/pull/579/files> .
