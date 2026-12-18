@@ -37,6 +37,7 @@ mod imports;
 mod knowledge_memory;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 mod knowledge_policy;
+mod managed_stream;
 mod manifest_registry;
 pub use imports::{mirror_delivery, schema_shapes};
 pub mod mirror_github;
@@ -112,6 +113,7 @@ mod workflow_schedule;
 #[cfg(feature = "workflow-role-preview")]
 mod workflow_task_authorization_preview;
 
+pub use managed_stream::authorize_managed_stream_read;
 pub use tasks::{next_deadline, reap_expired};
 pub use watch::{
     WatchEvent, WatchFilter, authorize_federated_watch, authorize_federated_watch_event,
@@ -296,6 +298,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0125_project_eligibility_policy.sql"),
     include_str!("../../../migrations/0126_dispatch_waiter_eligibility.sql"),
     include_str!("../../../migrations/0127_claim_eligibility_sessions.sql"),
+    include_str!("../../../migrations/0128_managed_task_streams.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -368,6 +371,14 @@ fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
     if route.starts_with("dashboard/") {
         return 2048;
+    }
+    if method == "POST"
+        && matches!(
+            route.split('/').collect::<Vec<_>>().as_slice(),
+            ["tasks", _, "managed-events"] | ["tasks", _, "managed-events", "checkpoint"]
+        )
+    {
+        return tixology_identity::managed_stream::MAX_SIGNED_BYTES;
     }
     if method == "POST" && route.starts_with("memory/") {
         return knowledge_memory::MAX_MEMORY_INPUT_BYTES;
@@ -553,6 +564,16 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    match (req.method.as_str(), parts) {
+        ("GET", ["tasks", task, "managed-events"]) => return operation.replay_managed_stream(task),
+        ("POST", ["tasks", task, "managed-events"]) if req.route == path => {
+            return operation.publish_managed_stream_event(task);
+        }
+        ("POST", ["tasks", task, "managed-events", "checkpoint"]) if req.route == path => {
+            return operation.publish_managed_stream_checkpoint(task);
+        }
+        _ => {}
+    }
     let created = match (req.method.as_str(), parts) {
         ("POST", ["dashboard", "invitations", "issue"]) if req.route == path => true,
         (

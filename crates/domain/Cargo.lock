@@ -875,6 +875,7 @@ version = "0.1.0"
 dependencies = [
  "oxrdf",
  "oxttl",
+ "serde",
  "sha2",
 ]
 

@@ -12,7 +12,7 @@ workflow-role-preview = ["tixology-workflow/workflow-role-preview"]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tixology = { path = "../..", features = ["rdf"] }
 tixology-identity = { path = "../identity" }
-tixology-workflow = { path = "../workflow" }
+tixology-workflow = { path = "../workflow", features = ["managed-events"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
