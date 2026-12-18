@@ -124,7 +124,54 @@ def save_receipt(path, value):
             temporary.unlink(missing_ok=True)
 
 
-def adopt(cwd, env, run_id):
+def guided_review(home, cwd, env, identity, staged, active):
+    if "TIXOLOGY_CODEX_RELEASE_PIN" in env:
+        raise ValueError("release pin holds guided review")
+    guard, pinned = launcher.marketplace_guard(home)
+    if pinned:
+        raise ValueError("operator pin holds guided review")
+    selection = registry.reserve(home, scope=identity["scope"], codex_version=identity["codex_version"])
+    if not selection:
+        raise ValueError("no staged release for review")
+    try:
+        if any(selection.receipt[key] != staged[key] for key in ("commit", "manifest_sha256")):
+            raise ValueError("release changed before review")
+        child = {key: value for key, value in env.items() if key not in
+                 ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY")}
+        args = ["codex", *guard, *selection.options]
+        with launcher.native_rpc([*args, "app-server", "--listen", "stdio://"], child, cwd) as exchange:
+            inventory = exchange("hooks/list", {"cwds": [str(cwd)]}, 2)
+        [entry] = inventory["data"]
+        manifest = selection.hook_path.resolve(strict=True)
+        groups = json.loads(manifest.read_bytes())["hooks"]
+        expected = Counter({event.lower(): sum(len(group["hooks"]) for group in handlers)
+                            for event, handlers in groups.items()})
+        hooks = [h for h in entry["hooks"] if h.get("pluginId") == selection.plugin_id]
+        if (entry["errors"] or Path(entry["cwd"]).resolve() != cwd or not hooks
+                or any(h.get("pluginId") == "agent-turn@tixology" and h["enabled"] for h in entry["hooks"])
+                or Counter(h["eventName"].lower() for h in hooks) != expected
+                or any(h["source"] != "plugin" or h["enabled"] is not True
+                       or h["trustStatus"] not in ("trusted", "untrusted")
+                       or Path(h["sourcePath"]).resolve(strict=True) != manifest for h in hooks)):
+            raise ValueError("unexpected native hook inventory")
+        print(f"Active commit {active or 'none'}. Staged {staged['tag']} ({selection.plugin_id}), "
+              f"plugin {staged['plugin_version']}, {len(hooks)} hooks at {manifest}.", file=sys.stderr)
+        if launcher.trusted_hooks(inventory, cwd, selection):
+            return
+        if not sys.stdin.isatty():
+            raise ValueError("native trust review requires an interactive terminal")
+        if launcher.marketplace_guard(home) != (guard, False):
+            raise ValueError("marketplace changed before native review")
+        print("Review this plugin in Codex using /hooks. Exit Codex to resume verification.", file=sys.stderr)
+        subprocess.run([*args, "--no-daemon", "--sandbox", "read-only"], cwd=cwd, env=child,
+                       stdout=sys.stderr, check=True)
+        if not launcher.review_native(["codex"], child, identity["scope"], selection, hold_options=guard):
+            raise ValueError("native trust review remains pending")
+    finally:
+        registry.cancel(home, selection.reference)
+
+
+def adopt(cwd, env, run_id, *, review=False):
     if env.get("TIXOLOGY_TURN_BINDING") or env.get(launcher.REFERENCE):
         raise ValueError("start adoption outside an active managed Codex session")
     tag, commit = publication(cwd, env, run_id)
@@ -178,6 +225,8 @@ def adopt(cwd, env, run_id):
             if not staged:
                 raise ValueError(f"{tag} bundle version mismatch or staging held. Check the setup diagnostics.")
 
+        if review:
+            guided_review(home, cwd, env, identity, staged, managed and managed["active"])
         evidence = fresh_session(home, cwd, {**env, "TIXOLOGY_TURN_BINARY": str(binary)}, scope,
                                  commit, plugin_version)
         if evidence["manifest_sha256"] != staged["manifest_sha256"]:
@@ -281,7 +330,7 @@ def fresh_session(home, cwd, env, scope, commit, plugin_version):
     selected = native.selection
     if selected is None:
         raise ValueError(f"activation of agent-turn@{registry.alias(commit)} held. "
-                         "Check the selector diagnostics. Use /hooks for required native trust review, then retry.")
+                         "Check the selector diagnostics. Retry this command with --review in a terminal to inspect /hooks and resume.")
     bound = False
     try:
         manifest = selected.hook_path.resolve(strict=True)
@@ -336,11 +385,13 @@ def fresh_session(home, cwd, env, scope, commit, plugin_version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("publication_run", type=int, help="successful Release CLI workflow run ID")
+    parser.add_argument("--review", action="store_true",
+                        help="inspect the staged hooks and open native Codex review if needed, then resume")
     args = parser.parse_args()
     if args.publication_run <= 0 or Path.cwd().resolve() != ROOT:
         parser.error("supply a positive run ID and run from the enrolled release checkout")
     try:
-        print(json.dumps(adopt(ROOT, os.environ.copy(), args.publication_run), sort_keys=True))
+        print(json.dumps(adopt(ROOT, os.environ.copy(), args.publication_run, review=args.review), sort_keys=True))
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"Codex release adoption held: {error}\n")
 

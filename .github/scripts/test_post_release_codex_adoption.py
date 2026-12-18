@@ -180,6 +180,42 @@ class AdoptionTest(unittest.TestCase):
         self.assertEqual(adoption.registry.registry(self.state)["previous"], PREDECESSOR)
         self.assertEqual(sum(args[0] == "bash" for args in self.calls), 1)
 
+    def test_guided_review_keeps_native_approval_and_resumes(self):
+        selection = adoption.registry.LaunchSelection(
+            {"commit": COMMIT, "manifest_sha256": "f" * 64},
+            ("-c", "plugins.agent-turn@tixology.enabled=false"), "agent-turn@" + self.pending["marketplace"],
+            self.package / "hooks.json", "reference")
+        selection.hook_path.write_text('{"hooks":{"Stop":[{"hooks":[{"command":"true"}]}]}}')
+        hook = {"eventName": "stop", "source": "plugin", "pluginId": selection.plugin_id,
+                "enabled": True, "sourcePath": str(selection.hook_path), "trustStatus": "untrusted"}
+        entry = {"cwd": str(self.repo), "errors": [], "hooks": [hook]}
+        self.env["TIXOLOGY_SESSION_CAPABILITY"] = "never-forward"
+        with patch.object(adoption.registry, "reserve", return_value=selection), \
+                patch.object(adoption.registry, "cancel") as cancel, \
+                patch.object(adoption.launcher, "native_rpc") as rpc, \
+                patch.object(adoption.subprocess, "run") as run, \
+                patch.object(adoption.sys.stdin, "isatty", return_value=True):
+            rpc.return_value.__enter__.return_value.return_value = {"data": [entry]}
+            def review():
+                return adoption.adopt(self.repo, self.env, 42, review=True)
+            hook["sourcePath"] = str(self.predecessor)
+            with self.assertRaisesRegex(ValueError, "inventory"):
+                review()
+            run.assert_not_called()
+            hook["sourcePath"] = str(selection.hook_path)
+            with self.assertRaisesRegex(ValueError, "trust"):
+                review()
+            adoption.fresh_session.assert_not_called()
+            self.assertEqual(adoption.registry.registry(self.state)["active"], PREDECESSOR)
+            self.assertEqual(cancel.call_count, 2)
+            self.assertNotIn("TIXOLOGY_SESSION_CAPABILITY", run.call_args.kwargs["env"])
+            self.assertIn("--no-daemon", run.call_args.args[0])
+            self.assertIn(selection.options[1], run.call_args.args[0])
+            run.side_effect = lambda *a, **kw: hook.update(trustStatus="trusted")
+            self.assertEqual(review()["session"], SESSION)
+            self.assertEqual(self.native_config.read_bytes(), self.original_config)
+            self.assertEqual(sum(args[0] == "bash" for args in self.calls), 1)
+
     def test_version_mismatch_leaves_no_receipt(self):
         self.version = "tix 1.2.2"
         with self.assertRaisesRegex(ValueError, "version mismatch"):
