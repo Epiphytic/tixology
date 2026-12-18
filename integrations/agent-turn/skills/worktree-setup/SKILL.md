@@ -21,6 +21,15 @@ Keep each worker’s credential configuration with its own enrollment when insta
 
 Read the public key from the original provisioning receipt (`jq -er '.identity.public_key' "$receipt"`) independently of the configuration being installed. Pass it as `--expected-signer "$public_key"` before `--` in that worker’s `agent-launch.py` invocation, including on restart. Pointer-based worker loops require this argument. Keep the original public enrollment receipt when upgrading an existing launcher. Verify the live signer and a signed read from the destination before and after an upgrade. On mismatch keep the previous enrollment and stop before claiming work.
 
+## Plan the assignment
+
+Use `tix template task` for an unrestricted draft. Add
+`--execution-requirements JSON` for public capabilities such as harness,
+model and host. Use `--path /task/PARENT/CHILD/` for a signed preview of
+default secret references. Check the saved effective references after
+creation. Before launch, follow the [worker checks](../manage-agents/SKILL.md#check-the-worker-before-dispatch).
+Keep manager recipes, private policies and credentials outside the checkout.
+
 ## Choose the configuration target
 
 Run `tix credentials workspace` to check for an existing binding before worktree setup. Leave any existing binding in place. In a worker session, give the setup command to the operator to run in their own shell. Perform enrollment only in an operator-controlled session when the operator has requested that change.

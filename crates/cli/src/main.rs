@@ -411,6 +411,27 @@ enum Command {
     /// Check readable tickets against issue type rules
     Lint(ticket_lint::Lint),
     /// Print a draft document for an issue type
+    ///
+    /// With --path, ask the selected project to preview its logical secret
+    /// defaults. This signed request requires a signer authorized to write at
+    /// the path. Inspect secret_references.effective in the returned draft.
+    #[command(after_long_help = r#"Draft a task with no execution constraints.
+  tix template task
+
+Constrain a task by OS and allow either harness.
+  tix template task --execution-requirements '{"host.os":"macos","harness":["codex","claude"]}'
+
+Use public, case-sensitive labels. Standard keys are host.os, host.arch, harness,
+llm, sandbox and network. Use a custom key such as project.renderer when the
+project vocabulary permits it. Run tix eligibility-policy to read the vocabulary.
+A string selects one label and an array lists alternatives for the key. A map
+can contain up to 32 keys and each key can accept up to 16 labels.
+
+Preview inherited secret references and add an explicit logical name.
+  tix template task --path /task/release/pack/ --secret-reference registry-read
+
+Use public names from the project's secret authoring policy. These examples
+produce draft JSON. Use tix add to create a task."#)]
     Template(ticket_lint::Template),
     /// Print public worker capabilities for the local execution environment
     WorkerCapabilities {
@@ -611,7 +632,17 @@ enum Command {
     /// workflow queue. Ready is narrower than all unfinished work. A tix can be
     /// unfinished while it is blocked, held, or has an active claim. Use status
     /// to check a known tix when it is absent from the queue.
-    #[command(after_long_help = "List ordinary ready IDs with: tix ready --json | jq -r '.[].id'")]
+    #[command(after_long_help = r#"List ordinary ready IDs.
+  tix ready --json | jq -r '.[].id'
+
+Select by the local platform or supply explicit public labels.
+  tix ready --discover-worker-capabilities
+  tix ready --worker-capabilities '{"host.os":"macos"}'
+
+Skip optional preferences for this invocation.
+  tix ready --ignore-worker-requirements
+
+Mandatory requirements still require a trusted session attestation."#)]
     Ready {
         /// Print JSON (the default).
         #[arg(long)]
@@ -644,9 +675,13 @@ enum Command {
         worker: worker_selection::Args,
     },
     /// Explain why a task can or cannot be dispatched
-    #[command(
-        after_long_help = "Read ordinary dispatch blockers with: tix why TIX --json | jq '.blockers'"
-    )]
+    #[command(after_long_help = r#"Read ordinary dispatch blockers.
+  tix why TICKET_ID --json | jq '.blockers'
+
+Check a mismatch against reviewed public labels.
+  tix why TICKET_ID --worker-capabilities '{"host.os":"macos","project.renderer":"metal"}'
+
+To pin the current eligibility-policy revision, supply its number with --eligibility-revision."#)]
     Why {
         /// Print JSON (the default).
         #[arg(long)]

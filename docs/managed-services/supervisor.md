@@ -6,6 +6,11 @@ terminal that submitted the work. A trusted host supplies the clock,
 current [lifecycle ledger](agentd.md) and revocation snapshot. Keep
 the operator, approver, supervisor and target credentials separate.
 
+Before dispatch, compare task requirements with public worker capabilities
+and check the independent provider under its own account. Follow the
+[supervisor setup guide](../supervisor-setup.md). Keep secret credentials
+and controller endpoints out of lifecycle commands and signed journals.
+
 ## Route an event
 
 Use [routing](routing.md) to wake the supervisor. Resolve the event and

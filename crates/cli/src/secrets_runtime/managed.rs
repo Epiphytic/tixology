@@ -23,13 +23,17 @@ pub(super) use controller::controller;
 
 #[derive(Debug, clap::Args)]
 pub(crate) struct Args {
+    /// Run a private recipient under the supervisor's signing-only worker session
     #[arg(long, requires = "revision")]
     pub(super) managed: bool,
-    #[arg(long, requires = "managed")]
+    /// Positive pinned work revision from the current assignment
+    #[arg(long, requires = "managed", value_name = "WORK_REVISION")]
     pub(super) revision: Option<i64>,
-    #[arg(long, requires = "managed")]
+    /// Owner-only version 1 JSON policy pinning the executable for each reference
+    #[arg(long, requires = "managed", value_name = "FILE")]
     pub(super) consumer_policy: Option<PathBuf>,
-    #[arg(long, requires = "managed")]
+    /// Inherited worker end of the controller's private Unix socket pair
+    #[arg(long, requires = "managed", value_name = "FD")]
     pub(super) controller_fd: Option<RawFd>,
 }
 

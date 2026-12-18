@@ -247,28 +247,62 @@ fn ticket_token(
 #[derive(Subcommand)]
 pub(crate) enum SecretAdmin {
     /// Designate a manager using policy JSON (file or -)
-    Designate {
-        file: PathBuf,
-    },
+    Designate { file: PathBuf },
     /// Withdraw a manager designation using JSON (file or -)
-    Withdraw {
-        file: PathBuf,
-    },
-    /// Block or unblock an inherited reference using JSON (file or -)
+    Withdraw { file: PathBuf },
+    /// Block inheritance of a reference at a task or project scope
     Block {
+        /// JSON file or - for stdin
         file: PathBuf,
     },
+    /// Remove a reference's inheritance block at a task or project scope
+    ///
+    /// Use a Nostr signer with delegable secrets-manage authority on the scope.
+    /// The nearest remaining designation or inheritance block still applies.
+    #[command(
+        after_long_help = r#"Use the task scope's root ticket ID as scope_path.
+  {"scope_kind":"task","scope_path":"release","reference":"registry-read"}
+
+Use an empty scope_path for the project scope. Save the object to a file and
+run tix secrets unblock FILE, or pass - to read it from stdin."#
+    )]
     Unblock {
+        /// JSON file containing scope_kind, scope_path and reference, or - for stdin
         file: PathBuf,
     },
-    /// Acquire, renew or release one scoped checkout using JSON (file or -)
+    /// Acquire a scoped checkout as the designated manager
     Checkout {
+        /// JSON file containing scope_kind, scope_path, reference and optional ttl, or - for stdin
         file: PathBuf,
     },
+    /// Renew a live checkout as the designated manager
+    ///
+    /// Supply the same scope and the current checkout_generation from the
+    /// checkout receipt. The ttl can be 1 to 3600 seconds and defaults to 60 seconds.
+    #[command(
+        after_long_help = r#"For a project checkout, put this object in renew.json and substitute the current generation.
+  {"scope_kind":"project","scope_path":"","reference":"registry-read","checkout_generation":"GENERATION","ttl":120}
+
+Run tix secrets renew renew.json. Use a root ticket ID as scope_path for a task
+scope. In deployment mode, use tix authority secrets renew for the root scope."#
+    )]
     Renew {
+        /// JSON file or - for stdin
         file: PathBuf,
     },
+    /// Release a live checkout as the designated manager
+    ///
+    /// Supply the same scope and exact checkout_generation from its receipt.
+    /// Releasing frees the checkout so an authorized manager can acquire another.
+    #[command(
+        after_long_help = r#"For a project checkout, put this object in release.json and substitute the current generation.
+  {"scope_kind":"project","scope_path":"","reference":"registry-read","checkout_generation":"GENERATION"}
+
+Run tix secrets release release.json. Use a root ticket ID as scope_path for a task
+scope. In deployment mode, use tix authority secrets release for the root scope."#
+    )]
     Release {
+        /// JSON file or - for stdin
         file: PathBuf,
     },
 }
@@ -299,31 +333,73 @@ pub(crate) enum SecretsCommand {
     #[command(flatten)]
     Admin(SecretAdmin),
     /// Read or replace the signed project authoring policy
+    ///
+    /// Use a Nostr signer with delegable secrets-manage authority at /task/.
+    /// Read the policy first, then use its revision as expected_revision when
+    /// replacing it. Each enabled default maps canonical task paths to logical
+    /// names from references. Both the names and their purposes are public.
+    #[command(after_long_help = r#"An initial policy can look like this.
+  {"expected_revision":0,"enabled":true,"references":{"registry-read":"Pull the approved build image"},"defaults":{"/task/release/":["registry-read"]}}
+
+Run tix secrets authoring-policy FILE to replace the policy. To preview the
+defaults for a prospective task, use tix template task --path /task/release/pack/."#)]
     AuthoringPolicy {
         /// Replacement policy JSON file or - for standard input
         file: Option<PathBuf>,
     },
     /// Preview logical secret references for a proposed task document
+    ///
+    /// Use a signer authorized to write at the canonical path for a new task.
+    /// For an existing task, supply its native ID in ticket and use a signer with
+    /// read and write access. The signed preview returns policy_revision and
+    /// calculated secret_references.
     AuthoringPreview {
         /// Preview JSON file with path or ticket and document, or - for standard input
         file: PathBuf,
     },
     /// Check required provider readiness on this host before dispatch
+    ///
+    /// Run from the provider host under the same OS account and state directory
+    /// as the provider. Use a signer with task read access and secrets-manage
+    /// authority for tasks with required references. Dispatch after either ready
+    /// or not_required. Inspect checkout_unavailable or provider_not_ready when
+    /// the check fails.
+    #[command(
+        after_long_help = "Check the intended worker and task revision.\n  tix secrets task-readiness TICKET_ID --worker WORKER_PUBLIC_KEY --expected-revision WORK_REVISION"
+    )]
     TaskReadiness {
+        /// Native task ID to check
+        #[arg(value_name = "TICKET_ID")]
         ticket: String,
-        /// Principal for the intended worker (a Nostr public key for secret delivery)
+        /// Intended worker's Nostr public key for secret delivery
         #[arg(long)]
         worker: String,
         /// Refuse the check if the effective work revision changed
         #[arg(long)]
         expected_revision: Option<i64>,
     },
-    /// Check this signed claim’s pinned references and local supervised providers
+    /// Check this signed claim's pinned references and local supervised providers
+    ///
+    /// Sign as the current Nostr claim owner. Use the generation and pinned work
+    /// revision from that claim. With required references, this check needs
+    /// matching local state from the supervised provider. For a managed launch,
+    /// run provider-side task-readiness before dispatch and let the private
+    /// controller verify authorization at startup.
+    ///
+    /// The status is ready, not_required, or unavailable. An unavailable
+    /// provider or invalid claim returns a nonzero exit status.
+    #[command(
+        after_long_help = "Check the exact live claim before starting protected work.\n  tix secrets claim-readiness TICKET_ID --generation LEASE_GENERATION --revision WORK_REVISION"
+    )]
     ClaimReadiness {
+        /// Native task ID from the claim
+        #[arg(value_name = "TICKET_ID")]
         ticket: String,
-        #[arg(long)]
+        /// Exact generation from the current claim receipt
+        #[arg(long, value_name = "LEASE_GENERATION")]
         generation: String,
-        #[arg(long)]
+        /// Positive pinned work revision from the current assignment
+        #[arg(long, value_name = "WORK_REVISION")]
         revision: i64,
     },
     /// Discover permitted secret references for a claimed ticket

@@ -182,6 +182,10 @@ Use `--origin`, `--project`, or `--profile` to change these settings. The CLI sa
 
 Credentials in the environment take precedence over the saved profile. If you use `TIXOLOGY_SECRET_KEY` during setup, keep it available in the shell that signs later commands.
 
+For a new worker project, follow [supervisor setup](../../docs/supervisor-setup.md)
+to preview task templates, set reference defaults, check matching workers
+and verify the supervised provider before dispatch.
+
 ## Connect to Cloudflare
 
 1. Install the [deployment prerequisites](../../docs/operations.md#cloudflare-worker).

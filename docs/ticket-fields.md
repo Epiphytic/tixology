@@ -43,6 +43,9 @@ The fields do not add dependency edges, validate other ticket IDs, change
 queue eligibility, or change completion. Use the current operations for
 those effects.
 
+See [the supervisor walkthrough](supervisor-setup.md) for unrestricted and
+constrained task templates and a signed preview of default references.
+
 ## Set execution requirements
 
 Add `execution_requirements` to a task document to specify which worker

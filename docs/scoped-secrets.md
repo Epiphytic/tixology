@@ -2,6 +2,10 @@
 
 A manager uses its own Nostr identity to serve named credentials from a private recipe graph. Tixology verifies the worker's live tix claim, manager checkout, expiry and recipient policy. The worker sees a catalog with purposes and availability. A relay carries signed, recipient-encrypted bundles between authenticated clients.
 
+Start with [the supervisor walkthrough](supervisor-setup.md) to configure
+task defaults and select a worker. Provider readiness checks delivery
+requirements. Use `tix why` separately to check selection and eligibility.
+
 ## Designate a provider
 
 Grant the designator delegable `secrets-manage` authority over the tix branch. Use the lowercase hex public keys returned by `tix pubkey` for the API policy. Save this JSON in `designation.json`, substituting the actual manager and worker keys.

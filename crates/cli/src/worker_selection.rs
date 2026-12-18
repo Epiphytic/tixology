@@ -3,16 +3,22 @@ use tixology::execution_capabilities::{SELECTION_VERSION, WorkerSelection};
 
 #[derive(clap::Args, Default)]
 pub(super) struct Args {
-    /// Supply public worker capability labels for this invocation
+    /// Supply a JSON map of public capability labels for optional worker selection
     #[arg(long, value_name = "JSON", value_parser = parse_capability_map::<WorkerCapabilities>)]
     worker_capabilities: Option<WorkerCapabilities>,
-    /// Send public host.os and host.arch labels. Omit selection flags on older hosts.
+    /// Send only the local host.os and host.arch labels
+    ///
+    /// Omit the selection flags on older hosts that lack worker selection support.
     #[arg(long, conflicts_with = "worker_capabilities")]
     discover_worker_capabilities: bool,
-    /// Ignore advisory task requirements for this invocation
+    /// Ignore optional worker preferences for this invocation
+    ///
+    /// A trusted session attestation and live claim grants are still required
+    /// for mandatory requirements. These checks apply to discovery and explicit
+    /// capability labels as well.
     #[arg(long)]
     ignore_worker_requirements: bool,
-    /// Require this revision of the project eligibility vocabulary
+    /// Require the current eligibility-policy revision to match this number
     #[arg(long)]
     eligibility_revision: Option<u64>,
 }

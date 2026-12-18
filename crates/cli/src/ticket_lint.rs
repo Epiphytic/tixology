@@ -35,13 +35,13 @@ pub(crate) struct Template {
     /// Ticket type
     #[arg(value_enum)]
     kind: Kind,
-    /// Preview project defaults for this canonical task path
-    #[arg(long)]
+    /// Resolve defaults for a canonical /task/.../ path using a signed project request
+    #[arg(long, value_name = "TASK_PATH")]
     pub(crate) path: Option<String>,
-    /// Add a named logical secret reference. Can be repeated.
-    #[arg(long, requires = "path")]
+    /// Add a logical secret name from the project policy. Repeat to add multiple names.
+    #[arg(long, requires = "path", value_name = "NAME")]
     secret_reference: Vec<String>,
-    /// Set the execution requirements in the draft document
+    /// Match every named capability against one label or an array of alternative labels
     #[arg(long, value_name = "JSON", value_parser = crate::parse_capability_map::<ExecutionRequirements>)]
     execution_requirements: Option<ExecutionRequirements>,
     /// Read project rule overrides from this JSON file
