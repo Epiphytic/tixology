@@ -58,6 +58,10 @@ private state directory.
 
 ## Request an observation
 
+Keep the reporter clock synchronized with Tix. A report timestamped
+before its refresh request is rejected with HTTP 409. If the clock
+lags, synchronize it and run the report again while the nonce is live.
+
 On the reporting machine run the following periodically, for example
 every two seconds, during the observation window.
 
@@ -102,8 +106,10 @@ values remain null. The pending count covers active commands on this
 task with the reporter as current lease owner and the host as audience.
 It reveals no payload, result or lease token.
 
-The service accepts at most 64 host bindings and 65,536 distinct refresh
-nonces over a project's lifetime. Requests expire after 15 seconds.
+A project accepts at most 64 host bindings. Each host has its own
+lifetime limit of 65,536 distinct refresh nonces. Requests expire after
+15 seconds. Expiry preserves the nonce to prevent reuse on that host.
+If a host reaches its limit, enroll a new host ID and update both policies.
 Use on-demand refresh and reuse recently cached results.
 
 ## Check both hosts
