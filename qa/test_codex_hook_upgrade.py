@@ -62,6 +62,24 @@ Hooks can run outside the sandbox after you trust them.
                 self.assertEqual(completed_lookup(trace, url, "session-pin"), expected)
                 self.assertFalse(completed_lookup(trace, url, "HEAD"))
 
+    def test_refresh_allows_slow_git_and_reports_incomplete_cache(self):
+        from unittest.mock import patch
+        from codex_hook_upgrade import wait_for_refresh
+        with tempfile.TemporaryDirectory() as directory:
+            old = Path(directory) / "old"
+            new = Path(directory) / "new"
+            new.touch()
+            with patch("codex_hook_upgrade.completed_lookup", side_effect=[False, True]), \
+                    patch("codex_hook_upgrade.time.monotonic", side_effect=[0, 18, 19]), \
+                    patch("codex_hook_upgrade.time.sleep"):
+                wait_for_refresh(None, "fixture", "HEAD", old, new)
+            old.mkdir()
+            new.unlink()
+            with patch("codex_hook_upgrade.completed_lookup", return_value=True), \
+                    patch("codex_hook_upgrade.time.monotonic", side_effect=[0, 31]):
+                with self.assertRaisesRegex(AssertionError, "lookup=True old_cache=True new_file=False"):
+                    wait_for_refresh(None, "fixture", "HEAD", old, new)
+
     def test_notification_backlog_cannot_extend_the_deadline(self):
         notifications = queue.Queue()
         notifications.put({"method": "thread/updated"})

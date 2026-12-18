@@ -217,6 +217,20 @@ def completed_lookup(trace, url, ref):
                for event in events)
 
 
+def wait_for_refresh(trace, url, ref, old_cache, refreshed):
+    # Leave time to release the loopback model before its 45-second timeout.
+    deadline = time.monotonic() + 30
+    while True:
+        lookup = completed_lookup(trace, url, ref)
+        if lookup and (refreshed is None or (not old_cache.exists() and refreshed.is_file())):
+            return
+        if time.monotonic() >= deadline:
+            new_file = refreshed.is_file() if refreshed is not None else None
+            raise AssertionError(f"Startup did not complete marketplace refresh for {ref}: "
+                                 f"lookup={lookup} old_cache={old_cache.exists()} new_file={new_file}")
+        time.sleep(.05)
+
+
 class GitMarketplace(Fixture):
     url = "https://fixture.invalid/market.git"
     ref = "session-pin"
@@ -291,14 +305,8 @@ class GitMarketplace(Fixture):
                 try:
                     if not server.requested.wait(15):
                         raise AssertionError("Ordinary Codex startup did not reach the loopback model")
-                    deadline = time.monotonic() + 15
                     ref = "HEAD" if refreshed else self.ref
-                    while not completed_lookup(trace, self.url, ref) or (
-                        refreshed and (self.old.parent.parent.exists() or not refreshed.is_file())
-                    ):
-                        if time.monotonic() >= deadline:
-                            raise AssertionError(f"Startup did not complete marketplace refresh for {ref}")
-                        time.sleep(.05)
+                    wait_for_refresh(trace, self.url, ref, self.old.parent.parent, refreshed)
                     server.proceed.set()
                     output, _ = proc.communicate(timeout=15)
                     if proc.returncode:
