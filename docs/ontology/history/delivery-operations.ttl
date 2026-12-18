@@ -3895,3 +3895,20 @@ tx:phaseRelease1440AfterFixtureIsolation a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50258144468/job/155074986949>,
         <https://github.com/Epiphytic/tixology/blob/f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9/releases/v1.44.0.md>,
         commit:f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9 .
+
+tx:history tx:includes tx:phaseRelease1440AfterStagedReadFix .
+
+tx:phaseRelease1440AfterStagedReadFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 with staged read compatibility" ;
+    tx:number 560 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/560> ;
+    tx:follows tx:agentTurnStagedReadLimitChange ;
+    tx:supersedes tx:phaseRelease1440AfterFixtureIsolation ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Conformance and preview checks for PR 553 failed before tagging when read-ontology.py rejected the staged specification. Retrying that revision would retain the old helper. Regenerate the unpublished v1.44.0 notes through PR 556, which aligned the helper with the service limit. Record its merge and link the replacement candidate in the specification." ;
+    tx:verification "Seven release checks and six phase checks passed. phase.validate confirmed PR 560 and the 39 first-parent entries from v1.43.0 through 042f59c5. The 6949-byte notes have SHA-256 9a9f3280ff7e0bce9f9d4fb7ff49d4aa50b33e15be1f9160276987ce6ec80124." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/560/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721119>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721146>,
+        <https://github.com/Epiphytic/tixology/blob/e329aee64704c913c5e9202e3ce757fd0180a2bd/releases/v1.44.0.md>,
+        commit:e329aee64704c913c5e9202e3ce757fd0180a2bd .

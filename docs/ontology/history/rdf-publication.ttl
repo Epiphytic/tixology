@@ -2010,7 +2010,9 @@ tx:history tx:includes tx:agentTurnStagedReadLimitChange .
 
 tx:agentTurnStagedReadLimitChange a tx:PullRequest ;
     rdfs:label "fix(agent-turn): read staged graphs up to the publication limit" ;
-    tx:number 556 ; tx:state "open" ;
+    tx:number 556 ; tx:state "merged" ;
+    tx:mergeCommit commit:042f59c5fc1899fedb396a18e7285425de3b003b ;
+    tx:mergedAt "2026-12-18T11:42:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/556> ;
     tx:workItem "finding-1d6b923eceaac0a41c5bcd3f6c4bf932901a8fcdbe1c0cd48f4e3ee1849883b5" ;
     tx:follows tx:phaseRelease1440AfterFixtureIsolation ;
