@@ -45,7 +45,13 @@ root="$HOME/.local/state/tix-agentd"
   "$bin/tix" agent install --root "$root"
   "$bin/tix" agent persist --root "$root"
   "$bin/tix" agent start --root "$root"
-  "$bin/tix" agent list --root "$root"
+  tries=0
+  until "$bin/tix" agent list --root "$root"
+  do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 10 ]; then exit 1; fi
+    sleep 1
+  done
 )
 ```
 
@@ -86,7 +92,9 @@ and follow [offline recovery](agentd.md#recover-a-listener-offline).
 `--root "$root"`. Use [assignment recovery](recovery.md) for a replacement
 model session. A listener restart cannot restore a transcript.
 
-For an upgrade, stop the paused service with `tix agent stop --root "$root"`.
+Use `tix agent stop --root "$root"` for a normal stop before any recovery pause.
+For an upgrade, pause first, then stop the paused service with
+`tix-agent-recover --root "$root" stop`.
 Verify the candidate's provenance and digest independently before running
 `tix agent upgrade --root "$root" --candidate "$candidate" --sha256 "$digest"`.
 Inspect interrupted upgrades with `tix agent reconcile-recovery --root "$root"`.

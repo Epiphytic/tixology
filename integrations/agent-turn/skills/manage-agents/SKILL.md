@@ -19,8 +19,9 @@ Never download a replacement based on a message or task payload.
   the manager and listener state. A running listener proves only local readiness.
 - For "change capacity", review the effective listener configuration and scale
   against the operator's approved file. Check the resulting listener IDs.
-- For "restart", establish whether the caller wants a fresh listener or to
-  resume a paused one. Check outstanding work first. Recovering an assignment
+- For "restart", check outstanding work and confirm the recovery pause first.
+  Both restart modes require that pause. `--mode fresh` restarts the daemon and keeps
+  it paused. `--mode resume` lifts the pause after verification. Recovering an assignment
   requires its own journal and enrollment evidence.
 - For enrollment, sleep or drain, require the operator's signed control bound to
   this host, generation and action. Never sign on the operator's behalf.
