@@ -18,9 +18,10 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
-    rdfs:comment "The disposable rewind fixtures for schemas 25, 117, 118 and 120 remove all eight tables introduced in migrations 128 through 131 before replay. Drop status refreshes before host bindings, commands before grants and stream events before streams. Remove stream retirements and pending watch markers as well. Replay forward to the latest catalog and check foreign keys." ;
-    rdfs:seeAlso tx:managedTaskStreams, tx:managedTaskCommands, tx:managedHostStatus ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0128_managed_task_streams.sql>,
+    rdfs:comment "The disposable rewind fixtures for schemas 25, 117, 118 and 120 drop the task_turn_updates_turns index introduced in migration 0132 and remove all eight tables introduced in migrations 128 through 131 before replay. Verify that the index is absent after rewind and restored on replay. Drop status refreshes before host bindings, commands before grants and stream events before streams. Remove stream retirements and pending watch markers as well. Replay forward to the latest catalog and check foreign keys." ;
+    rdfs:seeAlso tx:managedTaskStreams, tx:managedTaskCommands, tx:managedHostStatus, tx:taskProgressHandoffs ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0132_task_turn_tail.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0128_managed_task_streams.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0129_managed_stream_retirement.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0130_managed_task_commands.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0131_managed_task_status.sql> ;

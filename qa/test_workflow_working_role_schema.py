@@ -93,6 +93,9 @@ class WorkingRoleSchema(unittest.TestCase):
                                   (117, "knowledge_memory")]:
                 db.executescript((fixtures / f"restore_{name}_schema_{version}.sql").read_text())
                 with self.subTest(version=version), closing(sqlite3.connect(":memory:")) as replay:
+                    self.assertIsNone(db.execute(
+                        "SELECT 1 FROM sqlite_schema WHERE name='task_turn_updates_turns'"
+                    ).fetchone())
                     db.backup(replay)
                     replay.execute("PRAGMA foreign_keys = ON")
                     for migration in migrations:
@@ -177,6 +180,7 @@ class WorkingRoleSchema(unittest.TestCase):
                    OR name GLOB 'knowledge_*' OR name GLOB 'ticket_duplicate_*' OR name GLOB 'task_lifecycle_*'
                    OR name GLOB 'task_deferral*' OR name = 'task_completion_suggestions'
                    OR name IN ('workflow_root_budgets', 'rdf_local_sources', 'task_progress_handoffs')
+                   OR name = 'task_turn_updates_turns'
                 ORDER BY name
             """
             before = db.execute(select).fetchall()

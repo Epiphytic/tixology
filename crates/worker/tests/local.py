@@ -902,6 +902,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
     artifact_sha = hashlib.sha256(patch.encode()).hexdigest()
     with closing(sqlite3.connect(database)) as db:
         restore_role_lease_schema_25(db)
+        assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_turn_updates_turns'").fetchone()
         db.execute("UPDATE tixology_schema SET version = 25")
         db.execute("UPDATE task_workflow_pins SET state = ? WHERE task_id = 'upgrade-pending'",
                    (f"{workflow_iri}ontology-ready",))
@@ -930,6 +931,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
     with closing(sqlite3.connect(database)) as db:
         assert db.execute("SELECT version FROM tixology_schema").fetchone() == current_schema
         assert db.execute("SELECT COUNT(*) FROM workflow_attempts").fetchone() == (0,)
+        assert db.execute("SELECT 1 FROM sqlite_schema WHERE name='task_turn_updates_turns'").fetchone()
 
 
 def check_reviewed_migration_storage(db, workflow, target, source):
