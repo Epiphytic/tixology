@@ -4016,7 +4016,9 @@ tx:history tx:includes tx:phaseRelease1440AfterSchemaReplay .
 
 tx:phaseRelease1440AfterSchemaReplay a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.44.0 with schema replay and ticket read fixes" ;
-    tx:number 570 ; tx:state "open" ;
+    tx:number 570 ; tx:state "merged" ;
+    tx:mergeCommit commit:323da46ac8d36ea8b1f591dc19e8e81c4d31f4c5 ;
+    tx:mergedAt "2026-12-18T15:58:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/570> ;
     tx:follows tx:turnHistoryIndexRewindRepair, tx:cliReadAliasAndListHelpChange ;
     tx:supersedes tx:phaseRelease1440AfterQueueUsability ;
@@ -4028,3 +4030,17 @@ tx:phaseRelease1440AfterSchemaReplay a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50311815761/job/155192358405>,
         <https://github.com/Epiphytic/tixology/blob/07e4fb5bd9dce518f7b2acf389c868315d119435/releases/v1.44.0.md>,
         commit:07e4fb5bd9dce518f7b2acf389c868315d119435 .
+
+tx:history tx:includes tx:cliOidcProviderChange .
+
+tx:cliOidcProviderChange a tx:PullRequest ;
+    rdfs:label "fix(cli): remove affected rsa dependency from OIDC verification" ;
+    tx:number 571 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/571> ;
+    tx:affects tx:cliFederatedProfiles, tx:signingProfiles, tx:repositoryOntologies ;
+    rdfs:comment "Switch the CLI jsonwebtoken feature from rust_crypto to aws_lc_rs to remove the rsa crate from the CLI dependency graph. Preserve issuer, audience, token type and signature checks. Document the RS256 key size requirement and record the merge of PR 570." ;
+    tx:verification "The 1024-bit RS256 fixture was accepted before the change and rejected afterward. Eleven OIDC tests passed, including independently signed RS256 ID and ES256 access tokens and rejection of wrong token use, audience and modified signatures. All-target Clippy passed. The locked Ubuntu ARM64 release build without a CMake executable took 63.019 seconds. The Intel macOS cross-build took 11.77 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/571/files>,
+        <https://github.com/Epiphytic/tixology/blob/f4f0d9118c97f8fd2c25c13c7bc4531862e27d74/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/f4f0d9118c97f8fd2c25c13c7bc4531862e27d74/crates/cli/Cargo.lock>,
+        <https://github.com/Epiphytic/tixology/blob/f4f0d9118c97f8fd2c25c13c7bc4531862e27d74/crates/cli/src/oidc.rs#L848-L902> .

@@ -845,6 +845,61 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn verifies_oidc_rsa_id_and_ecdsa_access_tokens() {
+        // Disposable public keys and independently signed tokens that expire in 2100.
+        let rsa = serde_json::from_value(serde_json::json!({
+            "keys": [{
+                "kty": "RSA", "kid": "fixture", "alg": "RS256", "use": "sig",
+                "n": "6Di4PeOY4erzuasb9QcSVGvL2jUqQdxdm44qCOM84_nbeVWrHFrrPdq-cxWBborUn3h9BecAMqybXLlB-Sm3EZwvVIvnqpCgyU4j-e4ghxgLxrwpQQsoj4FF_qfgPc3tMbjph4gFnI4zQCxxd9atJYayBVmjUixqaTtdYgY10wvytX39jI2eucG4-x_yGw2ZuMtJSx3CegOrZnoWsTwnewXELeB9tSViHzTSVLUyb_UeKVN4OacCp8Rz4WXA5W4l4OxKSdng0FMVlCTmx-6TISujdAHMfs-C4lKCAZkOvnKItqHzKxai1j7f9nTLhsqWLJWqY8CZysya_yR3oxz1nQ",
+                "e": "AQAB"
+            }]
+        }))
+        .unwrap();
+        let ec = serde_json::from_value(serde_json::json!({
+            "keys": [{
+                "kty": "EC", "kid": "fixture", "alg": "ES256", "use": "sig",
+                "crv": "P-256",
+                "x": "Ju9-1XiE5VJ4RnKlA6KnrqTozOf2uBAZT9wfhtFrZTs",
+                "y": "_j2Y_l7d5DSygACpaABk8nRxm1MduHnL4A3CMIQd37M"
+            }]
+        }))
+        .unwrap();
+        let id = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwic3ViIjoic3ViamVjdCIsImF1ZCI6InRlc3QiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.f8z7rcgIP3Om0k-E4EqOg_XcfRKJd6Vtdj1PY770SfL8EJ_7xZVEkM7if_vu8-c11DKbEvXw0rZNHGshDsVwe4SeQhHkqPNFLX5O8Dy47foHnffVLXIODfsROXPTTU2evFLW6O57rguSI9slr8kUOJhfGVELtAFt0riZFjJhHFbuiLwnSlDdcZ_WNNFaspDaq5Qg-3Et5saFloLroxXPVYPAqUG8HBKVhQGC0AcJBgZj0A6S5UCEVeV_CBKm384TBlYrytFJZCDdJAwBMF2pCQksaYE4HvEgLADf7GnatXt4RZ77grIl-tyyuYP01q_JCAJ4ALAuMsaxEDIhAgLluQ";
+        let access = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImF0K2p3dCIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwic3ViIjoic3ViamVjdCIsImF1ZCI6InRlc3QiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.gjb5a5zdrF1l6hkIby_RvuXumrkSduiU2j3jMOxXG87U1VqWtXrGczm_4H0Lp-P5pEOrGTYfwIF0dJJuW77Z7A";
+        let config = test_config();
+        assert_eq!(
+            config.verified(&rsa, id, "test", false).unwrap()["sub"],
+            "subject"
+        );
+        assert_eq!(
+            config.verified(&ec, access, "test", true).unwrap()["sub"],
+            "subject"
+        );
+        assert!(config.verified(&rsa, id, "test", true).is_err());
+        assert!(config.verified(&rsa, id, "other", false).is_err());
+        let (body, signature) = id.rsplit_once('.').unwrap();
+        let mut bytes = B64.decode(signature).unwrap();
+        bytes[0] ^= 1;
+        let tampered = format!("{body}.{}", B64.encode(bytes));
+        assert!(config.verified(&rsa, &tampered, "test", false).is_err());
+    }
+
+    #[test]
+    fn rejects_oidc_rsa_key_below_jwa_minimum() {
+        // RFC 7518 requires at least 2048 bits for RS256.
+        let jwks = serde_json::from_value(serde_json::json!({
+            "keys": [{
+                "kty": "RSA", "kid": "fixture", "alg": "RS256",
+                "n": "5IjTl6_0GJo8rALXQ0k3xx_ntWfu13dCDA31nBnXG8bm0frNHYJJTINbY79SBlUNhkD4w6F4Bg9G--GKd0x13Vipon1HpPwprWzJezcOD0w-CTDYkTog9YUia0VhDUOPNvlKNrednW2DeyyQulmZA6dHgxB70uMaXBJIxiQKJWs",
+                "e": "AQAB"
+            }]
+        }))
+        .unwrap();
+        let token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6ImZpeHR1cmUifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlIiwic3ViIjoic3ViamVjdCIsImF1ZCI6InRlc3QiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.j9_wbSAP7zrkt9DyAHnpVQcfAiDj5hEOtPx-Iw-WpYqOvdJY1O-wtEpeefPr0a4CcL4czRCbquyH2t0L3oI77P-3pgJhUKSR3vh5Bf9YWhWOYnYR2MmYFBClchiFow3T9EvhBc6lh_ndfPzHfgTQV58fFimfAZRwyhmezRTLNtE";
+        assert!(test_config().verified(&jwks, token, "test", false).is_err());
+    }
+
     use std::{
         cell::RefCell,
         collections::VecDeque,
