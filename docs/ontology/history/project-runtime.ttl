@@ -151,6 +151,31 @@ tx:reconcileUncertainManagedCommands a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/crates/workflow/src/managed_events/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/2a7cd13bb4a7ebaf9c0dc1d4985e5cdeba79248f/docs/managed-services/events.md> .
 
+tx:history tx:includes tx:managedCommandExecutionChange .
+
+tx:managedCommandExecutionChange a tx:PullRequest ;
+    rdfs:label "feat(exec): run operator-approved commands in isolated Linux containers" ;
+    tx:number 530 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/530> ;
+    tx:workItem "plan-fd0dd50f4e9c30f913914697b6698eeda76e246d9f49b5dbe14522ef79994558" ;
+    tx:follows tx:managedTaskCommandsChange ;
+    tx:affects tx:managedCommandExecution, tx:managedTaskCommands, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Connect explicit target execution to a local Podman executor with a persistent operation ledger. Preserve ordinary broker transitions and keep local recovery separate from starting work. Add executor tests and lint to split QA, install a private test copy of the broker CLI and qualify confinement in a disposable VM. Update both graphs and record the merge of PR 529." ;
+    tx:verification "Each of macOS and Ubuntu passed 12 executor and 21 command client tests. Seven split checks and signed broker fixtures on SQLite and local workerd passed. On Ubuntu 24.04 ARM64 with Podman 4.9.3 and a signed SQLite broker, single debug runs including client overhead took 1.070 seconds to compile and 0.829 seconds to check confinement. An injected choice was rejected before executor startup in 0.126 seconds. Overflow at 65536 bytes, cancellation with a detached child and a 12-second timeout returned uncertain outcomes in 0.778, 1.494 and 12.713 seconds respectively. Recovery after forced executor death left no containers and prevented another start of the same operation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/530/files>,
+        <https://github.com/Epiphytic/tixology/blob/7f7f7a7b19f1855357eb876cc287b812ce164156/docs/managed-services/execution.md>,
+        <https://github.com/Epiphytic/tixology/blob/7f7f7a7b19f1855357eb876cc287b812ce164156/qa/agent_exec.py>,
+        <https://github.com/Epiphytic/tixology/blob/7f7f7a7b19f1855357eb876cc287b812ce164156/qa/agent_exec_probe.c>,
+        <https://github.com/Epiphytic/tixology/blob/7f7f7a7b19f1855357eb876cc287b812ce164156/crates/agent-command-cli/src/bridge/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7f7f7a7b19f1855357eb876cc287b812ce164156/crates/agent-exec/src/tests.rs> .
+
+tx:localExecutionChoice a tx:Decision ;
+    rdfs:label "Let the operator define the program and the issuer select a named choice" ;
+    tx:recordedIn tx:managedCommandExecutionChange ;
+    tx:affects tx:managedCommandExecution ;
+    rdfs:comment "The worker trusts its account, local image store, runtime, kernel and broker. Keep separate trust boundaries in separate VMs. Restrict remote inputs to approved choices. Reserve the operation before any container creation so recovery can reconcile an interrupted effect without relaunching it." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7f7f7a7b19f1855357eb876cc287b812ce164156/docs/managed-services/execution.md> .
+
 tx:history tx:includes tx:managedCommandAuthorityChange .
 
 tx:managedCommandAuthorityChange a tx:PullRequest ;
@@ -475,7 +500,9 @@ tx:history tx:includes tx:managedTaskCommandsChange .
 
 tx:managedTaskCommandsChange a tx:PullRequest ;
     rdfs:label "feat(commands): broker task-scoped commands and durable results" ;
-    tx:number 529 ; tx:state "open" ;
+    tx:number 529 ; tx:state "merged" ;
+    tx:mergeCommit commit:16cfb1020e807f6b234a12d0e5147385bf611ed0 ;
+    tx:mergedAt "2026-12-18T06:43:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/529> ;
     tx:workItem "plan-48370e2d97f4c185e1892115c481479b70e9d6123ec2d3c5a6cf4f4104127d8a" ;
     tx:follows tx:managedStreamSubscriberChange, tx:managedCommandAuthorityChange ;
