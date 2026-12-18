@@ -1,0 +1,248 @@
+//! Persistent native CLI transport for a single pinned session per fresh home.
+//!
+//! Use independently trusted executables and local plugin sources. A turn is
+//! accepted only after a native receipt, and only the native protocol marks a
+//! completed turn. Callers must preserve uncertainty across transport failure.
+
+mod claude;
+mod codex;
+mod launch;
+mod wire;
+
+use claude::Claude;
+use codex::Codex;
+use serde_json::Value;
+use wire::{Budget, Wire};
+
+use std::{collections::BTreeSet, net::SocketAddrV4, path::PathBuf, time::Duration};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Engine {
+    Codex,
+    Sol,
+    Claude,
+}
+
+/// Pinned native launch policy. The process inherits no caller environment.
+pub struct Launch {
+    pub engine: Engine,
+    /// Canonical path to a trusted local CLI executable.
+    pub executable: PathBuf,
+    pub worktree: PathBuf,
+    /// An owned, empty 0700 directory separate from the worktree. Each launch consumes it.
+    pub home: PathBuf,
+    pub model: String,
+    pub plugins: Vec<Plugin>,
+    /// Optional loopback model gateway. No provider or signer credentials are inherited.
+    pub loopback: Option<SocketAddrV4>,
+    pub startup_timeout: Duration,
+    pub turn_timeout: Duration,
+}
+
+pub struct Plugin {
+    /// The complete native identifier, including the marketplace or source suffix.
+    pub id: String,
+    /// A Codex marketplace directory or Claude inline plugin directory. Use
+    /// None for an expected Claude builtin. Claude bare mode suppresses hooks.
+    pub source: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug)]
+pub struct StartupReceipt {
+    pub engine: Engine,
+    pub session_id: String,
+    pub model: String,
+    pub plugins: BTreeSet<String>,
+    pub home: PathBuf,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Accepted {
+    pub session_id: String,
+    pub turn_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Completed {
+    pub session_id: String,
+    pub turn_id: String,
+    pub outcome: TurnOutcome,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TurnOutcome {
+    Succeeded,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid native transport policy")]
+    InvalidLaunch,
+    #[error("native transport is unsupported by this CLI")]
+    Unsupported,
+    #[error("native launch identity does not match the pin")]
+    IdentityMismatch,
+    #[error("native transport exceeded its deadline")]
+    Timeout,
+    #[error("native protocol failed")]
+    Protocol,
+    #[error("native transport I/O failed")]
+    Io,
+    #[error("a turn is already outstanding")]
+    Outstanding,
+    #[error("turn outcome is uncertain; inspect the original receipt before retrying")]
+    Uncertain,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+const MAX_PROMPT: usize = 64 * 1024;
+const MAX_TURNS: usize = 1024;
+
+pub struct Session {
+    wire: Wire,
+    native: Native,
+    startup: StartupReceipt,
+    worktree: PathBuf,
+    turn_timeout: Duration,
+    pending: Option<(Accepted, Budget)>,
+    seen: BTreeSet<String>,
+    uncertain: bool,
+}
+
+enum Native {
+    Codex(Codex),
+    Claude(Claude),
+}
+
+impl Session {
+    /// Verify identity and consume a fresh home before allowing caller input.
+    pub fn start(launch: &Launch) -> Result<Self> {
+        let mut command = launch::prepare(launch)?;
+        let mut native = match launch.engine {
+            Engine::Claude => Native::Claude(Claude::command(&mut command, launch)?),
+            Engine::Codex | Engine::Sol => {
+                Codex::command(&mut command);
+                Native::Codex(Codex::default())
+            }
+        };
+        let mut wire = Wire::spawn(command)?;
+        let mut budget = Budget::new(launch.startup_timeout);
+        let (session_id, model, plugins) = match &mut native {
+            Native::Codex(codex) => codex.start(&mut wire, &mut budget, launch)?,
+            Native::Claude(claude) => claude.start(&mut wire, &mut budget)?,
+        };
+        Ok(Self {
+            wire,
+            native,
+            startup: StartupReceipt {
+                engine: launch.engine,
+                session_id,
+                model,
+                plugins,
+                home: launch.home.clone(),
+            },
+            worktree: launch.worktree.clone(),
+            turn_timeout: launch.turn_timeout,
+            pending: None,
+            seen: BTreeSet::new(),
+            uncertain: false,
+        })
+    }
+
+    pub fn startup(&self) -> &StartupReceipt {
+        &self.startup
+    }
+
+    /// Send one prompt and wait for its native acknowledgement. Errors after a
+    /// possible send poison the session and surface as uncertainty.
+    pub fn submit(&mut self, prompt: &str) -> Result<Accepted> {
+        if self.uncertain {
+            return Err(Error::Uncertain);
+        }
+        if self.pending.is_some() {
+            return Err(Error::Outstanding);
+        }
+        if prompt.is_empty() || prompt.len() > MAX_PROMPT || self.seen.len() >= MAX_TURNS {
+            return Err(Error::InvalidLaunch);
+        }
+        let mut budget = Budget::new(self.turn_timeout);
+        let reply = match &mut self.native {
+            Native::Codex(codex) => {
+                let plugins = codex.inventory(&mut self.wire, &mut budget, &self.worktree)?;
+                if plugins != self.startup.plugins {
+                    return Err(Error::IdentityMismatch);
+                }
+                codex.submit(
+                    &mut self.wire,
+                    &mut budget,
+                    &self.startup.session_id,
+                    prompt,
+                )
+            }
+            Native::Claude(claude) => claude.submit(&mut self.wire, &mut budget, prompt),
+        };
+        let turn_id = match reply {
+            Ok(turn_id) if self.seen.insert(turn_id.clone()) => turn_id,
+            _ => return Err(self.poison()),
+        };
+        let accepted = Accepted {
+            session_id: self.startup.session_id.clone(),
+            turn_id,
+        };
+        self.pending = Some((accepted.clone(), budget));
+        Ok(accepted)
+    }
+
+    /// Read the boundary for the exact acknowledged turn.
+    pub fn wait(&mut self, accepted: &Accepted) -> Result<Completed> {
+        if self.uncertain {
+            return Err(Error::Uncertain);
+        }
+        let Some((pending, mut budget)) = self.pending.take() else {
+            return Err(Error::Protocol);
+        };
+        if pending != *accepted {
+            self.pending = Some((pending, budget));
+            return Err(Error::Protocol);
+        }
+        let reply = match &mut self.native {
+            Native::Codex(codex) => codex.wait(
+                &mut self.wire,
+                &mut budget,
+                &accepted.session_id,
+                &accepted.turn_id,
+            ),
+            Native::Claude(claude) => claude.wait(&mut self.wire, &mut budget, &accepted.turn_id),
+        };
+        match reply {
+            Ok(outcome) => Ok(Completed {
+                session_id: accepted.session_id.clone(),
+                turn_id: accepted.turn_id.clone(),
+                outcome,
+            }),
+            Err(_) => Err(self.poison()),
+        }
+    }
+
+    /// Stop the owned process group. The caller owns the provisioned home.
+    pub fn stop(mut self) -> Result<()> {
+        self.wire.stop()
+    }
+
+    fn poison(&mut self) -> Error {
+        self.uncertain = true;
+        let _ = self.wire.stop();
+        Error::Uncertain
+    }
+}
+
+pub(crate) fn native_id(value: &Value) -> Result<String> {
+    value
+        .as_str()
+        .filter(|id| launch::identifier(id))
+        .map(ToOwned::to_owned)
+        .ok_or(Error::Protocol)
+}

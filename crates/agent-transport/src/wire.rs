@@ -1,0 +1,196 @@
+use std::{
+    io::{self, Read, Write},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+
+use crate::{Error, Result};
+
+const MAX_FRAME: usize = 1024 * 1024;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
+const MAX_FRAMES: usize = 4096;
+
+pub(crate) struct Budget {
+    pub(crate) deadline: Instant,
+    bytes: usize,
+    frames: usize,
+}
+
+impl Budget {
+    pub(crate) fn new(timeout: Duration) -> Self {
+        Self {
+            deadline: Instant::now() + timeout,
+            bytes: MAX_BYTES,
+            frames: MAX_FRAMES,
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        if Instant::now() >= self.deadline {
+            return Err(Error::Timeout);
+        }
+        if self.frames == 0 || self.bytes == 0 {
+            return Err(Error::Protocol);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) struct Wire {
+    child: Child,
+    input: ChildStdin,
+    output: ChildStdout,
+    buffered: Vec<u8>,
+    scan_from: usize,
+    reaped: bool,
+}
+
+impl Wire {
+    pub(crate) fn spawn(mut command: Command) -> Result<Self> {
+        let mut child = command
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Error::Io)?;
+        let input = child.stdin.take().expect("piped native input");
+        let output = child.stdout.take().expect("piped native output");
+        let wire = Self {
+            child,
+            input,
+            output,
+            buffered: Vec::new(),
+            scan_from: 0,
+            reaped: false,
+        };
+        nonblocking(&wire.input)?;
+        nonblocking(&wire.output)?;
+        Ok(wire)
+    }
+
+    pub(crate) fn send(&mut self, value: &Value, budget: &Budget) -> Result<()> {
+        let mut line = serde_json::to_vec(value).map_err(|_| Error::Protocol)?;
+        if line.len() >= MAX_FRAME {
+            return Err(Error::Protocol);
+        }
+        line.push(b'\n');
+        let mut next = line.as_slice();
+        while !next.is_empty() {
+            budget.check()?;
+            match self.input.write(next) {
+                Ok(0) => return Err(Error::Io),
+                Ok(count) => next = &next[count..],
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    wait_fd(&self.input, libc::POLLOUT, budget.deadline)?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(Error::Io),
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn read(&mut self, budget: &mut Budget) -> Result<Value> {
+        let mut chunk = [0u8; 8192];
+        loop {
+            budget.check()?;
+            if let Some(offset) = self.buffered[self.scan_from..]
+                .iter()
+                .position(|&byte| byte == b'\n')
+            {
+                let end = self.scan_from + offset;
+                let used = end + 1;
+                if used > MAX_FRAME || used > budget.bytes {
+                    return Err(Error::Protocol);
+                }
+                let value =
+                    serde_json::from_slice(&self.buffered[..end]).map_err(|_| Error::Protocol)?;
+                self.buffered.drain(..used);
+                self.scan_from = 0;
+                budget.bytes -= used;
+                budget.frames -= 1;
+                return Ok(value);
+            }
+            if self.buffered.len() >= MAX_FRAME || self.buffered.len() >= budget.bytes {
+                return Err(Error::Protocol);
+            }
+            self.scan_from = self.buffered.len();
+            match self.output.read(&mut chunk) {
+                Ok(0) => return Err(Error::Protocol),
+                Ok(count) => self.buffered.extend_from_slice(&chunk[..count]),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    wait_fd(&self.output, libc::POLLIN, budget.deadline)?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => return Err(Error::Io),
+            }
+        }
+    }
+
+    pub(crate) fn stop(&mut self) -> Result<()> {
+        if self.reaped {
+            return Ok(());
+        }
+        // SAFETY: Until try_wait succeeds the unreaped child pins the process
+        // group ID created at spawn. Target only that group.
+        let killed = unsafe { libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL) };
+        if killed != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
+            return Err(Error::Io);
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            if self.child.try_wait().map_err(|_| Error::Io)?.is_some() {
+                self.reaped = true;
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Timeout);
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Wire {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
+}
+
+fn nonblocking(pipe: &impl AsRawFd) -> Result<()> {
+    let fd = pipe.as_raw_fd();
+    // SAFETY: The pipe is live and only its status flags are changed.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(Error::Io);
+    }
+    Ok(())
+}
+
+fn wait_fd(pipe: &impl AsRawFd, interest: libc::c_short, deadline: Instant) -> Result<()> {
+    let mut descriptor = libc::pollfd {
+        fd: pipe.as_raw_fd(),
+        events: interest,
+        revents: 0,
+    };
+    loop {
+        let budget = deadline.saturating_duration_since(Instant::now());
+        if budget.is_zero() {
+            return Err(Error::Timeout);
+        }
+        let millis = budget.as_millis().clamp(1, libc::c_int::MAX as u128) as libc::c_int;
+        // SAFETY: Poll receives one initialized writable descriptor.
+        let result = unsafe { libc::poll(&mut descriptor, 1, millis) };
+        if result > 0 {
+            return Ok(());
+        }
+        if result < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return Err(Error::Io);
+        }
+    }
+}
