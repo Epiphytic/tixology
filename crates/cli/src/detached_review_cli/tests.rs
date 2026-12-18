@@ -1,0 +1,145 @@
+use super::*;
+use std::collections::VecDeque;
+
+fn args() -> Closeout {
+    Closeout {
+        id: "task".into(),
+        handoff_operation_id: "handoff".into(),
+        operation_id: "finish".into(),
+        revision: 3,
+        artifact_head: "a".repeat(40),
+        merge_commit: "b".repeat(40),
+        evidence: "verified landed tree".into(),
+    }
+}
+
+fn principal(n: u64) -> String {
+    tixology_identity::public_key(&format!("{n:064x}")).unwrap()
+}
+
+fn current(args: &Closeout) -> Value {
+    json!({"task_id":args.id,"handoff_operation_id":args.handoff_operation_id,"revision":args.revision,
+        "artifact_head":args.artifact_head,"state":"accepted","owner":principal(1),"reviewer":principal(2),
+        "generation":"c".repeat(64),"review_generation":"d".repeat(64),
+        "protocol":"detached-review-v1","supported":true})
+}
+
+fn receipt(args: &Closeout, mut value: Value) -> Value {
+    value["state"] = json!("completed");
+    value["merge_commit"] = json!(args.merge_commit);
+    value["closeout_evidence"] = json!(args.evidence);
+    value
+}
+
+fn success(value: Value) -> Result<Reply, CliError> {
+    Ok(Reply {
+        status: 200,
+        body: Some(value),
+    })
+}
+
+#[test]
+fn ux_stage_two_closeout_recovers_lost_reply_through_one_signed_read() {
+    for lost in [false, true] {
+        let args = args();
+        let base = current(&args);
+        let confirmed = receipt(&args, base.clone());
+        let mut responses = VecDeque::from([
+            ("GET", "/tasks/task/detached-review", success(base)),
+            (
+                "GET",
+                "/tasks/task/revision/effective",
+                success(json!({"task":{"id":"task"},"revision":3,"completion":null})),
+            ),
+            (
+                "POST",
+                "/tasks/task/detached-review/closeout",
+                if lost {
+                    Err(unknown_outcome("disconnect"))
+                } else {
+                    success(confirmed.clone())
+                },
+            ),
+            (
+                "GET",
+                "/tasks/task/detached-review/receipts/finish",
+                success(confirmed.clone()),
+            ),
+        ]);
+        let result=args.close(&principal(3),|request| {
+            let (method,path,reply)=responses.pop_front().expect("unexpected request or mutation replay");
+            assert_eq!(request.method.as_str(),method);
+            assert_eq!(request.route,path);
+            if method=="POST" {
+                let body:Value=serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+                assert_eq!(body,json!({"operation_id":"finish","handoff_operation_id":"handoff","artifact_head":args.artifact_head,"merge_commit":args.merge_commit,"evidence":args.evidence}));
+            }
+            reply
+        }).unwrap();
+        assert_eq!(result, confirmed);
+        assert!(responses.is_empty());
+    }
+}
+
+#[test]
+fn ux_stage_two_closeout_refuses_owner_reviewer_and_stale_revision_before_mutation() {
+    let args = args();
+    for actor in [principal(1), principal(2)] {
+        assert_eq!(
+            args.close(&actor, |request| {
+                assert_eq!(request.route, "/tasks/task/detached-review");
+                success(current(&args))
+            })
+            .unwrap_err()
+            .0,
+            2
+        );
+    }
+    let mut changed = current(&args);
+    changed["artifact_head"] = json!("c".repeat(40));
+    assert_eq!(
+        args.close(&principal(3), |request| {
+            assert_eq!(request.route, "/tasks/task/detached-review");
+            success(changed.clone())
+        })
+        .unwrap_err()
+        .0,
+        2
+    );
+    let result = args.close(&principal(3), |request| match request.route.as_str() {
+        "/tasks/task/detached-review" => success(current(&args)),
+        "/tasks/task/revision/effective" => {
+            success(json!({"task":{"id":"task"},"revision":4,"completion":null}))
+        }
+        _ => panic!("mutation attempted despite stale revision"),
+    });
+    assert_eq!(result.unwrap_err().0, 2);
+}
+
+#[test]
+fn ux_stage_two_completed_state_requires_exact_receipt_and_never_replays() {
+    let args = args();
+    let original = receipt(&args, current(&args));
+    for tamper in [false, true] {
+        let mut recorded = original.clone();
+        if tamper {
+            recorded["closeout_evidence"] = json!("unrelated");
+        }
+        let result = args.close(&principal(3), |request| match request.route.as_str() {
+            "/tasks/task/detached-review" => success(original.clone()),
+            "/tasks/task/detached-review/receipts/finish" => success(recorded.clone()),
+            _ => panic!("request replayed despite completed state"),
+        });
+        if tamper {
+            let (code, error) = result.unwrap_err();
+            assert_eq!(code, 3);
+            assert!(
+                error
+                    .to_string()
+                    .contains("tix review inspect task --operation-id finish")
+            );
+        } else {
+            assert_eq!(result.unwrap(), original);
+        }
+    }
+}

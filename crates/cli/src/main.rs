@@ -9,6 +9,7 @@ mod claim_commands;
 mod codex_release;
 mod dashboard;
 mod dashboard_invite;
+mod detached_review_cli;
 mod doctor;
 mod execution_trace;
 mod federation;
@@ -18,6 +19,7 @@ mod keystore;
 mod knowledge;
 mod lifecycle;
 mod oidc;
+mod phase_register;
 mod rdf_import;
 mod rdf_preflight;
 mod recovery_budget;
@@ -25,6 +27,7 @@ mod registry_sync;
 mod retry;
 mod role_help;
 mod scope_config;
+mod scoped_operation;
 mod secrets_runtime;
 mod session;
 mod setup;
@@ -319,6 +322,8 @@ enum MirrorCommand {
 
 #[derive(Subcommand)]
 enum PhaseCommand {
+    /// Register an existing task subtree as a workflow phase
+    Register(phase_register::Register),
     /// Validate a versioned plan and print its proposed changes and digest
     Preview {
         /// Read the JSON plan from this file or standard input (-)
@@ -428,6 +433,9 @@ enum Command {
     /// Preview or apply a phase plan and inspect phase status
     #[command(subcommand)]
     Phase(PhaseCommand),
+    /// Inspect and close out detached reviews
+    #[command(subcommand)]
+    Review(detached_review_cli::Command),
     /// Find the history of a ticket, phase, file, component, or symbol
     History(knowledge::PreviousWork),
     /// Find decisions for a ticket, phase, file, component, or symbol
@@ -649,6 +657,9 @@ enum Command {
     /// Read a task's current status
     Status { id: String },
     /// Stream committed task status changes as newline-delimited JSON
+    #[command(
+        after_long_help = "Watch the dispatch queue with --queue tasks. The only status filter for that queue is open. For proposal approvals use tix approvals list --wait."
+    )]
     Watch {
         /// Watch one task by ID
         #[arg(long, required_unless_present_any = ["branch", "stage", "queue"], conflicts_with = "branch")]
@@ -657,7 +668,7 @@ enum Command {
         #[arg(long, required_unless_present_any = ["task", "stage", "queue"], conflicts_with = "stage")]
         branch: Option<String>,
         /// Watch the readable task queue
-        #[arg(long, value_parser = ["tasks"], conflicts_with_all = ["task", "branch", "stage"])]
+        #[arg(long, value_parser = watch_queue, conflicts_with_all = ["task", "branch", "stage"])]
         queue: Option<String>,
         /// Stream only events with this status
         #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "resolved", "awaiting_review", "reviewing", "held", "accepted"])]
@@ -992,6 +1003,9 @@ impl Command {
             | Self::Learn(_)
             | Self::Phase(PhaseCommand::Status { .. }) => {
                 unreachable!("command has a signed dispatcher")
+            }
+            Self::Phase(PhaseCommand::Register(_)) | Self::Review(_) => {
+                unreachable!("signed command uses receipt validation")
             }
             Self::Phase(PhaseCommand::Preview { file }) => Request::new(
                 Method::POST,
@@ -1372,6 +1386,7 @@ impl Command {
                 status,
                 ..
             } => {
+                validate_watch_queue(queue.as_deref(), status.as_deref())?;
                 let mut route = if let Some(queue) = queue {
                     format!("/watch?queue={queue}")
                 } else if let Some(id) = task {
@@ -1738,6 +1753,21 @@ fn http_exchange_inner(
     })
 }
 
+fn watch_queue(value: &str) -> std::result::Result<String, &'static str> {
+    match value {
+        "tasks" => Ok(value.into()),
+        "approvals" => Err("watch proposal approvals with tix approvals list --wait"),
+        _ => Err("expected tasks"),
+    }
+}
+
+fn validate_watch_queue(queue: Option<&str>, status: Option<&str>) -> Result<()> {
+    if queue.is_some() && status.is_some_and(|status| status != "open") {
+        return Err("watch --queue tasks only accepts --status open. Use --task or --branch for other statuses".into());
+    }
+    Ok(())
+}
+
 fn task_queue_route(queue: &str, after: Option<String>, explain: bool) -> Result<String> {
     let mut route = format!("/tasks/{queue}");
     if let Some(path) = after {
@@ -1918,6 +1948,12 @@ fn main() -> ExitCode {
     });
     if let Command::Agent(agent) = &options.command {
         return agent.run(explicit_agent_scope_override);
+    }
+    if let Command::Watch { queue, status, .. } = &options.command
+        && let Err(error) = validate_watch_queue(queue.as_deref(), status.as_deref())
+    {
+        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+        return ExitCode::from(2);
     }
     if let Command::Preflight(args) = &options.command {
         return doctor::preflight::run(args, &options);
@@ -2632,6 +2668,10 @@ fn run(
         Command::Phase(PhaseCommand::Status { id }) => {
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)
                 .phase_status(&id);
+        }
+        Command::Review(args) => return args.run(&origin, &project, &credentials),
+        Command::Phase(PhaseCommand::Register(args)) => {
+            return args.run(&origin, &project, &credentials);
         }
         Command::Graph(args) => {
             return args.run(&origin, &project, &credentials);
