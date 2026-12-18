@@ -3,8 +3,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Digest32, Environment, Error, Gate, LaunchPlan, MAX_ATTEMPTS, Policy, Resolver, Result, Scope,
-    Selection, SelectionRequest, Settlement, StartupReceipt,
+    Digest32, Environment, Error, Gate, LaunchPlan, MAX_ATTEMPTS, Policy, Reservation, Resolver,
+    Result, Scope, Selection, SelectionRequest, Settlement, StartupReceipt,
     model::{cohort, token},
     store::Store,
 };
@@ -13,6 +13,8 @@ use crate::{
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Reserving,
+    ReservationUncertain,
+    Rejected,
     Staged,
     Starting,
     Verified,
@@ -29,6 +31,8 @@ pub struct Attempt {
     pub policy: Policy,
     pub phase: Phase,
     pub selection: Option<Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_reservation: Option<Reservation>,
     pub cohort: Option<u16>,
     pub environment: Option<Environment>,
     pub begun_at_ms: Option<u64>,
@@ -39,7 +43,16 @@ pub struct Attempt {
 
 impl Attempt {
     pub fn release_eligible(&self) -> bool {
-        self.selection.is_some() && self.exited && self.handoffs_settled
+        self.retained_reservation().is_some() && self.exited && self.handoffs_settled
+    }
+
+    /// Exact lease to reconcile or release with the registry. Verify its
+    /// ownership against this attempt before issuing the external release.
+    pub fn retained_reservation(&self) -> Option<&Reservation> {
+        self.selection
+            .as_ref()
+            .map(|result| &result.reservation)
+            .or(self.refused_reservation.as_ref())
     }
 
     fn may_be_live(&self) -> bool {
@@ -107,11 +120,12 @@ impl Rollout {
         if status.attempts.len() >= MAX_ATTEMPTS {
             return Err(Error::Limit);
         }
-        if status
-            .attempts
-            .iter()
-            .any(|attempt| matches!(attempt.phase, Phase::Reserving | Phase::Staged))
-        {
+        if status.attempts.iter().any(|attempt| {
+            matches!(
+                attempt.phase,
+                Phase::Reserving | Phase::ReservationUncertain | Phase::Staged
+            )
+        }) {
             return Err(Error::State);
         }
         let id = status.counter.checked_add(1).ok_or(Error::Limit)?;
@@ -123,6 +137,7 @@ impl Rollout {
             policy,
             phase: Phase::Reserving,
             selection: None,
+            refused_reservation: None,
             cohort: None,
             environment: None,
             begun_at_ms: None,
@@ -149,21 +164,63 @@ impl Rollout {
             return Err(Error::State);
         }
         let selection = resolver.reserve(&self.scope, id, &attempt.requested)?;
-        selection.validate(&attempt.requested)?;
         if status
             .attempts
             .iter()
-            .filter_map(|attempt| attempt.selection.as_ref())
-            .any(|other| other.reservation.reference() == selection.reservation.reference())
+            .filter_map(Attempt::retained_reservation)
+            .any(|other| other.reference() == selection.reservation.reference())
         {
+            // The returned lease belongs to an existing attempt. This
+            // rejected operation must never publish it as a release candidate.
+            status.attempts.remove(index);
+            self.store.save(&status)?;
             return Err(Error::Trust);
         }
+        if !selection.reservation.addressable() {
+            status.attempts[index].phase = Phase::ReservationUncertain;
+            self.store.save(&status)?;
+            return Err(Error::Trust);
+        }
+        // Record the exact bounded reservation first. If this process exits
+        // during validation, recovery can settle it without reserving again.
+        let attempt = &mut status.attempts[index];
+        attempt.refused_reservation = Some(selection.reservation.clone());
+        attempt.phase = Phase::Rejected;
+        attempt.exited = true;
+        attempt.handoffs_settled = true;
+        self.store.save(&status)?;
+
+        selection.validate(&status.attempts[index].requested)?;
         resolver.verify(&self.scope, &selection)?;
         let bucket = cohort(&self.scope, selection.target_digest()?)?;
         let attempt = &mut status.attempts[index];
         attempt.selection = Some(selection);
+        attempt.refused_reservation = None;
+        attempt.exited = false;
+        attempt.handoffs_settled = false;
         attempt.cohort = Some(bucket);
         attempt.phase = Phase::Staged;
+        self.store.save(&status)
+    }
+
+    /// Unblock a failed or malformed reservation only after authoritative
+    /// proof that this operation retains no registry reference.
+    pub fn settle_unresolved_reservation(
+        &mut self,
+        id: u64,
+        settlement: &mut impl Settlement,
+    ) -> Result<()> {
+        let mut status = self.store.load()?;
+        let index = index(&status, id)?;
+        let attempt = &status.attempts[index];
+        if !matches!(
+            attempt.phase,
+            Phase::Reserving | Phase::ReservationUncertain
+        ) {
+            return Err(Error::State);
+        }
+        settlement.verify_reservation_absent(attempt)?;
+        status.attempts.remove(index);
         self.store.save(&status)
     }
 

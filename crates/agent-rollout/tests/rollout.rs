@@ -49,6 +49,8 @@ struct Trusted {
     reject_startup: bool,
     stale_environment: bool,
     lose_reservation: bool,
+    reject_verification: bool,
+    response: Option<Selection>,
     calls: Vec<u64>,
 }
 impl Trusted {
@@ -58,6 +60,8 @@ impl Trusted {
             reject_startup: false,
             stale_environment: false,
             lose_reservation: false,
+            reject_verification: false,
+            response: None,
             calls: Vec::new(),
         }
     }
@@ -87,10 +91,17 @@ impl Resolver for Trusted {
         if self.lose_reservation {
             return Err(Error::Trust);
         }
-        Ok(self.selection(attempt))
+        Ok(self
+            .response
+            .clone()
+            .unwrap_or_else(|| self.selection(attempt)))
     }
     fn verify(&mut self, _: &Scope, _: &Selection) -> Result<()> {
-        Ok(())
+        if self.reject_verification {
+            Err(Error::Trust)
+        } else {
+            Ok(())
+        }
     }
     fn environment(&mut self, _: &Scope, _: &Selection, now_ms: u64) -> Result<Environment> {
         Ok(Environment {
@@ -117,6 +128,7 @@ struct Evidence {
     exit: bool,
     handoffs: bool,
     release: bool,
+    absent: bool,
 }
 impl Settlement for Evidence {
     fn verify_exit(&mut self, _: &Attempt) -> Result<()> {
@@ -124,6 +136,9 @@ impl Settlement for Evidence {
     }
     fn verify_handoffs_settled(&mut self, _: &Attempt) -> Result<()> {
         self.handoffs.then_some(()).ok_or(Error::State)
+    }
+    fn verify_reservation_absent(&mut self, _: &Attempt) -> Result<()> {
+        self.absent.then_some(()).ok_or(Error::Trust)
     }
     fn verify_released(&mut self, _: &Attempt) -> Result<()> {
         self.release.then_some(()).ok_or(Error::State)
@@ -378,6 +393,7 @@ fn supervisor_death_after_start_fence_awaits_native_settlement() {
         exit: true,
         handoffs: true,
         release: true,
+        ..Evidence::default()
     };
     rollout.mark_exited(id, &mut evidence).unwrap();
     assert_eq!(rollout.status().unwrap().attempts[0].phase, Phase::Held);
@@ -421,3 +437,5 @@ fn outstanding_retentions_are_bounded_without_implicit_release() {
         fs::metadata(&fixture.db).unwrap().len()
     );
 }
+
+mod reservations;

@@ -64,6 +64,16 @@ impl Reservation {
             Self::Local { reference } => reference,
         }
     }
+    pub(crate) fn addressable(&self) -> bool {
+        match self {
+            Self::Codex { receipt } => {
+                hex(&receipt.commit, 40)
+                    && hex(&receipt.manifest_sha256, 64)
+                    && hex(&receipt.reference, 32)
+            }
+            Self::Local { reference } => token(reference),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -284,6 +294,12 @@ pub trait Resolver {
 pub trait Settlement {
     fn verify_exit(&mut self, attempt: &crate::Attempt) -> Result<()>;
     fn verify_handoffs_settled(&mut self, attempt: &crate::Attempt) -> Result<()>;
+    /// Prove that the scoped reservation operation has no outstanding
+    /// reference, including any out-of-band settlement of a malformed reply.
+    fn verify_reservation_absent(&mut self, _attempt: &crate::Attempt) -> Result<()> {
+        Err(Error::Trust)
+    }
+
     /// Confirm the exact dependency lease was released through its owner.
     fn verify_released(&mut self, attempt: &crate::Attempt) -> Result<()>;
 }
