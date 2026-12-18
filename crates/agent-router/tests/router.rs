@@ -350,3 +350,111 @@ fn pending_limit_holds_without_consuming_event_and_retries_after_ack() {
         start.elapsed()
     );
 }
+
+#[test]
+fn generation_accepts_4096_fences_and_final_checkpoint_but_refuses_4097() {
+    use tixology_agent_router::MAX_FENCES;
+    let f = Fixture::new();
+    let limit = MAX_FENCES as u64;
+    let mut router = f.create();
+    let sequence = i64::try_from(limit - 1).unwrap();
+    let conn = rusqlite::Connection::open(&f.path).unwrap();
+    conn.execute(
+        "WITH RECURSIVE sequences(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM sequences WHERE n<?1)
+         INSERT INTO fences SELECT n, zeroblob(32), 'event-'||n FROM sequences",
+        [sequence],
+    )
+    .unwrap();
+    conn.execute(
+        "WITH RECURSIVE sequences(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM sequences WHERE n<?1)
+         INSERT INTO seen_references SELECT json_object('kind','comment','id','comment-'||n),1 FROM sequences",
+        [sequence],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE state SET sequence=?1,cursor=?2",
+        rusqlite::params![sequence, f.cursor(limit - 1)],
+    )
+    .unwrap();
+
+    let last = f.event(limit, EventKind::Comment, "comment-4096");
+    let head = last.verify().unwrap();
+    f.apply(&mut router, &f.page(limit, vec![last]), 1);
+    let pending = router.pending(64).unwrap();
+    assert_eq!(pending.len(), 1);
+
+    let checkpoint = f.checkpoint(
+        limit,
+        head,
+        vec![EventReference {
+            kind: EventKind::Comment,
+            id: "comment-1".into(),
+        }],
+    );
+    f.apply(&mut router, &checkpoint, 1);
+    assert_eq!(router.pending(64).unwrap(), pending);
+
+    let overflow = f.page(
+        limit + 1,
+        vec![f.event(limit + 1, EventKind::Comment, "overflow")],
+    );
+    assert!(matches!(
+        router.apply_page(&overflow, &f.pin.selector, 1),
+        Err(Error::Held(HoldReason::GenerationExhausted))
+    ));
+    assert_eq!(router.status().unwrap().sequence, limit);
+    assert_eq!(router.pending(64).unwrap(), pending);
+    for table in ["fences", "seen_references"] {
+        let count: i64 = conn
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(count, limit as i64);
+    }
+    router.ack(pending[0].id).unwrap();
+    assert!(matches!(
+        router.resume(),
+        Err(Error::Held(HoldReason::GenerationExhausted))
+    ));
+    let reopened = Router::open(&f.path, &f.pin).unwrap();
+    assert_eq!(
+        reopened.status().unwrap().held,
+        Some(HoldReason::GenerationExhausted)
+    );
+    assert!(reopened.pending(64).unwrap().is_empty());
+}
+
+#[test]
+fn rejects_out_of_range_checkpoint_and_exhausted_reference_history() {
+    use tixology_agent_router::MAX_FENCES;
+    let f = Fixture::new();
+    let mut router = f.create();
+    let checkpoint = f.checkpoint(MAX_FENCES as u64 + 1, [1; 32], vec![]);
+    assert!(matches!(
+        router.apply_page(&checkpoint, &f.pin.selector, 1),
+        Err(Error::Held(HoldReason::GenerationExhausted))
+    ));
+    assert_eq!(router.status().unwrap().sequence, 0);
+
+    let f = Fixture::new();
+    let mut router = f.create();
+    let conn = rusqlite::Connection::open(&f.path).unwrap();
+    conn.execute(
+        "WITH RECURSIVE sequences(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM sequences WHERE n<?1)
+         INSERT INTO seen_references SELECT json_object('kind','comment','id','comment-'||n),1 FROM sequences",
+        [MAX_FENCES as i64],
+    )
+    .unwrap();
+    let page = f.page(1, vec![f.event(1, EventKind::Comment, "overflow")]);
+    assert!(matches!(
+        router.apply_page(&page, &f.pin.selector, 1),
+        Err(Error::Held(HoldReason::GenerationExhausted))
+    ));
+    assert_eq!(router.status().unwrap().sequence, 0);
+    assert!(router.pending(64).unwrap().is_empty());
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM seen_references", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, MAX_FENCES as i64);
+}

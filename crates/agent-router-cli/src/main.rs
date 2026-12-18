@@ -64,7 +64,7 @@ enum Action {
     Wake,
     /// Acknowledge a wake after consuming its references
     AckWake { id: u64 },
-    /// Clear the hold and retry from the retained cursor
+    /// Clear a recoverable hold and retry from the retained cursor
     Resume {
         #[arg(long)]
         context: PathBuf,

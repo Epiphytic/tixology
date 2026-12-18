@@ -908,9 +908,11 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror",
  "tixology-identity",
 ]

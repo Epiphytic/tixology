@@ -1,11 +1,12 @@
 use std::{
-    fs::{self, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    fs::{self, File},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use tixology_identity::managed_authority::valid_principal;
 
 use crate::{Error, HoldReason, InboxItem, MAX_PAGE, Pin, Result, Status};
@@ -35,15 +36,24 @@ pub struct Router {
 impl Router {
     /// Create a new inbox in an owner-only directory, refusing an existing path.
     pub fn create(path: &Path, pin: &Pin) -> Result<Self> {
+        Self::create_with(path, pin, || Ok(()))
+    }
+
+    fn create_with(
+        path: &Path,
+        pin: &Pin,
+        after_create_file: impl FnOnce() -> Result<()>,
+    ) -> Result<Self> {
         validate_pin(pin)?;
         let path = validate_path(path, false)?;
-        OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|_| Error::Invalid)?;
-        let mut conn = connect(&path)?;
+        let parent = path.parent().ok_or(Error::Invalid)?;
+        let staged = tempfile::Builder::new()
+            .prefix(".router-init-")
+            .permissions(fs::Permissions::from_mode(0o600))
+            .tempfile_in(parent)
+            .map_err(|_| Error::Storage)?;
+        after_create_file()?;
+        let mut conn = connect(staged.path())?;
         let tx = conn.transaction()?;
         tx.execute_batch(SCHEMA)?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -54,10 +64,22 @@ impl Router {
             [policy],
         )?;
         tx.commit()?;
-        Ok(Self {
-            conn,
-            pin: pin.clone(),
-        })
+        conn.close().map_err(|(_, error)| Error::from(error))?;
+        staged.as_file().sync_all().map_err(|_| Error::Storage)?;
+        // Publish the initialized database in one step. A hard-link fallback
+        // could leave two names after a crash, which the inbox refuses to open.
+        renameat_with(CWD, staged.path(), CWD, &path, RenameFlags::NOREPLACE).map_err(|error| {
+            if error == rustix::io::Errno::EXIST {
+                Error::Invalid
+            } else {
+                Error::Storage
+            }
+        })?;
+        File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| Error::Storage)?;
+        drop(staged);
+        Self::open(&path, pin)
     }
 
     /// Reopen against the entire immutable selector and stream pin.
@@ -127,9 +149,15 @@ impl Router {
         Ok(())
     }
 
-    /// Deliberately retry the same pinned stream and current cursor.
+    /// Retry the pinned stream unless its retained history is exhausted.
     pub fn resume(&mut self) -> Result<()> {
-        self.conn.execute("UPDATE state SET held=NULL", [])?;
+        let updated = self.conn.execute(
+            "UPDATE state SET held=NULL WHERE held IS NOT ?1",
+            [encode(&HoldReason::GenerationExhausted)?],
+        )?;
+        if updated == 0 {
+            return Err(Error::Held(HoldReason::GenerationExhausted));
+        }
         Ok(())
     }
 }
@@ -249,3 +277,6 @@ pub(crate) fn raise_wake(conn: &Connection) -> Result<()> {
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

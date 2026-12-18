@@ -55,6 +55,7 @@ fn apply(
     mut position: u64,
     now_ms: u64,
 ) -> Result<()> {
+    check_generation_sequence(position)?;
     let cursor = match page {
         ReplayPage::Replay {
             cursor,
@@ -117,6 +118,7 @@ fn ingest(
         &record.publisher,
         record.generation,
     )?;
+    check_generation_sequence(record.sequence)?;
     let sequence = integer(record.sequence)?;
     if record.sequence <= position {
         if fence(conn, sequence)?.as_deref() == Some(&digest) {
@@ -155,6 +157,7 @@ fn resync(conn: &Connection, pin: &Pin, signed: &SignedCheckpoint, position: u64
         &checkpoint.publisher,
         checkpoint.generation,
     )?;
+    check_generation_sequence(checkpoint.sequence)?;
     let sequence = integer(checkpoint.sequence)?;
     if checkpoint.sequence < position {
         return Err(Error::Held(HoldReason::Conflict));
@@ -226,9 +229,17 @@ fn fence(conn: &Connection, sequence: i64) -> Result<Option<Vec<u8>>> {
         .optional()?)
 }
 
+fn check_generation_sequence(sequence: u64) -> Result<()> {
+    // The managed-stream server caps each generation at 4096 records.
+    if sequence > MAX_FENCES as u64 {
+        return Err(Error::Held(HoldReason::GenerationExhausted));
+    }
+    Ok(())
+}
+
 fn insert_fence(conn: &Connection, sequence: i64, digest: &[u8], key: Option<&str>) -> Result<()> {
     if count(conn, "SELECT count(*) FROM fences")? >= MAX_FENCES {
-        return Err(Error::Held(HoldReason::Capacity));
+        return Err(Error::Held(HoldReason::GenerationExhausted));
     }
     conn.execute(
         "INSERT INTO fences VALUES (?1,?2,?3)",
@@ -294,7 +305,7 @@ fn remember_reference(conn: &Connection, reference: &str, routed: bool) -> Resul
     match old {
         None => {
             if count(conn, "SELECT count(*) FROM seen_references")? >= MAX_FENCES {
-                return Err(Error::Held(HoldReason::Capacity));
+                return Err(Error::Held(HoldReason::GenerationExhausted));
             }
             conn.execute(
                 "INSERT INTO seen_references VALUES (?1,?2)",

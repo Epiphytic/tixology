@@ -228,6 +228,25 @@ fn live_credential_and_transport_failures_never_move_cursor() {
 }
 
 #[test]
+fn exhausted_generation_hold_cannot_be_resumed() {
+    let f = Fixture::new();
+    f.payload("first.json", f.page(4097, false));
+    assert_eq!(f.poll()["result"], "held");
+    let status = f.command(&["status"]);
+    assert_eq!(status["held"], "generation_exhausted");
+    assert_eq!(status["sequence"], 0);
+    let context = f.directory.join("context.json");
+    let resume = f
+        .cli()
+        .args(["resume", "--context", context.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!resume.status.success());
+    assert_eq!(f.command(&["status"]), status);
+    assert_eq!(f.requests(), 1);
+}
+
+#[test]
 fn periodic_poll_is_paced_and_holds_on_forged_event() {
     let f = Fixture::new();
     f.payload("first.json", f.page(1, false));

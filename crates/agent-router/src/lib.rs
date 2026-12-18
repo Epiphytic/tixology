@@ -63,6 +63,7 @@ pub enum HoldReason {
     Conflict,
     Gap,
     Capacity,
+    GenerationExhausted,
     UnsupportedGeneration,
     Context,
 }
