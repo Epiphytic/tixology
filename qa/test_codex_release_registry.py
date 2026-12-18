@@ -39,6 +39,24 @@ class ReleaseRegistry(unittest.TestCase):
     def launch(self, resume=None):
         return reserve(self.home, scope=self.scope, codex_version="0.177.4", resume=resume)
 
+    def test_operator_release_pin_verifies_exact_retained_digest_without_changing_default(self):
+        self.publish(FIRST, "v1.2.3")
+        old = self.launch()
+        mark_good(self.home, old.reference)
+        self.publish(SECOND, "v1.3.0")
+        pin = FIRST + ":" + old.receipt["manifest_sha256"]
+        def pinned(value):
+            return reserve(self.home, scope=self.scope, codex_version="0.177.4", pin=value)
+        chosen = pinned(pin)
+        self.assertEqual(chosen.receipt["commit"], FIRST)
+        self.assertEqual(self.launch().receipt["commit"], SECOND)
+        for invalid in ("", FIRST, FIRST + ":" + "0" * 64, THIRD + ":" + "0" * 64):
+            with self.assertRaisesRegex(ValueError, "pin"):
+                pinned(invalid)
+        reject(self.home, chosen.reference)
+        with self.assertRaisesRegex(ValueError, "rejected"):
+            pinned(pin)
+
     def test_group_writable_umask_keeps_staging_and_runtime_private(self):
         previous = os.umask(0o002)
         try:

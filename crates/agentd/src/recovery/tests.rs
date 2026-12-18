@@ -125,3 +125,192 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
         Phase::Verified
     );
 }
+
+#[test]
+fn supervised_upgrade_is_explicit_and_requires_rollback() {
+    let args = [
+        "recover",
+        "--root",
+        "/private",
+        "supervise-upgrade",
+        "--candidate",
+        "/candidate",
+        "--sha256",
+        "digest",
+    ];
+    assert!(Cli::try_parse_from(args).is_ok());
+    assert!(Cli::try_parse_from(args.into_iter().chain(["--no-rollback"])).is_err());
+}
+
+#[test]
+fn supervised_paused_health_verifies_rolls_back_or_holds() {
+    use super::supervise::{Candidate, Health};
+    use std::cell::RefCell;
+    for (health, phase, message) in [
+        (Health::Passed, Phase::Verified, None),
+        (
+            Health::Rejected,
+            Phase::RolledBack,
+            Some("candidate failed paused health; prior executable restored"),
+        ),
+        (
+            Health::Deadline,
+            Phase::RolledBack,
+            Some("candidate health timed out; prior executable restored"),
+        ),
+        (
+            Health::Unknown,
+            Phase::Swapped,
+            Some("candidate health is unknown; reconcile the paused update"),
+        ),
+    ] {
+        let dir = tempfile::Builder::new()
+            .prefix("tad-supervise-")
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let root = Root::open(dir.path()).unwrap();
+        let installed = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in(std::env::home_dir().unwrap())
+            .unwrap();
+        let installed = installed.path().canonicalize().unwrap();
+        let daemon = installed.join("tix-agentd");
+        let path = installed.join("candidate");
+        let prior = b"#!/bin/sh\nprintf '1\\n'\n";
+        let next = b"#!/bin/sh\nprintf '2\\n'\n";
+        private_file(&daemon, prior, 0o700);
+        private_file(&path, next, 0o700);
+        let sha256 = format!("{:x}", Sha256::digest(next));
+        let candidate = || Candidate {
+            path: &path,
+            sha256: &sha256,
+            format_floor: 1,
+        };
+        let desired = root.path().join("config.json");
+        private_file(&desired, br#"{"agents":[]}"#, 0o600);
+        let _recovery = recovery_guard::exclusive(&root).unwrap();
+        recovery_guard::set_paused(&root, true).unwrap();
+        let calls = RefCell::new(Vec::new());
+        let manage = |action| {
+            assert_eq!(fs::read(&daemon).unwrap(), next);
+            assert!(recovery_guard::upgrade_pending(&root).unwrap());
+            calls.borrow_mut().push(action);
+            Ok(())
+        };
+        let bind = |checked: &Root, binary: &Path| {
+            assert_eq!(checked.path(), root.path());
+            assert_eq!(binary, daemon);
+            Ok(())
+        };
+        let result = supervise::run(&root, &daemon, candidate(), &mut { manage }, &bind, || {
+            assert!(matches!(calls.borrow().as_slice(), [Action::Start]));
+            assert_eq!(
+                Upgrade::new(&daemon)
+                    .unwrap()
+                    .status()
+                    .unwrap()
+                    .unwrap()
+                    .phase,
+                Phase::Swapped
+            );
+            health
+        });
+        if let Some(message) = message {
+            assert_eq!(result.unwrap_err().to_string(), message);
+        } else {
+            assert_eq!(result.unwrap().phase, Phase::Verified);
+        }
+        assert!(matches!(
+            calls.borrow().as_slice(),
+            [Action::Start, Action::Stop]
+        ));
+        assert_eq!(
+            Upgrade::new(&daemon)
+                .unwrap()
+                .status()
+                .unwrap()
+                .unwrap()
+                .phase,
+            phase
+        );
+        assert_eq!(
+            recovery_guard::upgrade_pending(&root).unwrap(),
+            phase == Phase::Swapped
+        );
+        assert!(recovery_guard::paused(&root).unwrap());
+        assert_eq!(fs::read(&desired).unwrap(), br#"{"agents":[]}"#);
+        assert_eq!(
+            fs::read(&daemon).unwrap(),
+            if phase == Phase::RolledBack {
+                prior
+            } else {
+                next
+            }
+        );
+        if phase == Phase::Swapped {
+            assert!(
+                supervise::run(
+                    &root,
+                    &daemon,
+                    candidate(),
+                    &mut |_| panic!("must not start"),
+                    &bind,
+                    || panic!("must not probe")
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[test]
+fn missing_paused_health_socket_times_out() {
+    let dir = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let root = Root::open(dir.path()).unwrap();
+    assert_eq!(
+        supervise::health(&root, Duration::from_millis(20)),
+        supervise::Health::Deadline
+    );
+}
+
+#[test]
+fn paused_socket_health_distinguishes_negative_and_unknown_replies() {
+    use super::supervise::Health;
+    for (reply, expected) in [
+        (
+            r#"{"pid":100,"revision":0,"paused":true,"agents":[]}"#,
+            Health::Passed,
+        ),
+        (
+            r#"{"error":"invalid accepted recovery state"}"#,
+            Health::Rejected,
+        ),
+        (
+            r#"{"pid":100,"revision":0,"paused":false,"agents":[]}"#,
+            Health::Unknown,
+        ),
+        ("invalid frame", Health::Unknown),
+    ] {
+        let dir = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")
+            .unwrap();
+        let root = Root::open(dir.path()).unwrap();
+        let _lock = root.lock().unwrap();
+        let listener = UnixListener::bind(root.socket()).unwrap();
+        let _socket = crate::files::SocketPath::secure(root.socket()).unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            BufReader::new(&stream).read_line(&mut request).unwrap();
+            assert_eq!(request.trim(), r#"{"command":"recovery_health"}"#);
+            writeln!(stream, "{reply}").unwrap();
+        });
+        assert_eq!(supervise::health(&root, Duration::from_secs(1)), expected);
+        server.join().unwrap();
+    }
+}

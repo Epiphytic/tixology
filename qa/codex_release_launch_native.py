@@ -146,7 +146,12 @@ def release_bytes(state):
 
 
 def exercise(root):
-    fixture = HostedFixture(root / "fixture", pinned=False)
+    # The synthetic home and its initial marketplace cache are owner-controlled.
+    previous = os.umask(0o022)
+    try:
+        fixture = HostedFixture(root / "fixture", pinned=False)
+    finally:
+        os.umask(previous)
     canonical = fixture.home / "config.toml"
     original = canonical.read_bytes()
     old_cache = fixture.inventory(fixture.old.parent.parent)
@@ -228,6 +233,12 @@ def exercise(root):
     saved = registry.session_receipt(fixture.home, session)
     assert saved == selected.selection.receipt
     assert json.loads((fixture.home / "tixology-releases/pending.json").read_bytes())["commit"] == successor
+    pin = revision + ":" + saved["manifest_sha256"]
+    fixed = launcher.select_launch(command, {**fixture.env, "TIXOLOGY_CODEX_RELEASE_PIN": pin}, scope)
+    assert fixed.selection.receipt["commit"] == revision
+    assert fixed.env["TIXOLOGY_CODEX_PIN"] == "1"
+    assert fixed.selection.hook_path == selected.selection.hook_path
+    assert registry.cancel(fixture.home, fixed.selection.reference)
     resumed = launcher.select_launch(["codex", "resume", session],
                                      {**fixture.env, "TIXOLOGY_CODEX_PIN": "1"}, scope)
     assert "--no-daemon" in resumed.flags
