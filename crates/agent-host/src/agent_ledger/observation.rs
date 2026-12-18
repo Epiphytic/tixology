@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use tixology_identity::managed_authority::Permission;
 
-use super::{AgentAssignment, AgentLedger, DesiredState};
+use super::{AgentAssignment, AgentEntry, AgentLedger, DesiredState, RetiredEntry};
 use crate::{
     Error, Result, Runtime, Signed,
     registry::{token, validate_window},
@@ -118,9 +118,6 @@ impl AgentLedger {
             .agents
             .get(&report.agent)
             .ok_or(Error::Lifecycle)?;
-        if agent.desired == DesiredState::Retired {
-            return Err(Error::Lifecycle);
-        }
         if agent.generation != report.generation {
             return Err(Error::Generation);
         }
@@ -169,40 +166,36 @@ impl AgentLedger {
         Ok(())
     }
 
+    pub fn agent_status(&self, id: &str, now: u64) -> Result<Option<AgentStatus>> {
+        self.check_status_clock(now)?;
+        Ok(self
+            .durable
+            .agents
+            .get(id)
+            .map(|entry| self.live_status(id, entry, now))
+            .or_else(|| {
+                self.durable
+                    .retired
+                    .get(id)
+                    .map(|entry| retired_status(id, entry, now))
+            }))
+    }
+
     pub fn status(&self, now: u64) -> Result<LedgerStatus> {
-        if now < self.clock_floor {
-            return Err(Error::Clock);
-        }
-        let agents = self
+        self.check_status_clock(now)?;
+        let mut agents: Vec<_> = self
             .durable
             .agents
             .iter()
-            .map(|(id, agent)| {
-                let observed = self.observed.get(id).cloned();
-                let liveness = match &observed {
-                    None => Liveness::Uncertain,
-                    Some(report) if now >= report.expires_at => Liveness::Uncertain,
-                    Some(report) if now - report.issued_at >= self.policy.cadence_ms => {
-                        Liveness::Late
-                    }
-                    Some(_) => Liveness::Fresh,
-                };
-                AgentStatus {
-                    agent: id.clone(),
-                    generation: agent.generation,
-                    desired: agent.desired,
-                    desired_revision: agent.desired_revision,
-                    assignment: agent.assignment.clone(),
-                    recovery_attempts: agent.recovery_attempts,
-                    liveness,
-                    observed,
-                    lease_live: agent
-                        .assignment
-                        .as_ref()
-                        .is_some_and(|assignment| now < assignment.lease.expires_at),
-                }
-            })
+            .map(|(id, entry)| self.live_status(id, entry, now))
+            .chain(
+                self.durable
+                    .retired
+                    .iter()
+                    .map(|(id, entry)| retired_status(id, entry, now)),
+            )
             .collect();
+        agents.sort_unstable_by(|left, right| left.agent.cmp(&right.agent));
         Ok(LedgerStatus {
             project: self.policy.project().into(),
             host: self.policy.host().id.clone(),
@@ -211,4 +204,50 @@ impl AgentLedger {
             agents,
         })
     }
+
+    fn check_status_clock(&self, now: u64) -> Result<()> {
+        if now < self.clock_floor {
+            return Err(Error::Clock);
+        }
+        Ok(())
+    }
+
+    fn live_status(&self, id: &str, agent: &AgentEntry, now: u64) -> AgentStatus {
+        let observed = self.observed.get(id).cloned();
+        let liveness = match &observed {
+            None => Liveness::Uncertain,
+            Some(report) if now >= report.expires_at => Liveness::Uncertain,
+            Some(report) if now - report.issued_at >= self.policy.cadence_ms => Liveness::Late,
+            Some(_) => Liveness::Fresh,
+        };
+        AgentStatus {
+            agent: id.into(),
+            generation: agent.generation,
+            desired: agent.desired,
+            desired_revision: agent.desired_revision,
+            assignment: agent.assignment.clone(),
+            recovery_attempts: agent.recovery_attempts,
+            liveness,
+            observed,
+            lease_live: lease_live(agent.assignment.as_ref(), now),
+        }
+    }
+}
+
+fn retired_status(id: &str, entry: &RetiredEntry, now: u64) -> AgentStatus {
+    AgentStatus {
+        agent: id.into(),
+        generation: entry.generation,
+        desired: DesiredState::Retired,
+        desired_revision: entry.desired_revision,
+        assignment: entry.assignment.clone(),
+        recovery_attempts: entry.recovery_attempts,
+        liveness: Liveness::Uncertain,
+        observed: None,
+        lease_live: lease_live(entry.assignment.as_ref(), now),
+    }
+}
+
+fn lease_live(assignment: Option<&AgentAssignment>, now: u64) -> bool {
+    assignment.is_some_and(|item| now < item.lease.expires_at)
 }

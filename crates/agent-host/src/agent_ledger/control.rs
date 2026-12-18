@@ -9,6 +9,7 @@ use crate::{
 
 use super::{
     AgentAssignment, AgentEntry, AgentLedger, DesiredState, LedgerPolicy, MAX_LEDGER_AGENTS,
+    MAX_RETIRED_AGENTS,
 };
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -73,6 +74,13 @@ impl AgentLedger {
         if self.durable.control_sequence.checked_add(1) != Some(value.sequence) {
             return Err(Error::Sequence);
         }
+        if self.durable.retired.contains_key(&value.agent) {
+            return Err(if matches!(value.action, ControlAction::Register { .. }) {
+                Error::Conflict
+            } else {
+                Error::Lifecycle
+            });
+        }
         let previous = self.durable.agents.get(&value.agent);
         let next = match (&value.action, previous) {
             (
@@ -99,17 +107,24 @@ impl AgentLedger {
                 }
             }
             (ControlAction::Register { .. }, Some(_)) => return Err(Error::Conflict),
-            (_, Some(previous)) if previous.desired != DesiredState::Retired => {
-                previous.transition(value, &self.policy, now)?
-            }
-            _ => return Err(Error::Lifecycle),
+            (_, Some(previous)) => previous.transition(value, &self.policy, now)?,
+            (_, None) => return Err(Error::Lifecycle),
         };
-        if previous.is_none_or(|entry| {
-            next.generation != entry.generation || next.desired == DesiredState::Retired
-        }) {
+        if next.desired == DesiredState::Retired {
+            if self.durable.retired.len() >= MAX_RETIRED_AGENTS {
+                return Err(Error::Limit);
+            }
             self.observed.remove(&value.agent);
+            self.durable.agents.remove(&value.agent);
+            self.durable
+                .retired
+                .insert(value.agent.clone(), next.into());
+        } else {
+            if previous.is_none_or(|entry| next.generation != entry.generation) {
+                self.observed.remove(&value.agent);
+            }
+            self.durable.agents.insert(value.agent.clone(), next);
         }
-        self.durable.agents.insert(value.agent.clone(), next);
         self.durable.control_sequence = value.sequence;
         self.durable.accepted_at = now;
         self.clock_floor = now;

@@ -342,3 +342,108 @@ fn ledger_rejects_wrong_policy_corrupt_checkpoint_and_invalid_report_windows() {
     ledger.apply_report(&signed, NOW).unwrap();
     assert!(ledger.status(NOW - 1).is_err());
 }
+
+#[test]
+fn retired_id_churn_does_not_consume_active_slots_and_fences_survive_restart() {
+    let mut ledger = AgentLedger::new(policy(), NOW).unwrap();
+    let mut sequence = 1;
+    let retired_limit = MAX_RETIRED_AGENTS;
+    let mut evidence = assignment();
+    evidence.task = "t".repeat(64);
+    evidence.lease.id = "l".repeat(64);
+    evidence.lease.generation = u64::MAX;
+    evidence.lease.expires_at = u64::MAX;
+    for index in 0..retired_limit {
+        let id = format!("retired-{index:056}");
+        for action in [
+            ControlAction::Register {
+                desired_revision: u64::MAX,
+                assignment: Some(evidence.clone()),
+            },
+            ControlAction::Retire,
+        ] {
+            let mut value = control(1, 1, sequence, action);
+            value.agent.clone_from(&id);
+            apply(&mut ledger, value).unwrap();
+            sequence += 1;
+        }
+    }
+    for index in 0..MAX_LEDGER_AGENTS {
+        let mut value = control(
+            1,
+            1,
+            sequence,
+            ControlAction::Register {
+                desired_revision: u64::MAX,
+                assignment: Some(evidence.clone()),
+            },
+        );
+        value.agent = format!("active-{index:057}");
+        apply(&mut ledger, value).unwrap();
+        sequence += 1;
+    }
+    let snapshot = ledger.checkpoint().unwrap();
+    assert!(snapshot.len() <= MAX_LEDGER_BYTES);
+    eprintln!(
+        "full active and retired ledger checkpoint: {} bytes",
+        snapshot.len()
+    );
+    let mut recovered = AgentLedger::recover(policy(), &snapshot, NOW).unwrap();
+    let old_id = format!("retired-{:056}", 0);
+    let mut stale = control(1, 1, sequence, ControlAction::Hold);
+    stale.agent.clone_from(&old_id);
+    assert_eq!(apply(&mut recovered, stale), Err(Error::Generation));
+    let mut reuse = control(
+        2,
+        1,
+        sequence,
+        ControlAction::Register {
+            desired_revision: 2,
+            assignment: None,
+        },
+    );
+    reuse.agent = old_id.clone();
+    assert_eq!(apply(&mut recovered, reuse), Err(Error::Conflict));
+    let mut overflow = control(2, 1, sequence, ControlAction::Retire);
+    overflow.agent = format!("active-{:057}", 0);
+    let before = recovered.checkpoint().unwrap();
+    assert_eq!(apply(&mut recovered, overflow), Err(Error::Limit));
+    assert_eq!(recovered.checkpoint().unwrap(), before);
+    let status = recovered.status(NOW).unwrap();
+    assert_eq!(status.control_sequence, sequence - 1);
+    assert_eq!(status.agents.len(), MAX_LEDGER_AGENTS + retired_limit);
+    let retired = status
+        .agents
+        .iter()
+        .find(|agent| agent.agent == old_id)
+        .unwrap();
+    assert_eq!(retired.desired, DesiredState::Retired);
+    assert_eq!(retired.assignment, Some(evidence));
+    assert!(retired.observed.is_none());
+}
+
+#[test]
+fn older_snapshots_with_inline_retired_records_keep_their_evidence() {
+    let mut ledger = registered();
+    apply(&mut ledger, control(1, 1, 2, ControlAction::Retire)).unwrap();
+    let encoded = ledger.checkpoint().unwrap();
+    let mut old: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+    if let Some(retired) = old.as_object_mut().unwrap().remove("retired") {
+        let mut entry = retired["agent"].clone();
+        entry["desired"] = serde_json::json!("retired");
+        entry["generation_started_at"] = serde_json::json!(NOW);
+        old["agents"]["agent"] = entry;
+    }
+    let recovered =
+        AgentLedger::recover(policy(), &serde_json::to_vec(&old).unwrap(), NOW).unwrap();
+    let status = recovered.status(NOW).unwrap();
+    assert_eq!(status.agents[0].desired, DesiredState::Retired);
+    assert_eq!(status.agents[0].assignment, Some(assignment()));
+    let checkpoint: serde_json::Value =
+        serde_json::from_slice(&recovered.checkpoint().unwrap()).unwrap();
+    assert!(checkpoint["agents"].as_object().unwrap().is_empty());
+    assert_eq!(
+        checkpoint["retired"]["agent"]["assignment"]["lease"]["id"],
+        assignment().lease.id
+    );
+}

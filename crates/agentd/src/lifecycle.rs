@@ -2,7 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tixology_agent_host::{
-    AgentControl, AgentLedger, AgentReport, AgentStatus, LedgerPolicy, Signed,
+    AgentControl, AgentLedger, AgentReport, AgentStatus, Error as LedgerError, LedgerPolicy, Signed,
 };
 
 use crate::{
@@ -56,21 +56,21 @@ pub fn initialize(root: &Root) -> Result<LifecycleStatus> {
 }
 
 fn agent_status(ledger: &AgentLedger, agent: Option<&str>, now: u64) -> Result<LifecycleStatus> {
-    let status = ledger.status(now)?;
     Ok(LifecycleStatus {
-        epoch: status.epoch,
-        control_sequence: status.control_sequence,
-        agent: agent.and_then(|id| status.agents.into_iter().find(|agent| agent.agent == id)),
+        epoch: ledger.epoch(),
+        control_sequence: ledger.control_sequence(),
+        agent: match agent {
+            Some(id) => ledger.agent_status(id, now)?,
+            None => None,
+        },
     })
 }
 
-fn ensure_listeners(ledger: &AgentLedger, config: &Config, now: u64) -> Result<()> {
-    if ledger.status(now)?.agents.iter().any(|agent| {
-        !config
-            .agents
-            .iter()
-            .any(|listener| listener.id == agent.agent)
-    }) {
+fn ensure_listeners(ledger: &AgentLedger, config: &Config) -> Result<()> {
+    if ledger
+        .listener_ids()
+        .any(|id| !config.agents.iter().any(|listener| listener.id == id))
+    {
         return Err("configuration would remove a registered lifecycle listener".into());
     }
     Ok(())
@@ -92,9 +92,14 @@ impl Lifecycle {
             }
         };
         let now = now()?;
-        let ledger = AgentLedger::recover(policy.clone(), &checkpoint, now)
-            .map_err(|error| classify_config_error(error.into()))?;
-        ensure_listeners(&ledger, config, now).map_err(classify_config_error)?;
+        let ledger =
+            AgentLedger::recover(policy.clone(), &checkpoint, now).map_err(
+                |error| match error {
+                    LedgerError::Clock => error.into(),
+                    _ => classify_config_error(error.into()),
+                },
+            )?;
+        ensure_listeners(&ledger, config).map_err(classify_config_error)?;
         root.persist_lifecycle(&ledger.checkpoint()?, false)?;
         Ok(Some(Self { policy, ledger }))
     }
@@ -105,7 +110,7 @@ impl Lifecycle {
             return Err("lifecycle policy cannot change through reload".into());
         }
         if let Some(active) = active {
-            ensure_listeners(&active.ledger, config, now()?)?;
+            ensure_listeners(&active.ledger, config)?;
         }
         Ok(())
     }

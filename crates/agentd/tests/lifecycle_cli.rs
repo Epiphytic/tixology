@@ -386,3 +386,6 @@ fn controls_recover_durably_and_reports_do_not_write_the_ledger() {
     assert_eq!(exhausted["agent"]["generation"], 3);
     assert_eq!(exhausted["agent"]["recovery_attempts"], 2);
 }
+
+#[path = "lifecycle_cli/recovery.rs"]
+mod recovery;

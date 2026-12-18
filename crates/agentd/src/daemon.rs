@@ -228,8 +228,11 @@ pub async fn run(root: &Root) -> Result<()> {
                         .map(|()| Reply::Success(supervisor.status())),
                     Request::LifecycleStatus { id } => supervisor.active_lifecycle()
                         .and_then(|active| {
-                            supervisor.ensure_listener(&id)?;
-                            active.status(&id)
+                            let status = active.status(&id)?;
+                            if status.agent.is_none() {
+                                supervisor.ensure_listener(&id)?;
+                            }
+                            Ok(status)
                         })
                         .map(Reply::lifecycle),
                     Request::LifecycleReport { signed } => {
