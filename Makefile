@@ -62,6 +62,8 @@ lint:
 	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures,managed-events,managed-authority,managed-workflows --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
 	cargo fmt --manifest-path qa/Cargo.toml -- --check
+	cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check
+	cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings
 	cargo fmt --manifest-path crates/worker/Cargo.toml -- --check
 	cargo clippy --locked --manifest-path crates/worker/Cargo.toml --target wasm32-unknown-unknown --all-features -- -D warnings

@@ -61,6 +61,8 @@ class SplitQA(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s qa -p test_split_qa.py", commands("unit-tests"))
         self.assertIn("cargo test --locked", commands("unit-tests"))
         self.assertNotIn("cargo test", commands("lint"))
+        self.assertIn("cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check", commands("lint"))
+        self.assertIn("cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings", commands("lint"))
         self.assertIn("--target wasm32-unknown-unknown", commands("lint"))
         self.assertEqual(commands("check"), commands("unit") + commands("runtime"))
         self.assertEqual(commands("runtime"), commands("conformance-native") + commands("conformance-worker"))

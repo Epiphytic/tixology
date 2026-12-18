@@ -64,6 +64,7 @@ cover the following decisions.
 | Deployment | Start a child and return its outcome to the parent. |
 | Release | Reject a participant's attempt to approve the work. |
 | Infrastructure | Request compensation after failure. |
+| Upgrade | Resume the host workflow with its original evidence rules. |
 
 ## Verify host behavior
 
