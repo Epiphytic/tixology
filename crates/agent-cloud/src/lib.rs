@@ -1,5 +1,7 @@
 //! Direct instance API operations for the managed capacity ledger.
 
+mod evidence;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::{Duration, Instant},
@@ -8,8 +10,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tixology_agent_provider::{
-    Adapter, Effect, EffectRequest, Feature, Fence, InspectionTarget, Kind, Observation, Presence,
-    Provider, Resource,
+    Action, Adapter, Allocation, Authorization, Effect, EffectRequest, Feature, Fence,
+    InspectionTarget, Kind, Ledger, Observation, Provider,
 };
 
 const MAX_LIFETIME_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -27,6 +29,7 @@ pub struct Definition {
     /// Cost unit per machine unit for the approved lifetime.
     pub unit_cost: u64,
     pub max_instance_cost: u64,
+    /// Concurrent reserved cost limit. This is not cumulative spend.
     pub max_total_cost: u64,
     pub max_concurrency: u32,
     pub provision_until_ms: u64,
@@ -170,7 +173,13 @@ pub struct Change {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Evidence {
+    /// Exact inventory evidence. Valid only for Current lookups.
     Instance(Box<Instance>),
+    /// Definitive completion of the exact create or resize operation.
+    Applied(Box<Instance>),
+    /// Authority guarantees this exact token never took effect and is
+    /// permanently fenced against execution, including delayed requests.
+    NotExecuted,
     /// A provider-confirmed terminal absence of this exact identity or token.
     /// It is invalid to construct this from an empty inventory page, a timeout,
     /// or an eventually consistent not-found result.
@@ -186,7 +195,9 @@ pub struct Snapshot {
 /// Provider-specific transport. Honor the absolute deadline on every call,
 /// including connection and response I/O. Credentials remain in this object.
 /// Destructive operations must atomically compare immutable instance ownership
-/// as part of dispatch. Resize/delete tokens must be idempotent.
+/// as part of dispatch. Resize/delete tokens must be idempotent. A Settle
+/// lookup is read-only. Unknown tokens and ordinary inventory do not prove
+/// non-execution. Return NotExecuted only with permanent provider fencing.
 pub trait CloudApi {
     fn create(&mut self, request: &Create, deadline: Instant) -> Option<Snapshot>;
     fn lookup(&mut self, request: &Lookup, deadline: Instant) -> Option<Snapshot>;
@@ -213,6 +224,32 @@ impl<A: CloudApi> Cloud<A> {
             digest,
             api,
         })
+    }
+
+    /// Validate approved cloud machine sizes before creating a signed ledger
+    /// reservation. Use this entry point for cloud-backed shortages.
+    pub fn reserve(
+        &self,
+        ledger: &mut Ledger,
+        auth: &Authorization,
+        now_ms: u64,
+    ) -> Result<Allocation, tixology_agent_provider::Error> {
+        use tixology_agent_provider::Error;
+        let Action::Reserve(demand) = &auth.intent.action else {
+            return Err(Error::Invalid);
+        };
+        if auth.intent.provider != self.definition.provider
+            || ledger
+                .discover()
+                .get(&self.definition.provider)
+                .is_none_or(|spec| spec.definition != self.digest)
+        {
+            return Err(Error::Authority);
+        }
+        if self.placement(demand.units).is_none() {
+            return Err(Error::Invalid);
+        }
+        ledger.reserve(auth, now_ms)
     }
 
     pub fn into_api(self) -> A {
@@ -289,45 +326,6 @@ impl<A: CloudApi> Cloud<A> {
             }
     }
 
-    fn observe_snapshot(
-        &self,
-        request: &EffectRequest,
-        lookup: &Lookup,
-        snapshot: Snapshot,
-    ) -> Option<Observation> {
-        if snapshot.lookup != *lookup {
-            return None;
-        }
-        let presence = match snapshot.evidence {
-            Evidence::Instance(instance) if self.instance_matches(&instance, lookup) => {
-                let units = instance.placement.units;
-                let resource = Resource {
-                    id: instance.identity.id,
-                    units,
-                };
-                match request.effect {
-                    Effect::Create { units: expected } if units == expected => {
-                        Presence::Present(resource)
-                    }
-                    Effect::Resize { .. } | Effect::Destroy | Effect::Inspect
-                        if instance.drained =>
-                    {
-                        Presence::Drained(resource)
-                    }
-                    _ => return None,
-                }
-            }
-            Evidence::Absent => Presence::Absent,
-            _ => return None,
-        };
-        Some(Observation {
-            fence: request.fence.clone(),
-            operation: request.operation.clone(),
-            presence,
-            inspection: request.inspection.clone(),
-        })
-    }
-
     fn live(&self, request: &EffectRequest) -> bool {
         request.now_ms < self.definition.provision_until_ms
             && self
@@ -361,22 +359,13 @@ impl<A: CloudApi> Cloud<A> {
                 if Instant::now() >= deadline || result.lookup != current {
                     return None;
                 }
-                let expected = match result.evidence {
-                    Evidence::Absent => {
-                        return Some(Snapshot {
-                            lookup: lookup.clone(),
-                            evidence: Evidence::Absent,
-                        });
-                    }
-                    Evidence::Instance(instance)
-                        if instance.drained
-                            && self.instance_matches(&instance, lookup)
-                            && request.resource.as_ref()?.units == instance.placement.units =>
-                    {
-                        *instance
-                    }
-                    _ => return None,
+                let Evidence::Instance(expected) = result.evidence else {
+                    return None;
                 };
+                if !self.drained_precondition(request, &current, &expected) {
+                    return None;
+                }
+                let expected = *expected;
                 let change = Change {
                     expected,
                     token: request.operation.clone(),
@@ -434,8 +423,12 @@ impl<A: CloudApi> Adapter for Cloud<A> {
         let lookup = self.lookup_request(request)?;
         let deadline = Instant::now() + request.timeout.min(MAX_API_TIMEOUT);
         let result = self.api.lookup(&lookup, deadline)?;
-        (Instant::now() < deadline)
-            .then(|| self.observe_snapshot(request, &lookup, result))
-            .flatten()
+        if Instant::now() >= deadline || result.lookup != lookup {
+            return None;
+        }
+        if result.evidence == Evidence::NotExecuted {
+            return self.observe_non_execution(request, &lookup, deadline);
+        }
+        self.observe_snapshot(request, &lookup, result)
     }
 }

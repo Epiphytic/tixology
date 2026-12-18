@@ -4,7 +4,11 @@
 typed cloud instance API operations. The operator supplies an immutable
 account, region, image ID, approved machine types and cost schedule in
 `Definition`. `Definition::provider()` carries the same policy digest and
-cost limits into the ledger. Create and resize require a live provisioning
+cost limits into the ledger. Use `Cloud::reserve` before provisioning so a
+signed shortage cannot reserve an unsupported machine size. The
+`max_total_cost` limit covers concurrent reservations and allocations,
+including unresolved effects. It does not limit cumulative provider spend.
+Create and resize require a live provisioning
 window and set a fixed instance expiry. Resize is optional. For production
 wiring, images and ownership metadata must be immutable in the provider,
 and the provider must support enforcing instance expiry.
@@ -21,9 +25,24 @@ terminal evidence.
 Delete and resize first check the exact owned instance and its drain state.
 The configured transport must compare that ownership and exact native ID
 atomically when applying a mutation. The transport separates current
-inventory observations from definitive operation settlement. Use the
-returned absolute deadline for all network work. A deadline discards late
-evidence and leaves the ledger pending for a read-only reconciliation.
+inventory observations (`Evidence::Instance`) from definitive completions
+(`Evidence::Applied`) and terminal absence. The absolute deadline covers
+preflight, dispatch, and response processing. An expired call discards late
+evidence and leaves the original token pending.
+
+A preflight timeout can happen before resize or delete is sent. A missing
+or unknown token cannot clear that pending operation. The provider must
+report `Evidence::NotExecuted` for the exact lookup only after it proves
+the token never took effect and permanently fences it against execution,
+including delayed requests. This requires an authoritative provider
+guarantee and cannot be inferred from current inventory or elapsed time.
+The adapter then reads the exact current precondition under the same
+deadline. Resize and delete require the original drained instance and
+size. Create requires provider-confirmed terminal absence for the original
+create token. A definitive operation lookup proving the exact resource is
+gone can also settle to absence. A foreign instance, failed precondition,
+inventory miss, or timeout keeps the ledger pending and the charge held.
+Reconciliation performs lookups only and never dispatches a mutation.
 
 `CloudApi` is the provider-specific transport boundary. This crate ships
 the operation mapping and policy checks, with a simulated API for tests.

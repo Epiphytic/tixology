@@ -99,8 +99,13 @@ struct Sim {
     creates: Vec<Create>,
     deletes: Vec<Change>,
     lose_reply: bool,
+    preflight_create_unknown: bool,
     lose_delete_reply: bool,
     lookup_delay_ms: u64,
+    preflight_unknown: bool,
+    terminal_not_executed: Option<String>,
+    resizes: Vec<String>,
+    lookups: Vec<Lookup>,
     definitive_absence: bool,
 }
 
@@ -108,6 +113,9 @@ impl CloudApi for Sim {
     fn create(&mut self, request: &Create, deadline: Instant) -> Option<Snapshot> {
         assert!(deadline > Instant::now());
         self.creates.push(request.clone());
+        if self.preflight_create_unknown {
+            return None;
+        }
         let instance = Instance {
             identity: Identity {
                 id: "instance-uid".into(),
@@ -127,16 +135,35 @@ impl CloudApi for Sim {
                 operation: request.token.clone(),
                 mode: LookupMode::Settle,
             },
-            evidence: Evidence::Instance(Box::new(instance)),
+            evidence: Evidence::Applied(Box::new(instance)),
         })
     }
 
     fn lookup(&mut self, request: &Lookup, deadline: Instant) -> Option<Snapshot> {
         assert!(deadline > Instant::now());
+        self.lookups.push(request.clone());
+        if self.preflight_unknown && request.mode == LookupMode::Current {
+            return None;
+        }
         if self.lookup_delay_ms > 0 {
             std::thread::sleep(std::time::Duration::from_millis(self.lookup_delay_ms));
         }
         let evidence = match &self.instance {
+            _ if request.mode == LookupMode::Settle
+                && self.terminal_not_executed.as_ref() == Some(&request.operation) =>
+            {
+                Evidence::NotExecuted
+            }
+            Some(instance)
+                if request.mode == LookupMode::Settle
+                    && (self
+                        .creates
+                        .iter()
+                        .any(|record| record.token == request.operation)
+                        || self.resizes.contains(&request.operation)) =>
+            {
+                Evidence::Applied(Box::new(instance.clone()))
+            }
             Some(instance) => Evidence::Instance(Box::new(instance.clone())),
             None if self.definitive_absence => Evidence::Absent,
             None => return None,
@@ -155,6 +182,7 @@ impl CloudApi for Sim {
     ) -> Option<Snapshot> {
         assert!(deadline > Instant::now());
         assert_eq!(self.instance.as_ref(), Some(&request.expected));
+        self.resizes.push(request.token.clone());
         let instance = Instance {
             placement: target.clone(),
             ..request.expected.clone()
@@ -169,7 +197,7 @@ impl CloudApi for Sim {
                 mode: LookupMode::Settle,
                 operation: request.token.clone(),
             },
-            evidence: Evidence::Instance(Box::new(instance)),
+            evidence: Evidence::Applied(Box::new(instance)),
         })
     }
 
@@ -511,3 +539,6 @@ fn a_late_api_response_does_not_confirm_drain() {
 
 #[path = "cloud/profile.rs"]
 mod profile;
+
+#[path = "cloud/reconciliation.rs"]
+mod reconciliation;
