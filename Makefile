@@ -47,10 +47,8 @@ unit-tests:
 	python3 -B crates/identity/tools/test_consume_providers.py
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test composition_contract
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features governance-signatures --test governance
-	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features managed-events --test managed_events
-	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features managed-authority --test managed_authority
-	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features managed-workflows --test managed_workflows
-	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features managed-templates --test managed_templates
+	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures,managed-events,managed-authority,managed-workflows,managed-templates
+	cargo test --locked --manifest-path qa/Cargo.toml --test managed_resources
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview,serde_json/preserve_order --test workflow_catalog
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology workflow_catalog::rehearsal::tests
 	cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology conditional_merge

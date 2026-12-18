@@ -60,6 +60,13 @@ class SplitQA(unittest.TestCase):
         self.assertIn("python3 -B qa/plugin_discovery.py FindingGuidance", commands("unit-tests"))
         self.assertIn("python3 -m unittest discover -s qa -p test_split_qa.py", commands("unit-tests"))
         self.assertIn("cargo test --locked", commands("unit-tests"))
+        combined = (
+            "cargo test --locked --manifest-path crates/workflow/Cargo.toml --features "
+            "workflow-role-preview,governance-signatures,managed-events,managed-authority,"
+            "managed-workflows,managed-templates"
+        )
+        self.assertEqual(commands("unit-tests").splitlines().count(combined), 1)
+        self.assertIn("--test managed_resources", commands("unit-tests"))
         self.assertNotIn("cargo test", commands("lint"))
         self.assertIn("cargo fmt --manifest-path qa/managed-workflows/Cargo.toml -- --check", commands("lint"))
         self.assertIn("cargo clippy --locked --manifest-path qa/managed-workflows/Cargo.toml --all-targets -- -D warnings", commands("lint"))
