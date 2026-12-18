@@ -35,6 +35,7 @@ pub(super) struct Projection {
     root: String,
     root_path: Option<String>,
     active: Option<Timeline>,
+    pub(super) managed_graph: Option<super::managed_graph::Config>,
 }
 
 struct Node<'a> {
@@ -84,6 +85,7 @@ impl Projection {
             root: root.into(),
             root_path: None,
             active: None,
+            managed_graph: None,
         }
     }
 
@@ -130,8 +132,15 @@ impl Projection {
             })
             .ok_or(404u16)?;
         let Some((task, after, include_commands)) = task else {
-            return phase(&mut read, &self.project, root);
+            return phase(&mut read, &self.project, root, self.managed_graph.as_ref());
         };
+        if self
+            .managed_graph
+            .as_ref()
+            .is_some_and(|graph| graph.contains(task))
+        {
+            return Err(404);
+        }
         let raw_node = read_node(&mut read, task)?;
         let node = Node::read(&raw_node)
             .filter(|node| node.id == task && node.path.starts_with(root.path))
@@ -165,13 +174,24 @@ impl Projection {
                 runs = timeline.runs(&claimant);
             }
         }
+        let managed_graph = if include_commands {
+            self.managed_graph
+                .as_mut()
+                .map(|graph| graph.read(&mut read, root.path, task))
+                .unwrap_or_default()
+        } else {
+            super::managed_graph::Read::default()
+        };
+        if managed_graph.graph.is_some() {
+            status(&mut read, &node, "")?;
+        }
         let fresh_root = read_node(&mut read, &self.root)?;
         if Node::read(&fresh_root)
             .is_none_or(|fresh| fresh.id != root.id || fresh.path != root.path)
         {
             return Err(404);
         }
-        let has_more = more_actions || more_comments;
+        let has_more = more_actions || more_comments || managed_graph.catching_up;
         let last_activity = [
             timeline.comments.back(),
             timeline.actions.back(),
@@ -181,7 +201,7 @@ impl Projection {
         .flatten()
         .filter_map(|row| row["received_at"].as_i64())
         .max();
-        let result = json!({
+        let mut result = json!({
             "task": { "id": node.id, "path": node.path, "title": node.title, "status": current["status"] },
             "claim": claimant,
             "latest_comment": if more_comments { None } else { timeline.comments.back() },
@@ -194,6 +214,9 @@ impl Projection {
             "recent_only": timeline.actions.len() == RETAINED_ACTIONS || timeline.comments.len() == RETAINED_COMMENTS,
             "instrumentation": if timeline.actions.is_empty() && timeline.command_actions.is_empty() { "unavailable" } else { "reported" },
         });
+        if let Some(graph) = managed_graph.graph {
+            result["managedGraph"] = graph;
+        }
         self.active = Some(timeline);
         Ok(result)
     }
@@ -203,6 +226,7 @@ fn phase(
     read: &mut impl FnMut(Request) -> ReadResult,
     project: &str,
     root: Node<'_>,
+    managed_graph: Option<&super::managed_graph::Config>,
 ) -> ReadResult {
     let graph = read(Request::post(
         "/exports/jsonld",
@@ -213,6 +237,9 @@ fn phase(
         .iter()
         .filter_map(|row| {
             let node = Node::exported(row)?;
+            if managed_graph.is_some_and(|graph| graph.contains(node.id)) {
+                return None;
+            }
             node.path.starts_with(root.path).then_some((node, row))
         })
         .collect::<Vec<_>>();
