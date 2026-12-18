@@ -368,7 +368,9 @@ tx:history tx:includes tx:managedSessionRolloutChange .
 
 tx:managedSessionRolloutChange a tx:PullRequest ;
     rdfs:label "feat(upgrades): retain verified launches and supervise daemon rollback" ;
-    tx:number 543 ; tx:state "open" ;
+    tx:number 543 ; tx:state "merged" ;
+    tx:mergeCommit commit:0693095e31b8e1b6e24fc04474798e69af5fcab2 ;
+    tx:mergedAt "2026-12-18T09:33:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/543> ;
     tx:workItem "plan-e29baad2c6f69b293c7cfbc9a92e852f80234f8c7143aad4bf2819a63ed0849f" ;
     tx:follows tx:localAgentRecoveryChange, tx:codexManagedReleaseLaunchChange ;
@@ -656,6 +658,25 @@ tx:requireSharedHandoffSettlement a tx:Decision ;
     tx:affects tx:managedSessionRecovery ;
     rdfs:comment "A local journal cannot exclude another host. Lease expiry alone cannot establish that the previous worker stopped. A tool can detach before its original process group exits. Require definitive shared consumption and retain uncertain submissions for reconciliation before launching a fresh session." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/03ebea79a77f55245fe5cf223f3f0b95f30c9ddf/crates/agent-session/src/recovery.rs> .
+
+tx:history tx:includes tx:managedSessionReplacementQualification .
+
+tx:managedSessionReplacementQualification a tx:PullRequest ;
+    rdfs:label "test(sessions): qualify replacement across linked worktrees" ;
+    tx:number 544 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/544> ;
+    tx:workItem "plan-2cee6ea2014bd308c3236decdfc2aaa6be04321946006dd7406edc0ad1bb2c0e" ;
+    tx:follows tx:managedSessionRolloutChange, tx:managedSessionRecoveryChange ;
+    tx:affects tx:managedSessionRecovery, tx:managedModelSessions, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Exercise signed replacement in two linked Git worktrees using distinct disposable executable versions and simulated settlement. Cover same-host replacement and reopening the assignment after supervisor loss before changing host and model. Verify a single handoff consumption, preserved pending input and completion evidence, no automatic replay, refusal of a second recovery and removal of both worktrees. Document milestone 04 checks, link the fixture from the specification and record the merge of PR 543. Runtime behavior is unchanged." ;
+    tx:verification "All 96 tests passed on each ARM64 host with Rust 1.100.1. The 19 session integration tests took 3.11 seconds on macOS and 1.15 seconds on Ubuntu. Isolated Codex 0.178.0 loopback on macOS measured initial adoption at 940 ms and a same-thread successor at 422 ms, with exact pinned resume, rejection and cache preservation. Separate signed SQLite tests on disposable Ubuntu used a real Codex PTY and synthetic provider. Both release and postcommit cases acquired once, recorded one informational Stop and one release, completed independent review and revoked four grants. The postcommit case killed the worker after the service committed the handoff. These local checks do not qualify the live dashboard." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/544/files>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/docs/managed-services/milestone-04.md>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/crates/agent-session/tests/session/linked_worktrees.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/crates/agent-session/tests/session/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa9617f890df243527770ac878c83388430e8857/qa/b2_managed_startup.py>,
+        commit:fa9617f890df243527770ac878c83388430e8857 .
 
 tx:history tx:includes tx:managedSessionCaptureChange .
 
