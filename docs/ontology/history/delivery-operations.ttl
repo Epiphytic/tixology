@@ -3932,3 +3932,21 @@ tx:phaseRelease1440AfterStagedReadFix a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721171>,
         <https://github.com/Epiphytic/tixology/blob/c0a6dd913d178c35de46d53a4430a9e73301be31/releases/v1.44.0.md>,
         commit:c0a6dd913d178c35de46d53a4430a9e73301be31 .
+
+tx:history tx:includes tx:phaseRelease1440AfterInventoryRepair .
+
+tx:phaseRelease1440AfterInventoryRepair a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 with managed agent inventory" ;
+    tx:number 564 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/564> ;
+    tx:follows tx:managedAgentInventoryAndRefreshCheck, tx:managedProviderConformanceChange ;
+    tx:supersedes tx:phaseRelease1440AfterStagedReadFix ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Qualification of PR 560 exposed the missing manage-agents inventory entry and a separate native refresh timeout of uncertain cause. Regenerate the unpublished v1.44.0 notes through PR 563 to include the inventory repair, bounded fixture diagnostics and intervening provider changes. Record the merge of PR 563 and link this candidate in the specification." ;
+    tx:verification "Preparation run 50300291482 succeeded. phase.validate confirmed PR 564 and the 46 first-parent entries from v1.43.0 through 39d2f44e. The 8148-byte notes have SHA-256 6dc425c29b853222220d779b39c8f10dfae6fc3cea02f8e0c5fb57fb6f600464." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/564/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50300291482>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964179>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50291876229/job/155137964623>,
+        <https://github.com/Epiphytic/tixology/blob/84d947eb2730130af115a231bfd23c8de1302978/releases/v1.44.0.md>,
+        commit:84d947eb2730130af115a231bfd23c8de1302978 .
