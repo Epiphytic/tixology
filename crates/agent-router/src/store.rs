@@ -20,7 +20,7 @@ CREATE TABLE state (
 CREATE TABLE fences (
     sequence INTEGER PRIMARY KEY, digest BLOB NOT NULL, operation_key TEXT UNIQUE
 ) STRICT;
-CREATE TABLE seen_references (reference TEXT PRIMARY KEY NOT NULL) STRICT;
+CREATE TABLE seen_references (reference TEXT PRIMARY KEY NOT NULL, routed INTEGER NOT NULL) STRICT;
 CREATE TABLE inbox (
     id INTEGER PRIMARY KEY AUTOINCREMENT, sequence INTEGER NOT NULL,
     reference TEXT NOT NULL, coalescing_key TEXT UNIQUE

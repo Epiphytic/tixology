@@ -137,6 +137,8 @@ fn ingest(
     insert_fence(conn, sequence, &digest, Some(&record.operation_key))?;
     if now_ms < record.expires_at {
         route(conn, record.sequence, &record.reference)?;
+    } else {
+        remember_reference(conn, &encode(&record.reference)?, false)?;
     }
     Ok(record.sequence)
 }
@@ -263,19 +265,9 @@ fn route(conn: &Connection, sequence: u64, reference: &EventReference) -> Result
         EventKind::Response => return Ok(()),
     };
     let encoded = encode(reference)?;
-    let seen: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM seen_references WHERE reference=?1)",
-        [&encoded],
-        |row| row.get(0),
-    )?;
-    if seen && !coalescing {
+    let already_routed = remember_reference(conn, &encoded, true)?;
+    if already_routed && !coalescing {
         return Ok(());
-    }
-    if !seen {
-        if count(conn, "SELECT count(*) FROM seen_references")? >= MAX_FENCES {
-            return Err(Error::Held(HoldReason::Capacity));
-        }
-        conn.execute("INSERT INTO seen_references VALUES (?1)", [&encoded])?;
     }
     let key = coalescing.then_some(&encoded);
     if let Some(key) = key {
@@ -289,6 +281,35 @@ fn route(conn: &Connection, sequence: u64, reference: &EventReference) -> Result
         params![integer(sequence)?, encoded, key],
     )?;
     raise_wake(conn)
+}
+
+fn remember_reference(conn: &Connection, reference: &str, routed: bool) -> Result<bool> {
+    let old: Option<bool> = conn
+        .query_row(
+            "SELECT routed FROM seen_references WHERE reference=?1",
+            [reference],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match old {
+        None => {
+            if count(conn, "SELECT count(*) FROM seen_references")? >= MAX_FENCES {
+                return Err(Error::Held(HoldReason::Capacity));
+            }
+            conn.execute(
+                "INSERT INTO seen_references VALUES (?1,?2)",
+                params![reference, routed],
+            )?;
+        }
+        Some(false) if routed => {
+            conn.execute(
+                "UPDATE seen_references SET routed=1 WHERE reference=?1",
+                [reference],
+            )?;
+        }
+        Some(_) => {}
+    }
+    Ok(old == Some(true))
 }
 
 fn cursor_for(pin: &Pin, sequence: u64) -> String {
