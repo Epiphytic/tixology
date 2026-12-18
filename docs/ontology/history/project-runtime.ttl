@@ -1045,3 +1045,19 @@ tx:adoptedOrphanShutdownCheck a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/692b61676807e1dfeb38ea9906fc38ac66ec1492/crates/agent-transport/tests/native.rs#L368-L483>,
         <https://github.com/Epiphytic/tixology/blob/8051ae3bcaac6d2a7a74685a9ca8b7aada8767bb/crates/agent-transport/tests/native.rs#L368-L485>,
         <https://github.com/Epiphytic/tixology/blob/8051ae3bcaac6d2a7a74685a9ca8b7aada8767bb/crates/agent-transport/tests/fixtures/native.py#L159-L162> .
+
+tx:history tx:includes tx:turnHistoryIndexRewindRepair .
+
+tx:turnHistoryIndexRewindRepair a tx:PullRequest ;
+    rdfs:label "test(worker): rewind the turn history index before schema replay" ;
+    tx:number 568 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/568> ;
+    tx:follows tx:phaseRelease1440AfterQueueUsability, tx:queueReadsAndDependencyReviewChange ;
+    tx:affects tx:migrations, tx:taskProgressHandoffs, tx:repositoryOntologies ;
+    rdfs:comment "Remove the migration 0132 index from disposable historical schemas so replay must recreate it. Check the SQLite catalog before and after replay, including the local Worker upgrade from schema 25. Preserve production migrations. Link the turn history checks to both capabilities and record the merge of PR 567." ;
+    tx:verification "Release job 155192358405 exposed a stale task_turn_updates_turns index. Reproduced the stale index at schemas 25, 117, 118 and 120. After repair all 16 tests in qa/test_workflow_working_role_schema.py passed in 12.710 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/568/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50311815761/job/155192358405>,
+        <https://github.com/Epiphytic/tixology/blob/9dc1ae157216e11053a3156fbedd45dbddbee6c1/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/9dc1ae157216e11053a3156fbedd45dbddbee6c1/crates/worker/tests/local.py#L904-L934>,
+        commit:9dc1ae157216e11053a3156fbedd45dbddbee6c1 .

@@ -342,6 +342,8 @@ tx:executionBriefBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/brief_baseline.py> .
 
 tx:taskProgressHandoffs a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> ;
     rdfs:comment "Read authorized discussion updates in pages of 20. The latest query returns up to 100 updates after a cursor in chronological order, optionally limited to turn reports. Migration 0132 indexes sparse turn reports. Bound the tail to 8 MiB. For older hosts or combined forward reads the CLI checks cursors and stops at the scan limit of 64 pages or 15 seconds. Reject incomplete combined results." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks/turn_history.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0132_task_turn_tail.sql>,
