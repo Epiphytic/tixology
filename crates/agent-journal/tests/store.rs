@@ -177,3 +177,18 @@ fn concurrent_connection_can_open_while_writer_holds_reservation() {
     drop(lock);
     Journal::open(&path, "authority", 1, 0).unwrap();
 }
+
+#[test]
+fn exclusive_create_does_not_adopt_orphan_sidecars() {
+    let directory = private_dir();
+    let path = directory.path().join("journal");
+    let sidecar = directory.path().join("journal-wal");
+    fs::write(&sidecar, b"old write-ahead log").unwrap();
+    set_mode(&sidecar, 0o600);
+    assert!(matches!(
+        Journal::create(&path, "authority", 1),
+        Err(JournalError::InvalidPath)
+    ));
+    assert!(!path.exists());
+    assert_eq!(fs::read(sidecar).unwrap(), b"old write-ahead log");
+}

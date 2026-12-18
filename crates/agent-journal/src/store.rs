@@ -43,11 +43,36 @@ pub enum JournalError {
 
 impl std::fmt::Display for JournalError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{self:?}")
+        match self {
+            Self::Busy => formatter.write_str("journal database is busy"),
+            Self::InvalidPath => formatter.write_str("journal path or permissions are unsafe"),
+            Self::AlreadyExists => formatter.write_str("a file already exists at the journal path"),
+            Self::Missing => formatter.write_str("journal database is missing"),
+            Self::InvalidDatabase => {
+                formatter.write_str("journal database is invalid or incompatible")
+            }
+            Self::InstanceMismatch => {
+                formatter.write_str("journal instance identity does not match")
+            }
+            Self::Rollback => {
+                formatter.write_str("journal generation or watermark is below the required minimum")
+            }
+            Self::Limit => formatter.write_str("journal value is out of range"),
+            Self::Sqlite(error) => write!(formatter, "journal database error: {error}"),
+            Self::Io(error) => write!(formatter, "journal filesystem error: {error}"),
+        }
     }
 }
 
-impl std::error::Error for JournalError {}
+impl std::error::Error for JournalError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Sqlite(error) => Some(error),
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 impl From<rusqlite::Error> for JournalError {
     fn from(error: rusqlite::Error) -> Self {
@@ -79,11 +104,11 @@ impl Journal {
         if existing(&path)?.is_some() {
             return Err(JournalError::AlreadyExists);
         }
-        if sidecars(&path, false).is_err() {
+        if let Err(error) = sidecars(&path, false) {
             return if existing(&path)?.is_some() {
                 Err(JournalError::AlreadyExists)
             } else {
-                Err(JournalError::InvalidPath)
+                Err(error)
             };
         }
         OpenOptions::new()
@@ -301,13 +326,16 @@ fn validate_database(
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let app: i64 = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let mode: String = tx.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-    let integrity: String = tx.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
-    if app != APPLICATION_ID || version != SCHEMA_VERSION || mode != "wal" || integrity != "ok" {
+    if app != APPLICATION_ID || version != SCHEMA_VERSION || mode != "wal" {
         return Err(JournalError::InvalidDatabase);
     }
     let reference = Connection::open_in_memory()?;
     initialize_schema(&reference)?;
     if catalog(tx)? != catalog(&reference)? {
+        return Err(JournalError::InvalidDatabase);
+    }
+    let integrity: String = tx.pragma_query_value(None, "integrity_check", |row| row.get(0))?;
+    if integrity != "ok" {
         return Err(JournalError::InvalidDatabase);
     }
     if tx
@@ -382,6 +410,9 @@ mod tests {
         .unwrap();
         let path = directory.path().join("journal");
         let mut first = Journal::create(&path, "authority", 2).unwrap();
+        let backup = directory.path().join("old-backup");
+        // No writes have reached WAL yet. This copy has the original watermark.
+        fs::copy(&path, &backup).unwrap();
         let mut second = Journal::open(&path, "authority", 2, 0).unwrap();
         let transaction = first
             .conn
@@ -402,7 +433,12 @@ mod tests {
             .unwrap();
         assert_eq!(bump_watermark(&transaction).unwrap(), 1);
         transaction.commit().unwrap();
-        assert_eq!(first.watermark().unwrap(), 1);
+        let floor = first.watermark().unwrap();
+        assert_eq!(floor, 1);
+        assert!(matches!(
+            Journal::open(&backup, "authority", 2, floor),
+            Err(JournalError::Rollback)
+        ));
         assert_eq!(
             Journal::open(&path, "authority", 2, 1)
                 .unwrap()
