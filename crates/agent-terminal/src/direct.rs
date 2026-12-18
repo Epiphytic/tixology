@@ -2,6 +2,7 @@ use std::{
     collections::VecDeque,
     fs::File,
     io::{self, Read, Write},
+    num::NonZeroU16,
     os::{
         fd::AsRawFd,
         unix::process::{CommandExt, ExitStatusExt},
@@ -20,7 +21,7 @@ use std::os::fd::FromRawFd;
 
 use crate::{
     CommandSpec, Error, Exit, Geometry, MAX_OUTPUT, Observation, Result, State, Status, process,
-    running,
+    running, screen::RecentRows,
 };
 
 pub(crate) struct Pty {
@@ -33,10 +34,28 @@ pub(crate) struct Pty {
     stop_reader: Arc<AtomicBool>,
 }
 
-#[derive(Default)]
 struct History {
     bytes: VecDeque<u8>,
     truncated: bool,
+    display: vt100::Parser,
+}
+
+impl History {
+    fn new(geometry: Geometry) -> Self {
+        let (rows, columns) = dimensions(geometry);
+        Self {
+            bytes: VecDeque::new(),
+            truncated: false,
+            display: vt100::Parser::new(rows, columns, crate::MAX_SCREEN_LINES as usize),
+        }
+    }
+}
+
+fn dimensions(geometry: Geometry) -> (NonZeroU16, NonZeroU16) {
+    (
+        NonZeroU16::new(geometry.rows).expect("validated terminal rows"),
+        NonZeroU16::new(geometry.columns).expect("validated terminal columns"),
+    )
 }
 
 impl Pty {
@@ -66,7 +85,7 @@ impl Pty {
         }
         let child = command.spawn().map_err(|_| Error::Startup)?;
         drop(command);
-        let output = Arc::new(Mutex::new(History::default()));
+        let output = Arc::new(Mutex::new(History::new(geometry)));
         let stop_reader = Arc::new(AtomicBool::new(false));
         let reader = {
             let output = Arc::clone(&output);
@@ -134,10 +153,13 @@ impl Pty {
         running(self.inspect()?)?;
         let file = self.master.as_ref().ok_or(Error::Ambiguous)?;
         let size = geometry.winsize();
+        let mut output = self.output.lock().map_err(|_| Error::Ambiguous)?;
         // SAFETY: The master is open and size is initialized for this ioctl.
         if unsafe { libc::ioctl(file.as_raw_fd(), libc::TIOCSWINSZ, &size) } < 0 {
             return Err(io::Error::last_os_error().into());
         }
+        let (rows, columns) = dimensions(geometry);
+        output.display.set_size(rows, columns);
         self.geometry = geometry;
         Ok(())
     }
@@ -148,6 +170,28 @@ impl Pty {
             bytes: output.bytes.iter().copied().collect(),
             truncated: output.truncated,
         })
+    }
+
+    pub(crate) fn screen(&mut self, lines: u32) -> Result<Observation> {
+        running(self.inspect()?)?;
+        let mut history = self.output.lock().map_err(|_| Error::Ambiguous)?;
+        let screen = history.display.screen_mut();
+        let (height, width) = screen.size();
+        let mut offset = screen.scrollback_len();
+        let mut recent = RecentRows::new(lines, false);
+        while offset > 0 {
+            screen.set_scrollback(offset);
+            let rows = offset.min(usize::from(height.get()));
+            for row in screen.rows(0, width.get()).take(rows) {
+                recent.push(row.as_bytes());
+            }
+            offset -= rows;
+        }
+        screen.set_scrollback(0);
+        for row in screen.rows(0, width.get()) {
+            recent.push(row.as_bytes());
+        }
+        Ok(recent.finish())
     }
 
     pub(crate) fn stop(&mut self) -> Result<()> {
@@ -302,6 +346,7 @@ fn read_output(mut file: File, output: &Mutex<History>, stop: &AtomicBool) {
                     history.bytes.drain(..excess);
                 }
                 history.bytes.extend(&chunk[..count]);
+                history.display.process(&chunk[..count]);
             }
             Err(error) if process::would_block(&error) => thread::sleep(Duration::from_millis(5)),
             Err(_) => return,

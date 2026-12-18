@@ -261,6 +261,33 @@ impl Mux {
         )
     }
 
+    pub(crate) fn screen(&self, lines: u32) -> Result<Observation> {
+        let _guard = self.lock()?;
+        running(self.verified()?)?;
+        let start = format!("-{lines}");
+        let output = process::capture_tail(
+            self.command(&[
+                "capture-pane",
+                "-p",
+                "-S",
+                &start,
+                "-t",
+                &self.saved.pane.pane,
+            ])?,
+            MAX_OUTPUT,
+        )?;
+        let mut rows = crate::screen::RecentRows::new(lines, output.truncated);
+        let mut lines = output.bytes.split(|&byte| byte == b'\n');
+        if output.truncated {
+            // The bounded tail can start inside a row or a UTF-8 character.
+            lines.next();
+        }
+        for line in lines {
+            rows.push(line);
+        }
+        Ok(rows.finish())
+    }
+
     pub(crate) fn stop(&mut self) -> Result<()> {
         if self.stopped {
             return self.finish_stop();
