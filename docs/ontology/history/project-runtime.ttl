@@ -181,7 +181,9 @@ tx:history tx:includes tx:managedWorkflowEvaluationChange .
 
 tx:managedWorkflowEvaluationChange a tx:PullRequest ;
     rdfs:label "feat(workflow): evaluate pinned workflows for managed resources" ;
-    tx:number 512 ; tx:state "open" ;
+    tx:number 512 ; tx:state "merged" ;
+    tx:mergeCommit commit:85162cdbd2f70765ad69d7260149e9f55e31c609 ;
+    tx:mergedAt "2026-12-18T03:40:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/512> ;
     tx:workItem "ms-workflows" ;
     tx:follows tx:managedCommandAuthorityChange ;
@@ -204,3 +206,27 @@ tx:retainManagedWorkflowBundle a tx:Decision ;
     rdfs:comment "An upgrade can change a child definition or the outcome of a transition. Include children in the pin and retain the original bundle for recovery so that an existing instance continues under the same rules." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/d1b60695ca1fdd7efd7d17c00713bd4de6fe50d5/docs/managed-services/workflows.md>,
         <https://github.com/Epiphytic/tixology/blob/44e5f678da2006fbb521f284af8c33815cb7aeed/crates/workflow/src/managed_workflows/vectors/examples.rs> .
+
+tx:history tx:includes tx:managedLaunchTemplatesChange .
+
+tx:managedLaunchTemplatesChange a tx:PullRequest ;
+    rdfs:label "feat(workflow): resolve pinned managed launch templates" ;
+    tx:number 513 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/513> ;
+    tx:workItem "ms-templates" ;
+    tx:follows tx:managedWorkflowEvaluationChange ;
+    tx:affects tx:managedResourceModel, tx:managedLaunchTemplates, tx:repositoryOntologies ;
+    rdfs:comment "Add opt-in launch configuration resolution for four workload identities. Check inheritance, field overrides and budget limits. Bind effective settings and provenance to a digest and check archived bytes against current host policy. Include feature tests and lint in the Makefile. Update both graphs and record the merge of PR 512. Combine comments in the context history specification to recover 20 statements while preserving every paragraph on its subject and all other triples." ;
+    tx:verification "The new plugin checks failed before the input fix. Reject duplicate and conflicting plugin names and over-limit plugin arrays during decoding. Recovery tests confirm that withdrawing instance model or assignment startup permissions blocks reuse. All eight managed_templates release tests passed with the benchmark included. The full make lint suite passed. On Apple Silicon, 1000 resolutions with digest calculation took 5.521084 milliseconds at depth two and 26.117709 milliseconds at depth sixteen with 32 plugins and 32 environment references. The fixtures launched no managed processes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/513/files>,
+        <https://github.com/Epiphytic/tixology/blob/aa151e818fdf60390e292fceba6ce73dd980b719/crates/workflow/tests/managed_templates.rs>,
+        commit:4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01,
+        commit:aa151e818fdf60390e292fceba6ce73dd980b719 .
+
+tx:reproduceManagedLaunchFromArchive a tx:Decision ;
+    rdfs:label "Verify archived launch settings and their sources before reuse" ;
+    tx:recordedIn tx:managedLaunchTemplatesChange ;
+    tx:affects tx:managedLaunchTemplates ;
+    rdfs:comment "Keep canonical bytes alongside the trusted digest so recovery can reproduce the original selection and explain the origin of each field. Current host restrictions can still deny a previously accepted configuration. Retain environment references without credential values." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01/docs/managed-services/templates.md>,
+        <https://github.com/Epiphytic/tixology/blob/4157bdf5e6180e9e64e1ed61ccfaff504f0f8b01/crates/workflow/src/managed_templates/resolve.rs> .
