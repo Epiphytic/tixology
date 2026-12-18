@@ -7,7 +7,10 @@ cargo build --locked --release --manifest-path crates/agent-router-cli/Cargo.tom
 router="$PWD/crates/agent-router-cli/target/release/tix-agent-router"
 ```
 
-Use a private directory on local storage. Supply absolute paths and mode
+Use a private directory on local storage supporting atomic rename without
+replacement, such as APFS or ext4. After interrupted initialization a
+private `.router-init-*` file may remain. Retry init if no inbox was
+published. Supply absolute paths and mode
 0600 for the two input files. In the policy, select a trusted Tix executable,
 the service origin, the reader profile and public key, and exactly one
 [publisher stream](events.md#deliver-signed-task-references). Replace the
@@ -79,7 +82,10 @@ responsible for the completeness of a replacement snapshot.
 ## Handle capacity and generation changes
 
 At 1,024 pending references, process and acknowledge existing items before
-resuming. Each generation allows 4,096 events. Keep the previous inbox
+resuming. Each generation allows 4,096 events. Publishers must also stay
+within 4,096 distinct references per generation, including additions in
+replacement checkpoints. The subscriber preserves its replay history and
+refuses `resume` on a `generation_exhausted` hold. Keep the previous inbox
 and its acknowledgments intact when a generation ends. Verify the signed
 checkpoint, account for outstanding references and check the authorized
 head. Initialize a separate state directory with a new pin for the next
