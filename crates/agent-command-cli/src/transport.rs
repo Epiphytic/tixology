@@ -209,7 +209,7 @@ impl<T: Read + AsRawFd> Pipe<T> {
     }
 }
 
-fn nonblocking(stream: &impl AsRawFd) -> io::Result<()> {
+pub(crate) fn nonblocking(stream: &impl AsRawFd) -> io::Result<()> {
     let fd = stream.as_raw_fd();
     // SAFETY: We hold a live pipe FD and set only its status flags.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
@@ -219,7 +219,7 @@ fn nonblocking(stream: &impl AsRawFd) -> io::Result<()> {
     Ok(())
 }
 
-fn would_block(error: &io::Error) -> bool {
+pub(crate) fn would_block(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
@@ -264,7 +264,7 @@ fn collect(child: &mut Child, mut input: &[u8], limit: usize, deadline: Instant)
     Err(invalid("Tix broker request timed out"))
 }
 
-fn stop(child: &mut Child) {
+pub(crate) fn stop(child: &mut Child) {
     // SAFETY: The unreaped child owns the process group set at launch.
     unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
     let _ = child.wait();

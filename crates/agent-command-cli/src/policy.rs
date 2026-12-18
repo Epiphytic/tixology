@@ -30,6 +30,7 @@ pub(crate) struct Policy {
     pub(crate) audience: String,
     pub(crate) command: String,
     pub(crate) generation: String,
+    pub(crate) executor_definition_sha256: Option<String>,
 }
 
 impl Policy {
@@ -108,6 +109,10 @@ impl Policy {
             || !hex_digest(&self.issuer)
             || !hex_digest(&self.target)
             || !hex_digest(&self.generation)
+            || self
+                .executor_definition_sha256
+                .as_deref()
+                .is_some_and(|digest| !hex_digest(digest))
             || self.issuer == self.target
         {
             return Err(invalid("invalid command policy binding"));
