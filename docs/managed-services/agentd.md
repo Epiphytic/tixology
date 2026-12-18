@@ -236,6 +236,24 @@ To restore the previous executable, pause and stop the service, run
 `rollback`, then `start` and `resume`. Rollback checks the retained bytes
 and recovery format. It never executes the failed candidate.
 
+### Recover an unreadable or older executable
+
+Use the independently installed companion if the original executable
+cannot report its recovery format. Stop the original service first and
+confirm the owning account, executable location and state root. Pause
+the root and inspect it. The explicit rescue option skips execution of
+the old program and disables rollback to it.
+
+```sh
+"$rescue" --root "$root" upgrade --no-rollback --candidate "$candidate" --sha256 "$expected"
+```
+
+The companion keeps the old bytes for inspection. Use the same flag
+when resuming an interrupted rescue. Verify the paused candidate before
+resuming work. A failed candidate can require another independently
+verified rescue build. Refuse unexpected changes to recorded files and
+retain the recovery directory for investigation.
+
 ### Reproduce the offline checks
 
 ```sh
