@@ -158,9 +158,13 @@ impl Fixture {
     }
 
     fn signed_brief(&self) -> tixology_agent_adapters::SignedBrief {
+        self.signed_brief_with_role("operator role".into())
+    }
+
+    fn signed_brief_with_role(&self, role_prompt: String) -> tixology_agent_adapters::SignedBrief {
         let brief = tixology_agent_adapters::Brief {
             assignment: self.assignment.clone(),
-            role_prompt: "operator role".into(),
+            role_prompt,
             tix_brief: fs::read_to_string(self.config.binding.worktree.join("brief")).unwrap(),
             expires_at_ms: (now() + 60) * 1000,
         };
@@ -310,7 +314,9 @@ fn with_padded_brief(mut fixture: Fixture, payload_len: usize) -> Fixture {
     let mut payload = envelope["payload"].clone();
     payload["task"]["document"] = json!("");
     let extra = payload_len - serde_json::to_vec(&payload).unwrap().len();
-    payload["task"]["document"] = json!("x".repeat(extra));
+    // Backslashes cost two bytes in the canonical payload and four bytes
+    // after the native input string wraps the signed JSON envelope.
+    payload["task"]["document"] = json!("\\".repeat(extra / 2) + &"x".repeat(extra % 2));
     let canonical = serde_json::to_vec(&payload).unwrap();
     assert_eq!(canonical.len(), payload_len);
     fixture.config.binding.brief_sha256 = format!("{:x}", Sha256::digest(&canonical));
@@ -388,4 +394,33 @@ fn bridges_sol_and_claude_with_pinned_external_plugins() {
         assert_eq!(delivery.accepted.session_id, startup.session_id);
         assert_eq!(delivery.completed.turn_id, delivery.accepted.turn_id);
     }
+}
+
+#[test]
+fn full_size_signed_bootstrap_survives_native_json_escaping() {
+    use tixology_agent_session::ManagedSession;
+    let fixture = with_padded_brief(Fixture::new(), 512 * 1024);
+    let root = fixture._dir.path().canonicalize().unwrap();
+    let mut session = ManagedSession::create(
+        &root.join("queue.sqlite"),
+        &fixture.assignment,
+        fixture.authority_config(),
+    )
+    .unwrap();
+    let brief = fixture.signed_brief_with_role("r".repeat(1024));
+    let expected = format!("{}\n\n{}", brief.brief.role_prompt, brief.brief.tix_brief);
+    assert!(serde_json::to_vec(&expected).unwrap().len() > 1024 * 1024);
+    let startup = session.start(&brief).unwrap();
+    let captured =
+        fs::read_to_string(fixture.assignment.launch.worktree.join("prompts.jsonl")).unwrap();
+    let mut lines = captured.lines();
+    assert_eq!(
+        serde_json::from_str::<String>(lines.next().unwrap()).unwrap(),
+        expected
+    );
+    assert!(lines.next().is_none());
+    assert_eq!(
+        session.status().unwrap().bootstrap.unwrap().session_id,
+        startup.session_id
+    );
 }
