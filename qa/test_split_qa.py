@@ -74,7 +74,10 @@ class SplitQA(unittest.TestCase):
                 f"python3 qa/run.py --host {host} --workflow-role-preview",
                 f"PYTHONPATH=crates/native/scripts python3 -B qa/workflow_budget.py {host}",
             ])
-        self.assertEqual(commands("parity").strip(), "python3 qa/run.py --suggestion-pool-parity")
+        self.assertEqual(commands("parity").strip().splitlines(), [
+            "python3 qa/run.py --suggestion-pool-parity",
+            "python3 -B qa/managed-workflows/replay.py",
+        ])
         self.assertEqual(commands("profile").strip(), "python3 qa/profile.py")
 
     def test_semantic_checks_use_only_requested_hosts(self):
