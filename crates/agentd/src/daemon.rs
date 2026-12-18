@@ -225,6 +225,8 @@ pub async fn run(root: &Root) -> Result<()> {
         let _gate = recovery_guard::write_gate(root)?;
         Some(activate(root)?)
     };
+    #[cfg(test)]
+    crash_tests::barrier(root, crash_tests::EPOCH_PERSISTED);
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = UnixListener::bind(&path)?;
@@ -326,6 +328,8 @@ pub async fn run(root: &Root) -> Result<()> {
                                 // Any uncertain persistence failure requires a
                                 // restart rather than using the old replay fence.
                                 let status = supervisor.active_lifecycle_mut()?.commit_control(root, update)?;
+                                #[cfg(test)]
+                                crash_tests::barrier(root, crash_tests::CONTROL_COMMITTED);
                                 Ok(Reply::lifecycle(status))
                             }
                             Err(error) => Err(error),
@@ -384,3 +388,7 @@ mod tests {
         assert_eq!(backoff.until, retry_at);
     }
 }
+
+#[cfg(test)]
+#[path = "daemon_crash_tests.rs"]
+mod crash_tests;
