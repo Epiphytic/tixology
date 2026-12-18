@@ -95,9 +95,6 @@ impl Projection {
 
     pub(super) fn clear(&mut self) {
         self.active = None;
-        if let Some(graph) = &mut self.managed_graph {
-            graph.clear();
-        }
     }
 
     #[cfg(test)]
@@ -180,11 +177,12 @@ impl Projection {
         let managed_graph = if include_commands {
             self.managed_graph
                 .as_mut()
-                .and_then(|graph| graph.read(&mut read, root.path, task))
+                .map(|graph| graph.read(&mut read, root.path, task))
+                .unwrap_or_default()
         } else {
-            None
+            super::managed_graph::Read::default()
         };
-        if managed_graph.is_some() {
+        if managed_graph.graph.is_some() {
             status(&mut read, &node, "")?;
         }
         let fresh_root = read_node(&mut read, &self.root)?;
@@ -193,7 +191,7 @@ impl Projection {
         {
             return Err(404);
         }
-        let has_more = more_actions || more_comments;
+        let has_more = more_actions || more_comments || managed_graph.catching_up;
         let last_activity = [
             timeline.comments.back(),
             timeline.actions.back(),
@@ -216,7 +214,7 @@ impl Projection {
             "recent_only": timeline.actions.len() == RETAINED_ACTIONS || timeline.comments.len() == RETAINED_COMMENTS,
             "instrumentation": if timeline.actions.is_empty() && timeline.command_actions.is_empty() { "unavailable" } else { "reported" },
         });
-        if let Some(graph) = managed_graph {
+        if let Some(graph) = managed_graph.graph {
             result["managedGraph"] = graph;
         }
         self.active = Some(timeline);

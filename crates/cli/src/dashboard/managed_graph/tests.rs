@@ -55,6 +55,7 @@ fn derive(conf: &mut Config, snapshot: &Value, author: &str, now: u64) -> Option
         "/task/phase/",
         "task",
     )
+    .graph
 }
 
 #[test]
@@ -87,7 +88,7 @@ fn projection_rejects_prose_unknown_edges_disconnected_and_future_and_redacts_st
         "/task/phase/",
         "task",
     );
-    assert!(oversized.is_none());
+    assert!(oversized.graph.is_none());
     malformed = original.clone();
     malformed["nodes"][3]["holdReason"] = json!("arbitrary prose");
     assert!(derive(&mut config(), &malformed, &author, now).is_none());
@@ -113,7 +114,7 @@ fn catchup_does_not_release_old_graph_and_refetches_latest_on_every_view() {
     let now = at_now();
     let snapshot = sample(now);
     let author = "a".repeat(64);
-    for expected in [None, Some("reader"), None] {
+    for (expected, catching_up) in [(None, true), (Some("reader"), false), (None, false)] {
         let graph = conf.read(&mut |request| {
             if request.route == "/nodes/obs-reader" {
                 return Ok(observation());
@@ -124,8 +125,12 @@ fn catchup_does_not_release_old_graph_and_refetches_latest_on_every_view() {
             let updates = ((after+1)..=cursor).map(|seq| row(&author,seq,now,&snapshot)).collect::<Vec<_>>();
             Ok(json!({"updates":updates,"cursor":cursor,"next_cursor":(cursor < 82).then_some(cursor)}))
         }, "/task/phase/", "task");
+        assert_eq!(graph.catching_up, catching_up);
         assert_eq!(
-            graph.as_ref().and_then(|value| value["scope"].as_str()),
+            graph
+                .graph
+                .as_ref()
+                .and_then(|value| value["scope"].as_str()),
             expected
         );
     }
@@ -174,7 +179,7 @@ fn refuses_overlapping_roots_and_observation_path_drift() {
         "/task/observations/child/",
         "task",
     );
-    assert!(no_probe.is_none());
+    assert!(no_probe.graph.is_none());
     let graph = config().read(
         &mut |request| {
             assert_eq!(request.route, "/nodes/obs-reader");
@@ -183,7 +188,7 @@ fn refuses_overlapping_roots_and_observation_path_drift() {
         "/task/phase/",
         "task",
     );
-    assert!(graph.is_none());
+    assert!(graph.graph.is_none());
 }
 
 #[test]
@@ -196,6 +201,7 @@ fn delegated_scope_only_probes_provisioned_observation_leaves() {
             "/task/phase/",
             "task"
         )
+        .graph
         .is_none()
     );
 
@@ -206,4 +212,88 @@ fn delegated_scope_only_probes_provisioned_observation_leaves() {
     ]));
     let now = at_now();
     assert!(derive(&mut conf, &sample(now), &"a".repeat(64), now).is_some());
+}
+
+#[test]
+fn pause_preserves_catchup_cursor_without_releasing_unfinished_graph() {
+    let now = at_now();
+    let snapshot = sample(now);
+    let reporter = "a".repeat(64);
+    let mut projection = super::super::projection::Projection::new("project", "phase");
+    projection.managed_graph = Some(config());
+    let mut cursors = Vec::new();
+    for catching_up in [true, false] {
+        let value = projection.view("task/task", |request| match request.route.as_str() {
+            "/nodes/phase" => Ok(json!({"id":"phase","tree":"task","path":"/task/phase/","title":"Phase"})),
+            "/nodes/task" => Ok(json!({"id":"task","tree":"task","path":"/task/phase/task/","title":"Task"})),
+            "/nodes/obs-reader" => Ok(observation()),
+            "/tasks/task/status" => Ok(json!({"id":"task","path":"/task/phase/task/","status":"open"})),
+            "/tasks/task/turns?after=0" => Ok(json!({"updates":[],"cursor":0,"next_cursor":null})),
+            "/tasks/task/actions?limit=100" => Ok(json!({"actions":[],"next_cursor":null,"has_more":false})),
+            "/tasks/task/command-executions?limit=20" => Ok(json!({
+                "graph":{"@id":"urn:tixology:command-executions:project:task","@graph":[]},"next_cursor":null
+            })),
+            path => {
+                let after = path.strip_prefix("/tasks/obs-reader/turns?after=").unwrap().parse::<u64>().unwrap();
+                cursors.push(after);
+                let cursor = (after + 20).min(82);
+                let updates = ((after+1)..=cursor).map(|seq| row(&reporter,seq,now,&snapshot)).collect::<Vec<_>>();
+                Ok(json!({"updates":updates,"cursor":cursor,"next_cursor":(cursor < 82).then_some(cursor)}))
+            }
+        }).unwrap();
+        assert_eq!(value["catching_up"], catching_up);
+        assert_eq!(value.get("managedGraph").is_some(), !catching_up);
+        projection.clear();
+    }
+    assert_eq!(cursors, [0, 20, 40, 60, 80]);
+}
+
+#[test]
+fn older_turn_updates_do_not_block_a_current_comment_but_latest_turn_is_hidden() {
+    let now = at_now();
+    let author = "a".repeat(64);
+    for last_kind in ["comment", "turn_update"] {
+        let expected = last_kind == "comment";
+        let result = config().read(
+            &mut |request| match request.route.as_str() {
+                "/nodes/obs-reader" => Ok(observation()),
+                "/tasks/obs-reader/turns?after=0" => {
+                    let older = json!({"task_id":"obs-reader","sequence":4,"kind":"turn_update"});
+                    let mut latest = row(&author, 8, now, &sample(now));
+                    latest["kind"] = json!(last_kind);
+                    Ok(json!({"updates":[older,latest],"cursor":8,"next_cursor":null}))
+                }
+                path => panic!("unexpected {path}"),
+            },
+            "/task/phase/",
+            "task",
+        );
+        assert_eq!(result.graph.is_some(), expected);
+    }
+}
+
+#[test]
+fn valid_ticket_punctuation_and_exclusive_hold_reason() {
+    for ticket in ["_task", "-task"] {
+        let snapshot: schema::Snapshot = serde_json::from_value(json!({
+            "version":1,"ticket":ticket,"observedAtMs":1,
+            "nodes":[{"id":ticket,"kind":"ticket"}],"edges":[]
+        }))
+        .unwrap();
+        assert!(snapshot.valid(ticket));
+    }
+    for (observed, reason, valid) in [
+        (Some("held"), Some("uncertain_effect"), true),
+        (Some("stalled"), Some("lease"), true),
+        (Some("held"), None, false),
+        (Some("stalled"), None, false),
+        (Some("ready"), Some("operator_hold"), false),
+        (None, Some("capacity"), false),
+    ] {
+        let mut value = sample(1);
+        value["nodes"][3]["observed"] = json!(observed);
+        value["nodes"][3]["holdReason"] = json!(reason);
+        let snapshot: schema::Snapshot = serde_json::from_value(value).unwrap();
+        assert_eq!(snapshot.valid("task"), valid);
+    }
 }

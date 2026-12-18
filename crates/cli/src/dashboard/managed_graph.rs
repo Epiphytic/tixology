@@ -5,7 +5,7 @@ mod schema;
 
 use std::{
     collections::BTreeSet,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Deserialize;
@@ -17,7 +17,14 @@ const MAX_CONFIG_BYTES: usize = 4096;
 const MAX_COMMENT_BYTES: usize = 16_384;
 const PAGE_BUDGET: usize = 4;
 const PAGE_SIZE: usize = 20;
+const REFRESH_BUDGET: Duration = Duration::from_millis(400);
 const MAX_AGE_MS: u64 = 300_000;
+
+#[derive(Default)]
+pub(super) struct Read {
+    pub graph: Option<Value>,
+    pub catching_up: bool,
+}
 
 type ReadResult = Result<Value, u16>;
 
@@ -126,10 +133,10 @@ impl Config {
         read: &mut impl FnMut(Request) -> ReadResult,
         root_path: &str,
         ticket: &str,
-    ) -> Option<Value> {
+    ) -> Read {
         if !separate_task_branch(root_path, &self.observation_prefix) {
             self.clear();
-            return None;
+            return Read::default();
         }
         for scope in self.scopes.iter_mut().filter(|scope| scope.permitted) {
             match scope.read(read, ticket, &self.reporter) {
@@ -137,11 +144,11 @@ impl Config {
                 Ok(result) => return result,
                 Err(_) => {
                     scope.after = 0;
-                    return None;
+                    return Read::default();
                 }
             }
         }
-        None
+        Read::default()
     }
 }
 
@@ -151,7 +158,8 @@ impl Observation {
         read: &mut impl FnMut(Request) -> ReadResult,
         ticket: &str,
         reporter: &str,
-    ) -> Result<Option<Value>, u16> {
+    ) -> Result<Read, u16> {
+        let start = Instant::now();
         check_node(read, &self.id, &self.path)?;
         for _ in 0..PAGE_BUDGET {
             let page = read(Request::new(
@@ -171,7 +179,7 @@ impl Observation {
                     .as_u64()
                     .filter(|seq| *seq > predecessor)
                     .ok_or(503u16)?;
-                if row["task_id"] != self.id || row["kind"] != "comment" {
+                if row["task_id"] != self.id {
                     return Err(503);
                 }
             }
@@ -183,17 +191,20 @@ impl Observation {
                     return Err(503);
                 }
                 self.after = cursor;
+                if start.elapsed() >= REFRESH_BUDGET {
+                    break;
+                }
                 continue;
             }
             let Some(row) = rows.last() else {
                 self.after = 0;
-                return Ok(None);
+                return Ok(Read::default());
             };
             // Re-read this exact last row on the next refresh. Its payload
             // never survives this call, even while a backlog is being read.
             self.after = predecessor;
-            if row["owner"] != reporter {
-                return Ok(None);
+            if row["kind"] != "comment" || row["owner"] != reporter {
+                return Ok(Read::default());
             }
             let text = row["comment"]
                 .as_str()
@@ -212,9 +223,15 @@ impl Observation {
                 .ok()
                 .and_then(|now| u64::try_from(now.as_millis()).ok())
                 .ok_or(503u16)?;
-            return Ok(self.project(snapshot, ticket, recorded_ms, now));
+            return Ok(Read {
+                graph: self.project(snapshot, ticket, recorded_ms, now),
+                catching_up: false,
+            });
         }
-        Ok(None)
+        Ok(Read {
+            graph: None,
+            catching_up: true,
+        })
     }
 
     fn project(

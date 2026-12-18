@@ -156,11 +156,11 @@ impl Snapshot {
         }
         let mut kinds = BTreeMap::new();
         for node in &self.nodes {
-            if !public_id(&node.id)
+            if !public_id(&node.id, node.kind)
                 || kinds.insert(node.id.as_str(), node.kind).is_some()
                 || (node.kind == Kind::Ticket && node.id != ticket)
                 || (matches!(node.observed, Some(State::Held | State::Stalled))
-                    && node.hold_reason.is_none())
+                    != node.hold_reason.is_some())
                 || node.capacity.as_ref().is_some_and(|cap| {
                     node.kind != Kind::Host || cap.total > 1024 || cap.used > cap.total
                 })
@@ -201,10 +201,7 @@ impl Snapshot {
     }
 }
 
-fn public_id(id: &str) -> bool {
-    (1..=128).contains(&id.len())
-        && id.as_bytes()[0].is_ascii_alphanumeric()
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+fn public_id(id: &str, kind: Kind) -> bool {
+    crate::validate_id(id).is_ok()
+        && (kind == Kind::Ticket || id.as_bytes()[0].is_ascii_alphanumeric())
 }
