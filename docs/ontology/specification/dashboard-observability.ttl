@@ -187,7 +187,27 @@ tx:dashboardBrowserAccessProof a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs> .
 
+tx:managedResourceDashboard a tx:Capability ;
+    rdfs:label "Navigate authorized managed resource observations from a ticket" ;
+    tx:partOf tx:localAgentActivityDashboard ;
+    rdfs:seeAlso tx:managedResourceModel, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/dashboard.md> ;
+    rdfs:comment "Enable the read-only Managed resources panel with TIX_DASHBOARD_MANAGED_GRAPH pinned to the origin, project, root and reporter. Use distinct observation tasks on a branch disjoint from the displayed subtree. A separate reporter publishes complete snapshots redacted for each audience. Direct readers of an observation task can read its entire history. The mapping grants no access." ;
+    rdfs:comment "Respect delegated branches and check current Tix access in operator, supervisor and reader order. Skip unavailable tiers on 401, 403 or 404. Hide the graph on malformed readable data. Accept only the latest update when it is a comment from the pinned reporter for the selected ticket. Catch up at most four pages of 20 rows per refresh. Preserve pagination cursors across pauses and recheck the latest row without retaining its raw comment." ;
+    rdfs:comment "Require a connected graph of at most 128 nodes and 256 edges in 16 KiB. Reject future observations. At five minutes show a stale notice without links. Otherwise navigate relationships in either direction, display desired and observed states, hold reasons and host capacity, and return to the ticket. The panel offers no execution controls." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/managed_graph.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/managed_graph/schema.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/dashboard.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/dashboard.css> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/managed_graph/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/native_tests/managed.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/projection/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_dashboard.py> .
+
 tx:localAgentActivityDashboard a tx:Capability ;
+    rdfs:seeAlso tx:managedResourceDashboard ;
     rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardReaderInvitations ;
     rdfs:seeAlso tx:dashboardBrowserAccessProof ;
     rdfs:label "Local agent activity dashboard" ;

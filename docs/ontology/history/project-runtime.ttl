@@ -765,7 +765,9 @@ tx:history tx:includes tx:managedAgentPoolChange .
 
 tx:managedAgentPoolChange a tx:PullRequest ;
     rdfs:label "feat(pool): track bounded agent capacity and signed assignment custody" ;
-    tx:number 545 ; tx:state "open" ;
+    tx:number 545 ; tx:state "merged" ;
+    tx:mergeCommit commit:d6b29e4da582fba8c0e7298e6efdd4cdcc2ec434 ;
+    tx:mergedAt "2026-12-18T09:50:11Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/545> ;
     tx:workItem "plan-187761fe986c40945cfa707f249f6fc7b9dc3f869dac0548ae6b6c82fb533bf8" ;
     tx:follows tx:managedHostPlacementChange ;

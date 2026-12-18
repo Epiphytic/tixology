@@ -402,3 +402,84 @@ fn an_unknown_action_version_does_not_display_its_payload() {
     assert_eq!(projected["event"]["type"], "unknown");
     assert!(projected["event"]["payload"].is_null());
 }
+
+#[test]
+fn managed_graph_clears_privileged_snapshot_on_revoked_observation_read() {
+    let reporter = "a".repeat(64);
+    let config = json!({
+        "origin":"https://example.test", "project":"project", "root":"phase",
+        "reporter":reporter, "observation_prefix":"/task/observations/", "reader":"obs-reader", "supervisor":"obs-supervisor", "operator":"obs-operator"
+    });
+    let mut projection = Projection::new("project", "phase");
+    projection.managed_graph = Some(
+        super::super::managed_graph::Config::parse(
+            &config.to_string(),
+            "https://example.test",
+            "project",
+            "phase",
+            "/task/phase/",
+        )
+        .unwrap(),
+    );
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let ticket = format!("plan-{}", "d".repeat(64));
+    let node_route = format!("/nodes/{ticket}");
+    let status_route = format!("/tasks/{ticket}/status");
+    let turns_route = format!("/tasks/{ticket}/turns?after=0");
+    let commands_route = format!("/tasks/{ticket}/command-executions?limit=20");
+    let actions_route = format!("/tasks/{ticket}/actions?limit=100");
+    let ticket_path = format!("/task/phase/{ticket}/");
+    for active in ["operator", "supervisor", "reader", "none"] {
+        let view = projection
+            .view(&format!("task/{ticket}"), |request| {
+                match request.route.as_str() {
+                    "/nodes/phase" => Ok(node("phase", "/task/phase/")),
+                    path if path == node_route => Ok(node(&ticket, &ticket_path)),
+                    path if path == status_route => {
+                        Ok(json!({"id":ticket,"path":ticket_path,"status":"open"}))
+                    }
+                    path if path == turns_route => {
+                        Ok(json!({"updates":[],"cursor":0,"next_cursor":null}))
+                    }
+                    path if path == commands_route => empty_commands(&ticket),
+                    path if path == actions_route => {
+                        Ok(json!({"actions":[],"next_cursor":null,"has_more":false}))
+                    }
+                    "/nodes/obs-operator" if active != "operator" => Err(404),
+                    "/nodes/obs-supervisor" if active != "supervisor" => Err(404),
+                    "/nodes/obs-reader" if active == "none" => Err(404),
+                    "/nodes/obs-supervisor" => {
+                        Ok(node("obs-supervisor", "/task/observations/obs-supervisor/"))
+                    }
+                    "/nodes/obs-operator" => {
+                        Ok(node("obs-operator", "/task/observations/obs-operator/"))
+                    }
+                    "/nodes/obs-reader" => Ok(node("obs-reader", "/task/observations/obs-reader/")),
+                    "/tasks/obs-operator/turns?after=0"
+                    | "/tasks/obs-supervisor/turns?after=0"
+                    | "/tasks/obs-reader/turns?after=0" => {
+                        let obs = format!("obs-{active}");
+                        let snapshot = json!({
+                            "version":1, "ticket":ticket, "observedAtMs":now,
+                            "nodes":[{"id":ticket,"kind":"ticket"}], "edges":[]
+                        });
+                        Ok(
+                            json!({"updates":[{"task_id":obs,"kind":"comment","owner":reporter,
+                    "sequence":1,"recorded_at":now/1000,"comment":snapshot.to_string()}],
+                    "cursor":1,"next_cursor":null}),
+                        )
+                    }
+                    other => panic!("unexpected request {other}"),
+                }
+            })
+            .unwrap();
+        if active == "none" {
+            assert!(view.get("managedGraph").is_none());
+        } else {
+            assert_eq!(view["managedGraph"]["scope"], active);
+        }
+    }
+}
