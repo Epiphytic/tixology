@@ -41,8 +41,10 @@ includes completed IDs. Pending text is private SQLite data. Completion
 discards the text and retains its digest and receipts.
 
 The owner calls `drive_next` at a turn boundary to deliver one FIFO item.
-The call waits for native acknowledgement and completion. Serialize calls
-through the owner and buffer inbound requests while that call is running.
+The call waits for native acknowledgement and completion. Before dispatch,
+give producers a clone of `session.inbox()` so they can durably enqueue
+while the owner waits. Each enqueue checks the database identity and
+assignment pin. Only the owner drives turns.
 Use `status` and `delivery` to inspect the result. After a lost response or
 interruption, preserve the queue and reconcile held input before continuing.
 Opening a queue does not reattach a native process.
