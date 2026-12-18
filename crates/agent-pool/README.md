@@ -18,6 +18,20 @@ An uncommitted newer snapshot cannot advance recovery. This keeps the
 prior custody available before a CAS and the new custody available after a
 CAS with a lost reply. A missing or inconsistent anchor holds recovery.
 
+The pool retains at most 16 staged snapshots. Ordinary mutations may use
+15. On reopening at that limit, the pool uses the reserved slot to stage
+a successor that advances only the pool sequence. Retries stage the same
+digest for the same anchored predecessor. If an earlier CAS wins, recovery
+verifies and uses that winner. Candidates remain available until the
+authority confirms a sequence that settles them.
+
+If creation stops between staging the first snapshot and committing its
+anchor, `open` refuses to run and `create` refuses to replace the staged
+bytes. Resolve the initial CAS with the independent authority. If it
+committed, reopen using its exact anchor and staged snapshot. If the
+authority confirms the first CAS can no longer commit, initialize in a
+fresh private directory under the supervisor's enrollment procedure.
+
 1. Register permanent named individuals and configure installed slots with
    `scale`. Enqueue eligible candidates with an operator-pinned model and
    identity mode. The returned operation ID is the exact claim ID to

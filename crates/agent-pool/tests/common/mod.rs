@@ -304,8 +304,8 @@ impl Fixture {
         pool.pickup(ticket, &placement, &view, broker)
     }
 
-    pub fn fail_anchor(&self, failure: AnchorFailure) {
-        *self.authority.failure.lock().unwrap() = Some(failure);
+    pub fn fail_anchor(&self, failure: impl Into<Option<AnchorFailure>>) {
+        *self.authority.failure.lock().unwrap() = failure.into();
     }
 
     pub fn open(&self, now: u64) -> Result<Pool<Authority>> {

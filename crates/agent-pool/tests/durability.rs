@@ -2,6 +2,7 @@ mod common;
 
 use common::{AnchorFailure, Fixture, NOW, accepted, proofs, signed_proof};
 use std::{
+    collections::BTreeSet,
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
@@ -356,6 +357,76 @@ fn delayed_cas_can_select_the_earlier_candidate_after_another_is_staged() {
 
     let pool = fixture.open(NOW + 4).unwrap();
     assert_eq!(pool.status(NOW + 4).unwrap().installed, 1);
+}
+
+#[test]
+fn candidate_pressure_recovers_after_more_failures_than_staging_slots() {
+    let fixture = Fixture::new();
+    drop(fixture.create());
+    let active = fixture.root.path().join("state.json");
+    let original = fs::read(&active).unwrap();
+    let candidates = fill_mutation_candidates(&fixture);
+
+    fixture.fail_anchor(AnchorFailure::Before);
+    assert!(matches!(fixture.open(NOW + 16), Err(Error::Storage)));
+    assert_eq!(fs::read(&active).unwrap(), original);
+    let staged = candidates_on_disk(&fixture);
+    assert_eq!(staged.len(), 16);
+    assert!(staged.is_superset(&candidates));
+
+    for offset in 17..=22 {
+        fixture.fail_anchor(AnchorFailure::Before);
+        assert!(matches!(fixture.open(NOW + offset), Err(Error::Storage)));
+        assert_eq!(candidates_on_disk(&fixture), staged);
+    }
+
+    fixture.fail_anchor(None);
+    let mut pool = fixture.open(NOW + 23).unwrap();
+    assert_eq!(pool.status(NOW + 23).unwrap().installed, 0);
+    assert!(candidates_on_disk(&fixture).is_empty());
+    let mut expected: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    expected["state"]["sequence"] = 2.into();
+    let committed: serde_json::Value = serde_json::from_slice(&fs::read(&active).unwrap()).unwrap();
+    assert_eq!(committed, expected);
+    pool.scale(1, NOW + 23).unwrap();
+    assert_eq!(pool.status(NOW + 23).unwrap().installed, 1);
+}
+
+#[test]
+fn candidate_pressure_recovers_the_delayed_winner_when_its_cas_loses() {
+    let fixture = Fixture::new();
+    drop(fixture.create());
+    fill_mutation_candidates(&fixture);
+    fixture.fail_anchor(AnchorFailure::DelayedPrevious);
+
+    let pool = fixture.open(NOW + 16).unwrap();
+    assert_eq!(pool.status(NOW + 16).unwrap().installed, 1);
+    assert!(candidates_on_disk(&fixture).is_empty());
+}
+
+fn fill_mutation_candidates(fixture: &Fixture) -> BTreeSet<PathBuf> {
+    for offset in 1..=15 {
+        let mut pool = fixture.open(NOW + offset).unwrap();
+        fixture.fail_anchor(AnchorFailure::Before);
+        assert!(matches!(pool.scale(1, NOW + offset), Err(Error::Storage)));
+    }
+    let candidates = candidates_on_disk(fixture);
+    assert_eq!(candidates.len(), 15);
+    candidates
+}
+
+fn candidates_on_disk(fixture: &Fixture) -> BTreeSet<PathBuf> {
+    fs::read_dir(fixture.root.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .starts_with("pending-")
+        })
+        .collect()
 }
 
 #[test]

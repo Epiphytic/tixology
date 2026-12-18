@@ -6,7 +6,7 @@ use tixology_agent_host::{Budget, Checkpoint, Registry, Signed};
 
 use crate::{
     Anchor, Binding, Candidate, DurableAuthority, Error, Identity, Policy, Result, Ticket, digest,
-    token,
+    files::Store, token,
 };
 
 pub(crate) const MAX_QUEUE: usize = 128;
@@ -70,6 +70,76 @@ pub(crate) struct Snapshot {
     pub(crate) schema: u8,
     pub(crate) state: State,
     pub(crate) checkpoint: Signed<Checkpoint>,
+}
+
+pub(crate) fn reopen(
+    store: &mut Store,
+    policy: &Policy,
+    authority: &mut impl DurableAuthority,
+    now: u64,
+) -> Result<(Anchor, Snapshot, Registry)> {
+    let current = authority.anchor()?.ok_or(Error::Integrity)?;
+    let (mut snapshot, registry) = restore(store, policy, &current, now)?;
+    if !store.at_candidate_pressure()? {
+        return Ok((current, snapshot, registry));
+    }
+
+    // Retries must regenerate the same candidate from verified bytes. Keep
+    // the timestamp, checkpoint, and custody intact until this CAS settles.
+    snapshot.state.sequence = current.sequence.checked_add(1).ok_or(Error::Capacity)?;
+    let (bytes, next) = encode(&snapshot)?;
+    let staged = store.stage_recovery(&bytes, &next)?;
+    if let Err(error) = authority.advance_anchor(Some(&current), &next) {
+        let winner = authority.anchor()?.ok_or(Error::Integrity)?;
+        if winner == current {
+            return Err(error);
+        }
+        // With the local lock held, only outstanding contenders for this
+        // successor can advance the anchor. Restore exactly the winner.
+        if winner.sequence != next.sequence {
+            return Err(Error::Integrity);
+        }
+        let (snapshot, registry) = restore(store, policy, &winner, now)?;
+        return Ok((winner, snapshot, registry));
+    }
+    store.promote(&next, staged)?;
+    store.prune(next.sequence)?;
+    Ok((next, snapshot, registry))
+}
+
+fn restore(
+    store: &mut Store,
+    policy: &Policy,
+    expected: &Anchor,
+    now: u64,
+) -> Result<(Snapshot, Registry)> {
+    let (bytes, candidate) = match store.read()? {
+        Some(bytes) if snapshot_digest(&bytes) == expected.snapshot_digest => (bytes, None),
+        _ => {
+            let (bytes, id) = store.read_candidate(expected)?.ok_or(Error::Integrity)?;
+            if snapshot_digest(&bytes) != expected.snapshot_digest {
+                return Err(Error::Integrity);
+            }
+            (bytes, Some(id))
+        }
+    };
+    let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| Error::Integrity)?;
+    if snapshot.schema != 1
+        || &snapshot.state.policy != policy
+        || &anchor(&snapshot, &bytes)? != expected
+    {
+        return Err(Error::Integrity);
+    }
+    if now < snapshot.state.observed {
+        return Err(Error::Clock);
+    }
+    let registry = verified_registry(policy, &snapshot.checkpoint, expected, now)?;
+    check_state(&snapshot.state, &registry)?;
+    if let Some(id) = candidate {
+        store.promote(expected, id)?;
+    }
+    store.prune(expected.sequence)?;
+    Ok((snapshot, registry))
 }
 
 pub(crate) fn encode(snapshot: &Snapshot) -> Result<(Vec<u8>, Anchor)> {

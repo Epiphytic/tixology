@@ -266,35 +266,7 @@ impl<A: DurableAuthority> Pool<A> {
     pub fn open(root: &Path, policy: Policy, mut authority: A, now: u64) -> Result<Self> {
         validate_policy(&policy)?;
         let mut store = Store::lock(root)?;
-        let anchor = authority.anchor()?.ok_or(Error::Integrity)?;
-        let (bytes, candidate) = match store.read()? {
-            Some(bytes) if store::snapshot_digest(&bytes) == anchor.snapshot_digest => {
-                (bytes, None)
-            }
-            _ => {
-                let (bytes, id) = store.read_candidate(&anchor)?.ok_or(Error::Integrity)?;
-                if store::snapshot_digest(&bytes) != anchor.snapshot_digest {
-                    return Err(Error::Integrity);
-                }
-                (bytes, Some(id))
-            }
-        };
-        let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| Error::Integrity)?;
-        if snapshot.schema != 1
-            || snapshot.state.policy != policy
-            || store::anchor(&snapshot, &bytes)? != anchor
-        {
-            return Err(Error::Integrity);
-        }
-        if now < snapshot.state.observed {
-            return Err(Error::Clock);
-        }
-        let registry = store::verified_registry(&policy, &snapshot.checkpoint, &anchor, now)?;
-        store::check_state(&snapshot.state, &registry)?;
-        if let Some(id) = candidate {
-            store.promote(&anchor, id)?;
-        }
-        store.prune(anchor.sequence)?;
+        let (anchor, snapshot, registry) = store::reopen(&mut store, &policy, &mut authority, now)?;
         let mut pool = Self {
             authority,
             store,

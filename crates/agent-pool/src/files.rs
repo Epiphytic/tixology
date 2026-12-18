@@ -9,6 +9,7 @@ use crate::{Anchor, Error, Result, hex_id, store::snapshot_digest};
 
 const MAX_SNAPSHOT: usize = 3 * 1024 * 1024;
 const MAX_CANDIDATES: usize = 16;
+const MAX_MUTATION_CANDIDATES: usize = MAX_CANDIDATES - 1;
 
 type FileId = (u64, u64);
 
@@ -84,8 +85,21 @@ impl Store {
         Ok(!self.candidates()?.is_empty())
     }
 
+    pub(crate) fn at_candidate_pressure(&self) -> Result<bool> {
+        Ok(self.candidates()?.len() >= MAX_MUTATION_CANDIDATES)
+    }
+
     /// Persist the next bytes without replacing the current active snapshot.
     pub(crate) fn stage(&self, bytes: &[u8], next: &Anchor) -> Result<FileId> {
+        self.stage_at_limit(bytes, next, MAX_MUTATION_CANDIDATES)
+    }
+
+    /// The final slot is reserved for the deterministic recovery successor.
+    pub(crate) fn stage_recovery(&self, bytes: &[u8], next: &Anchor) -> Result<FileId> {
+        self.stage_at_limit(bytes, next, MAX_CANDIDATES)
+    }
+
+    fn stage_at_limit(&self, bytes: &[u8], next: &Anchor, limit: usize) -> Result<FileId> {
         self.check_active()?;
         if bytes.len() > MAX_SNAPSHOT {
             return Err(Error::Capacity);
@@ -106,7 +120,7 @@ impl Store {
             self.sync()?;
             return Ok(identity);
         }
-        if self.candidates()?.len() >= MAX_CANDIDATES {
+        if self.candidates()?.len() >= limit {
             return Err(Error::Storage);
         }
         let mut file = tempfile::Builder::new()
