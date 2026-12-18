@@ -69,6 +69,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-provider/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-cloud/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-localvm/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-supervisor/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml
 	cargo test --locked --manifest-path qa/managed-supervision/Cargo.toml
@@ -105,6 +106,7 @@ lint:
 	cargo fmt --manifest-path crates/agent-pool/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-provider/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-cloud/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-localvm/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-supervisor/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-supervisor-broker/Cargo.toml -- --check
 	cargo fmt --manifest-path qa/managed-supervision/Cargo.toml -- --check
@@ -129,6 +131,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-pool/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-provider/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-cloud/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-localvm/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-supervisor/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/managed-supervision/Cargo.toml --all-targets -- -D warnings
