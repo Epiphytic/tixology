@@ -4078,7 +4078,9 @@ tx:history tx:includes tx:managedSecretRecipientsChange .
 
 tx:managedSecretRecipientsChange a tx:PullRequest ;
     rdfs:label "feat(secrets): authorize isolated recipients for managed workers" ;
-    tx:number 574 ; tx:state "open" ;
+    tx:number 574 ; tx:state "merged" ;
+    tx:mergeCommit commit:6ecd90495ec1b448775cfef4bcbbe43b30710d38 ;
+    tx:mergedAt "2026-12-18T22:24:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/574> ;
     tx:affects tx:managedSecretRecipients, tx:secretDelivery, tx:claimSecretReadiness, tx:signingSession, tx:migrations, tx:repositoryOntologies ;
     rdfs:comment "Agent-turn 0.33.0 keeps the worker broker signing-only by separating manager approval from per-reference decryption. Require fresh authority on acquisition and resume, pin the stdin consumer and check sandbox restrictions before protected macOS launches. Refuse protected Linux Codex and other unsupported hosts. Document mixed recipe refusal. Document the signing session prerequisite and coordinated controller and worker upgrades. Mark request starts so a subsequent writer cannot complete an abandoned authorization or retirement. Isolate controller descriptors and recover a shared connection after late replies without extending the authorization deadline. Model exact no-reference readiness in native lifecycle and OpenCode fixtures. Add migration 0133 and update four rewind fixtures. Record the contract and the merge of PR 573." ;
@@ -4090,3 +4092,16 @@ tx:managedSecretRecipientsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/crates/cli/src/secrets_runtime/managed/channel.rs>,
         <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/crates/cli/src/secrets_runtime/managed/controller.rs>,
         <https://github.com/Epiphytic/tixology/blob/b02c3616c3777c1ae4e9200160b86297785e6074/qa/native_other_host_lifecycle.py> .
+
+tx:history tx:includes tx:phaseRelease1450 .
+
+tx:phaseRelease1450 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.45.0 with isolated signing and managed recipients" ;
+    tx:number 575 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/575> ;
+    tx:follows tx:cliOidcProviderChange, tx:standaloneMacSigningChange, tx:linuxDevDashboardIsolationChange, tx:managedSecretRecipientsChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare v1.45.0 notes for the OIDC dependency repair, isolated Developer ID signing, Linux guest dashboard qualification and managed secret recipients. Record the merge of PR 574 and link this candidate to the existing release contract." ;
+    tx:verification "phase.validate returned v1.45.0 and PR 575. The four generated entries match the commits since v1.44.0 through 6ecd9049." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e3a4277870043375fee53ddedbde50473420176f/releases/v1.45.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.44.0...6ecd90495ec1b448775cfef4bcbbe43b30710d38> .
