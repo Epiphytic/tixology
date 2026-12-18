@@ -128,7 +128,7 @@ impl Prepared {
                 .is_ok_and(|choice| self.choices.contains(&choice.choice))
     }
 
-    pub(super) fn run(&self, record: &Record, fence: impl FnMut() -> Fence) -> Outcome {
+    pub(super) fn run(&self, record: &Record, fence: impl FnMut() -> Fence) -> Option<Outcome> {
         let mut request = json!({
             "command": record.command,
             "operation": record.operation,
@@ -155,13 +155,13 @@ impl Prepared {
             command.arg("--recover");
         }
         let Ok(mut child) = command.spawn() else {
-            return Outcome::Unknown;
+            return None;
         };
         match self.monitor(&mut child, &request, fence) {
             Ok(outcome) => outcome,
             Err(_) => {
                 stop(&mut child);
-                Outcome::Unknown
+                None
             }
         }
     }
@@ -171,7 +171,7 @@ impl Prepared {
         child: &mut Child,
         mut request: &[u8],
         mut fence: impl FnMut() -> Fence,
-    ) -> Result<Outcome> {
+    ) -> Result<Option<Outcome>> {
         let mut stdin = child.stdin.take();
         let mut stdout = child.stdout.take().expect("piped executor stdout");
         if let Some(pipe) = &stdin {
@@ -218,9 +218,9 @@ impl Prepared {
                         && request.is_empty()
                         && now < deadline
                     {
-                        protocol.outcome.unwrap_or(Outcome::Unknown)
+                        protocol.outcome
                     } else {
-                        Outcome::Unknown
+                        None
                     },
                 );
             }

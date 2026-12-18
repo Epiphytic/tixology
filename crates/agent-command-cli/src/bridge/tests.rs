@@ -356,3 +356,47 @@ fn pinned_definition_requires_exact_bytes_and_available_command() {
     f.broker.policy.executor_definition_sha256 = Some(digest(&different));
     assert!(executor::definition_binding(&f.broker.policy, different.as_bytes()).is_err());
 }
+
+#[test]
+fn final_unknown_record_allows_cleanup_without_broker_mutation() {
+    for (child, successful) in [
+        (
+            r#"printf '%s\n' '{"event":"result","outcome":"unknown","detail":"fixed"}'"#,
+            true,
+        ),
+        ("exit 1", false),
+    ] {
+        let script = format!(
+            r#"test "$5" = --recover || exit 1
+read -r input
+printf '%s\n' "$input" >"$4/cleanup-attempt"
+{child}
+"#
+        );
+        let f = Fixture::new(
+            &script,
+            &[record(
+                "outcome_unknown",
+                4,
+                Some("executor outcome unknown"),
+            )],
+            true,
+        );
+        let result = f.run();
+        if successful {
+            let receipt = result.unwrap();
+            assert_eq!(receipt.state, State::OutcomeUnknown);
+            assert_eq!(receipt.version, 4);
+            assert_eq!(receipt.result.as_deref(), Some("executor outcome unknown"));
+        } else {
+            assert!(
+                result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("executor recovery did not complete")
+            );
+        }
+        assert!(f.prepared.state.join("cleanup-attempt").exists());
+        assert_eq!(f.requests(), "GET /tasks/task/managed-commands/operation\n");
+    }
+}

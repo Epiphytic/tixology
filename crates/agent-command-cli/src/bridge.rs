@@ -54,9 +54,10 @@ pub(crate) fn execute(
 fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Result<Record> {
     let mut current = read_result(broker, operation)?;
     if prepared.recover {
-        if !matches!(current.state, State::Running | State::CancelRequested)
-            && !projected_unknown(&current)
-        {
+        if !matches!(
+            current.state,
+            State::Running | State::CancelRequested | State::OutcomeUnknown
+        ) {
             return Err(invalid("broker state does not permit executor recovery"));
         }
     } else {
@@ -94,7 +95,7 @@ fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Re
     }
 
     let mut fence_record = current.clone();
-    let outcome = prepared.run(&current, || {
+    let completed = prepared.run(&current, || {
         // Any failed read or invalid transition breaks the local execution fence.
         let Ok(record) = refresh(broker, &fence_record) else {
             return Fence::Lost;
@@ -107,6 +108,12 @@ fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Re
         fence_record = record;
         fence
     });
+    if prepared.recover && current.state == State::OutcomeUnknown && !projected_unknown(&current) {
+        return completed
+            .map(|_| current)
+            .ok_or_else(|| invalid("executor recovery did not complete"));
+    }
+    let outcome = completed.unwrap_or(Outcome::Unknown);
     current = refresh(broker, &fence_record)?;
     complete(broker, current, outcome)
 }
