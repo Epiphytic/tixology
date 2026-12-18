@@ -21,6 +21,9 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
 
 tx:cliHttpRecovery a tx:Capability ;
+    rdfs:comment "Only the designated latest-history probe recognizes the exact legacy numeric cursor HTTP 400 reply within 256 bytes as a compatibility signal. Omit a permanent failure event for that signal. Preserve raw request errors, unrelated failures and any denial during the forward scan. When a task path lookup fails after an ID miss, show both diagnostics and return the lookup failure exit code." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_tail_recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages/tests.rs> ;
     rdfs:comment "On signing session loss restore the original signer and project, then verify the receipt before retrying an interrupted write. Preserve a valid current_revision hint from the final HTTP 503 so the operator can reread the policy." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs> ;
@@ -846,6 +849,10 @@ tx:scopedRolePreflight a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/role_preflight.py> .
 
 tx:cliCompatibilityDoctor a tx:Capability ;
+    rdfs:comment "When an inherited signing session has no selected profile, doctor checks the enrolled worktree or primary repository binding without loading credentials. Preserve explicit profile selection. Warn on conflicting targets, inherited credential overrides or an unenrolled linked worktree." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor/binding.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/doctor.rs> ;
     rdfs:comment "Report protocol discovery and authenticated task or queue access separately within the diagnostic deadline. A rejected capability probe alone cannot establish denial of signed reads. Direct operators to /hooks for trust decisions." ;
     rdfs:seeAlso tx:scopedRolePreflight ;
     rdfs:label "Diagnose CLI, host, signing and service compatibility" ;
