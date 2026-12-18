@@ -121,13 +121,14 @@ tx:executionTraces a tx:Capability ;
 
 tx:gitScopedIdentities a tx:Capability ;
     rdfs:label "Repository and linked worktree signing identities" ;
-    rdfs:comment "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. The --task scope permits read, write, claim and suggest on the named tix subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. Ambient profiles from other worktrees are rejected. Retries retain the original deployment, project, key and scope. Resuming pending worktree enrollment checks live access and rejects revoked grants. The agent-turn worktree-setup skill guides supervisor enrollment." ;
+    rdfs:comment "Global enrollment pins a deployment's cold root and active epoch. The epoch grants a repository key maintainer rights in one project. A linked worktree receives a distinct repository-issued key. The --task scope permits read, write, claim and suggest on the named tix subtree plus specification and history reads. Phase adds approval and onward delegation. Full mirrors repository grants and requires explicit selection. Nested commands use the checkout binding. An unconfigured linked tree cannot inherit its repository signer. The isolated recreation test removes and recreates the linked checkout at the same path. Require credentials workspace to report no binding before checking that pubkey reports an unconfigured linked worktree. Both probes must exit 2 with empty standard output. On a mismatch report only command kind, exit code, diagnostic class, metadata mode and whether the scope digest repeated. Ambient profiles from other worktrees are rejected. Retries retain the original deployment, project, key and scope. Resuming pending worktree enrollment checks live access and rejects revoked grants. The agent-turn worktree-setup skill guides supervisor enrollment." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md> ;
     tx:partOf tx:cli ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults/recreated.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
