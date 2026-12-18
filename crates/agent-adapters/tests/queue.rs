@@ -512,3 +512,5 @@ fn brief_uses_exact_claim_digest_and_separate_payload_bounds() {
     brief.tix_brief.push('x');
     assert!(matches!(brief.request(), Err(Error::Invalid)));
 }
+
+mod retirement;

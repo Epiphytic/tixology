@@ -20,6 +20,10 @@ pub enum Error {
     Pin,
     #[error("signed execution brief does not match the assignment pin")]
     Brief,
+    #[error("session recovery is unsafe or uncertain")]
+    Recovery,
+    #[error("session recovery storage failed")]
+    RecoveryIo(#[from] std::io::Error),
     #[error(transparent)]
     Queue(#[from] tixology_agent_adapters::Error),
 }
@@ -32,6 +36,9 @@ const MAX_BRIEF_BYTES: usize = 512 * 1024;
 
 pub struct ManagedSession {
     queue: Queue,
+    queue_path: PathBuf,
+    assignment: Assignment,
+    recovery_authorized: bool,
     authority: TixAuthority,
     transport: native::NativeTransport,
 }
@@ -58,12 +65,20 @@ impl ManagedSession {
         let authority = TixAuthority::new(config, assignment)?;
         Ok(Self {
             queue: queue(path, assignment)?,
+            queue_path: path.into(),
+            assignment: assignment.clone(),
+            recovery_authorized: false,
             authority,
             transport,
         })
     }
 
     pub fn start(&mut self, brief: &SignedBrief) -> Result<StartupReceipt> {
+        if self.authority.binding().recovery_from.is_some()
+            && !std::mem::take(&mut self.recovery_authorized)
+        {
+            return Err(Error::Recovery);
+        }
         self.authority
             .binding()
             .check_brief(&brief.brief.tix_brief)?;
@@ -111,3 +126,5 @@ impl ManagedSession {
 
 type PluginSources = BTreeMap<String, Option<PathBuf>>;
 type Loopback = Option<SocketAddrV4>;
+
+pub mod recovery;

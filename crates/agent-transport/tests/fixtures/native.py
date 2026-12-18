@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import sys
+import signal
+import subprocess
 import time
 
 allowed = {
@@ -23,6 +25,20 @@ mode = Path("fixture-mode").read_text()
 index = 0
 model = "gpt-6.2"
 installed = False
+
+def publish(path, value=""):
+    temp = Path(path + ".tmp")
+    temp.write_text(value)
+    temp.replace(path)
+
+if mode == "drain-descendant":
+    child = subprocess.Popen(["/bin/sleep", "12"])
+    def reap_descendant(_signal, _frame):
+        child.wait(timeout=2)
+        publish("descendant-reaped")
+    signal.signal(signal.SIGTERM, reap_descendant)
+    signal.alarm(12)
+    publish("descendant-pid", str(child.pid))
 
 def send(**value):
     print(json.dumps(value, ensure_ascii=False), flush=True)
@@ -134,3 +150,13 @@ for line in sys.stdin:
         sdk(message)
     else:
         rpc(message)
+
+if mode in ("drain-eof", "drain-descendant", "orphan"):
+    publish("received-eof")
+if mode == "drain-descendant":
+    while True:
+        time.sleep(0.03)
+if mode == "orphan":
+    deadline = time.monotonic() + 8
+    while not Path("orphan-exit").is_file() and time.monotonic() < deadline:
+        time.sleep(0.01)

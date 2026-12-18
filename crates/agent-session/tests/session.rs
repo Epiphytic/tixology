@@ -81,6 +81,7 @@ impl Fixture {
             brief_sha256,
             plugin_sources: Default::default(),
             claude_loopback: None,
+            recovery_from: None,
         };
         let assignment = Assignment {
             id: "assignment".into(),
@@ -426,3 +427,6 @@ fn full_size_signed_bootstrap_survives_native_json_escaping() {
         startup.session_id
     );
 }
+
+#[path = "session/recovery.rs"]
+mod recovery;

@@ -477,7 +477,24 @@ tx:managedServiceExecution a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/tests/workflow.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedSessionRecovery a tx:Capability ;
+    rdfs:label "Retire model queues and authorize a fresh replacement session" ;
+    tx:partOf tx:managedModelSessions ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/recovery.md> ;
+    rdfs:comment "Opening a v1 queue migrates it to v2 and prevents reopening with a v1 reader. Retirement stops existing inboxes and preserves message IDs, digests and receipts. Checkpoint the assignment, host, generation, process evidence, nonzero artifact digest and up to 4096 bytes of untrusted progress. Check HEAD, the index, tracked files and untracked files under a 64 MiB aggregate file limit. Apply only per-directory .gitignore rules to untracked files and include the ignore files themselves even when self-ignored. Disable Git hooks, fsmonitor, optional locks, replacement objects, lazy fetching and transport protocols during capture. Verify process group exit and unchanged worktree before recording a started worker as stopped. Processes outside that group require independent controls." ;
+    rdfs:comment "Recover with a new queue, engine home, process and issuer-signed brief for the same task. Bind the expiring signed handoff to the checkpoint, destination worktree, old and new assignments, consecutive generations and brief. Require the checkpoint digest in recovery_from and a new lease generation when changing hosts. Native IDs identify prior work for reconciliation. Never restore a raw transcript or automatically resend interrupted input." ;
+    rdfs:comment "The trusted supervisor supplies shared settlement. Atomically reserve the handoff ID and source generation against live authority. Require independent source isolation for every started assignment, even after verified local process group exit, and for any host change or unverified shutdown. Reconcile uncertain effects and incomplete shutdown. Hold ambiguous consumption and preserve the reserved destination queue and journal even on denial. Recheck expiry and destination state before startup." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/src/retirement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/recovery/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/recovery/worktree.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/tests/retirement/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
+
 tx:managedModelSessions a tx:Capability ;
+    rdfs:seeAlso tx:managedSessionRecovery ;
     rdfs:label "Gate native model turns on signed Tix assignments" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:seeAlso tx:managedLaunchTemplates, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/adapters.md> ;
