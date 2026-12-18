@@ -68,6 +68,11 @@ JSON object. In a phase plan, put it in each applicable task's
 to `{}` to clear the requirements in a proposal. A project lint rule
 for this field requires a nonempty map.
 
+Use `tix ready --discover-worker-capabilities` to send only `host.os`
+and `host.arch`. Use the same option with `blocked`, `why`, `claim` and
+`claim-next`. Omit the option for older hosts or to disable discovery.
+Use `--worker-capabilities` separately to supply a reviewed label map.
+
 Use `tix worker-capabilities` to print the OS and architecture of the
 running Tix binary. For example, a native Apple Silicon build reports
 `host.os` as `macos` and `host.arch` as `aarch64`. Use
@@ -168,9 +173,12 @@ or execution context changes.
 ```
 
 ```sh
-tix --profile supervisor request PUT "/eligibility-policy/sessions/$SESSION_PUBLIC_KEY" --json attestation.json
+tix --profile supervisor eligibility-policy
+tix --profile supervisor eligibility-policy register-session "$SESSION_PUBLIC_KEY" \
+  --worker "$WORKER_PUBLIC_KEY" --branch /task/release/ --policy-revision 3 \
+  --capabilities '{"project.renderer":"metal"}' --ttl-seconds 300
 tix --profile launch-session session run -- codex
-tix --profile supervisor request POST "/eligibility-policy/sessions/$SESSION_PUBLIC_KEY/revoke"
+tix --profile supervisor eligibility-policy revoke-session "$SESSION_PUBLIC_KEY"
 ```
 
 Use the current policy revision. The attestation expires after at most

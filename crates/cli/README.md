@@ -72,6 +72,27 @@ current project records and read grants.
 Use `tix duplicates TICKET` to find related candidates before recording
 a duplicate or supersession. See [duplicate ticket candidates](../../docs/workflow/ticket-duplicates.md).
 
+## Read a task and its discussion
+
+Use `tix read ID` or `tix show ID` for the document.
+Use a canonical task path if you have the path instead of the ID.
+An exact ID takes precedence over a path name. Use a full path for
+ambiguous names. Use the native ID for commands that change a task.
+
+```sh
+tix read /task/demo-phase/parser/ | jq '.document.description'
+tix comments ID --latest 5 | jq '.updates[]'
+tix comments ID --all --after 100 | jq '.updates[].sequence'
+tix ready --json | jq '.[].id'
+tix list --json | jq '.items[].id'
+```
+
+A normal comments request returns one page. Use `.cursor` with `--after`
+to read later changes. The combined modes report an error if the scan
+exceeds its limit. Check the claim and revision before you use a report
+as evidence for the current work. Use `tix renew` to extend a lease.
+Use `tix report` to capture a finding.
+
 ## Diagnose compatibility
 
 Run `tix doctor` to check the running CLI, selected agent-turn version,
@@ -496,7 +517,19 @@ distinct blank nodes. Preflight checks the bytes read from the spool against
 the manifest before printing the result. The spool is released when the
 process exits.
 
-The signed import route still uses its existing 64 KiB JSON envelope and
+Use `tix import turtle /spec/docs/ handbook handbook.ttl --check` for a
+signed capacity check. It reads the service limits without publishing.
+Check `.fits` and `.remaining`. Negative values show the excess.
+The `.current` field is null if the CLI cannot verify the current sizes.
+For modular graphs, use the [repository check](../../docs/ontology/README.md#check-the-capacity-of-a-candidate-commit).
+It includes imported modules.
+
+Staged validation reports progress to standard error every 64 advances.
+The CLI continues with the same stage for up to 2,048 advances, including
+schema checks. If the result is uncertain, check the signed version and
+checksum before you retry the original operation.
+
+The inline import route uses its existing 64 KiB JSON envelope and
 2,048-statement limit. A preflight result can be reproduced from the source
 after an exit. Server-side staging and upload lookup by manifest require
 multipart publication support.

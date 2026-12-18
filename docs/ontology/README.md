@@ -43,6 +43,21 @@ Run `tixology export yaml selection.json` to export context for an agent. Use `j
 
 Use `{"mode":"forest"}` for all readable nodes or `{"mode":"subtree","id":"parser"}` for one canonical branch. Boundary markers identify readable neighbors that fell outside the neighborhood. Retrieve one with `tixology read ID`. The [ontology vocabulary](../../crates/ontology/README.md) describes the fields and relation types.
 
+## Check the capacity of a candidate commit
+
+Use the signed CLI from the enrolled directory. Set `REPO` to the checkout
+with the candidate commit. Use the full commit ID.
+
+```sh
+tix session run --no-prompt -- uv run --script "$REPO/deploy/cloudflare/publish_ontology.py" \
+  --repo "$REPO" --origin "$DEV_ORIGIN" --project "$DEV_PROJECT" --check "$CANDIDATE_SHA"
+```
+
+Check `.result.fits` for each row. This command reads the vocabulary and
+specification with their imported modules. It measures the complete input
+for each replacement. It does not publish either graph. The history graph
+uses a separate procedure for shards.
+
 ## Publish and read repository history
 
 Use the first 12 characters of the main commit that last changed the history root or one of its imported modules to identify the snapshot. Use the first-parent history of main. For an earlier root without imports, use the last change to the root. For example, use `history-0123456789ab`. Run the signed history reader from the repository root.
