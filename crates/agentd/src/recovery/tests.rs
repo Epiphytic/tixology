@@ -76,7 +76,7 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
         BufReader::new(&stream).read_line(&mut request).unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&request).unwrap()["command"],
-            "recovery_status"
+            "recovery_health"
         );
         writeln!(
             stream,

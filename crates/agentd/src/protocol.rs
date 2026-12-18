@@ -25,6 +25,7 @@ const MAX_REPLY: usize = 65_536;
 pub enum Request {
     Status,
     RecoveryStatus,
+    RecoveryHealth,
     Reload,
     Notify { id: String },
     LifecycleStatus { id: String },
@@ -40,6 +41,7 @@ pub enum Request {
 enum RequestFields {
     Status {},
     RecoveryStatus {},
+    RecoveryHealth {},
     Reload {},
     Notify { id: String },
     LifecycleStatus { id: String },
@@ -53,6 +55,7 @@ impl From<RequestFields> for Request {
         match value {
             RequestFields::Status {} => Self::Status,
             RequestFields::RecoveryStatus {} => Self::RecoveryStatus,
+            RequestFields::RecoveryHealth {} => Self::RecoveryHealth,
             RequestFields::Reload {} => Self::Reload,
             RequestFields::Notify { id } => Self::Notify { id },
             RequestFields::LifecycleStatus { id } => Self::LifecycleStatus { id },

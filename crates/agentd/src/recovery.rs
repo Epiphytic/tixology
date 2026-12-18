@@ -16,7 +16,6 @@ use tixology_agent_upgrade::{Phase, Status, Upgrade};
 use crate::{
     RECOVERY_FORMAT, Result,
     files::{Root, existing},
-    lifecycle::Lifecycle,
     manager::{self, Action},
     protocol::{self, Reply, Request},
     recovery_guard, runtime,
@@ -170,11 +169,11 @@ fn reconcile(root: &Root, journal: &JournalArgs) -> Result<()> {
     emit(&report)
 }
 
-fn require_paused_health(root: &Root) -> Result<()> {
+fn require_paused_reply(root: &Root, probe: Request) -> Result<()> {
     if !recovery_guard::daemon_held(root)? {
         return Err("daemon is not running".into());
     }
-    match runtime()?.block_on(protocol::client(root, Request::RecoveryStatus))? {
+    match runtime()?.block_on(protocol::client(root, probe))? {
         Reply::Success(status) if status.paused => Ok(()),
         _ => Err("daemon has not confirmed paused health".into()),
     }
@@ -216,7 +215,7 @@ fn start(
     manage(Action::Start)?;
     let deadline = Instant::now() + SERVICE_DEADLINE;
     loop {
-        if require_paused_health(root).is_ok() {
+        if require_paused_reply(root, Request::RecoveryStatus).is_ok() {
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -224,14 +223,6 @@ fn start(
         }
         thread::sleep(Duration::from_millis(50));
     }
-}
-
-fn verify_health_configuration(root: &Root) -> Result<()> {
-    let config = match root.accepted_desired()? {
-        Some(desired) => desired.config,
-        None => root.config()?,
-    };
-    Lifecycle::validate_start(root, &config)
 }
 
 fn operate(
@@ -260,8 +251,7 @@ fn operate(
             if !recovery_guard::upgrade_pending(root)? {
                 return Err("no upgrade is pending verification".into());
             }
-            require_paused_health(root)?;
-            verify_health_configuration(root)?;
+            require_paused_reply(root, Request::RecoveryHealth)?;
             let _stopped = stop(root, &mut manage)?;
             let _executable = recovery_guard::executable_lock(daemon, true)?;
             let upgrade = Upgrade::new(daemon)?;
