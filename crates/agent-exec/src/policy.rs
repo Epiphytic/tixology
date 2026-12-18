@@ -99,7 +99,7 @@ impl Definition {
         Self::parse(&bytes)
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self> {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
         let definition: Self =
             serde_json::from_slice(bytes).map_err(|_| Error("invalid trusted definition JSON"))?;
         if !(1..=32).contains(&definition.commands.len())

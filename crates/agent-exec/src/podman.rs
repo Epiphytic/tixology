@@ -45,7 +45,7 @@ impl Podman {
         trusted_path(Path::new(PODMAN), true)?;
         let runtime = PathBuf::from(format!("/run/user/{uid}"));
         let metadata = fs::symlink_metadata(&runtime)?;
-        if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o7777 != 0o700 {
+        if !metadata.is_dir() || metadata.uid() != uid || !runtime_mode(metadata.mode()) {
             return Err(Error("unsafe rootless runtime directory"));
         }
         let home = account_home(uid)?;
@@ -394,4 +394,22 @@ fn account_home(uid: u32) -> Result<PathBuf> {
     Ok(PathBuf::from(OsStr::from_bytes(
         unsafe { CStr::from_ptr(home) }.to_bytes(),
     )))
+}
+
+fn runtime_mode(mode: u32) -> bool {
+    matches!(mode & 0o7777, 0o700 | 0o711)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_podman_execute_only_runtime_directory_mode() {
+        assert!(runtime_mode(0o040700));
+        assert!(runtime_mode(0o040711));
+        for mode in [0o0750, 0o0755, 0o0733, 0o1700] {
+            assert!(!runtime_mode(mode));
+        }
+    }
 }
