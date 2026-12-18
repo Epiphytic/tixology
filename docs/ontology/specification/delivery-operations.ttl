@@ -936,6 +936,8 @@ tx:agentOperatorCli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_supervisor.py> .
 
 tx:supervisorSetupGuide a tx:Capability ;
+    rdfs:comment "The signed SQLite and local workerd exercise compares matching and alternate worker profiles through handoff. An advisory override cannot grant recipient access or satisfy mandatory session evidence. Check custody loss after lease expiry, takeover and session revocation, and refuse new delivery after provider loss. Check that arbitrary execution fails for a valid reference. Verify provider denial within 115 seconds of starting the 120-second lease test. Optional Codex sandbox preflight on macOS uses a fresh claim per reference. Linux direct delivery requires TIX_QA_CODEX to be unset. The test broker runs the pinned consumer outside Codex under one OS account with synthetic values and no model request." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/scoped_secret_recipient.py> ;
     rdfs:label "Guide supervisors through worker selection and provider checks" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:ticketTemplatesAndLint, tx:advisoryWorkerSelection, tx:scopedSecretManagement, tx:claimSecretReadiness, tx:managedSecretRecipients, tx:managedAgentSupervisor ;

@@ -144,3 +144,33 @@ The [synthetic recipient test](../qa/scoped_secret_recipient.py) exercises
 the manager and worker with distinct test keys on SQLite and local workerd.
 It uses a test signing broker under one OS account. It does not qualify
 separate host accounts or send a model request.
+
+Run from a clean checkout with the repository's Rust and workerd tools,
+Python 3, jq and Codex on PATH. Use Bash and a short temporary path for
+Unix sockets. Codex sandbox preflight requires macOS. For direct delivery
+on Linux, skip both Codex lines and unset TIX_QA_CODEX.
+
+```bash
+set -eo pipefail
+export CARGO_TARGET_DIR="$PWD/qa/target"
+export PYTHONPATH="$PWD/crates/native/scripts:$PWD/qa"
+export TIX_QA_CODEX="$(command -v codex)"
+test -x "$TIX_QA_CODEX"
+for crate in identity native cli; do
+  cargo build --locked --manifest-path "crates/$crate/Cargo.toml"
+done
+broker=$(cargo test --locked --manifest-path crates/cli/Cargo.toml \
+  --bin tix --no-run --message-format=json |
+  jq -r 'select(.executable!=null and .target.name=="tix")|.executable' | tail -1)
+for host in native workerd; do
+  python3 -B qa/scoped_secret_recipient.py --host "$host" \
+    --cli "$CARGO_TARGET_DIR/debug/tix" --broker-test "$broker"
+done
+```
+
+Each host starts with a fresh project. The test times 20 selection scans
+over four tasks and reports elapsed time per worker session, including
+startup. With Codex enabled, each reference gets a fresh signed claim
+and a sandbox preflight. The broker child then runs the pinned consumer
+outside Codex. Only synthetic values are used. The test also checks
+handoff, provider loss, lease expiry, takeover and session revocation.

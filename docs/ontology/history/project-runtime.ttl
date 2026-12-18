@@ -1068,7 +1068,9 @@ tx:history tx:includes tx:launchdStartupLockIsolationChange .
 
 tx:launchdStartupLockIsolationChange a tx:PullRequest ;
     rdfs:label "test(agentd): isolate launchd startup lock assertions" ;
-    tx:number 579 ; tx:state "open" ;
+    tx:number 579 ; tx:state "merged" ;
+    tx:mergeCommit commit:6d4707cf06f87d048655f7b8ad9b1c0b88919990 ;
+    tx:mergedAt "2026-12-18T23:20:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/579> ;
     tx:workItem "finding-2ef03aaafe6ee4e4069e343f0a2517c72669dd0ed09a401706b41a5804188506" ;
     tx:follows tx:phaseRelease1450 ;
