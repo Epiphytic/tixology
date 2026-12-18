@@ -352,7 +352,10 @@ async function checkManaged({ evaluate }) {
         const kinds = ["ticket","assignment","session","command","artifact","reviewer"];
         const nodes = kinds.map((kind,i) => ({kind,id:i ? "r"+i : "work"}));
         Object.assign(nodes[2], {observed:"stalled",desired:"running",holdReason:"capacity"});
-        const edges = nodes.slice(1).map((node,i) => ({from:nodes[i].id,to:node.id,kind:"assigned"}));
+        const relations = ["assigned","session","command","artifact","review"];
+        const edges = nodes.slice(1).map((node,i) => ({from:nodes[i].id,to:node.id,kind:relations[i]}));
+        nodes.push({kind:"host",id:"mac",capacity:{used:2,total:8}});
+        edges.push({from:"mac",to:"r2",kind:"hosts"});
         const graph = {scope:"supervisor", observedAtMs:Date.now(), nodes, edges};
         const data = {task:{title:"Fixture",path:"/task/work/",id:"work"},comments:[],actions:[],
             command_history:{state:"ready",entries:[]},managedGraph:graph};
@@ -368,6 +371,10 @@ async function checkManaged({ evaluate }) {
             path.push(document.querySelector(".managed h3")?.textContent);
             if (i === 2 && !["running","stalled","capacity"].every(x => view.textContent.includes(x))) return "missing state";
         }
+        for (const id of ["r1","r2","mac"]) document.querySelector('.managed button[data-resource="'+id+'"]')?.click();
+        if (!view.textContent.includes("2 of 8")) return "missing capacity";
+        await show({...data,managedGraph:undefined});
+        if (view.querySelector(".managed")) return "retained unavailable scope";
         await show({...data,managedGraph:{stale:true}});
         if (!view.textContent.includes("stale") || view.textContent.includes("r2")) return "stale graph";
         await show(data);
