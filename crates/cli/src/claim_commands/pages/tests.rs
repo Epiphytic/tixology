@@ -198,13 +198,14 @@ fn latest_history_uses_a_single_native_tail_with_the_resume_cursor() {
 fn exact_missing_error_is_preserved_when_the_leaf_scan_fails() {
     let err = read_node("leaf", &mut |request| match request.route.as_str() {
         "/nodes/leaf" => Err(reply_error(http::StatusCode::NOT_FOUND)),
-        "/tasks/list" => Err(reply_error(http::StatusCode::NOT_IMPLEMENTED)),
+        "/tasks/list" => Err(unknown_outcome("signed lookup timed out").into()),
         _ => panic!("unexpected {}", request.route),
     })
     .unwrap_err();
+    assert_eq!(err.0, 3);
     let text = err.1.to_string();
     assert!(text.starts_with("HTTP 404 Not Found"), "{text}");
-    assert!(text.contains("HTTP 501"));
+    assert!(text.contains("request outcome unknown: signed lookup timed out"));
     assert!(text.contains("Use an exact tix ID"));
 }
 
@@ -212,9 +213,7 @@ fn exact_missing_error_is_preserved_when_the_leaf_scan_fails() {
 fn comments_all_and_latest_walk_pages_in_order_and_keep_the_resume_cursor() {
     for limit in [None, Some(2), Some(1)] {
         let pages = |request: Request| match request.route.as_str() {
-            "/tasks/ticket/turns?latest=1&after=40" => {
-                Err(reply_error(http::StatusCode::BAD_REQUEST))
-            }
+            "/tasks/ticket/turns?latest=1&after=40" => Err(failure(retry::LegacyTurnTail).into()),
             "/tasks/ticket/turns?latest=2&after=40" => Ok(history_page([9], 9, None)),
             "/tasks/ticket/turns?after=40" => Ok(history_page([41, 45], 45, Some(45))),
             "/tasks/ticket/turns?after=45" => Ok(history_page([51], 51, None)),
@@ -248,7 +247,7 @@ fn comments_reject_invalid_cursor_and_incomplete_history_even_for_latest() {
     let mut cursor = args.after;
     let error = comment_history(&args, &mut |request| {
         if request.route.contains("?latest=") {
-            return Err(reply_error(http::StatusCode::BAD_REQUEST));
+            return Err(failure(retry::LegacyTurnTail).into());
         }
         cursor += 1;
         Ok(history_page([cursor], cursor, Some(cursor)))
@@ -308,7 +307,7 @@ fn an_old_host_can_return_filtered_latest_from_complete_legacy_pages() {
     second["updates"][0]["kind"] = json!("comment");
     let output = comment_history(&args, &mut |request| match request.route.as_str() {
         "/tasks/ticket/turns?latest=1&after=10&kind=turn_update" => {
-            Err(reply_error(http::StatusCode::BAD_REQUEST))
+            Err(failure(retry::LegacyTurnTail).into())
         }
         "/tasks/ticket/turns?after=10" => Ok(body(first.clone())),
         "/tasks/ticket/turns?after=12" => Ok(body(second.clone())),

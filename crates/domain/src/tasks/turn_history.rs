@@ -172,3 +172,45 @@ impl io::Write for SizeLimit {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_tail_query_rejects_duplicate_fields_and_out_of_range_limits() {
+        for query in [
+            "after=0&after=1",
+            "latest=1&latest=2",
+            "latest=1&kind=turn_update&kind=turn_update",
+            "kind=turn_update",
+            "after=0&kind=turn_update",
+            "latest=0",
+            "latest=-1",
+            "latest=101",
+            "latest=4294967296",
+        ] {
+            let error = Query::parse(&format!("/tasks/ticket/turns?{query}"))
+                .err()
+                .expect(query);
+            assert_eq!(error.status, 400, "{query}");
+        }
+    }
+
+    #[test]
+    fn turn_tail_query_accepts_both_limit_boundaries_and_legacy_after() {
+        for limit in [1, MAX_TAIL] {
+            let query = Query::parse(&format!(
+                "/tasks/ticket/turns?latest={limit}&after=42&kind=turn_update"
+            ))
+            .unwrap();
+            assert_eq!(query.latest, Some(limit));
+            assert_eq!(query.after, 42);
+            assert!(query.turns_only);
+        }
+        let query = Query::parse("/tasks/ticket/turns?after=42").unwrap();
+        assert_eq!(query.latest, None);
+        assert_eq!(query.after, 42);
+        assert!(!query.turns_only);
+    }
+}

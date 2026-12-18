@@ -177,7 +177,7 @@ fn read_node(target: &str, exchange: &mut Exchange<'_>) -> Output<Vec<u8>> {
         (Ok(Some(body)), _) => Ok(body),
         (Ok(None), missing) => Err(missing
             .unwrap_or_else(|| failure("no readable tix matches the task path or leaf"))),
-        (Err((_, diagnostic)), Some((code, exact))) => Err((
+        (Err((code, diagnostic)), Some((_, exact))) => Err((
             code,
             format!("{exact}\nTask path lookup failed. {diagnostic}\nUse an exact tix ID or canonical path.").into(),
         )),
@@ -309,7 +309,7 @@ fn comment_tail(args: &Comments, limit: u32, exchange: &mut Exchange<'_>) -> Out
     } else {
         ""
     };
-    let request = Request::new(
+    let mut request = Request::new(
         Method::GET,
         format!(
             "/tasks/{}/turns?latest={limit}&after={}{filter}",
@@ -317,10 +317,11 @@ fn comment_tail(args: &Comments, limit: u32, exchange: &mut Exchange<'_>) -> Out
         ),
         None,
     );
+    request.legacy_turn_tail_probe = true;
     let bytes = match exchange(request) {
         Ok(bytes) => bytes,
         // Legacy hosts reject any query other than the exact after cursor.
-        Err(error) if error.status == Some(http::StatusCode::BAD_REQUEST) => return Ok(None),
+        Err(error) if error.diagnostic.1.is::<retry::LegacyTurnTail>() => return Ok(None),
         Err(error) => return Err(error.diagnostic),
     };
     if bytes.len() > COMMENT_BYTES {

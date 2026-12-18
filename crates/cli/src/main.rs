@@ -860,6 +860,7 @@ struct Request {
     route: String,
     body: Option<Zeroizing<Vec<u8>>>,
     content_type: &'static str,
+    legacy_turn_tail_probe: bool,
 }
 
 const WORKFLOW_ACTIVATIONS: &str = "/workflow/activations";
@@ -945,6 +946,7 @@ impl Request {
             route: route.into(),
             body: body.map(Zeroizing::new),
             content_type: "application/json",
+            legacy_turn_tail_probe: false,
         }
     }
 

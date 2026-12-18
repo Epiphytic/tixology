@@ -313,6 +313,28 @@ impl std::fmt::Display for HttpFailure {
 
 impl std::error::Error for HttpFailure {}
 
+#[derive(Debug)]
+pub(super) struct LegacyTurnTail;
+
+impl std::fmt::Display for LegacyTurnTail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the host accepts only a forward turn-history cursor")
+    }
+}
+
+impl std::error::Error for LegacyTurnTail {}
+
+fn legacy_turn_tail_error(bytes: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyReply<'a> {
+        error: &'a str,
+    }
+    bytes.len() <= 256
+        && serde_json::from_slice::<LegacyReply<'_>>(bytes)
+            .is_ok_and(|reply| reply.error == "turns accepts a numeric after cursor")
+}
+
 fn upload_recheck(body: &Value) -> Option<&str> {
     let [item] = body["conflicts"].as_array()?.as_slice() else {
         return None;
@@ -439,6 +461,14 @@ fn http_result(
         return Err(AttemptFailure::Transient(error));
     }
     let body = response.body_mut().read_to_vec().map(Zeroizing::new);
+    if request.legacy_turn_tail_probe
+        && status == StatusCode::BAD_REQUEST
+        && body
+            .as_ref()
+            .is_ok_and(|bytes| legacy_turn_tail_error(bytes))
+    {
+        return Err(failure(LegacyTurnTail).into());
+    }
     let parsed = body
         .as_ref()
         .ok()
@@ -656,9 +686,17 @@ pub(super) fn recover_http<T>(
                         return consume_observation(result?, &mut consume);
                     }
                 }
+                let legacy_tail = error.1.is::<LegacyTurnTail>();
                 if let Some((recovery, reason)) = recovering.as_ref().zip(last_reason) {
-                    recovery.event(reason, "unresolved");
-                } else if error.0 != 2 {
+                    recovery.event(
+                        reason,
+                        if legacy_tail {
+                            "recovered"
+                        } else {
+                            "unresolved"
+                        },
+                    );
+                } else if error.0 != 2 && !legacy_tail {
                     // Code 2 is rejected locally before a wire attempt.
                     let outcome = if error.0 == 3 {
                         "unresolved"
