@@ -1,3 +1,4 @@
+use std::fmt;
 use std::fs::Permissions;
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -8,10 +9,25 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{Result, invalid, policy::Policy};
+use crate::{Result, checks::Record, invalid, policy::Policy};
 
 const REPLY_BYTES: usize = 1024 * 1024;
 const ERROR_BYTES: usize = 16 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct OutcomeUnknown(String);
+
+impl fmt::Display for OutcomeUnknown {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            out,
+            "write outcome unknown for operation {}. Check the original record with `result {}` before another write.",
+            self.0, self.0,
+        )
+    }
+}
+
+impl std::error::Error for OutcomeUnknown {}
 
 pub(crate) struct Broker {
     pub(crate) policy: Policy,
@@ -36,7 +52,7 @@ impl Broker {
             pointer,
             timeout,
         };
-        let key = broker.invoke(&["pubkey"], &[], 256)?;
+        let key = broker.invoke(&["pubkey"], &[], 256, None)?;
         if str::from_utf8(&key).map(str::trim) != Ok(broker.policy.reader()) {
             return Err(invalid("Tix returned a different signing public key"));
         }
@@ -44,18 +60,35 @@ impl Broker {
     }
 
     pub(crate) fn get(&self, route: &str) -> Result<Vec<u8>> {
-        self.invoke(&["request", "GET", route], &[], REPLY_BYTES)
+        self.invoke(&["request", "GET", route], &[], REPLY_BYTES, None)
     }
 
-    pub(crate) fn post(&self, route: &str, body: &impl serde::Serialize) -> Result<Vec<u8>> {
-        self.invoke(
+    pub(crate) fn post(
+        &self,
+        route: &str,
+        operation: &str,
+        body: &impl serde::Serialize,
+        confirm: impl FnOnce(&Record) -> Result<()>,
+    ) -> Result<Record> {
+        let reply = self.invoke(
             &["request", "POST", route, "--json", "-"],
             &serde_json::to_vec(body)?,
             REPLY_BYTES,
-        )
+            Some(operation),
+        )?;
+        let unknown = |_| OutcomeUnknown(operation.to_owned());
+        let record = Record::parse(&reply, &self.policy, operation).map_err(unknown)?;
+        confirm(&record).map_err(unknown)?;
+        Ok(record)
     }
 
-    fn invoke(&self, args: &[&str], input: &[u8], limit: usize) -> Result<Vec<u8>> {
+    fn invoke(
+        &self,
+        args: &[&str],
+        input: &[u8],
+        limit: usize,
+        post_operation: Option<&str>,
+    ) -> Result<Vec<u8>> {
         let deadline = Instant::now() + self.timeout;
         let mut child = Command::new(&self.policy.tix)
             .args([
@@ -87,10 +120,20 @@ impl Broker {
             Ok(output) => output,
             Err(error) => {
                 stop(&mut child);
+                if let Some(operation) = post_operation {
+                    return Err(OutcomeUnknown(operation.to_owned()).into());
+                }
                 return Err(error);
             }
         };
         if !output.status.success() {
+            // Tix exit 3 reports an unknown outcome. A signal can also
+            // terminate the child after it has sent the write.
+            if let Some(operation) = post_operation
+                && output.status.code().is_none_or(|code| code == 3)
+            {
+                return Err(OutcomeUnknown(operation.to_owned()).into());
+            }
             return Err(diagnostic(&output.stderr));
         }
         Ok(output.stdout)

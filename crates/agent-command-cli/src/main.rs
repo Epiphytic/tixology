@@ -14,7 +14,7 @@ use serde_json::json;
 
 use checks::{MAX_TEXT, Pending, Record, State, digest};
 use policy::{Actor, Policy, hex_digest, identifier, open_regular};
-use transport::Broker;
+use transport::{Broker, OutcomeUnknown};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -134,7 +134,11 @@ fn main() -> ExitCode {
         }
         Err(error) => {
             eprintln!("tix-agent-command: {error}");
-            ExitCode::FAILURE
+            if error.is::<OutcomeUnknown>() {
+                ExitCode::from(4)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
@@ -170,9 +174,9 @@ fn execute(cli: Cli) -> Result<bool> {
                 "payload": payload,
                 "digest": digest(&payload),
             });
-            let receipt = broker.post(&policy.route(), &body)?;
-            let record = Record::parse(&receipt, policy, &operation)?;
-            record.check_submit(expires_at, &payload)?;
+            let record = broker.post(&policy.route(), &operation, &body, |record| {
+                record.check_submit(expires_at, &payload)
+            })?;
             if follow {
                 return wait_for_result(
                     &broker,
@@ -282,10 +286,9 @@ fn transition(
     if let Some(success) = success {
         body["success"] = json!(success);
     }
-    let reply = broker.post(&route, &body)?;
-    let record = Record::parse(&reply, policy, &spec.operation)?;
-    record.check_transition(spec.version, &spec.digest, states, result.as_deref())?;
-    Ok(record)
+    broker.post(&route, &spec.operation, &body, |record| {
+        record.check_transition(spec.version, &spec.digest, states, result.as_deref())
+    })
 }
 
 fn read_result(broker: &Broker, operation: &str) -> Result<Record> {

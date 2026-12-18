@@ -68,6 +68,15 @@ case "$1" in
       test "$4 $5" = '--json -' || exit 10
       cat >request.json
     fi
+    if test -f unknown; then
+      printf '%s\n' 'unverified-body'
+      printf '%s\n' 'tix: request outcome unknown: HTTP 409 Conflict' 'broker-private-diagnostic' >&2
+      exit 3
+    fi
+    if test -f denied; then
+      printf '%s\n' 'tix: HTTP 403 Forbidden' 'broker-private-diagnostic' >&2
+      exit 1
+    fi
     if test -f stall; then sleep 10; fi
     if test -f oversized; then cat /dev/zero; fi
     count=$(wc -l <requests | tr -d ' ')
@@ -162,6 +171,69 @@ fn rejected(output: Output) {
     assert!(output.stdout.is_empty());
 }
 
+fn uncertain(output: Output) {
+    let error = str::from_utf8(&output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(4), "{error}");
+    assert!(output.stdout.is_empty());
+    assert!(error.contains("outcome unknown"));
+    assert!(error.contains("result operation"));
+    assert!(!error.contains("broker-private-diagnostic"));
+    assert!(!error.contains("unverified-body"));
+}
+
+#[test]
+fn distinguishes_uncertain_post_from_definitive_refusal_without_replay() {
+    let f = Fixture::new("issuer");
+    write(&f.dir.join("unknown"), b"", 0o600);
+    uncertain(f.send());
+    assert_eq!(f.requests(), format!("POST {BASE}\n"));
+
+    fs::remove_file(f.dir.join("unknown")).unwrap();
+    write(&f.dir.join("denied"), b"", 0o600);
+    let refusal = f.send();
+    assert_eq!(refusal.status.code(), Some(1));
+    let stderr = str::from_utf8(&refusal.stderr).unwrap();
+    assert!(stderr.contains("HTTP 403"));
+    assert!(!stderr.contains("outcome unknown"));
+    assert!(!stderr.contains("broker-private-diagnostic"));
+    assert_eq!(f.requests(), format!("POST {BASE}\nPOST {BASE}\n"));
+}
+
+#[test]
+fn treats_post_timeout_as_uncertain_and_preserves_read_failure_exit() {
+    let f = Fixture::new("issuer");
+    write(&f.dir.join("stall"), b"", 0o600);
+    let start = Instant::now();
+    uncertain(f.run(&[
+        "--timeout-ms",
+        "150",
+        "send",
+        "operation",
+        "--payload-file",
+        f.payload.to_str().unwrap(),
+        "--expires-at",
+        &EXPIRES.to_string(),
+    ]));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(f.requests(), format!("POST {BASE}\n"));
+    assert_eq!(
+        f.run(&["--timeout-ms", "150", "result", "operation"])
+            .status
+            .code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn malformed_successful_post_response_is_uncertain() {
+    let f = Fixture::new("issuer");
+    write(&f.dir.join("response.json"), b"unverified-body", 0o600);
+    uncertain(f.send());
+    f.reply(&record("submitted", 1, "unverified-body", None));
+    uncertain(f.send());
+    assert_eq!(f.requests(), format!("POST {BASE}\nPOST {BASE}\n"));
+}
+
 #[test]
 fn submission_hashes_exact_bytes_and_sends_only_broker_fields() {
     let f = Fixture::new("issuer");
@@ -241,7 +313,7 @@ fn transition_confirms_expected_state_result_version_and_digest() {
         record("succeeded", 4, "payload\n", Some("changed")),
     ] {
         f.reply(&different);
-        rejected(f.run(&action));
+        uncertain(f.run(&action));
     }
     rejected(f.run(&[
         "cancel",
