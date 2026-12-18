@@ -180,6 +180,7 @@ impl Ledger {
                 pending: None,
                 probe: None,
                 enrollment_expires: None,
+                provider_expires: None,
             };
             data.rows.insert(demand.shortage.clone(), row.clone());
             Ok(row)
@@ -255,16 +256,28 @@ impl Ledger {
                 fence: row.fence.clone(),
                 resource: row.resource.clone(),
                 operation: operation.clone(),
+                now_ms: now,
+                timeout: call_budget(auth, now),
                 effect: effect.clone(),
                 inspection: None,
             };
+            if !adapter.accepts(&request) {
+                return Err(Error::Invalid);
+            }
             let row = scoped_row_mut(data, &auth.intent)?;
             row.phase = phase;
+            if matches!(effect, Effect::Create { .. }) {
+                row.provider_expires = adapter.resource_expiry();
+            }
             row.pending = Some((operation, effect));
             row.units = charge;
             Ok(request)
         })?;
-        let observation = adapter.apply(&request).ok_or(Error::Unknown)?;
+        let started = std::time::Instant::now();
+        let observation = adapter
+            .apply(&request)
+            .filter(|_| started.elapsed() < request.timeout)
+            .ok_or(Error::Unknown)?;
         self.observe_result(&request, observation)
     }
 
@@ -295,6 +308,8 @@ impl Ledger {
                     fence: row.fence.clone(),
                     resource: row.resource.clone(),
                     operation: operation.clone(),
+                    now_ms: now,
+                    timeout: call_budget(auth, now),
                     effect: effect.clone(),
                     inspection: None,
                 });
@@ -316,11 +331,17 @@ impl Ledger {
                 fence: row.fence.clone(),
                 resource: Some(resource),
                 operation,
+                now_ms: now,
+                timeout: call_budget(auth, now),
                 effect: Effect::Inspect,
                 inspection: Some(inspection),
             })
         })?;
-        let observation = adapter.observe(&request).ok_or(Error::Unknown)?;
+        let started = std::time::Instant::now();
+        let observation = adapter
+            .observe(&request)
+            .filter(|_| started.elapsed() < request.timeout)
+            .ok_or(Error::Unknown)?;
         self.observe_result(&request, observation)
     }
 
@@ -347,6 +368,9 @@ impl Ledger {
                     | Phase::Drained
             ) || row.reused_host.is_some()
                 || row.pending.is_some()
+                || row
+                    .provider_expires
+                    .is_some_and(|expires| enrollment.expires_at > expires)
                 || row.cancelled
                 || row
                     .enrollment_expires
@@ -438,4 +462,8 @@ fn operation_key(auth: &Authorization) -> Result<String> {
         b"tixology/agent-provider/operation/v1\0",
         &auth.signed.request,
     )?))
+}
+
+fn call_budget(auth: &Authorization, now: u64) -> std::time::Duration {
+    std::time::Duration::from_millis((auth.intent.expires_at - now).min(5_000))
 }

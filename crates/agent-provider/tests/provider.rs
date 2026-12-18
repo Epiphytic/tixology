@@ -638,6 +638,46 @@ fn managed_enrollment_resize_and_reuse_keep_ownership_fenced() {
         ledger.reserve(&replacement, now).unwrap().phase,
         Phase::Reserved
     );
+    let action = |nonce: &str, action| {
+        authorize_intent(
+            &policy,
+            3,
+            Intent {
+                provider: "cloud".into(),
+                shortage: fresh.shortage.clone(),
+                nonce: nonce.into(),
+                issued_at: now,
+                expires_at: now + 100,
+                action,
+            },
+            true,
+        )
+    };
+    connector.presence = Some(Presence::Present(Resource {
+        id: "evicted-vm".into(),
+        units: 1,
+    }));
+    ledger
+        .provision(
+            &action("create-evicted", Action::Create),
+            now,
+            &mut connector,
+        )
+        .unwrap();
+    ledger
+        .lifecycle(&action("drain-evicted", Action::Drain), now)
+        .unwrap();
+    connector.presence = Some(Presence::Absent);
+    let gone = ledger
+        .reconcile(
+            &action("find-evicted", Action::Reconcile),
+            now,
+            &mut connector,
+        )
+        .unwrap();
+    assert_eq!(gone.phase, Phase::Absent);
+    assert_eq!(gone.units, 0);
+    assert_eq!(gone.resource.unwrap().id, "evicted-vm");
 }
 
 struct CheckingAdapter {

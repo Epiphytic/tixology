@@ -56,6 +56,7 @@ class SplitQA(unittest.TestCase):
 
     def test_ordinary_targets_cover_all_independent_checks_once(self):
         self.assertEqual(commands("unit"), commands("unit-tests") + commands("lint"))
+        self.assertEqual(commands("unit-tests").count("qa/test_scheduler_guard.py"), 1)
         self.assertIn("python3 qa/agent_turn.py", commands("unit-tests"))
         self.assertIn("python3 -B qa/plugin_discovery.py FindingGuidance", commands("unit-tests"))
         self.assertIn("python3 -m unittest discover -s qa -p test_split_qa.py", commands("unit-tests"))
@@ -66,11 +67,12 @@ class SplitQA(unittest.TestCase):
             "managed-workflows,managed-templates"
         )
         self.assertEqual(commands("unit-tests").splitlines().count(combined), 1)
-        for crate in ("agent-journal", "agent-services", "agent-host", "agent-upgrade", "agent-router", "agent-router-cli", "agent-command-cli", "agent-status-cli", "agent-exec", "agent-terminal", "agent-adapters", "agent-transport", "agent-session", "agent-capture", "agent-screen-cli", "agent-rollout", "agent-pool", "agent-provider", "agent-supervisor", "agent-supervisor-broker", "agentd"):
+        for crate in ("agent-journal", "agent-services", "agent-host", "agent-upgrade", "agent-router", "agent-router-cli", "agent-command-cli", "agent-status-cli", "agent-exec", "agent-terminal", "agent-adapters", "agent-transport", "agent-session", "agent-capture", "agent-screen-cli", "agent-rollout", "agent-pool", "agent-provider", "agent-cloud", "agent-supervisor", "agent-supervisor-broker", "agentd"):
             manifest = f"--manifest-path crates/{crate}/Cargo.toml"
             self.assertIn(f"cargo test --locked {manifest}", commands("unit-tests"))
             self.assertIn(f"cargo fmt {manifest} -- --check", commands("lint"))
             self.assertIn(f"cargo clippy --locked {manifest} --all-targets -- -D warnings", commands("lint"))
+        self.assertIn("TIX_MS06_PYTHON_GUARD=", commands("unit-tests"))
         proof = "--manifest-path qa/managed-supervision/Cargo.toml"
         self.assertEqual(commands("unit-tests").splitlines().count(f"cargo test --locked {proof}"), 1)
         self.assertIn(f"cargo fmt {proof} -- --check", commands("lint"))

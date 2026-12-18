@@ -42,6 +42,7 @@ unit-tests:
 	python3 qa/test_review_apply.py
 	python3 qa/test_role_guidance.py
 	python3 qa/test_native_pool_observer_stop_gate.py
+	python3 -B qa/test_scheduler_guard.py
 	@set -e; for crate in $(UNIT_CRATES); do \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 	done
@@ -66,8 +67,9 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-capture/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-screen-cli/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-rollout/Cargo.toml
-	cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
+	TIX_MS06_PYTHON_GUARD="$(CURDIR)/integrations/native-pool/scheduler_guard.py" cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-provider/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-cloud/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-supervisor/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml
 	cargo test --locked --manifest-path qa/managed-supervision/Cargo.toml
@@ -103,6 +105,7 @@ lint:
 	cargo fmt --manifest-path crates/agent-rollout/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-pool/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-provider/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-cloud/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-supervisor/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-supervisor-broker/Cargo.toml -- --check
 	cargo fmt --manifest-path qa/managed-supervision/Cargo.toml -- --check
@@ -126,6 +129,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-rollout/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-pool/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-provider/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-cloud/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-supervisor/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/managed-supervision/Cargo.toml --all-targets -- -D warnings

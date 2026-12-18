@@ -441,7 +441,25 @@ tx:managedLaunchTemplates a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/managed_templates/wire.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_templates.rs> .
 
+tx:nativeSlotSchedulerMigration a tx:Capability ;
+    rdfs:label "Transfer a native slot between guardian and managed scheduling" ;
+    tx:partOf tx:managedAgentPool ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/migration.md> ;
+    rdfs:comment "Inspect local evidence and compare shadow ownership without claiming work or replaying outboxes. Stage hash-checked guardian and launcher changes outside the pool for review. Local inventory cannot authorize transfer. Require independent ownership history and a trusted observer to confirm fresh clean inventory under guardian then launch locks." ;
+    rdfs:comment "Bind the operator signature to the exact slot, generation, predecessor, successor epoch and owner, inventory and drained pool. Stage the receipt and block guardian launches before advancing the independent anchor by compare-and-set. Hold both paths on unresolved outcomes. Reconcile only a confirmed commit or retry the identical unexpired request with matching inventory." ;
+    rdfs:comment "Hold the launch lock through managed reservation and the broker call. Require matching signed ownership, anchor, marker and pool. Return custody only after settlement, cancellation of pending tickets, scale to zero and signed rollback. The guardian requires its matching committed receipt and anchor with the managed marker cleared." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/migration/files.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/migration_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/migration_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/scheduler_guard.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_scheduler_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedAgentPool a tx:Capability ;
+    rdfs:comment "For a pool bound to one native slot, refuse ordinary pickup and require the slot ownership checks before dispatch." ;
+    rdfs:seeAlso tx:nativeSlotSchedulerMigration ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/model.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/support/hosts.rs> ;
@@ -544,7 +562,20 @@ tx:managedModelSessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedCloudInstances a tx:Capability ;
+    rdfs:label "Reconcile cloud instance operations and eviction" ;
+    tx:partOf tx:managedCapacityProviders ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/README.md> ;
+    rdfs:comment "Check approved machine capacity before reservation. Pin account, region, image and cost schedule. Require a live provisioning window for create or resize and fixed provider expiry. Pass the original operation token and ownership fence to the supplied transport. Require exact drained ownership for resize and deletion. The transport must enforce ownership atomically and honor deadlines. Tests supply a simulated API." ;
+    rdfs:comment "Reconcile by lookup alone. Unknown tokens, missing inventory and late replies leave charges pending. Accept NotExecuted only for a definitively unused token permanently fenced against delayed execution. Recheck the exact target under the same deadline. Require terminal absence for create. For resize and deletion accept terminal absence or the original drained instance at its prior size." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/evidence.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/cloud.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/cloud/reconciliation.rs> .
+
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:seeAlso tx:managedCloudInstances ;
+    rdfs:comment "The cost ceiling bounds concurrent reservations, allocations and unresolved effects. Cumulative spend remains outside this limit. Allow adapter rejection before committing a pending effect. Discard replies after the earlier of five seconds and intent expiry. Bound enrollment by provider expiry. On definitive absence during exact managed drain inspection, mark the owner and any inspecting borrower absent atomically. Preserve static inventory." ;
     rdfs:label "Reserve scoped capacity and reconcile uncertain provisioning" ;
     tx:partOf tx:managedResourceModel ;
     rdfs:seeAlso tx:managedStaticHosts, tx:managedCommandAuthority, <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/README.md> ;

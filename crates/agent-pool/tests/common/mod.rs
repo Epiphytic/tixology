@@ -24,10 +24,10 @@ use tixology_identity::{managed_authority::sign_request, public_key};
 pub const NOW: u64 = 1_000_000;
 const HOST: &str = "fixture-host";
 
-fn key(n: u8) -> String {
+pub fn key(n: u8) -> String {
     format!("{n:064x}")
 }
-fn actor(n: u8) -> String {
+pub fn actor(n: u8) -> String {
     public_key(&key(n)).unwrap()
 }
 
@@ -163,7 +163,7 @@ impl Fixture {
         }
     }
 
-    pub fn create(&self) -> Pool<Authority> {
+    pub fn registry(&self) -> Registry {
         let mut registry = Registry::new(&self.policy.project, &self.policy.operator).unwrap();
         let budget = Budget {
             slots: 8,
@@ -211,10 +211,14 @@ impl Fixture {
                 NOW,
             )
             .unwrap();
+        registry
+    }
+
+    pub fn create(&self) -> Pool<Authority> {
         Pool::create(
             &self.root.path().canonicalize().unwrap(),
             self.policy.clone(),
-            registry,
+            self.registry(),
             self.authority.clone(),
             NOW,
         )
@@ -223,7 +227,7 @@ impl Fixture {
 
     pub fn ticket(
         &self,
-        pool: &mut Pool<Authority>,
+        pool: &mut Pool<impl DurableAuthority>,
         task: &str,
         identity: IdentityMode,
         now: u64,
@@ -260,12 +264,24 @@ impl Fixture {
 
     pub fn pickup_with(
         &self,
-        pool: &mut Pool<Authority>,
+        pool: &mut Pool<impl DurableAuthority>,
         ticket: &Ticket,
         task: &str,
         ordinal: u8,
         broker: &mut impl Broker,
     ) -> Result<Pickup> {
+        self.place(ticket, task, ordinal, |placement, view| {
+            pool.pickup(ticket, placement, view, broker)
+        })
+    }
+
+    pub fn place<T>(
+        &self,
+        ticket: &Ticket,
+        task: &str,
+        ordinal: u8,
+        apply: impl FnOnce(&Placement<'_>, &ReadyView<'_>) -> Result<T>,
+    ) -> Result<T> {
         let host = [HOST.to_owned()].into();
         let worker = actor(2);
         let signer = actor(ordinal + 3);
@@ -301,7 +317,7 @@ impl Fixture {
             affinity: Affinity::Required(HOST),
             lease_seconds: 20,
         };
-        pool.pickup(ticket, &placement, &view, broker)
+        apply(&placement, &view)
     }
 
     pub fn fail_anchor(&self, failure: impl Into<Option<AnchorFailure>>) {
