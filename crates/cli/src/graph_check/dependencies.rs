@@ -25,8 +25,14 @@ impl Direction {
 }
 
 #[derive(Args)]
+#[command(
+    after_long_help = "Extract dependency rows with: tix graph dependencies --task TIX --json | jq '.rows[]'"
+)]
 #[command(group(clap::ArgGroup::new("target").required(true).args(["task","phase"])))]
 pub(crate) struct Dependencies {
+    /// Print the versioned JSON report (the default).
+    #[arg(long)]
+    json: bool,
     /// Native tix ID
     #[arg(long)]
     task: Option<String>,

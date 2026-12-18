@@ -1,5 +1,5 @@
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::PathBuf,
 };
 
@@ -18,14 +18,17 @@ pub(super) enum Command {
     /// Print bounded upstream or downstream dependencies as JSON
     Dependencies(dependencies::Dependencies),
     /// Check completion of the current graph and an optional hypothetical edit
+    #[command(
+        after_long_help = "Read the current outcome with: tix graph check --json | jq -r '.current.outcome'"
+    )]
     Check {
         /// JSON request body with hypothetical changes, or - for standard input
         #[arg(long)]
         proposed: Option<PathBuf>,
-        /// Print the versioned JSON report
+        /// Print the versioned JSON report (the default when stdout is redirected)
         #[arg(long, conflicts_with = "brief")]
         json: bool,
-        /// Print a brief report (the default)
+        /// Print a brief report (the default on a terminal)
         #[arg(long)]
         brief: bool,
     },
@@ -172,12 +175,12 @@ impl Command {
         project: &str,
         credentials: &Credentials,
     ) -> std::result::Result<(), CliError> {
-        let (proposed, json) = match self {
+        let (proposed, json, brief) = match self {
             Self::Check {
                 proposed,
                 json,
-                brief: _,
-            } => (proposed, json),
+                brief,
+            } => (proposed, json, brief),
             Self::Dependencies(args) => return args.run(origin, project, credentials),
         };
         let body = match proposed {
@@ -197,25 +200,33 @@ impl Command {
         };
         let request = Request::new(Method::POST, "/graph/check", Some(body));
         let result = read_graph(request, origin, project, credentials)?;
-        let report: Report = serde_json::from_slice(&result).map_err(failure)?;
-        if report.version != 1 {
-            return Err(failure("unsupported graph report version"));
-        }
-        let mut output = io::stdout().lock();
-        if json {
-            output.write_all(&result).map_err(failure)?;
-            if !result.ends_with(b"\n") {
-                writeln!(output).map_err(failure)?;
-            }
-        } else {
-            write_assessment(&mut output, "Current", &report.current).map_err(failure)?;
-            if let Some(proposed) = &report.proposed {
-                write_assessment(&mut output, "Proposed", proposed).map_err(failure)?;
-            }
-        }
-        output.flush().map_err(failure)?;
-        report.proposed.unwrap_or(report.current).outcome.result()
+        let stdout = io::stdout();
+        render_report(
+            &mut stdout.lock(),
+            &result,
+            json || (!brief && !stdout.is_terminal()),
+        )
     }
+}
+
+fn render_report(output: &mut impl Write, result: &[u8], json: bool) -> Result<(), CliError> {
+    let report: Report = serde_json::from_slice(result).map_err(failure)?;
+    if report.version != 1 {
+        return Err(failure("unsupported graph report version"));
+    }
+    if json {
+        output.write_all(result).map_err(failure)?;
+        if !result.ends_with(b"\n") {
+            writeln!(output).map_err(failure)?;
+        }
+    } else {
+        write_assessment(output, "Current", &report.current).map_err(failure)?;
+        if let Some(proposed) = &report.proposed {
+            write_assessment(output, "Proposed", proposed).map_err(failure)?;
+        }
+    }
+    output.flush().map_err(failure)?;
+    report.proposed.unwrap_or(report.current).outcome.result()
 }
 
 fn read_graph(
@@ -235,4 +246,44 @@ fn read_graph(
         },
     )
     .map_err(|(code, error)| (if code == 3 { 1 } else { code }, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ux_stage_one_graph_preserves_output_and_exit_codes() {
+        for (outcome, code) in [
+            ("feasible", 0),
+            ("conditional", 0),
+            ("unknown", 4),
+            ("infeasible", 5),
+        ] {
+            let body = serde_json::to_vec(&serde_json::json!({
+                "version": 1, "current": {"outcome":outcome,"visibility":"full","findings":[]},
+                "proposed": null
+            }))
+            .unwrap();
+            let mut json = Vec::new();
+            let mut brief = Vec::new();
+            assert_eq!(
+                render_report(&mut json, &body, true)
+                    .err()
+                    .map_or(0, |err| err.0),
+                code
+            );
+            assert_eq!(
+                render_report(&mut brief, &body, false)
+                    .err()
+                    .map_or(0, |err| err.0),
+                code
+            );
+            assert_eq!(json, [body, b"\n".to_vec()].concat());
+            assert_eq!(
+                brief,
+                format!("Current graph is {outcome} (full visibility)\n").into_bytes()
+            );
+        }
+    }
 }

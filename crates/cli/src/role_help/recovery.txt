@@ -5,6 +5,10 @@ Read recovery evidence
   tix trace recovery-report --run-id 1234567890abcdef1234567890abcdef
   tix trace recovery-report --local --since-ms 1700000000000
 
+  Generate a 32-digit lowercase hexadecimal run ID with openssl rand -hex 16.
+  Set TIXOLOGY_RECOVERY_RUN_ID to that ID on the command you want to trace.
+  Pass the same ID to --run-id when reading the report.
+
   The default report covers the selected project and checkout. Use
   --local for failures with no resolved project. The report returns JSON
   with events, issues and coverage. Check for dropped or evicted events

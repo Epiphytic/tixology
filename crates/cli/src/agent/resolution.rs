@@ -2,16 +2,19 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 #[derive(Args)]
+#[command(
+    after_long_help = "Read the current version with: tix read TIX | jq '.version'\nRead the latest event with: tix resolution TIX | jq -r '.history[0].event_id // empty'\nFor an active lease, pass its exact --revision and token. A matching turn binding can supply the token. Fixed requires an existing completion or a current lease. Reopened requires the latest unsuccessful resolution."
+)]
 pub(crate) struct ResolveArgs {
     /// Native ticket ID
     id: String,
     /// The operational outcome
     #[arg(value_parser = ["fixed", "duplicate", "obsolete", "rejected", "superseded", "reopened"])]
     outcome: String,
-    /// Current ticket version
+    /// Current node version from tix read TIX
     #[arg(long)]
     expected_version: i64,
-    /// Latest resolution event ID, when the ticket has resolution history
+    /// Latest event ID from tix resolution TIX, when history exists
     #[arg(long)]
     expected_resolution: Option<String>,
     /// Replacement ticket for a duplicate or superseded result
@@ -34,8 +37,15 @@ pub(crate) struct ResolveArgs {
 impl ResolveArgs {
     pub(crate) fn validate(&self) -> Output<()> {
         validate_id(&self.id).map_err(input_error)?;
-        if self.expected_version < 1 || self.revision.is_some_and(|revision| revision < 1) {
-            return Err(input_error("resolution versions must be positive"));
+        const MAX_VERSION: i64 = 9_007_199_254_740_991;
+        if !(1..=MAX_VERSION).contains(&self.expected_version)
+            || self
+                .revision
+                .is_some_and(|revision| !(1..=MAX_VERSION).contains(&revision))
+        {
+            return Err(input_error(
+                "resolution versions must be positive safe integers",
+            ));
         }
         match (self.outcome.as_str(), self.target.as_deref()) {
             ("duplicate" | "superseded", Some(target)) if target != self.id => {
@@ -81,9 +91,12 @@ impl ResolveArgs {
                 .map(Some)
                 .map_err(input_error);
         }
-        let Some(binding) = current::load_binding()? else {
-            return Ok(None);
+        let missing = || {
+            input_error(
+                "--revision requires the current lease token. Pass --token-file or use the matching signing session and turn binding",
+            )
         };
+        let binding = current::load_binding()?.ok_or_else(missing)?;
         let principal = client
             .credentials
             .working_principal(client.project)
@@ -94,7 +107,9 @@ impl ResolveArgs {
                 "turn binding does not match the resolution ticket",
             ));
         }
-        keystore::load_lease(client.origin, client.project, field(&binding, "claim")?)
+        keystore::load_lease(client.origin, client.project, field(&binding, "claim")?)?
+            .map(Some)
+            .ok_or_else(missing)
     }
 }
 

@@ -348,6 +348,7 @@ enum Command {
     /// Check the current role, revision and local readiness without taking work
     Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
+    #[command(visible_alias = "report")]
     Add(agent::add::CaptureArgs),
     /// Record or reopen a ticket resolution
     Resolve(agent::resolution::ResolveArgs),
@@ -593,7 +594,11 @@ enum Command {
     /// workflow queue. Ready is narrower than all unfinished work. A tix can be
     /// unfinished while it is blocked, held, or has an active claim. Use status
     /// to check a known tix when it is absent from the queue.
+    #[command(after_long_help = "List ordinary ready IDs with: tix ready --json | jq -r '.[].id'")]
     Ready {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         /// Resume the legacy queue after this task path
         #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
@@ -606,7 +611,13 @@ enum Command {
         worker: worker_selection::Args,
     },
     /// List readable tasks that cannot be dispatched
+    #[command(
+        after_long_help = "List ordinary blocked IDs with: tix blocked --json | jq -r '.tasks[].id'"
+    )]
     Blocked {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         /// Resume the ordinary queue after this task path
         #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
@@ -616,7 +627,13 @@ enum Command {
         worker: worker_selection::Args,
     },
     /// Explain why a task can or cannot be dispatched
+    #[command(
+        after_long_help = "Read ordinary dispatch blockers with: tix why TIX --json | jq '.blockers'"
+    )]
     Why {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         id: String,
         #[command(flatten)]
         selection: workflow_dispatch::Selection,
@@ -628,13 +645,16 @@ enum Command {
     /// Stream committed task status changes as newline-delimited JSON
     Watch {
         /// Watch one task by ID
-        #[arg(long, required_unless_present_any = ["branch", "stage"], conflicts_with = "branch")]
+        #[arg(long, required_unless_present_any = ["branch", "stage", "queue"], conflicts_with = "branch")]
         task: Option<String>,
         /// Watch tasks at or below a canonical task path
-        #[arg(long, required_unless_present_any = ["task", "stage"], conflicts_with = "stage")]
+        #[arg(long, required_unless_present_any = ["task", "stage", "queue"], conflicts_with = "stage")]
         branch: Option<String>,
+        /// Watch the readable task queue
+        #[arg(long, value_parser = ["tasks"], conflicts_with_all = ["task", "branch", "stage"])]
+        queue: Option<String>,
         /// Stream only events with this status
-        #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "awaiting_review", "reviewing", "held", "accepted"])]
+        #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "resolved", "awaiting_review", "reviewing", "held", "accepted"])]
         status: Option<String>,
         /// Subscribe to a working workflow queue
         #[arg(long, requires = "phase", conflicts_with = "status")]
@@ -714,6 +734,7 @@ enum Command {
         execution_brief: bool,
     },
     /// Extend a task lease
+    #[command(visible_alias = "renew")]
     Heartbeat {
         id: String,
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
@@ -1281,6 +1302,7 @@ impl Command {
                 explain,
                 selection,
                 worker,
+                ..
             } => {
                 let mut request = if selection.stage.is_some() {
                     if explain {
@@ -1302,6 +1324,7 @@ impl Command {
                 after,
                 selection,
                 worker,
+                ..
             } => {
                 let mut request = if selection.stage.is_some() {
                     selection.explain("blocked", None)?
@@ -1319,6 +1342,7 @@ impl Command {
                 id,
                 selection,
                 worker,
+                ..
             } => {
                 validate_id(&id)?;
                 let mut request = if selection.stage.is_some() {
@@ -1336,10 +1360,13 @@ impl Command {
             Self::Watch {
                 task,
                 branch,
+                queue,
                 status,
                 ..
             } => {
-                let mut route = if let Some(id) = task {
+                let mut route = if let Some(queue) = queue {
+                    format!("/watch?queue={queue}")
+                } else if let Some(id) = task {
                     validate_id(&id)?;
                     format!("/watch?task={id}")
                 } else {
@@ -2173,6 +2200,13 @@ fn run(
         options.command,
         Command::Session(session::Control::Run { .. })
     ) || (codex && !inherited_session);
+    if inherited_session
+        && matches!(&options.command, Command::Init(args) if args.enrolls_worktree())
+    {
+        return Err(input_error(
+            "run tix init --worktree from the linked checkout in an operator shell outside the signing session",
+        ));
+    }
     if inherited_session
         && matches!(
             options.command,
@@ -3443,3 +3477,6 @@ mod agent_cli_contract {
         );
     }
 }
+
+#[cfg(test)]
+mod ux_cli_tests;

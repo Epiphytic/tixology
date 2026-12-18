@@ -227,7 +227,7 @@ fn record(
             invocation.id = Some(hex::encode(nonce));
             invocation.run_key = env::var("TIXOLOGY_RECOVERY_RUN_ID")
                 .ok()
-                .and_then(|id| hex_id::<32>(&id).ok())
+                .and_then(|id| recovery_run_id(&id).ok())
                 .as_deref()
                 .map(run_key);
         }
