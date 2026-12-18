@@ -1,3 +1,13 @@
+-- Undo migrations 128 through 131 before replaying the older schema.
+DROP TABLE IF EXISTS managed_status_refreshes;
+DROP TABLE IF EXISTS managed_status_hosts;
+DROP TABLE IF EXISTS managed_task_commands;
+DROP TABLE IF EXISTS managed_command_grants;
+DROP TABLE IF EXISTS managed_stream_retirements;
+DROP TABLE IF EXISTS managed_stream_watch_dirty;
+DROP TABLE IF EXISTS managed_task_stream_events;
+DROP TABLE IF EXISTS managed_task_streams;
+
 DROP TRIGGER IF EXISTS claim_eligibility_fence_workflow_pin;
 DROP TRIGGER IF EXISTS claim_eligibility_fence_workflow_document;
 DROP TRIGGER IF EXISTS claim_eligibility_fence_workflow_policy;
