@@ -4129,7 +4129,9 @@ tx:history tx:includes tx:supervisorSetupGuideChange .
 
 tx:supervisorSetupGuideChange a tx:PullRequest ;
     rdfs:label "docs(supervisor): verify worker matching and scoped provider setup" ;
-    tx:number 576 ; tx:state "open" ;
+    tx:number 576 ; tx:state "merged" ;
+    tx:mergeCommit commit:4444f878a7c2232fbe49a3d8cfbf508cbaf92645 ;
+    tx:mergedAt "2026-12-18T22:58:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/576> ;
     tx:follows tx:managedSecretRecipientsChange, tx:nullDocumentReadinessChange ;
     tx:affects tx:supervisorSetupGuide, tx:cli, tx:ticketTemplatesAndLint, tx:advisoryWorkerSelection, tx:scopedSecretManagement, tx:managedSecretRecipients, tx:repositoryOntologies ;
