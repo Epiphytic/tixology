@@ -3810,7 +3810,9 @@ tx:history tx:includes tx:managedServiceRewindRepair .
 
 tx:managedServiceRewindRepair a tx:PullRequest ;
     rdfs:label "fix(qa): rewind managed service tables before replaying project migrations" ;
-    tx:number 537 ; tx:state "open" ;
+    tx:number 537 ; tx:state "merged" ;
+    tx:mergeCommit commit:5fee8b67456846c35659c9fd108f4d6cc7dd2c76 ;
+    tx:mergedAt "2026-12-18T07:58:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/537> ;
     tx:workItem "finding-9c5dce418776f9164d439cf4646ff2c51c4f203395ed0c3594aee25a205629ed" ;
     tx:follows tx:agentListenerCounterLintRepair ;
