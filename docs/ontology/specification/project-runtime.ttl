@@ -306,6 +306,9 @@ tx:managedCommandExecution a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_exec_probe.c> .
 
 tx:managedTaskCommands a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/resilience.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_managed_resilience.py> ;
     rdfs:comment "A committed submission remains discoverable by its operation ID after loss of the HTTP 201 reply. Reusing that ID returns 409 even after restart and completion. Recover the active queue with pending and reconcile running operations with the executor before taking external action. Final receipts survive another broker restart while access remains valid." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_control.py> ;
     rdfs:seeAlso tx:managedHostStatus ;
@@ -673,6 +676,9 @@ tx:localAgentRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_recovery.py> .
 
 tx:localAgentListenerService a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/resilience.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_resilience.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_managed_resilience.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py> ;
     rdfs:seeAlso tx:localAgentRecovery ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs> ;

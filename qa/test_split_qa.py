@@ -90,6 +90,7 @@ class SplitQA(unittest.TestCase):
             self.assertEqual(ordinary.count("qa/managed_supervisor.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_control.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_status.py " + engine), 1)
+            self.assertEqual(ordinary.count("qa/managed_resilience.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/run.py --host " + host), 1)
             self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)
             for fixture in ("fixture_overlap.py", "local.py"):
