@@ -388,7 +388,7 @@ def isolate_worker(command, keyring):
         return command
     return ["/usr/bin/bwrap", "--unshare-pid", "--die-with-parent", "--bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", keyring["XDG_RUNTIME_DIR"], "--dir", keyring["XDG_RUNTIME_DIR"] + "/home",
-            "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "XDG_RUNTIME_DIR", "--", *command]
+            "--tmpfs", "/run", "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "XDG_RUNTIME_DIR", "--", *command]
 
 
 def managed_child(root, sessions, marker, keys, worker_grant, fault_cli, host, release_intent, *, armed):
@@ -767,7 +767,8 @@ def dev_keyring():
             and not bus.is_symlink() and bus.is_socket() and bus.stat().st_uid == os.getuid(),
             "use a private session bus socket")
     keyring = {k: env[k] for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")}
-    probe = ["/bin/sh", "-ec", 'printf x >/dev/null && test -z "${DBUS_SESSION_BUS_ADDRESS+x}" && '
+    probe = ["/bin/sh", "-ec", 'printf x >/dev/null && test ! -e /dev/vda && test ! -e /dev/vsock && '
+             'test ! -e /run/user && test ! -e /var/run/user && test -z "${DBUS_SESSION_BUS_ADDRESS+x}" && '
              'test -z "${XDG_RUNTIME_DIR+x}" && test ! -e "$1" && test -d "$2"', "probe", str(bus), env["HOME"]]
     try:
         subprocess.run(isolate_worker(probe, keyring), env=keyring, capture_output=True, check=True, timeout=5)

@@ -319,6 +319,7 @@ class DevGuestTests(unittest.TestCase):
         self.assertGreater(args.index("--dev"), args.index("--bind"))
         self.assertEqual(args[args.index("--dev") + 1], "/dev")
         self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp/private")
+        self.assertIn(("--tmpfs", "/run"), list(zip(args, args[1:])))
         self.assertIn("DBUS_SESSION_BUS_ADDRESS", args)
         self.assertIn("XDG_RUNTIME_DIR", args)
         self.assertEqual(args[-2:], ["python3", "_launch"])
