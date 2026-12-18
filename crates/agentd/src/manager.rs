@@ -463,6 +463,28 @@ pub(crate) fn verify_installed_binding(root: &Root, executable: &Path) -> Result
     Ok(())
 }
 
+pub(crate) fn require_installed_binding(root: &Root, executable: &Path) -> Result<()> {
+    verify_installed_binding(root, executable)?;
+    let manager = Manager::local();
+    let home = std::env::home_dir().ok_or("missing user home directory")?;
+    let expected = render(manager, root.path(), executable)?;
+    let definition = definition_path(manager, &home, false)?;
+    check_definition(&definition, &expected)?;
+    match manager {
+        Manager::Launchd => {
+            let directory = checked_subdirectory(&home, LAUNCH_AGENTS, false)?
+                .ok_or("enable the service before supervising its upgrade")?;
+            check_definition(&directory.join(LAUNCHD_PLIST), &expected)?;
+        }
+        Manager::Systemd => {
+            if existing(&definition.with_file_name(SYSTEMD_REMOVAL))?.is_some() {
+                return Err("retry the pending service uninstall first".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 fn verify_binding_in(home: &Path, root: &Root, executable: &Path) -> Result<()> {
     let manager = Manager::local();
     let expected = render(manager, root.path(), executable)?;

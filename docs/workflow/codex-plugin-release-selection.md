@@ -154,6 +154,30 @@ the CLI. A marketplace ref or an unrelated custom marketplace source also stops
 automatic plugin selection. The managed startup receipt always identifies
 the native package. A live hook holds a file lock until it exits.
 
+### Pin a fresh managed launch
+
+Leave `TIXOLOGY_CODEX_RELEASE_PIN` unset for normal launches. The selector
+uses the latest verified staged installation, subject to native trust and
+the configured marketplace. For one fresh launch on an installed release,
+use its full commit and manifest SHA-256 from the verified registry receipt.
+The following example selects a retained commit. Set `commit` to its full
+40-character identifier first.
+
+```sh
+home=${CODEX_HOME:-"$HOME/.codex"}
+anchor="$home/tixology-releases/release-$commit.json"
+digest=$(jq -er .manifest_sha256 "$anchor") || exit 1
+TIXOLOGY_CODEX_RELEASE_PIN="$commit:$digest" tix codex
+```
+
+The selector verifies the installed files, compatibility, digest anchor,
+and native hook trust. A missing, rejected, changed or untrusted release
+stops the launch. The selection protects compatible hook implementations
+from switching during this launch. It does not pin the CLI, change the
+default, or keep an unused package installed after retirement. Use
+`TIXOLOGY_CODEX_PIN=1` for an exact resume. A fresh release pin cannot
+override a resume, retained worker context or marketplace pin.
+
 ## Launch boundaries
 
 | Boundary | Evidence and handling |
