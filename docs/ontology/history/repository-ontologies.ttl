@@ -677,3 +677,18 @@ tx:pinMainForImmutableHistoryRecovery a tx:Decision ;
     tx:affects tx:repositoryHistorySnapshots, tx:repositoryOntologyChecksumPublication ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_publish_ontology.py> .
+
+tx:history tx:includes tx:deployedMutableOntologyLimitsChange .
+
+tx:deployedMutableOntologyLimitsChange a tx:PullRequest ;
+    rdfs:label "test(ontology): align mutable repository checks with deployed limits" ;
+    tx:number 524 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/524> ;
+    tx:follows tx:expandedAtomicRdfPublication ;
+    tx:affects tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies, tx:verification ;
+    rdfs:comment "After verifying the deployment of PR 520, raise the temporary 8,192-statement guard to 10,240 for the specification and vocabulary independently. Document the separate manifest checks for bytes and parts. Keep immutable history packing and service behavior unchanged. Update both graphs and record the merge of PR 522." ;
+    tx:verification "Two signed GET /imports/rdf-stage requests on Dev reported 10,240 statements and 2,621,440 bytes. Readback verified the existing history, vocabulary and specification for d8efc03c. Rust and Python boundary tests first failed under the old guard, then accepted 10,240 statements and rejected 10,241. All 38 publisher tests passed. The repository ontology suite passed eight tests with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/524>,
+        <https://github.com/Epiphytic/tixology/blob/d19f6dcf87e2eb64bf9f42abff53d5f42dbbcce5/qa/tests/repository_ontology.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d19f6dcf87e2eb64bf9f42abff53d5f42dbbcce5/deploy/cloudflare/tests/test_publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/d19f6dcf87e2eb64bf9f42abff53d5f42dbbcce5/docs/ontology/README.md> .

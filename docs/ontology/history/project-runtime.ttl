@@ -319,7 +319,9 @@ tx:history tx:includes tx:localAgentListenerServiceChange .
 
 tx:localAgentListenerServiceChange a tx:PullRequest ;
     rdfs:label "feat(agentd): supervise local listeners across service restarts" ;
-    tx:number 522 ; tx:state "open" ;
+    tx:number 522 ; tx:state "merged" ;
+    tx:mergeCommit commit:d8efc03c03009b6dc8922cabccb43b47fd395546 ;
+    tx:mergedAt "2026-12-18T05:12:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/522> ;
     tx:workItem "plan-7c5a0f7d516eefdb4f19b80c6b784ed5479dadf6d3aad6e012e72e8d96781572" ;
     tx:follows tx:managedStaticHostsChange ;
