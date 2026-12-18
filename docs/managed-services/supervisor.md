@@ -46,6 +46,13 @@ digest against the saved dispatch. Escalate uncertain effects to the
 authorized operator. A new signing session may read the retained outcome
 only while its grant remains live.
 
+A valid response resets the consecutive failure count. Eight failed
+result reads or an expired command with no final outcome stop automatic
+polling. The trusted host may expose `recover_result` to an authorized
+operator for one further read of that exact operation. This method never
+submits a command. A hold before dispatch can be acknowledged without
+discarding the journal entry.
+
 ## Drive the event loop
 
 Each call to `tick` advances at most one action. Supply the live agent

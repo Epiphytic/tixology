@@ -41,7 +41,7 @@ def exercise(root, origin, signer, cli, command, adapter, harness):
     invoke, _, note, _, _ = clients(root, origin, installed, tool, harness, pin)
     payload = json.dumps(dict(choice="specialist", event="failure", agent="builder",
                               agent_generation=1, desired_revision=3),
-                         separators=(",", ":"), sort_keys=True)
+                         separators=(",", ":"))
     digest = sha256(payload.encode()).hexdigest()
     request = dict(pin, task=TASK, project="stream-test", operation="restart-worker",
                    payload=payload, digest=digest, expires_at=deadline)
