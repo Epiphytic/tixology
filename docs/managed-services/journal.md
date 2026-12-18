@@ -67,7 +67,9 @@ Bound each stream to 256 records including reserved receipt space. Stop
 before exhausting capacity and reconcile outstanding work before changing
 generations. Never truncate history to make room. Each effect or delivery
 allows at most 32 attempts. Evidence passed to a verifier is limited to
-4,096 bytes.
+4,096 bytes. Use `exhausted_deliveries` to page through messages that
+reached the attempt limit after confirmed absence. Preserve these for
+operator review. They cannot be claimed again.
 
 ## Reproduce the checks
 
