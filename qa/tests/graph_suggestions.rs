@@ -93,6 +93,7 @@ fn dependency_fixture() -> (Project, Value) {
     for (id, key, actions) in [
         ("suggest", 2, json!(["read", "suggest", "approve", "write"])),
         ("approve", 3, json!(["read", "approve"])),
+        ("writer", 4, json!(["read", "write"])),
     ] {
         p.check(1,"POST","/grants",Some(json!({"id":id,"parent_id":"root-task","recipient":pubkey(key),"branch":"/task/","actions":actions})),201);
     }
@@ -122,8 +123,23 @@ fn dependency_edit_requires_independent_writer_and_returns_immutable_receipt() {
     let path = format!("/proposals/{}/approve", result["id"].as_str().unwrap());
     p.check(2, "POST", &path, None, 403);
     p.check(3, "POST", &path, None, 403);
+    p.check(4, "POST", &path, None, 403);
+    p.check(1,"POST","/grants",Some(json!({"id":"branch-reader","parent_id":"root-task","recipient":pubkey(5),"branch":"/task/consumer/","actions":["read","approve","write"]})),201);
+    p.check(5, "POST", &path, None, 404);
+    let proposal = path.strip_suffix("/approve").unwrap();
+    assert_eq!(p.check(1, "GET", proposal, None, 200)["outcome"], "pending");
     let receipt = p.check(1, "POST", &path, None, 200);
     assert_eq!(receipt["outcome"], "approved");
+    assert_eq!(receipt["proposer"], pubkey(2));
+    assert_eq!(receipt["reviewer"], pubkey(1));
+    assert_eq!(
+        p.check(1, "GET", "/history/proposals/outcomes", None, 200)["proposals"],
+        json!([receipt])
+    );
+    assert_eq!(
+        p.check(1, "GET", "/nodes/consumer", None, 200)["version"],
+        2
+    );
     assert_eq!(
         receipt["resulting_revisions"][0]["dependencies"],
         json!(["new"])
@@ -185,6 +201,14 @@ fn dependency_edit_rejects_stale_topology_or_leased_consumer() {
         200,
     );
     assert_eq!(p.check(1, "POST", &path, None, 200)["outcome"], "stale");
+    let leased = p.check(
+        2,
+        "POST",
+        "/graph/check",
+        Some(json!({"changes":changes})),
+        200,
+    );
+    assert!(leased.get("dependency_revision").is_none());
 }
 
 #[test]

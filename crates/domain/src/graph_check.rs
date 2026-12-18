@@ -132,25 +132,7 @@ impl Operation<'_> {
             .changes
             .as_ref()
             .map(|changes| {
-                let mut edges = snapshot.edges.clone();
-                for change in changes {
-                    validate_id(&change.from)?;
-                    validate_id(&change.to)?;
-                    if !snapshot.has_endpoint(change.kind, &change.from)
-                        || !snapshot.has_endpoint(change.kind, &change.to)
-                    {
-                        return Err(Failure::bad_request("graph change endpoint unavailable"));
-                    }
-                    let edge = (change.kind, change.from.clone(), change.to.clone());
-                    match change.op {
-                        Edit::Add => {
-                            edges.entry(edge).or_insert(None);
-                        }
-                        Edit::Remove => {
-                            edges.remove(&edge);
-                        }
-                    }
-                }
+                let edges = changed_edges(&snapshot, changes)?;
                 Ok(diagnosis::evaluate_page(
                     input.findings_offset.unwrap_or_default(),
                     snapshot.project(&edges, self.req.now, snapshot::DIAGNOSTIC_LIMITS),
@@ -173,4 +155,27 @@ impl Operation<'_> {
         }
         Ok(result)
     }
+}
+
+fn changed_edges(snapshot: &snapshot::Snapshot, changes: &[Change]) -> Result<Edges, Failure> {
+    let mut edges = snapshot.edges.clone();
+    for change in changes {
+        validate_id(&change.from)?;
+        validate_id(&change.to)?;
+        if !snapshot.has_endpoint(change.kind, &change.from)
+            || !snapshot.has_endpoint(change.kind, &change.to)
+        {
+            return Err(Failure::bad_request("graph change endpoint unavailable"));
+        }
+        let edge = (change.kind, change.from.clone(), change.to.clone());
+        match change.op {
+            Edit::Add => {
+                edges.entry(edge).or_insert(None);
+            }
+            Edit::Remove => {
+                edges.remove(&edge);
+            }
+        }
+    }
+    Ok(edges)
 }

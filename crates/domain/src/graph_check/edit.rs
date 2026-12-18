@@ -92,6 +92,37 @@ fn base(
     }))
 }
 
+fn independent(op: &Operation<'_>, id: &str) -> Result<bool, Failure> {
+    let allowed = op.query(
+        concat!(
+            "SELECT n.id FROM nodes n WHERE n.id=?1 AND n.task_open=1
+              AND n.version < 9007199254740991 AND n.accepted_at IS NOT NULL AND ",
+            crate::workflow_packages::legacy_workflow_gate!(),
+            " AND ",
+            crate::workflow_packages::unbudgeted_workflow_gate!(),
+            " AND NOT EXISTS(SELECT 1 FROM workflow_phase_members WHERE task_id=?1)
+              AND NOT EXISTS(SELECT 1 FROM workflow_task_coverage_latest
+                             WHERE covered_task_id=?1 OR covering_task_id=?1)
+              AND NOT EXISTS(SELECT 1 FROM workflow_staged_follow_up_approvals
+                             WHERE result_task_id=?1)
+              AND NOT EXISTS(SELECT 1 FROM import_tasks WHERE task_id=?1)
+              AND NOT EXISTS(SELECT 1 FROM task_state WHERE task_id=?1
+                             AND (assignee IS NOT NULL OR completed_at IS NOT NULL))
+              AND NOT EXISTS(SELECT 1 FROM task_leases WHERE task_id=?1 AND expires_at>?2)
+              AND NOT EXISTS(SELECT 1 FROM task_work_state WHERE task_id=?1)"
+        ),
+        &[json!(id), json!(op.req.now)],
+    )?;
+    Ok(!allowed.is_empty())
+}
+
+fn snapshot_limit() -> Failure {
+    Failure::new(
+        409,
+        "dependency review snapshot limit exceeded (500 tasks, 100 phases or 4000 relationships per set)",
+    )
+}
+
 pub(super) fn preview(
     op: &Operation<'_>,
     snapshot: &snapshot::Snapshot,
@@ -100,6 +131,9 @@ pub(super) fn preview(
     let Some(id) = consumer(changes) else {
         return Ok(None);
     };
+    if !independent(op, id)? {
+        return Ok(None);
+    }
     let Some(base) = base(op, snapshot, changes, id)? else {
         return Ok(None);
     };
@@ -144,33 +178,30 @@ impl Suggestion {
             op.require_suggestion(&scopes)?;
         }
         op.reject_claimed_mutation(&node)?;
-        let state = op.task_state(id)?;
-        if state.assignee.is_some()
-            || state.completed_at.is_some()
-            || op.work_state(id)?.is_some()
-            || node.version >= 9_007_199_254_740_991
-        {
-            return Err(stale());
-        }
-        let allowed = op.query(
-            concat!(
-            "SELECT n.id FROM nodes n WHERE n.id=?1 AND n.task_open=1
-              AND n.accepted_at IS NOT NULL AND ",
-            crate::workflow_packages::legacy_workflow_gate!(),
-            " AND ",crate::workflow_packages::unbudgeted_workflow_gate!(),
-            " AND NOT EXISTS(SELECT 1 FROM workflow_phase_members WHERE task_id=?1)
-              AND NOT EXISTS(SELECT 1 FROM workflow_task_coverage_latest WHERE covered_task_id=?1 OR covering_task_id=?1)
-              AND NOT EXISTS(SELECT 1 FROM import_tasks WHERE task_id=?1)"),
-            &[json!(id)],
-        )?;
-        if allowed.is_empty() {
+        if !independent(op, id)? {
             return Err(Failure::new(
                 409,
-                "dependency edits require an open unmanaged native task",
+                "dependency edits require an open, unassigned, unmanaged native task without retained work",
             ));
         }
-        let snapshot =
-            snapshot::load(op, &self.changes, snapshot::DIAGNOSTIC_LIMITS)?.ok_or_else(stale)?;
+        let snapshot = snapshot::load(op, &self.changes, snapshot::DIAGNOSTIC_LIMITS)?
+            .ok_or_else(snapshot_limit)?;
+        // Check the same projected graph as preview, even for a hand-built request.
+        // The final write guard still runs after all edge operations.
+        let projected = snapshot
+            .project(
+                &changed_edges(&snapshot, &self.changes)?,
+                op.req.now,
+                snapshot::DIAGNOSTIC_LIMITS,
+            )
+            .ok_or_else(snapshot_limit)?;
+        let outcomes = crate::graph_solvability::classify(&projected.graph);
+        if outcomes
+            .values()
+            .any(|outcome| *outcome == crate::graph_solvability::Outcome::Infeasible)
+        {
+            return Err(Failure::new(409, "proposed dependency graph is infeasible"));
+        }
         let base = base(op, &snapshot, &self.changes, id)?.ok_or_else(stale)?;
         if self.expected_revision != base.revision {
             return Err(stale());

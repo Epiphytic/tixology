@@ -166,10 +166,20 @@ fn request(
     path: &str,
     body: Value,
 ) -> Result<Value, Failure> {
+    request_as(connection, event, path, body, "a")
+}
+
+fn request_as(
+    connection: &mut Connection,
+    event: &str,
+    path: &str,
+    body: Value,
+    key: &str,
+) -> Result<Value, Failure> {
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .unwrap();
-    let principal = "a".repeat(64);
+    let principal = key.repeat(64);
     let req = Request {
         method: "POST".into(),
         route: path.into(),
@@ -178,7 +188,7 @@ fn request(
         event_id: event.into(),
         valid_until: 1000,
         now: 100,
-        operator: principal,
+        operator: "a".repeat(64),
     };
     let outcome =
         tixology_domain::dispatch_project(&Sqlite(&transaction), &req, "large", 100_000_000);
@@ -399,3 +409,6 @@ fn project_diagnosis_preserves_a_legacy_dangling_phase_prerequisite() {
     assert_eq!(report["current"]["outcome"], "infeasible");
     assert!(report.to_string().contains("phase/missing/verified"));
 }
+
+#[path = "graph_write_guard/dependency.rs"]
+mod dependency;

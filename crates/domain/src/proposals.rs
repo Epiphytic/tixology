@@ -705,6 +705,14 @@ impl Operation<'_> {
         if !self.proposal_allowed(&scopes, &self.req.principal, APPROVE | WRITE)? {
             return Err(proposal_not_found());
         }
+        // Ordinary reviews accept either bit. Dependency edits need both,
+        // independently checked before any decision or receipt replay.
+        if decode::<Value>(&proposal.change)?["kind"] == "dependency_edit"
+            && (!self.proposal_allowed(&scopes, &self.req.principal, APPROVE)?
+                || !self.proposal_allowed(&scopes, &self.req.principal, WRITE)?)
+        {
+            return Err(Failure::forbidden());
+        }
         if proposal.proposer == self.req.principal {
             return Err(Failure::forbidden());
         }
