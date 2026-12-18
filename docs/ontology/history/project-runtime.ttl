@@ -315,6 +315,31 @@ tx:separateHostCapacityAndLifecycle a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/docs/managed-services/static-hosts.md>,
         <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/crates/agent-host/src/registry.rs> .
 
+tx:history tx:includes tx:localAgentRecoveryChange .
+
+tx:localAgentRecoveryChange a tx:PullRequest ;
+    rdfs:label "feat(agentd): recover paused services and verify offline upgrades" ;
+    tx:number 526 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/526> ;
+    tx:workItem "plan-13afcfd220a4cc202da4772e84722bdb0c4d0f7ebfe4a617793495063db8908a" ;
+    tx:follows tx:localAgentLifecycleChange ;
+    tx:affects tx:runtime, tx:localAgentRecovery, tx:localAgentListenerService, tx:localAgentLifecycle, tx:managedOperationJournal, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a separate recovery executable, persistent pause, read-only journal diagnostics and staged executable replacement with explicit verification, rollback or rescue. Include agent-upgrade tests and lint in split QA. Update both graphs and record the merge of PR 523." ;
+    tx:verification "The agent-journal, agent-upgrade and agentd suites passed 25, 16 and 34 tests respectively. A regression test verified that a different --no-rollback candidate cannot replace an unverified normal upgrade and that rollback still restores the original bytes. A prior rescue installation remains replaceable. Strict Clippy passed. An Ubuntu 24.04 ARM64 systemd user service completed a paused upgrade and verification, then rollback restored the exact original digest. A signed drain survived reboot. macOS manager coverage used fixtures only. On an Apple M5 Max five 32 MiB swaps with a simulated format probe took median times of 1.047 seconds to install and 499 ms to roll back." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/526>,
+        <https://github.com/Epiphytic/tixology/blob/20b6b01888f3b6a27f9bc69af25a1619e0ebb19e/docs/managed-services/agentd.md>,
+        <https://github.com/Epiphytic/tixology/blob/20b6b01888f3b6a27f9bc69af25a1619e0ebb19e/crates/agent-journal/tests/inspection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ba7406bde1a54beeb3c1ab8d1804217624a642e6/crates/agent-upgrade/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/20b6b01888f3b6a27f9bc69af25a1619e0ebb19e/crates/agentd/tests/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/20b6b01888f3b6a27f9bc69af25a1619e0ebb19e/qa/agentd_recovery.py> .
+
+tx:independentAgentRecovery a tx:Decision ;
+    rdfs:label "Keep recovery available when the installed daemon cannot run" ;
+    tx:recordedIn tx:localAgentRecoveryChange ;
+    tx:affects tx:localAgentRecovery, tx:managedOperationJournal ;
+    rdfs:comment "An independent companion can replace an unreadable daemon without invoking it. That path requires explicit consent to lose rollback. A digest checks the selected bytes and still requires independent provenance verification. Offline inspection leaves reconciliation of uncertain effects to their external systems." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/20b6b01888f3b6a27f9bc69af25a1619e0ebb19e/docs/managed-services/agentd.md> .
+
 tx:history tx:includes tx:localAgentLifecycleChange .
 
 tx:localAgentLifecycleChange a tx:PullRequest ;
@@ -371,7 +396,9 @@ tx:history tx:includes tx:managedTaskStreamsChange .
 
 tx:managedTaskStreamsChange a tx:PullRequest ;
     rdfs:label "feat(stream): deliver signed managed task events and replay checkpoints" ;
-    tx:number 523 ; tx:state "open" ;
+    tx:number 523 ; tx:state "merged" ;
+    tx:mergeCommit commit:8b3042e0a30e345015c77d90712391b2d9859744 ;
+    tx:mergedAt "2026-12-18T05:48:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/523> ;
     tx:workItem "plan-3100ce885e0dfc5e1358d6bd4f02bd388fcec4cc33f85308448073d732864d09" ;
     tx:follows tx:managedEventContractsChange ;
