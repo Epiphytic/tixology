@@ -229,6 +229,7 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1430, tx:phaseRelease1430AfterLintCheck,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.43.0.md>,
         tx:phaseRelease1440, tx:phaseRelease1440AfterQualificationRepairs,
+        tx:phaseRelease1440AfterFixtureIsolation,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.44.0.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>, tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
