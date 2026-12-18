@@ -62,10 +62,14 @@ pub(crate) fn execute(
         };
         Completed::unknown(detail)
     });
-    if runtime.cleanup(&record).is_err() {
-        return Ok(Completed::unknown(Detail::CleanupUncertain));
-    }
-    record.completed = Some(result);
+    record.capture = result.capture;
+    let result = if runtime.cleanup(&record).is_ok() {
+        record.completed = Some(result);
+        result
+    } else {
+        // Preserve capture even when no definitive result can be committed.
+        Completed::unknown(Detail::CleanupUncertain)
+    };
     if ledger.persist(&record).is_err() {
         return Ok(Completed::unknown(Detail::RuntimeUncertain));
     }

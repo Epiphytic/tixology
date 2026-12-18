@@ -59,7 +59,7 @@ impl Detail {
 pub(crate) struct Completed {
     pub outcome: Outcome,
     pub detail: Detail,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing)]
     pub capture: Option<CaptureSummary>,
 }
 
@@ -70,6 +70,10 @@ pub(crate) struct CaptureSummary {
     pub stderr_bytes: usize,
     pub stdout_sha256: [u8; 32],
     pub stderr_sha256: [u8; 32],
+    #[serde(default)]
+    pub stdout_truncated: bool,
+    #[serde(default)]
+    pub stderr_truncated: bool,
 }
 
 impl Completed {
@@ -91,6 +95,8 @@ pub(crate) struct Record {
     pub nonce: String,
     pub cid: Option<String>,
     pub completed: Option<Completed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureSummary>,
 }
 
 pub(crate) struct Ledger {
@@ -155,6 +161,7 @@ impl Ledger {
             nonce: nonce.iter().map(|byte| format!("{byte:02x}")).collect(),
             cid: None,
             completed: None,
+            capture: None,
         };
         let mut file = open_private(&self.record_path(&record.name), uid, true, true)?;
         write_record(&mut file, &record)?;

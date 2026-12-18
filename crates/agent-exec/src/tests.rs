@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 use crate::{
-    ledger::{Completed, Detail, Outcome, Record},
+    ledger::{CaptureSummary, Completed, Detail, Outcome, Record},
     policy::Selection,
     process::Completion,
     supervisor::Runtime,
@@ -103,7 +103,14 @@ impl Runtime for Mock<'_> {
         Ok(Completed {
             outcome: Outcome::Succeeded,
             detail: Detail::Completed,
-            capture: None,
+            capture: Some(CaptureSummary {
+                stdout_bytes: 9,
+                stderr_bytes: 2,
+                stdout_sha256: [7; 32],
+                stderr_sha256: [8; 32],
+                stdout_truncated: false,
+                stderr_truncated: false,
+            }),
         })
     }
 
@@ -197,6 +204,15 @@ fn durable_fence_precedes_create_and_known_result_replays_without_run() {
     .unwrap();
     assert_eq!(result.outcome, Outcome::Succeeded);
     assert_eq!(phases, ["reserved", "created", "running"]);
+    let persisted = ledger.recover(&request, uid).unwrap().capture.unwrap();
+    assert_eq!(
+        (
+            persisted.stdout_bytes,
+            persisted.stderr_bytes,
+            persisted.stdout_sha256
+        ),
+        (9, 2, [7; 32])
+    );
     assert_eq!(
         *runtime.calls.borrow(),
         ["check", "create", "run", "cleanup"]
@@ -323,10 +339,17 @@ fn process_hides_raw_output_and_limits_both_pipes() {
             false,
         )
         .unwrap();
-        assert!(matches!(
-            output,
-            Completion::Interrupted(Detail::OutputLimit)
-        ));
+        let Completion::Interrupted(Detail::OutputLimit, capture) = output else {
+            panic!("expected process output limit");
+        };
+        assert_eq!(capture.stdout_truncated, !stderr);
+        assert_eq!(capture.stderr_truncated, stderr);
+        let count = if stderr {
+            capture.stderr_bytes
+        } else {
+            capture.stdout_bytes
+        };
+        assert!(count > 20);
     }
     let output = process::run(
         Command::new("/bin/sh").args(["-c", "printf 'private'"]),
@@ -346,4 +369,37 @@ fn process_hides_raw_output_and_limits_both_pipes() {
     assert_eq!(output.summary.stderr_bytes, 0);
     let expected: [u8; 32] = Sha256::digest("private").into();
     assert_eq!(output.summary.stdout_sha256, expected);
+}
+
+#[test]
+fn uncertain_cleanup_preserves_capture_without_committing_success() {
+    let state = private_dir();
+    let (ledger, uid) = open(state.path());
+    let request = request();
+    let runtime = Mock {
+        ledger: &ledger,
+        request: &request,
+        uid,
+        calls: RefCell::default(),
+        fail_cleanup: true,
+        cancel_after_create: false,
+    };
+    let result = supervisor::execute(
+        &runtime,
+        &ledger,
+        &request,
+        &definition(),
+        uid,
+        &AtomicBool::new(false),
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(result.outcome, Outcome::Unknown);
+    assert_eq!(
+        *runtime.calls.borrow(),
+        ["check", "create", "run", "cleanup"]
+    );
+    let journal = ledger.recover(&request, uid).unwrap();
+    assert!(journal.completed.is_none());
+    assert_eq!(journal.capture.unwrap().stdout_bytes, 9);
 }

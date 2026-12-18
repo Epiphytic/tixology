@@ -22,7 +22,7 @@ pub(crate) struct Output {
 
 pub(crate) enum Completion {
     Exited(Output),
-    Interrupted(Detail),
+    Interrupted(Detail, CaptureSummary),
 }
 
 struct Capture {
@@ -47,15 +47,13 @@ impl Capture {
         match stream.read(&mut buffer) {
             Ok(0) => Ok((true, false)),
             Ok(length) => {
+                let captured = length.min(self.limit.saturating_sub(self.count));
                 self.count += length;
-                if self.count > self.limit {
-                    return Ok((false, true));
-                }
-                self.digest.update(&buffer[..length]);
+                self.digest.update(&buffer[..captured]);
                 if let Some(bytes) = &mut self.retained {
-                    bytes.extend_from_slice(&buffer[..length]);
+                    bytes.extend_from_slice(&buffer[..captured]);
                 }
-                Ok((false, false))
+                Ok((false, self.count > self.limit))
             }
             Err(error)
                 if matches!(
@@ -103,42 +101,57 @@ pub(crate) fn run(
     let start = Instant::now();
     loop {
         if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
-            return Ok(Completion::Interrupted(Detail::Interrupted));
+            return Ok(Completion::Interrupted(
+                Detail::Interrupted,
+                summary(out, err),
+            ));
         }
         if start.elapsed() >= deadline {
-            return Ok(Completion::Interrupted(Detail::Deadline));
+            return Ok(Completion::Interrupted(Detail::Deadline, summary(out, err)));
         }
         if !out_eof {
             let (eof, overflow) = out.read(&mut stdout)?;
             out_eof = eof;
             if overflow {
-                return Ok(Completion::Interrupted(Detail::OutputLimit));
+                return Ok(Completion::Interrupted(
+                    Detail::OutputLimit,
+                    summary(out, err),
+                ));
             }
         }
         if !err_eof {
             let (eof, overflow) = err.read(&mut stderr)?;
             err_eof = eof;
             if overflow {
-                return Ok(Completion::Interrupted(Detail::OutputLimit));
+                return Ok(Completion::Interrupted(
+                    Detail::OutputLimit,
+                    summary(out, err),
+                ));
             }
         }
         if out_eof
             && err_eof
             && let Some(status) = child.0.try_wait()?
         {
-            let summary = CaptureSummary {
-                stdout_bytes: out.count,
-                stderr_bytes: err.count,
-                stdout_sha256: out.digest.finalize().into(),
-                stderr_sha256: err.digest.finalize().into(),
-            };
+            let stdout = out.retained.take().unwrap_or_default();
             return Ok(Completion::Exited(Output {
                 status,
-                stdout: out.retained.unwrap_or_default(),
-                summary,
+                stdout,
+                summary: summary(out, err),
             }));
         }
         thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn summary(out: Capture, err: Capture) -> CaptureSummary {
+    CaptureSummary {
+        stdout_bytes: out.count,
+        stderr_bytes: err.count,
+        stdout_sha256: out.digest.finalize().into(),
+        stderr_sha256: err.digest.finalize().into(),
+        stdout_truncated: out.count > out.limit,
+        stderr_truncated: err.count > err.limit,
     }
 }
 
@@ -156,5 +169,22 @@ impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overflow_hashes_exact_capped_prefix_and_counts_observed_bytes() {
+        let mut capture = Capture::new(3, false);
+        let mut bytes = std::io::Cursor::new(b"ab");
+        assert_eq!(capture.read(&mut bytes).unwrap(), (false, false));
+        let mut bytes = std::io::Cursor::new(b"cdef");
+        assert_eq!(capture.read(&mut bytes).unwrap(), (false, true));
+        assert_eq!(capture.count, 6);
+        let expected: [u8; 32] = Sha256::digest(b"abc").into();
+        assert_eq!(<[u8; 32]>::from(capture.digest.finalize()), expected);
     }
 }

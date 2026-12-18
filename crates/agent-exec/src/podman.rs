@@ -112,7 +112,7 @@ impl Podman {
             true,
         )? {
             Completion::Exited(output) => Ok(output),
-            Completion::Interrupted(_) => Err(Error("container runtime metadata unavailable")),
+            Completion::Interrupted(..) => Err(Error("container runtime metadata unavailable")),
         }
     }
 
@@ -210,7 +210,7 @@ impl Runtime for Podman {
             true,
         )? {
             Completion::Exited(output) => output,
-            Completion::Interrupted(_) => return Err(Error("container creation was interrupted")),
+            Completion::Interrupted(..) => return Err(Error("container creation was interrupted")),
         };
         let cid = std::str::from_utf8(&output.stdout)
             .map_err(|_| Error("invalid container ID"))?
@@ -246,21 +246,19 @@ impl Runtime for Podman {
             false,
         )?;
         match output {
-            Completion::Interrupted(detail) => Ok(Completed::unknown(detail)),
+            Completion::Interrupted(detail, summary) => Ok(Completed {
+                capture: Some(summary),
+                ..Completed::unknown(detail)
+            }),
             Completion::Exited(output) => {
-                let exit = self
-                    .inspect(record)?
-                    .ok_or(Error("container missing after attach"))?;
-                if !matches!(exit.status.as_str(), "exited" | "stopped")
-                    || output.status.code() != Some(exit.code)
-                {
-                    return Ok(Completed::unknown(Detail::RuntimeUncertain));
-                }
-                let (outcome, detail) = match exit.code {
-                    0 => (Outcome::Succeeded, Detail::Completed),
-                    1..=127 => (Outcome::Failed, Detail::CommandFailed),
-                    _ => (Outcome::Unknown, Detail::RuntimeUncertain),
-                };
+                let completed = self.inspect(record).ok().flatten().filter(|exit| {
+                    matches!(exit.status.as_str(), "exited" | "stopped")
+                        && output.status.code() == Some(exit.code)
+                });
+                let (outcome, detail) = completed
+                    .map_or((Outcome::Unknown, Detail::RuntimeUncertain), |exit| {
+                        container_exit(exit.code)
+                    });
                 Ok(Completed {
                     outcome,
                     detail,
@@ -407,6 +405,14 @@ fn account_home(uid: u32) -> Result<PathBuf> {
     )))
 }
 
+fn container_exit(code: i32) -> (Outcome, Detail) {
+    match code {
+        0 => (Outcome::Succeeded, Detail::Completed),
+        1..=124 => (Outcome::Failed, Detail::CommandFailed),
+        _ => (Outcome::Unknown, Detail::RuntimeUncertain),
+    }
+}
+
 fn runtime_mode(mode: u32) -> bool {
     matches!(mode & 0o7777, 0o700 | 0o711)
 }
@@ -414,6 +420,15 @@ fn runtime_mode(mode: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reserved_and_signal_exit_codes_are_uncertain() {
+        assert_eq!(container_exit(0).0, Outcome::Succeeded);
+        assert_eq!(container_exit(124).0, Outcome::Failed);
+        for code in [125, 126, 127, 137, 143] {
+            assert_eq!(container_exit(code).0, Outcome::Unknown);
+        }
+    }
 
     #[test]
     fn accepts_podman_execute_only_runtime_directory_mode() {
