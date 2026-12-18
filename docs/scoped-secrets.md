@@ -91,7 +91,7 @@ must pass authorization again. Tasks without references need no controller.
    authorized worker in its recipient list. Run `tix secrets supervise`
    with the manager's checkouts and recipes. Use a scalar bundle.
 2. Put a version 1 policy in a dedicated private directory outside the
-   workspace (directory mode 0700, policy mode 0600). Pin a trusted native
+   workspace (directory mode 0700, policy mode 0600). Pin a root-owned native
    executable at a canonical absolute path outside worker control. Replace
    the placeholder with the SHA-256 of its bytes. Use fixed arguments and
    a timeout of 1 to 30 seconds. Enable prefetch only when the provider
@@ -123,6 +123,12 @@ must pass authorization again. Tasks without references need no controller.
    Its output is discarded. Choose a program that never logs the value or
    leaves it in files. The worker cannot select a different command or read
    the bundle through the managed session.
+
+Every required reference must use a scoped recipe before you enable
+managed delivery. A mix of legacy and scoped recipes blocks the launch.
+Standalone native sessions remain available for legacy recipes. Other
+managed hosts, including Claude and OpenCode, cannot start protected
+assignments through this launcher. Use a supported worker for those tasks.
 
 Protected launches require verified socket restrictions and denial of
 access to the policy directory. Linux Codex launches with required references
