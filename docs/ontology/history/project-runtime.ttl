@@ -841,3 +841,23 @@ tx:readSupervisorResultAfterInterruption a tx:Decision ;
     tx:affects tx:managedAgentSupervisor ;
     rdfs:comment "A lost reply can hide a successful submission. Even a crash before broker receipt leaves the saved operation restricted to result reads. Require operator reconciliation when evidence remains inconclusive." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/src/custody.rs> .
+
+tx:history tx:includes tx:managedSupervisionQualification .
+
+tx:managedSupervisionQualification a tx:PullRequest ;
+    rdfs:label "test(managed-services): qualify hybrid supervision after the initiating session exits" ;
+    tx:number 549 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/549> ;
+    tx:workItem "plan-09a25a5d2802aa01799cfddb0d924b04b15e7e028137335a45eb07f74a4aed5d" ;
+    tx:follows tx:managedAgentSupervisorChange, tx:managedAgentPoolChange, tx:managedServiceExecutionChange ;
+    tx:affects tx:managedAgentSupervisor, tx:managedAgentPool, tx:managedServiceExecution, tx:managedWorkflowEvaluation, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add offline qualification of signed proposal intake, build, independent review, operator escalation, durable completion and idle restarts across successive child processes. Use two logical host enrollments and local broker, model and operator fixtures. Include the qualification in unit tests and lint. Link evidence to the existing runtime contracts and record the merge of PR 548." ;
+    tx:verification "All five tests passed on macOS and Linux, along with formatting, strict Clippy and split QA. The warm serial macOS run took 3.17 seconds and 55263232 bytes peak resident memory including Cargo. Across six child processes the fixture verified three pool claims, one escalation submission and result read, one durable completion and both pools drained. IndependentReviewer rejected builder self-review despite equivalent Execute permissions. The signed verdict covered the artifact digest and both assignment bindings. The broker fixture rejected altered operator evidence and an unsigned receipt without a durable callback. A fresh builder pickup triggered one model port call. All 16 idle ticks made zero model or broker calls. The fixture uses a synthetic clock and does not exercise a deployed daemon, network service or live model provider." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/549/files>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/evidence_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/services/review_decision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c94a9d6381057e94c4049ff726d7b506d7ea59a8/qa/managed-supervision/tests/support/idle.rs>,
+        commit:c94a9d6381057e94c4049ff726d7b506d7ea59a8 .
