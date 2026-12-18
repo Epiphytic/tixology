@@ -30,8 +30,13 @@ Run the [broker adapter](../../crates/agent-supervisor-broker/README.md)
 inside the supervisor's signing session. Keep both executable and policy
 under trusted directories. Protect the policy file with mode 0600.
 
-The command record describes a request. The target still has to check
-its local execution policy. For a restart or specialist handoff, keep
+The command record describes a request. Before executing a restart,
+the target must verify the event, agent, agent generation, desired revision
+and approved choice against the current ledger and the signed decision.
+Do this while holding the lifecycle writer lock so the generation cannot
+change between verification and the effect. A stale command must never
+apply to a replacement worker. The generic command executor expects only
+a choice and cannot handle this lifecycle payload. For a restart or specialist handoff, keep
 the original [assignment custody](pool.md) until exit, revocation and
 cleanup have been established. Never use a stale report as proof of exit.
 
@@ -73,7 +78,8 @@ done
 The fixture discards the submit reply and opens a new signing session
 to retrieve the original record. A separate target identity accepts,
 starts and finishes the operation. The fixture compares the final record
-to a direct signed read, verifies an empty pending queue and checks denial
+to a direct signed read, rejects a changed revision, verifies an empty
+pending queue and checks denial
 after revocation. It submits no command to a real host. On Apple Silicon
-one such round trip took 561 ms on SQLite and 496 ms on local workerd,
+one such round trip took 606 ms on SQLite and 577 ms on local workerd,
 excluding build, setup and revocation.

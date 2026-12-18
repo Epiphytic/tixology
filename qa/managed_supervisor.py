@@ -2,6 +2,7 @@
 
 import argparse
 from functools import partial
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -37,7 +38,11 @@ def exercise(root, origin, signer, cli, command, adapter, harness):
     tool = root / "tix-agent-command"
     tool.write_bytes(command.read_bytes())
     tool.chmod(0o700)
-    invoke, _, note, payload, digest = clients(root, origin, installed, tool, harness, pin)
+    invoke, _, note, _, _ = clients(root, origin, installed, tool, harness, pin)
+    payload = json.dumps(dict(choice="specialist", event="failure", agent="builder",
+                              agent_generation=1, desired_revision=3),
+                         separators=(",", ":"), sort_keys=True)
+    digest = sha256(payload.encode()).hexdigest()
     request = dict(pin, task=TASK, project="stream-test", operation="restart-worker",
                    payload=payload, digest=digest, expires_at=deadline)
 
@@ -65,7 +70,10 @@ def exercise(root, origin, signer, cli, command, adapter, harness):
     submitted = supervisor("result")
     assert submitted["state"] == "submitted" and submitted["version"] == 1
     [pending] = api("GET", PATH, actor=4)["items"]
+    assert pending["payload"] == payload
     assert pending["operation"] == request["operation"] and pending["digest"] == digest
+    changed = payload.replace('"desired_revision":3', '"desired_revision":4')
+    supervisor("result", payload=changed, digest=sha256(changed.encode()).hexdigest(), refused=True)
     row = submitted
     for action in ("accept", "run", "finish"):
         extra = ["--outcome", "succeeded", "--result-file", note] if action == "finish" else []
