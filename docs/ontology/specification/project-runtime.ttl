@@ -274,7 +274,30 @@ tx:externalRecordReferences a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
+tx:managedCommandExecution a tx:Capability ;
+    rdfs:label "Execute a locally approved task command with rootless Podman" ;
+    tx:partOf tx:managedTaskCommands ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/execution.md> ;
+    rdfs:comment "Use tix-agent-command execute under a target policy pinning the SHA-256 of a root-owned definition. Check the broker record and reject an invalid choice before starting tix-agent-exec. Require a current accepted command, obtain the running transition and recheck it before handoff. Poll the broker for cancellation and authority loss. Keep signing credentials outside the executor. Report only fixed outcome descriptions to Tix." ;
+    rdfs:comment "Use a dedicated non-root Linux account with rootless Podman, seccomp and cgroups v2. The operator selects a preloaded image by full SHA-256 ID, working directory, argument vectors and restricted environment. A remote issuer selects a named choice only. Run with numeric non-root IDs, no external network, host mounts or extra capabilities, a read-only root and bounded non-executable temporary storage. Limit the definition to 64 KiB, 32 commands and 32 choices per command. Bound time to 1 through 300 seconds, each output stream to 1 MiB, memory to 32 through 4096 MiB, CPUs to eight, processes to 512 and temporary storage to the lesser of 256 MiB and half the memory limit." ;
+    rdfs:comment "Keep one private state directory per project and execution account across restarts. Serialize operations, reserve before container creation and persist the container ID before start. Explicitly release the ledger lock when its owner drops, even if a child still holds a duplicate descriptor. Check name, nonce and any recorded ID before cleanup. Treat timeout, output overflow and interrupted effects as uncertain. Use execute --recover for running, cancellation requested or unknown outcomes. A final unknown receipt permits only local cleanup. Leave the broker record unchanged and report failure if the executor cannot confirm completion. Verify the ledger and container inventory. Recovery never starts the command. Preserve the ledger when access is lost." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge/executor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/ledger.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/podman.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/supervisor.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/ledger.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_exec.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_exec_image.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_exec_probe.c> .
+
 tx:managedTaskCommands a tx:Capability ;
+    rdfs:seeAlso tx:managedCommandExecution ;
     rdfs:label "Broker task commands and retain versioned outcomes" ;
     tx:partOf tx:managedEventContracts ;
     rdfs:seeAlso tx:managedCommandAuthority, tx:managedOperationJournal, tx:managedStreamSubscriber, tx:cli,
@@ -282,7 +305,7 @@ tx:managedTaskCommands a tx:Capability ;
     rdfs:comment "Use signed requests under /projects/{project}/tasks/{task}/managed-commands. The operator grants one issuer permission to send a named command to a distinct target for an audience and lease generation until a deadline. Require current task read access for both participants. Check the target's active lease, claim permission and grant lineage for submission, pending delivery and start. Keep the command deadline within the grant. Only the participants can retrieve records. Grant revocation blocks retrieval even for prior results." ;
     rdfs:comment "Bind each transition to the grant, lease generation, SHA-256 of the exact payload and current record version. Require acceptance before running. The target can reject before starting or report success, failure or an unknown outcome after starting. Issuer cancellation before execution is final. During execution it requests cancellation. On expiry or loss of the lease, reads show expired before execution and outcome_unknown after starting while preserving the saved version and timestamp. An authorized target can still record an unknown outcome." ;
     rdfs:comment "Limit signed bodies to 16 KiB and UTF-8 payloads and results to 2048 bytes each. Return 409 for stale versions and reused operation IDs. Return 429 at 32 active requests per target task lease, 1024 lifetime grant IDs or 4096 lifetime operation IDs per project. Completing a request releases its active slot." ;
-    rdfs:comment "Use the separate tix-agent-command client with a private policy pinning the signing profile, participants, scope and command. Send immediately or follow for a result. When polling ends before completion, return exit code 3 with the last validated record. After launching a POST, treat broker exit 3, signal termination, a timeout or an invalid receipt as an uncertain write. Exit 4 with empty stdout and a diagnostic naming the original operation without exposing the response or private broker diagnostics. Never retry automatically. Query result with the original ID before another write. A definitive refusal or failed read exits 1. The client records decisions without starting the requested program. External effects require separate local authorization and journaling." ;
+    rdfs:comment "Use the separate tix-agent-command client with a private policy pinning the signing profile, participants, scope and command. Send immediately or follow for a result. When polling ends before completion, return exit code 3 with the last validated record. After launching a POST, treat broker exit 3, signal termination, a timeout or an invalid receipt as an uncertain write. Exit 4 with empty stdout and a diagnostic naming the original operation without exposing the response or private broker diagnostics. Never retry automatically. Query result with the original ID before another write. A definitive refusal or failed read exits 1. Send and run record broker transitions without starting a program. The target can explicitly execute a locally approved choice using a separate persistent execution ledger. Other handlers require independent local authorization and journaling." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0130_managed_task_commands.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_commands.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_commands/model.rs>,

@@ -60,7 +60,7 @@ impl State {
     }
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Record {
     pub(crate) grant: String,
@@ -168,6 +168,7 @@ impl Record {
     }
 
     pub(crate) fn check_follow(&self, previous: &Self) -> Result<()> {
+        self.check_snapshot(previous)?;
         // The broker can project fence loss from the committed record without
         // changing its version or timestamp.
         let version_matches = if self.version == previous.version {
@@ -178,11 +179,17 @@ impl Record {
         } else {
             self.version > previous.version && previous.state.can_progress_to(self.state)
         };
+        if !version_matches {
+            return Err(invalid("broker changed or regressed the retained command"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_snapshot(&self, previous: &Self) -> Result<()> {
         if self.payload != previous.payload
             || self.digest != previous.digest
             || self.expires_at != previous.expires_at
             || self.updated_at < previous.updated_at
-            || !version_matches
         {
             return Err(invalid("broker changed or regressed the retained command"));
         }

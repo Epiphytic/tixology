@@ -1,3 +1,4 @@
+mod bridge;
 mod checks;
 mod policy;
 mod transport;
@@ -90,6 +91,8 @@ enum Action {
         #[arg(long)]
         result_file: PathBuf,
     },
+    /// Execute an eligible command through the local executor
+    Execute(bridge::Options),
 }
 
 impl Action {
@@ -101,7 +104,8 @@ impl Action {
             | Self::Reject { .. }
             | Self::Run(_)
             | Self::Finish { .. }
-            | Self::Unknown { .. } => Some(Actor::Target),
+            | Self::Unknown { .. }
+            | Self::Execute(_) => Some(Actor::Target),
             Self::Result { .. } | Self::Follow { .. } => None,
         }
     }
@@ -152,8 +156,16 @@ fn execute(cli: Cli) -> Result<bool> {
     {
         return Err(invalid("command action is outside the pinned actor role"));
     }
-    let broker = Broker::new(policy, directory, Duration::from_millis(cli.timeout_ms))?;
-    let record = match cli.action {
+    let timeout = Duration::from_millis(cli.timeout_ms);
+    let action = match cli.action {
+        Action::Execute(options) => {
+            bridge::execute(policy, directory, timeout, options)?;
+            return Ok(true);
+        }
+        action => action,
+    };
+    let broker = Broker::new(policy, directory, timeout)?;
+    let record = match action {
         Action::Send {
             operation,
             payload_file,
@@ -207,6 +219,7 @@ fn execute(cli: Cli) -> Result<bool> {
             print(&Pending::parse(&reply, &broker.policy)?)?;
             return Ok(true);
         }
+        Action::Execute(_) => unreachable!("execution is handled before broker initialization"),
         Action::Accept(spec) => {
             transition(&broker, spec, "accept", &[State::Accepted], None, None)?
         }
@@ -272,6 +285,26 @@ fn transition(
     result: Option<String>,
     success: Option<bool>,
 ) -> Result<Record> {
+    post_transition(
+        broker,
+        spec,
+        action,
+        states,
+        result.as_deref(),
+        success,
+        None,
+    )
+}
+
+fn post_transition(
+    broker: &Broker,
+    spec: Transition,
+    action: &str,
+    states: &[State],
+    result: Option<&str>,
+    success: Option<bool>,
+    previous: Option<&Record>,
+) -> Result<Record> {
     let policy = &broker.policy;
     let route = format!("{}/{}/{}", policy.route(), spec.operation, action);
     let mut body = json!({
@@ -280,14 +313,18 @@ fn transition(
         "digest": spec.digest,
         "version": spec.version,
     });
-    if let Some(text) = &result {
+    if let Some(text) = result {
         body["result"] = json!(text);
     }
     if let Some(success) = success {
         body["success"] = json!(success);
     }
     broker.post(&route, &spec.operation, &body, |record| {
-        record.check_transition(spec.version, &spec.digest, states, result.as_deref())
+        record.check_transition(spec.version, &spec.digest, states, result)?;
+        if let Some(previous) = previous {
+            record.check_snapshot(previous)?;
+        }
+        Ok(())
     })
 }
 
