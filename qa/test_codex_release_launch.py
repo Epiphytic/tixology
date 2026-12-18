@@ -88,6 +88,26 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.choose(["resume", self.session])
         self.assertFalse(self.registry.reserve.call_args.kwargs.get("follow"))
 
+    def test_fresh_release_pin_cannot_fall_back_or_override_a_resume(self):
+        pin = "a" * 40 + ":" + "b" * 64
+        self.env["TIXOLOGY_CODEX_RELEASE_PIN"] = pin
+        selected = self.choose(["exec", "test"])
+        self.assertEqual(self.registry.reserve.call_args.kwargs["pin"], pin)
+        self.assertEqual(selected.env["TIXOLOGY_CODEX_PIN"], "1")
+        self.assertNotIn("TIXOLOGY_CODEX_RELEASE_PIN", selected.env)
+        self.native.return_value = False
+        with self.assertRaisesRegex(ValueError, "trusted"):
+            self.choose(["exec", "test"])
+        self.registry.cancel.assert_called_once()
+        for args in (["resume", self.session], ["app-server"]):
+            with self.assertRaisesRegex(ValueError, "pin"):
+                self.choose(args)
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.choose(["exec", "test"], allow_fresh=False)
+        self.registry.reserve.return_value = None
+        with self.assertRaisesRegex(ValueError, "pin"):
+            self.choose(["exec", "test"])
+
     def test_pending_trust_keeps_original_invocation(self):
         self.native.return_value = False
         selected = self.choose(["exec", "one prompt"])

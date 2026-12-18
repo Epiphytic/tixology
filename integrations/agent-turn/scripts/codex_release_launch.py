@@ -224,7 +224,14 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     if Path(command[0]).name != "codex":
         return Launch(command, child_env, None)
     home = codex_home(env)
+    pin = child_env.pop("TIXOLOGY_CODEX_RELEASE_PIN", None)
     original = Launch(command, child_env, home)
+    if pin is not None:
+        eligible, exact, _ = mode(command[1:])
+        if (not eligible or exact or not allow_fresh or env.get(REFERENCE)
+                or env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
+                or not (home / "tixology-releases").is_dir()):
+            raise ValueError("release pin requires a fresh managed Codex launch")
     if not (home / "tixology-releases").is_dir() or env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
         return original
     eligible, exact, interactive = mode(command[1:])
@@ -240,6 +247,8 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
         hold_options, pinned = marketplace_guard(home)
     except (OSError, ValueError, TypeError, AttributeError) as error:
         raise ValueError(f"hold Codex startup: {error}") from None
+    if pinned and pin is not None:
+        raise ValueError("release pin conflicts with the configured marketplace")
     if pinned and not receipt:
         if not exact and allow_fresh:
             print("tix: Hold staged Codex release: operator marketplace pin, customized source, or disabled plugin.",
@@ -255,8 +264,10 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
             scope = scope() if callable(scope) else scope
             host_version = version(command, env)
             selection = registry.reserve(home, scope=scope, codex_version=host_version,
-                                         resume=receipt, follow=follow)
+                                         resume=receipt, follow=follow, **({"pin": pin} if pin is not None else {}))
             if not selection:
+                if pin is not None:
+                    raise ValueError("requested release pin is unavailable")
                 if receipt:
                     raise ValueError("the recorded Codex release is unavailable")
                 return result
@@ -271,6 +282,8 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
         except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as error:
             if selection is not None:
                 registry.cancel(home, selection.reference)
+            if pin is not None:
+                raise ValueError(f"hold pinned Codex launch: {error}") from None
             if follow:
                 print(f"tix: Cannot resume on latest release: {error}. Checking recorded release.", file=sys.stderr)
                 follow = False
@@ -289,7 +302,7 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
         raise ValueError("hold Codex launch: marketplace configuration changed during native review")
     if follow:
         reviewed.env[PREVIOUS] = receipt["reference"]
-    elif receipt:
+    elif receipt or pin is not None:
         reviewed.env["TIXOLOGY_CODEX_PIN"] = "1"
     reviewed.env[REFERENCE] = selection.reference
     reviewed.env[HOOK_SOURCE] = str(selection.hook_path.resolve())
