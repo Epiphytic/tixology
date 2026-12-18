@@ -3877,3 +3877,19 @@ tx:preserveAgentHelperScope a tx:Decision ;
     tx:affects tx:agentOperatorCli, tx:agentOperatorGuidance ;
     rdfs:comment "Keep identity and target selection in the scoped helper configuration. Previewing an operation confers no authority. A local daemon restart preserves assignment custody and requires a separate handoff to replace a model session." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/a0b38715ad1803fc5b80b35e33c63a8f4ba484b6/docs/managed-services/operator.md> .
+
+tx:history tx:includes tx:phaseRelease1440AfterFixtureIsolation .
+
+tx:phaseRelease1440AfterFixtureIsolation a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 after fixture isolation" ;
+    tx:number 553 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/553> ;
+    tx:follows tx:privateCiHomeChange ;
+    tx:supersedes tx:phaseRelease1440AfterQualificationRepairs ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Release run 50258144468 failed before tagging the PR 539 candidate. Retain v1.44.0 and regenerate its notes through the unit fixture repair in PR 552. Link the replacement candidate in the specification, record the merge of PR 552 and correct the upgrade test count for the PR 539 revision." ;
+    tx:verification "All 13 phase and release tests passed. phase.validate matched PR 553 and the complete 35-entry first-parent history from v1.43.0 through e9181e85. The 6271-byte notes have SHA-256 90e1f17ed4ea8ab3eb1737bf32ae94e128aa6a23b789100b9381201a31b2809f." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/553/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50258144468/job/155074986949>,
+        <https://github.com/Epiphytic/tixology/blob/f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9/releases/v1.44.0.md>,
+        commit:f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9 .
