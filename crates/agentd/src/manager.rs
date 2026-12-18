@@ -236,8 +236,7 @@ fn launchd_loaded(runner: &mut impl Runner, target: &str) -> Result<bool> {
     if message.contains("Could not find service") {
         return Ok(false);
     }
-    require_success(output)?;
-    unreachable!();
+    require_success(output).map(|_| false)
 }
 
 fn launchd(runner: &mut impl Runner, action: Action, definition: &Path) -> Result<()> {
@@ -326,3 +325,7 @@ pub fn local_action(action: Action, root: &Root) -> Result<()> {
         &mut NativeRunner,
     )
 }
+
+#[cfg(test)]
+#[path = "manager_tests.rs"]
+mod tests;

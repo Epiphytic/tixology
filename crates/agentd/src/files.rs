@@ -200,10 +200,15 @@ pub struct SocketPath {
 }
 
 impl SocketPath {
-    pub fn remove_stale(path: &Path) -> Result<()> {
+    pub async fn remove_stale(path: &Path) -> Result<()> {
         if let Some(metadata) = existing(path)? {
             verify_socket(&metadata)?;
-            match std::os::unix::net::UnixStream::connect(path) {
+            match tokio::time::timeout(
+                crate::protocol::CONTROL_TIMEOUT,
+                tokio::net::UnixStream::connect(path),
+            )
+            .await?
+            {
                 Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
                     fs::remove_file(path)?
                 }

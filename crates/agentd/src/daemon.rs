@@ -120,7 +120,7 @@ impl Supervisor {
 pub async fn run(root: &Root) -> Result<()> {
     let _lock = root.lock()?;
     let path = root.socket();
-    SocketPath::remove_stale(&path)?;
+    SocketPath::remove_stale(&path).await?;
     let desired = root.desired()?;
     let mut supervisor = Supervisor::default();
     supervisor.apply(desired);

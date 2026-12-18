@@ -102,6 +102,19 @@ fn event_reload_and_restart_keep_last_accepted_desired_state() {
             .success()
     );
     assert_eq!(call(root, &["status"]), status);
+    let too_many = serde_json::json!({
+        "agents": (0..501).map(|index| serde_json::json!({"id": format!("agent-{index}")})).collect::<Vec<_>>()
+    });
+    config(root, &serde_json::to_vec(&too_many).unwrap());
+    assert!(
+        !control(root)
+            .arg("reload")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(call(root, &["status"]), status);
     drop(first);
     let mut restarted = Service::start(root);
     let status = call(root, &["status"]);
@@ -110,4 +123,67 @@ fn event_reload_and_restart_keep_last_accepted_desired_state() {
     assert_eq!(status["agents"][1]["id"], "second");
     assert_eq!(call(root, &["stop"]), status);
     assert!(restarted.0.wait().unwrap().success());
+}
+
+#[test]
+fn singleton_and_private_control_paths_are_enforced() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::{fs::symlink, net::UnixStream};
+
+    let directory = root();
+    let path = directory.path();
+    config(path, br#"{"agents":[{"id":"first"}]}"#);
+    let mut service = Service::start(path);
+    let duplicate = control(path).arg("run").output().unwrap();
+    assert!(!duplicate.status.success());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("daemon lock"));
+    assert_eq!(call(path, &["status"])["pid"], service.0.id());
+
+    let socket = path.join("control.sock");
+    assert_eq!(
+        fs::symlink_metadata(&socket).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let mut stream = UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    stream
+        .write_all(b"{\"command\":\"execute\",\"argv\":[\"bad\"]}\n")
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&line).unwrap()["error"],
+        "invalid control request"
+    );
+
+    call(path, &["stop"]);
+    assert!(service.0.wait().unwrap().success());
+    assert!(!socket.exists());
+    let other_path = path.join("other");
+    symlink(&other_path, &socket).unwrap();
+    assert!(!control(path).arg("run").output().unwrap().status.success());
+    assert!(
+        fs::symlink_metadata(socket)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(!other_path.exists());
+}
+
+#[test]
+fn corrupted_accepted_configuration_is_not_replaced() {
+    let directory = root();
+    let path = directory.path();
+    config(path, br#"{"agents":[{"id":"first"}]}"#);
+    let mut service = Service::start(path);
+    call(path, &["stop"]);
+    assert!(service.0.wait().unwrap().success());
+    let desired = path.join("desired.json");
+    fs::write(&desired, b"broken state").unwrap();
+    assert!(!control(path).arg("run").output().unwrap().status.success());
+    assert_eq!(fs::read(desired).unwrap(), b"broken state");
+    assert!(!path.join("control.sock").exists());
 }
