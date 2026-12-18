@@ -87,3 +87,16 @@ The profile exits the launching shell, checks notification delivery,
 rejects a duplicate ID, reloads the listener set and forces process death.
 It then checks the restored listener set with invalid input still on disk.
 It samples child processes every 250 ms for 60 seconds at each size.
+
+On ARM64 macOS and an ARM64 Ubuntu 24.04 guest, one run per size gave
+these wall times in milliseconds and resident memory in bytes. Each
+sample held 11 descriptors. Idle CPU was below measurement resolution.
+
+| Host | Listeners | Startup | Reload | Restore | RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| macOS | 1 | 48.56 | 21.04 | 19.05 | 2555904 |
+| macOS | 100 | 42.27 | 32.24 | 23.02 | 2686976 |
+| macOS | 500 | 77.94 | 23.26 | 22.08 | 3407872 |
+| Ubuntu | 1 | 23.38 | 14.63 | 3.42 | 2863104 |
+| Ubuntu | 100 | 25.86 | 6.28 | 3.82 | 3002368 |
+| Ubuntu | 500 | 25.69 | 5.08 | 3.14 | 3579904 |
