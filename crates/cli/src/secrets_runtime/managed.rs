@@ -313,19 +313,19 @@ fn take_stream(fd: RawFd) -> Output<UnixStream> {
     if fd <= libc::STDERR_FILENO {
         return Err(invalid());
     }
-    // SAFETY: fcntl reads or sets flags on a supplied descriptor without accessing memory.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+    // SAFETY: fcntl duplicates the supplied descriptor without accessing process memory.
+    let duplicate = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, libc::STDERR_FILENO + 1) };
+    if duplicate < 0 {
         return Err(invalid());
     }
-    // SAFETY: the caller explicitly transfers ownership of this inherited descriptor.
-    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    // SAFETY: F_DUPFD_CLOEXEC returned a new descriptor owned by this call.
+    let stream = unsafe { UnixStream::from_raw_fd(duplicate) };
     let mut socket_type: libc::c_int = 0;
     let mut size = std::mem::size_of_val(&socket_type) as libc::socklen_t;
     // SAFETY: Both output pointers are live and have the sizes required by SO_TYPE.
     let queried = unsafe {
         libc::getsockopt(
-            fd,
+            duplicate,
             libc::SOL_SOCKET,
             libc::SO_TYPE,
             (&mut socket_type as *mut libc::c_int).cast(),
@@ -337,6 +337,11 @@ fn take_stream(fd: RawFd) -> Output<UnixStream> {
         || !stream.peer_addr().map_err(|_| invalid())?.is_unnamed()
         || !stream.local_addr().map_err(|_| invalid())?.is_unnamed()
     {
+        return Err(invalid());
+    }
+    // SAFETY: fcntl reads or updates descriptor flags without dereferencing memory.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
         return Err(invalid());
     }
     Ok(stream)
@@ -403,12 +408,38 @@ fn authorize(stream: &UnixStream, binding: SecretBinding, prefetch: bool) -> Out
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::{fd::IntoRawFd, unix::net::UnixDatagram};
+    use std::os::{
+        fd::{AsRawFd, IntoRawFd},
+        unix::net::UnixDatagram,
+    };
 
     #[test]
     fn controller_rejects_connected_unix_datagrams() {
         let (datagram, _peer) = UnixDatagram::pair().unwrap();
-        assert!(take_stream(datagram.into_raw_fd()).is_err());
+        let fd = datagram.into_raw_fd();
+        assert!(take_stream(fd).is_err());
+        // SAFETY: fs flags are queried without dereferencing any process pointer.
+        assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } >= 0);
+        // SAFETY: The test still owns its original descriptor.
+        drop(unsafe { UnixDatagram::from_raw_fd(fd) });
+    }
+
+    #[test]
+    fn controller_duplicates_the_stream_and_prevents_inheritance() {
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let fd = stream.as_raw_fd();
+        let duplicate = take_stream(fd).unwrap();
+        assert_ne!(fd, duplicate.as_raw_fd());
+        for descriptor in [fd, duplicate.as_raw_fd()] {
+            // SAFETY: The stream objects own their descriptors. F_GETFD reads flags only.
+            let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFD) };
+            assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        }
+        drop(duplicate);
+        peer.write_all(b"ok").unwrap();
+        let mut buffer = [0; 2];
+        (&stream).read_exact(&mut buffer).unwrap();
+        assert_eq!(&buffer, b"ok");
     }
 
     #[test]
