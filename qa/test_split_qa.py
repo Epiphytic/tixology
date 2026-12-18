@@ -83,6 +83,7 @@ class SplitQA(unittest.TestCase):
             engine = "sqlite" if host == "native" else "workerd"
             self.assertEqual(ordinary.count("qa/managed_stream.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_commands.py " + engine), 1)
+            self.assertEqual(ordinary.count("qa/managed_control.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/managed_status.py " + engine), 1)
             self.assertEqual(ordinary.count("qa/run.py --host " + host), 1)
             self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)

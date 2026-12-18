@@ -310,7 +310,10 @@ tx:agentCliBaseline a tx:Capability ;
 tx:verification a tx:Capability ;
     rdfs:comment "Run the signed managed command fixture once in each native and Worker conformance target against SQLite and local workerd respectively. The fixture builds the Tix CLI, command client and signing test harness from the checkout." ;
     rdfs:seeAlso tx:managedTaskCommands ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_commands.py> ;
+    rdfs:comment "Run the signed command recovery fixture once in each conformance target. The shared loopback relay can interrupt a selected successful POST with status 200 or 201. Drop the first command creation reply after commit, restart the broker on the same state and origin with the target offline, then restart again before receipt lookup. Check client output, denial bodies and relay measurements for credential leaks. Check denials and measurements for payload and result disclosure. The target reports transitions without running a coding agent or executor." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_control.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/rdf_stage.py> ;
     rdfs:seeAlso tx:localAgentListenerService, tx:managedStaticHosts, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-02.md> ;
     rdfs:comment "Qualify static host restart using disposable accounts and synthetic credentials. Test process death around daemon startup and control persistence separately from journal effect and delivery crashes. Check the signed registry checkpoint against an independent anchor after reboot. Measure direct restart separately from service manager recovery. This qualification does not exercise coding processes." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py>,
