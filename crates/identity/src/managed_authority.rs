@@ -157,7 +157,7 @@ pub fn valid_principal(principal: &str) -> bool {
     principal_key(principal).is_ok()
 }
 
-fn claim_digest(domain: &[u8], claim: &impl Serialize) -> Result<[u8; 32], Error> {
+pub(super) fn claim_digest(domain: &[u8], claim: &impl Serialize) -> Result<[u8; 32], Error> {
     let canonical = serde_json::to_vec(claim).map_err(|_| Error::Claim)?;
     let mut hash = Sha256::new();
     hash.update(domain);
@@ -183,7 +183,11 @@ fn principal_key(principal: &str) -> Result<VerifyingKey, Error> {
         .map_err(|_| Error::Principal)
 }
 
-fn verify_digest(principal: &str, digest: &[u8; 32], signature: &str) -> Result<(), Error> {
+pub(super) fn verify_digest(
+    principal: &str,
+    digest: &[u8; 32],
+    signature: &str,
+) -> Result<(), Error> {
     let signature = canonical_hex::<64>(signature).ok_or(Error::Signature)?;
     let signature = Signature::try_from(signature.as_slice()).map_err(|_| Error::Signature)?;
     principal_key(principal)?
@@ -204,7 +208,11 @@ pub fn sign_request(secret: &str, request: Request) -> Result<SignedRequest, Err
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn sign_digest(secret: &str, principal: &str, digest: &[u8; 32]) -> Result<String, Error> {
+pub(super) fn sign_digest(
+    secret: &str,
+    principal: &str,
+    digest: &[u8; 32],
+) -> Result<String, Error> {
     let key = crate::signing_key(secret).map_err(|_| Error::Signing)?;
     if key.verifying_key().to_bytes() != principal_key(principal)?.to_bytes() {
         return Err(Error::Signing);

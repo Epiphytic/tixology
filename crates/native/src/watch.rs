@@ -141,6 +141,11 @@ pub(crate) async fn upgrade(
         Ok(filter) => Arc::new(filter),
         Err(failure) => return domain_error(failure),
     };
+    let credential_expires_at = filter.deadline(
+        credential_expires_at,
+        request.valid_until,
+        crate::unix_seconds(),
+    );
     let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(ws) => ws,
         Err(rejection) => return rejection.into_response(),
@@ -190,6 +195,7 @@ async fn deliver(
     filter: Arc<WatchFilter>,
     credential_expires_at: Option<i64>,
 ) {
+    let managed = filter.is_managed();
     let access_ended = (4003, "access ended");
     let expired = || credential_expires_at.is_some_and(|expires| crate::unix_seconds() >= expires);
     let expiry = wait_for_credential_expiry(credential_expires_at);
@@ -242,14 +248,18 @@ async fn deliver(
                     Ok(true) => (),
                     Ok(false) => continue,
                     Err(failure) => {
-                        if failure.status != StatusCode::FORBIDDEN.as_u16() {
-                            eprintln!("authorize watch delivery: {}", failure.body);
-                            break (4011,"watch unavailable");
+                        if failure.status == StatusCode::FORBIDDEN.as_u16()
+                            || (managed && failure.status == StatusCode::NOT_FOUND.as_u16())
+                        {
+                            break access_ended;
                         }
-                        break access_ended;
+                        eprintln!("authorize watch delivery: {}", failure.body);
+                        break (4011,"watch unavailable");
                     }
                 }
-                let payload = if event.path == "/approvals/" {
+                let payload = if managed {
+                    r#"{"type":"wake"}"#.to_owned()
+                } else if event.path == "/approvals/" {
                     r#"{"status":"approvals"}"#.to_owned()
                 } else {
                     serde_json::to_string(event.as_ref()).expect("serialize watch event")
@@ -261,6 +271,9 @@ async fn deliver(
                 };
                 if !matches!(sent, Ok(Ok(()))) {
                     return;
+                }
+                if managed {
+                    break (1000, "refresh required");
                 }
             }
         }

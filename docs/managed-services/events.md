@@ -79,3 +79,79 @@ Run the contract fixtures and capacity measurement from the repository root.
 ```sh
 cargo test --locked --release --manifest-path crates/workflow/Cargo.toml --features managed-events --test managed_events -- --include-ignored --nocapture
 ```
+
+## Deliver signed task references
+
+Use `/projects/PROJECT/tasks/TASK/managed-events` for a durable feed from
+one publisher. A producer explicitly publishes references. Existing ticket
+edits and transitions do not automatically enter this feed. Treat references
+as hints to read authoritative state. A command reference grants no permission
+to execute anything.
+
+Sign each HTTP request as usual. The publisher needs current task read and
+write access. Readers need current read access. The service rechecks both
+principals on replay. Start with generation 1 and sequence 1.
+
+1. Pass a JSON record to `tixology-sign sign-managed-event` on stdin.
+   Supply version 1, project, task, publisher public key, generation,
+   sequence, operation_key, expires_at in Unix milliseconds and a reference
+   with kind and id. Use one of `eligible_work`, `ticket_edit`, `suggestion`,
+   `review`, `comment`, `workflow`, `command`, `response` or `error`.
+   The signer computes the reference digest. POST the signed result.
+   Save the returned digest and sequence. Retry the exact signed body
+   after a lost response. A conflicting write or sequence gap returns 409.
+2. Open a signed WebSocket on `/watch?publisher=KEY&generation=1` under
+   the feed **before** reading pages. A matching commit sends one
+   `{"type":"wake"}`. On wake, timeout or disconnect, subscribe again
+   and resume HTTP replay. A revoked reader must obtain fresh access.
+3. GET the feed with `?publisher=KEY&generation=1&limit=32`. Omit
+   `after` initially. Verify each producer signature and expected scope
+   and order, then persist the cursor with the applied state. Continue
+   with `&after=CURSOR` while `more` is true. A cursor is scoped to the
+   reader, project, task, publisher and generation. It conveys no authority.
+4. To retire a processed prefix, sign a complete replacement snapshot via
+   `tixology-sign sign-managed-checkpoint`. Include version, project,
+   task, publisher, generation, sequence, the corresponding `head_digest`
+   and up to 32 distinct current references. POST to `/checkpoint` under
+   the feed. This discards bodies through that sequence. On
+   `resync_required`, verify the signed checkpoint and replace local state
+   before resuming from its cursor. The publisher is responsible for the
+   snapshot's completeness.
+
+The service bounds signed bodies at 8,192 bytes and replay at 64 events
+per page. It accepts up to 128 streams per project and 256 outstanding
+bodies per stream. At capacity, stop on HTTP 429. Checkpoint before
+retrying. After 4,096 events, checkpoint the entire generation and
+start the next generation at sequence 1. Readers must select the new
+generation explicitly. After a 4003 close, GET `/head?publisher=KEY`
+under the feed. A reader with live access can discover the current
+generation and verify the previous signed snapshot in `prior_checkpoint`.
+A 404 conceals missing access. If more than one generation was missed,
+reconcile against authoritative state before dispatching any work.
+
+The operator can POST `{"publisher":"KEY","generation":1}` to `/retire`
+under a feed with a fully checkpointed generation. Retirement frees a
+live slot, keeps the signed snapshot and prevents reuse of the old
+generation. For a deleted task or revoked publisher with outstanding
+events, retirement archives the stream without dropping its evidence.
+Up to 128 such unresolved streams can be archived. Reconcile them
+before that separate storage limit is reached.
+
+Run the disposable fixture from the repository root for both hosts.
+
+```sh
+for host in sqlite workerd
+do
+  PYTHONPATH=crates/native/scripts WRANGLER_SEND_METRICS=false \
+    uv run --with rdflib==7.4.0 --with cryptography \
+    python -B qa/managed_stream.py "$host"
+done
+cargo test --locked --release --manifest-path crates/domain/Cargo.toml \
+  --test authority managed_stream_profile_full_uncheckpointed_window -- --nocapture
+```
+
+An Apple M5 Max in-memory SQLite run took 91.020 ms for 256 signed
+writes, 348 µs for the refused next write and 382 µs to replay 64 records.
+This excludes HTTP and durable storage. The two-host fixture exercises
+nine event kinds, process restart, duplicate and out-of-order delivery,
+cursor scope, checkpoint recovery and revocation during a subscription.
