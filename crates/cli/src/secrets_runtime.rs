@@ -26,23 +26,52 @@ pub(crate) enum SecretRuntimeCommand {
         recipes: PathBuf,
     },
     /// Serve and renew explicitly selected checkouts for a supervised provider
+    ///
+    /// Run as the designated manager. After the provider reports ready, use
+    /// tix secrets task-readiness from the same host, account and state directory.
+    #[command(
+        after_long_help = r#"A project checkout file can contain this JSON array.
+  [{"scope_kind":"project","scope_path":"","reference":"registry-read","ttl":120}]
+
+Use tix secrets supervise --checkouts CHECKOUTS.json --recipes RECIPES.ttl."#
+    )]
     Supervise {
-        /// Read a JSON array of scoped checkout inputs
-        #[arg(long)]
+        /// Owner-only JSON array of up to 64 checkouts with TTLs of 12 to 3600 seconds
+        #[arg(long, value_name = "FILE")]
         checkouts: PathBuf,
-        /// Read the private Turtle recipe graph for those references
-        #[arg(long)]
+        /// Owner-only Turtle recipes for the selected references
+        #[arg(long, value_name = "FILE")]
         recipes: Option<PathBuf>,
     },
-    /// Start a worker process with a claim-scoped RAM cache
+    /// Start a claim-scoped secret session for a worker
+    ///
+    /// A native worker supplies a child command after --. A trusted supervisor
+    /// starts --managed inside the existing signing-only worker session and
+    /// keeps stdin open for the lifetime of the assignment.
+    #[command(
+        after_long_help = r#"Start a native worker from the shell with its current lease generation.
+  tix secrets session TICKET_ID LEASE_GENERATION -- /absolute/path/to/worker
+
+Inside the signing-only worker session, the supervisor can start a managed recipient.
+  tix secrets session TICKET_ID LEASE_GENERATION --managed --revision WORK_REVISION \
+    --consumer-policy /private/consumers.json --controller-fd FD
+
+The policy and controller are required when the pinned revision has effective
+secret references. Closing stdin ends managed custody."#
+    )]
     Session {
+        /// Native task ID from the claim
+        #[arg(value_name = "TICKET_ID")]
         ticket: String,
+        /// Exact generation from the current claim receipt
+        #[arg(value_name = "LEASE_GENERATION")]
         lease_generation: String,
-        /// Request a reference ahead of use if its private manager recipe permits it
-        #[arg(long, conflicts_with = "managed")]
+        /// Request a reference ahead of use in a native session if the manager recipe permits it
+        #[arg(long, conflicts_with = "managed", value_name = "REFERENCE")]
         prefetch: Vec<String>,
         #[command(flatten)]
         managed: managed::Args,
+        /// Child program and arguments for a native session, following --
         #[arg(
             last = true,
             required_unless_present = "managed",
@@ -51,12 +80,25 @@ pub(crate) enum SecretRuntimeCommand {
         command: Vec<OsString>,
     },
     /// Authorize managed recipients over an inherited private controller connection
+    ///
+    /// Run with the designated manager's native Nostr profile and supervised
+    /// provider. Use the same CLI build on both ends of the private Unix socket
+    /// pair. The trusted supervisor passes the peer descriptor to the managed
+    /// secret session and keeps both ends away from the model host.
+    #[command(
+        after_long_help = r#"The supervisor starts this process with the manager end already open.
+  tix --profile registry-manager secrets recipient-controller --fd FD \
+    --recipes /private/registry.ttl --policy-sha256 DIGEST"#
+    )]
     RecipientController {
-        #[arg(long)]
+        /// Inherited manager end of a connected Unix socket pair, greater than 2
+        #[arg(long, value_name = "FD")]
         fd: i32,
-        #[arg(long)]
+        /// Owner-only supervised Turtle recipe file with scoped recipients enabled
+        #[arg(long, value_name = "FILE")]
         recipes: PathBuf,
-        #[arg(long)]
+        /// Lowercase hex SHA-256 of the exact policy file bytes (64 characters)
+        #[arg(long, value_name = "DIGEST")]
         policy_sha256: String,
     },
     /// Request a reference and cache its encrypted delivery
@@ -76,7 +118,18 @@ pub(crate) enum SecretRuntimeCommand {
         command: Vec<OsString>,
     },
     /// Deliver a value to the trusted consumer pinned for this reference
-    Consume { reference: String },
+    ///
+    /// Run inside an authorized managed worker session. The CLI can fetch the
+    /// reference on demand and checks the claim again before starting the pinned
+    /// consumer. The program receives the value on stdin and runs with an empty
+    /// environment. Its output is discarded.
+    #[command(
+        after_long_help = "Use the public logical reference name from the assignment.\n  tix secrets consume registry-read"
+    )]
+    Consume {
+        /// Logical reference from the effective task document and consumer policy
+        reference: String,
+    },
     /// Check the private scoped recipient connection without requesting a secret
     RecipientProbe,
     /// Evict all cached secrets for this worker session
