@@ -251,13 +251,15 @@ fn settle(
         return None;
     }
     let state = state(locked, definition, deadline)?;
-    if state.digest().ok() != Some(completion.state_digest) {
+    let current_digest = state.digest().ok()?;
+    if completion.state_digest == [0; 32] {
         return None;
     }
     let current = state.entries.get(&definition.address);
     let presence = match completion.outcome {
         Outcome::Applied
-            if state.serial == review.projection.prior_serial + 1
+            if current_digest == completion.state_digest
+                && state.serial == review.projection.prior_serial + 1
                 && state.untouched_digest(&definition.address).ok()
                     == Some(review.untouched_digest) =>
         {
@@ -272,7 +274,14 @@ fn settle(
                 _ => return None,
             }
         }
-        Outcome::NoEffect if before(&state, review, &definition.address) => {
+        Outcome::NoEffect if state.serial >= review.projection.prior_serial => {
+            // The backend has fenced this token permanently. Unrelated state may
+            // advance, but the exact owned resource must still agree with no effect.
+            if state.entries.iter().any(|(address, entry)| {
+                address != &definition.address && entry.owner.as_ref() == Some(&request.fence)
+            }) {
+                return None;
+            }
             match (&request.effect, current) {
                 (Effect::Create { .. }, None) => Presence::Absent,
                 (Effect::Destroy, Some(entry))

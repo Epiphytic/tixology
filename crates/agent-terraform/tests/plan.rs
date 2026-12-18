@@ -200,6 +200,31 @@ fn lock_contention_and_drift_hold_without_replaying_mutations() {
         Phase::Creating
     );
 
+    let mut backend = Sim::new(&fixture.definition);
+    backend.state.serial += 1;
+    backend
+        .state
+        .entries
+        .get_mut("keep.resource")
+        .unwrap()
+        .fingerprint = [3; 32];
+    let review = fixture.review(&before, &allocation.fence, Verb::Create);
+    backend.fenced_review = Some(review.review.digest().unwrap());
+    let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
+    adapter.approve(review).unwrap();
+    assert_eq!(
+        ledger
+            .reconcile(
+                &fixture.auth("first", "fenced-contention", Action::Reconcile),
+                NOW,
+                &mut adapter
+            )
+            .unwrap()
+            .phase,
+        Phase::Absent
+    );
+    assert_eq!(adapter.into_backend().applies, 0);
+
     // A separate fixture demonstrates drift between review and the first lock.
     let fixture = Fixture::new();
     let mut ledger = fixture.ledger();
@@ -330,6 +355,19 @@ fn definitive_no_effect_allows_a_new_signed_reservation_without_reapplying_old_p
             .unwrap()
             .is_empty()
     );
+    let mut backend = adapter.into_backend();
+    backend.state.serial += 1;
+    backend
+        .state
+        .entries
+        .get_mut("keep.resource")
+        .unwrap()
+        .fingerprint = [7; 32];
+    let drifted = backend.state.clone();
+    let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
+    adapter
+        .approve(fixture.review(&before, &allocation.fence, Verb::Create))
+        .unwrap();
     let settled = ledger
         .reconcile(
             &fixture.auth("first", "no-effect", Action::Reconcile),
@@ -339,7 +377,7 @@ fn definitive_no_effect_allows_a_new_signed_reservation_without_reapplying_old_p
         .unwrap();
     assert_eq!(settled.phase, Phase::Absent);
     let mut backend = adapter.into_backend();
-    assert_eq!(backend.state, before);
+    assert_eq!(backend.state, drifted);
     backend.no_effect = false;
     let new = reserve(&fixture, &mut ledger, "new");
     let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
@@ -353,7 +391,7 @@ fn definitive_no_effect_allows_a_new_signed_reservation_without_reapplying_old_p
             .is_err()
     );
     adapter
-        .approve(fixture.review(&before, &new.fence, Verb::Create))
+        .approve(fixture.review(&drifted, &new.fence, Verb::Create))
         .unwrap();
     assert_eq!(
         ledger
@@ -368,8 +406,82 @@ fn definitive_no_effect_allows_a_new_signed_reservation_without_reapplying_old_p
     );
     let backend = adapter.into_backend();
     assert_eq!(backend.applies, 2);
-    assert_eq!(backend.state.serial, before.serial + 1);
+    assert_eq!(backend.state.serial, drifted.serial + 1);
 }
 
 #[path = "plan/profile.rs"]
 mod profile;
+
+#[test]
+fn untrusted_or_expired_review_and_fresh_loss_of_quiescence_are_refused() {
+    let fixture = Fixture::new();
+    let mut ledger = fixture.ledger();
+    let backend = Sim::new(&fixture.definition);
+    let before = backend.state.clone();
+    let reserved = reserve(&fixture, &mut ledger, "first");
+    let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
+    let mut wrong = fixture.review(&before, &reserved.fence, Verb::Create);
+    wrong.approval = sign_request(
+        &key(4),
+        wrong.review.request(&public_key(&key(4)).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(adapter.approve(wrong).is_err());
+    let mut expired = fixture.review(&before, &reserved.fence, Verb::Create);
+    expired.review.issued_at_ms = NOW - 1;
+    expired.review.expires_at_ms = NOW;
+    expired.approval = sign_request(
+        &key(3),
+        expired
+            .review
+            .request(&fixture.definition.reviewer)
+            .unwrap(),
+    )
+    .unwrap();
+    adapter.approve(expired).unwrap();
+    let make = |nonce, action| fixture.auth("first", nonce, action);
+    assert!(
+        ledger
+            .provision(&make("expired", Action::Create), NOW, &mut adapter)
+            .is_err()
+    );
+    assert_eq!(
+        ledger.allocation("first").unwrap().unwrap().phase,
+        Phase::Reserved
+    );
+    let backend = adapter.into_backend();
+    assert_eq!(backend.applies, 0);
+    let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
+    adapter
+        .approve(fixture.review(&before, &reserved.fence, Verb::Create))
+        .unwrap();
+    ledger
+        .provision(&make("create", Action::Create), NOW, &mut adapter)
+        .unwrap();
+    ledger
+        .lifecycle(&make("drain", Action::Drain), NOW)
+        .unwrap();
+    let mut backend = adapter.into_backend();
+    backend.drained = true;
+    let current = backend.state.clone();
+    let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
+    ledger
+        .reconcile(&make("drained", Action::Reconcile), NOW, &mut adapter)
+        .unwrap();
+    let mut backend = adapter.into_backend();
+    backend.drained = false;
+    let mut adapter = Terraform::open(fixture.definition.clone(), backend).unwrap();
+    adapter
+        .approve(fixture.review(&current, &reserved.fence, Verb::Delete))
+        .unwrap();
+    assert!(
+        ledger
+            .provision(
+                &make("no-longer-drained", Action::Destroy),
+                NOW,
+                &mut adapter
+            )
+            .is_err()
+    );
+    assert_eq!(adapter.into_backend().applies, 1);
+}

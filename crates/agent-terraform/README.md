@@ -38,3 +38,9 @@ perform a refresh or replan on a live backend, or load provider credentials.
 cargo test --locked --release --manifest-path crates/agent-terraform/Cargo.toml \
   profile_64_reviewed_plans -- --ignored --nocapture
 ```
+
+A terminal no-effect decision can settle after unrelated state advances.
+The adapter still requires the exact workspace and lineage, the original
+operation and review proof, and compatible ownership at the target. The
+resource must be absent for a create or remain the exact drained resource
+for a destroy. Applied proofs remain bound to the exact resulting state.

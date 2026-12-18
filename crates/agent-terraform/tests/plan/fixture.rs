@@ -140,6 +140,7 @@ pub(super) struct Sim {
     pub drained: bool,
     pub applies: usize,
     pub receipts: BTreeMap<String, Completion>,
+    pub fenced_review: Option<[u8; 32]>,
 }
 
 impl Sim {
@@ -168,6 +169,7 @@ impl Sim {
             drained: false,
             applies: 0,
             receipts: BTreeMap::new(),
+            fenced_review: None,
         }
     }
 }
@@ -280,7 +282,14 @@ impl LockedWorkspace for Lock<'_> {
 
     fn completion(&mut self, operation: &str, deadline: Instant) -> Option<Completion> {
         assert!(self.0.locked && Instant::now() < deadline);
-        self.0.receipts.get(operation).cloned()
+        self.0.receipts.get(operation).cloned().or_else(|| {
+            Some(Completion {
+                operation: operation.into(),
+                review_digest: self.0.fenced_review?,
+                state_digest: self.0.state.digest().ok()?,
+                outcome: Outcome::NoEffect,
+            })
+        })
     }
 
     fn drained(&mut self, entry: &Entry, deadline: Instant) -> bool {
