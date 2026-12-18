@@ -3895,3 +3895,38 @@ tx:phaseRelease1440AfterFixtureIsolation a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50258144468/job/155074986949>,
         <https://github.com/Epiphytic/tixology/blob/f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9/releases/v1.44.0.md>,
         commit:f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9 .
+
+tx:history tx:includes tx:projectScopedAgentHelpCheck .
+
+tx:projectScopedAgentHelpCheck a tx:PullRequest ;
+    rdfs:label "test(cli): cover native agent help with global flags" ;
+    tx:number 561 ; tx:state "merged" ;
+    tx:mergeCommit commit:78a02a103afa50dc45d8f8b00e10a5c736e0ae9a ;
+    tx:mergedAt "2026-12-18T12:01:00Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/561> ;
+    tx:follows tx:agentOperatorCliChange ;
+    tx:affects tx:cliRoleHelp, tx:agentOperatorCli, tx:repositoryOntologies ;
+    rdfs:comment "PR 548 introduced the agent command. Correct the test to expect native agent usage when the project option precedes help. Use coordinator for the prefixed error case and retain the exact offline role guide checks. Include the failing arguments in exit code diagnostics. Preserve runtime behavior, clarify the specification and record the PR 556 merge." ;
+    tx:verification "Reproduced PR 553 job 155100721171 at crates/cli/tests/role_help.rs line 86. The invocation tix --project demo help agent returned 0 where the test expected 2. All three role help tests then passed. Formatting and strict Clippy passed for the test target." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/561/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721171>,
+        <https://github.com/Epiphytic/tixology/blob/dd93c29ad24ca1b36655ba75ad116e00a9c0c93f/crates/cli/tests/role_help.rs#L80-L89>,
+        <https://github.com/Epiphytic/tixology/blob/2ed73db2c7ddd37887d9e9d0089ba3dce5fbedb2/crates/cli/tests/role_help.rs> .
+
+tx:history tx:includes tx:phaseRelease1440AfterStagedReadFix .
+
+tx:phaseRelease1440AfterStagedReadFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 with staged read compatibility" ;
+    tx:number 560 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/560> ;
+    tx:follows tx:agentTurnStagedReadLimitChange, tx:projectScopedAgentHelpCheck ;
+    tx:supersedes tx:phaseRelease1440AfterFixtureIsolation ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Conformance and preview checks for PR 553 failed before tagging when read-ontology.py rejected the staged specification. The unit job also expected a parser error for valid project-scoped agent help. Regenerate the unpublished v1.44.0 notes with the staged reader repair in PR 556 and the corrected role help test in PR 561. Record the merge of PR 561 and link the replacement candidate in the specification." ;
+    tx:verification "Seven release checks and six phase checks passed. phase.validate confirmed PR 560 and the 40 first-parent entries from v1.43.0 through 78a02a10. The 7109-byte notes have SHA-256 672215716f5ba7f0c99abbe71a1bdb6d888189de1a41ffcf8927807cace6b875." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/560/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721119>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721146>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721171>,
+        <https://github.com/Epiphytic/tixology/blob/c0a6dd913d178c35de46d53a4430a9e73301be31/releases/v1.44.0.md>,
+        commit:c0a6dd913d178c35de46d53a4430a9e73301be31 .

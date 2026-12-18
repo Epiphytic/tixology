@@ -229,7 +229,7 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1430, tx:phaseRelease1430AfterLintCheck,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.43.0.md>,
         tx:phaseRelease1440, tx:phaseRelease1440AfterQualificationRepairs,
-        tx:phaseRelease1440AfterFixtureIsolation,
+        tx:phaseRelease1440AfterFixtureIsolation, tx:phaseRelease1440AfterStagedReadFix,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.44.0.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>, tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
@@ -802,6 +802,8 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cliRoleHelp a tx:Capability ;
+    rdfs:seeAlso tx:agentOperatorCli ;
+    rdfs:comment "With a leading project option the parser handles help. The command tix --project demo help agent prints agent command usage to stdout and exits successfully with empty stderr. The same form with coordinator exits 2 with an error on stderr and empty stdout. Exact tix help agent still prints the offline role guide." ;
     rdfs:label "Find CLI commands by role" ;
     rdfs:comment "Root help lists five entry points. The exact help TOPIC form for agent, coordinator, reviewer, knowledge or recovery prints a plain-text guide with command examples. Both tix and tixology support these guides offline without a signer. Standard command help and argument errors use the CLI parser.\n\nThe ready help explains that the queue includes eligible unfinished tix. A stage queue also limits results to the selected phase and role. A blocker, hold or active claim can exclude unfinished work." ;
     tx:partOf tx:cli ;
@@ -1001,6 +1003,7 @@ tx:codexManagedReleaseRetention a tx:Capability ;
 
 
 tx:codexManagedReleaseLaunch a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
     rdfs:seeAlso tx:managedSessionRollout, <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#pin-a-fresh-managed-launch> ;
     rdfs:comment "From agent-turn 0.31.0, leave TIXOLOGY_CODEX_RELEASE_PIN unset to follow the latest eligible verified installation. For one fresh managed Codex launch accept an installed full commit and manifest SHA-256 separated by a colon. Require the selector even without a registry. Refuse missing, rejected, changed, incompatible or untrusted targets and conflicts with resume, retained launches or marketplace settings. Consume the request and pass the reviewed release, host version and hook pin to the worker without replacing its ticket binding. Preserve the CLI and default selection." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py> ;

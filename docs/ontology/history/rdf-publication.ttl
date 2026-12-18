@@ -2005,3 +2005,25 @@ tx:preserveV1HistoryPacking a tx:Decision ;
     rdfs:comment "Increasing the size of a history shard can change its digest and invalidate a previously signed manifest on replay. Use the smaller of the advertised and original v1 limits for history. Continue to check the actual service capabilities before publication." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/deploy/cloudflare/publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/2773073804d8c2b44c585d84203b6fe923cf501a/deploy/cloudflare/tests/test_publish_ontology.py> .
+
+tx:history tx:includes tx:agentTurnStagedReadLimitChange .
+
+tx:agentTurnStagedReadLimitChange a tx:PullRequest ;
+    rdfs:label "fix(agent-turn): read staged graphs up to the publication limit" ;
+    tx:number 556 ; tx:state "merged" ;
+    tx:mergeCommit commit:042f59c5fc1899fedb396a18e7285425de3b003b ;
+    tx:mergedAt "2026-12-18T11:42:54Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/556> ;
+    tx:workItem "finding-1d6b923eceaac0a41c5bcd3f6c4bf932901a8fcdbe1c0cd48f4e3ee1849883b5" ;
+    tx:follows tx:phaseRelease1440AfterFixtureIsolation ;
+    tx:affects tx:resumableRdfPublication, tx:currentOntologyIntake, tx:codexManagedReleaseLaunch, tx:repositoryOntologies ;
+    rdfs:comment "The agent-turn helper rejected staged sources larger than 2 MiB even when the service accepted them. Raise its read ceiling to 2.5 MiB and set both plugin manifests to 0.32.1. Preserve service limits and immutable history packing. Give the fake launcher a private temporary CODEX_HOME and clear inherited TIXOLOGY_CODEX_RELEASE_PIN so developer settings cannot alter test commands. Production launcher behavior stays unchanged. Document filtered reads and record the merge of PR 555." ;
+    tx:verification "PR 553 release jobs 155100721119 and 155100721146 failed at qa/rdf_stage.py line 485. The 2,122,824-byte canonical export from dd93c29a reproduced the failure locally. With 0.32.1 the same 2,126,472-byte fixture from 6c57c221 read back byte for byte on SQLite and local workerd. Both LargeOntologyIntake tests and seven assignment telemetry tests passed, including exact-limit and overflow checks. Two launcher command JSON tests failed at dd93c29a with an enrolled developer home and both passed with an isolated CODEX_HOME. An inherited pin reproduced one failure. Both launcher tests passed after clearing it. The isolated run passed 125 tests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/556/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721119>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721146>,
+        <https://github.com/Epiphytic/tixology/blob/dd93c29ad24ca1b36655ba75ad116e00a9c0c93f/qa/rdf_stage.py#L485>,
+        <https://github.com/Epiphytic/tixology/blob/1c848fd5471a7726b7058db0c2b694b59011d16b/integrations/agent-turn/scripts/read-ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c848fd5471a7726b7058db0c2b694b59011d16b/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/1c848fd5471a7726b7058db0c2b694b59011d16b/qa/test_assignment_telemetry.py> .
