@@ -3643,7 +3643,9 @@ tx:history tx:includes tx:codexHookMarketplaceChange .
 
 tx:codexHookMarketplaceChange a tx:PullRequest ;
     rdfs:label "fix(codex): preserve active hook paths across marketplace refreshes" ;
-    tx:number 504 ; tx:state "open" ;
+    tx:number 504 ; tx:state "merged" ;
+    tx:mergeCommit commit:25ab0429a36f6070f7324ccd320d0c96997e7d2f ;
+    tx:mergedAt "2026-12-18T00:16:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/504> ;
     tx:workItem "finding-169228d95becbffb9e0cb8552281efa5af3fe3e6e5aa4d3546c89d7347c375bc" ;
     tx:follows tx:codexLiveReleaseUpdatesChange ;
@@ -3663,3 +3665,18 @@ tx:preserveCanonicalHookPaths a tx:Decision ;
     rdfs:comment "Another plain Codex startup can remove a Git cache entry before its hook can select a release. Keep a verified local copy outside ordinary bundle collection. Require explicit enrollment while the home is idle because a process check cannot exclude a racing launch. Changes to hook registrations or skills still require a reviewed launch." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3dd1c5258e5bc400c71f99027c4f17870812d0de/docs/workflow/codex-plugin-release-selection.md#protect-active-hook-paths>,
         <https://github.com/Epiphytic/tixology/blob/3dd1c5258e5bc400c71f99027c4f17870812d0de/qa/codex_hook_marketplace_native.py> .
+
+tx:history tx:includes tx:phaseRelease1420 .
+
+tx:phaseRelease1420 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.42.0" ;
+    tx:number 505 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/505> ;
+    tx:follows tx:codexHookMarketplaceChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.42.0 candidate notes for PRs 499 through 504. Features in PRs 499, 500 and 502 set the minor increment. Link the candidate from the specification and record the merge of PR 504." ;
+    tx:verification "Preparation run 50190922750 succeeded at 25ab0429. The comparison link and all six entries match the first-parent commits and subjects in order since v1.41.0. The 1154-byte file has SHA-256 8bec0d726d4b881961591ec5ba610f800b05b13f08e4370ad9137422ee531e28." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/505/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50190922750>,
+        <https://github.com/Epiphytic/tixology/blob/cbcb4cf83409bb3fe86f9a4fdc78b99ccea2f992/releases/v1.42.0.md>,
+        commit:cbcb4cf83409bb3fe86f9a4fdc78b99ccea2f992 .
