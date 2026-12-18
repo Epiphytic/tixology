@@ -145,6 +145,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-supervisor/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-supervisor-broker/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/managed-supervision/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path qa/provider-conformance/Cargo.toml --all-targets --no-default-features -- -D warnings
 	cargo clippy --locked --manifest-path qa/provider-conformance/Cargo.toml --all-targets --all-features -- -D warnings
 	cargo clippy --locked --manifest-path crates/agentd/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings

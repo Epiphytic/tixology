@@ -60,10 +60,17 @@ class SplitQA(unittest.TestCase):
         matrix = ROOT / "docs/managed-services/provider-conformance.md"
         links = dict(re.findall(r"^\| \[([^]]+)\]\(([^)]+)\)", matrix.read_text(), re.M))
         self.assertEqual(set(links), {"Static", "Cloud", "Kubernetes", "Local VM", "Terraform"})
+        expected = {
+            "Static": "static_idle_first_reuse_does_not_permit_create_or_destroy",
+            "Cloud": "cloud_timeout_reopen_reconciles_create_and_delete_without_second_dispatch",
+            "Kubernetes": "replacement_needs_fresh_enrollment_and_teardown_leaves_no_workloads_or_grants",
+            "Local VM": "reboot_finds_orphan_and_proves_only_scoped_guest_and_overlay_disposed",
+            "Terraform": "signed_ledger_reopens_after_interruption_and_applies_only_separately_reviewed_destroy",
+        }
         for name, link in links.items():
             evidence = (matrix.parent / link).resolve(strict=True)
             self.assertIn(ROOT / "crates", evidence.parents, name)
-            self.assertIn("#[test]", evidence.read_text(), name)
+            self.assertIn(f"fn {expected[name]}(", evidence.read_text(), name)
         for link in re.findall(r"\]\(([^)]+)\)", matrix.read_text()):
             self.assertTrue((matrix.parent / link).is_file(), link)
 
@@ -91,8 +98,9 @@ class SplitQA(unittest.TestCase):
             self.assertEqual(commands("unit-tests").splitlines().count(
                 f"cargo test --locked {matrix} {flags}"), 1)
         self.assertIn(f"cargo fmt {matrix} -- --check", commands("lint"))
-        self.assertIn(f"cargo clippy --locked {matrix} --all-targets --all-features -- -D warnings",
-                      commands("lint"))
+        for flags in ("--no-default-features", "--all-features"):
+            self.assertIn(f"cargo clippy --locked {matrix} --all-targets {flags} -- -D warnings",
+                          commands("lint"))
         proof = "--manifest-path qa/managed-supervision/Cargo.toml"
         self.assertEqual(commands("unit-tests").splitlines().count(f"cargo test --locked {proof}"), 1)
         self.assertIn(f"cargo fmt {proof} -- --check", commands("lint"))
