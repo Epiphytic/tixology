@@ -3646,3 +3646,6 @@ fn protected_claim_policy_refuses_edits_during_retained_or_legacy_review() {
         );
     }
 }
+
+#[path = "authority/managed_commands.rs"]
+mod managed_commands;
