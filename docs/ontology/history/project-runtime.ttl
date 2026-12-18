@@ -575,3 +575,26 @@ tx:managedControlQualification a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/managed_commands.py>,
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/rdf_stage.py>,
         <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/test_split_qa.py> .
+
+tx:history tx:includes tx:managedPtySessionsChange .
+
+tx:managedPtySessionsChange a tx:PullRequest ;
+    rdfs:label "feat(runtime): manage private tmux and direct PTY sessions" ;
+    tx:number 534 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/534> ;
+    tx:workItem "plan-52385c604f77ebc96a4c58e6d7fd0e674aa5585c917c2a177779b1520556ff51" ;
+    tx:affects tx:runtime, tx:managedPtySessions, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a local Rust library for direct PTY ownership and authenticated tmux reconnection. Bound input and observation, separate interrupts from text delivery and expose process exit independently of screen output. Require verified pane exit and process group disappearance before session removal. Mark bounded screen captures as truncated when necessary. Include the terminal crate in unit tests and lint. Update both graphs and record the merge of PR 537." ;
+    tx:verification "Eleven integration tests and one unit test passed with TIX_TEST_REQUIRE_TMUX=1 on ARM64 macOS with tmux 3.6b and ARM64 Ubuntu 24.04 with tmux 3.4. All 25 repetitions of the compiled integration suite per host passed in 7.340 seconds on macOS and 9.634 seconds on Ubuntu, totaling 16.974 seconds excluding compilation. Child-written files verified delivery and resize. Tests covered stubborn pane termination, stale process birth, oversized screens, independent process exit, checkpoint mismatch, replaced sockets and ambiguous replies. Seven split QA checks, formatting and strict Clippy on Rust 1.100.1 passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/534/files>,
+        <https://github.com/Epiphytic/tixology/blob/eda68eea3197d3309409bc034f74727db935d48e/docs/managed-services/terminal.md>,
+        <https://github.com/Epiphytic/tixology/blob/eda68eea3197d3309409bc034f74727db935d48e/crates/agent-terminal/tests/terminal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/eda68eea3197d3309409bc034f74727db935d48e/qa/test_split_qa.py>,
+        commit:eda68eea3197d3309409bc034f74727db935d48e .
+
+tx:terminalOwnershipAndResume a tx:Decision ;
+    rdfs:label "Select the terminal backend by supervisor lifetime" ;
+    tx:recordedIn tx:managedPtySessionsChange ;
+    tx:affects tx:managedPtySessions ;
+    rdfs:comment "Use a direct PTY when the supervisor owns the child lifetime. Use tmux when a successor must reconnect. Keep the checkpoint private and require independent command receipts before treating work as complete." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/eda68eea3197d3309409bc034f74727db935d48e/docs/managed-services/terminal.md> .
