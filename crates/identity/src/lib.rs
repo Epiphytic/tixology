@@ -13,6 +13,7 @@ use std::fmt;
 pub mod client;
 pub mod evidence;
 mod jwt;
+pub mod managed_authority;
 pub mod memory_session;
 mod spiffe;
 mod trust;

@@ -73,7 +73,7 @@ pub enum ReplayError {
 }
 
 impl Stream {
-    fn validate(&self) -> Result<(), ReplayError> {
+    pub(crate) fn validate(&self) -> Result<(), ReplayError> {
         if self.generation == 0
             || !valid_token(&self.scope)
             || !valid_subject(&self.subject, &self.scope)

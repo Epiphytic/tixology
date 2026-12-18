@@ -21,6 +21,10 @@ pub struct ReplayWindow {
 }
 
 impl ReplayWindow {
+    pub fn stream(&self) -> &Stream {
+        &self.stream
+    }
+
     pub fn new(stream: Stream, capacity: usize) -> Result<Self, ReplayError> {
         stream.validate()?;
         if !(1..=MAX_STREAM_RECORDS).contains(&capacity) {
