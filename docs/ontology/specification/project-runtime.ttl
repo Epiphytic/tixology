@@ -544,7 +544,23 @@ tx:managedModelSessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedCapacityProviders a tx:Capability ;
+    rdfs:label "Reserve scoped capacity and reconcile uncertain provisioning" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:seeAlso tx:managedStaticHosts, tx:managedCommandAuthority, <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/README.md> ;
+    rdfs:comment "Controllers coordinate through one private local SQLite ledger with the same policy. Discover configured provider features and limits. Prefer eligible static capacity and idle enrolled managed resources before new procurement. Recheck each immutable project shortage transactionally and reserve concurrency and integer cost before creation. Separate ledgers cannot coordinate or detect rollback." ;
+    rdfs:comment "Require an operator-signed Provision grant for the provider and a signed intent for each operation. The supervisor supplies trusted time and revocations. Keep up to 1024 shortages, 16384 unexpired requests and 16384 permanent revocations. Revocation overflow blocks mutation. Refuse planning on a blocked ledger, invalid time or a full set of live nonces. At the shortage limit, allow only matching active, uncancelled requests. Pin connector definitions and bind operations to ownership and idempotency keys. Credentials stay inside trusted connectors." ;
+    rdfs:comment "Require the expected host signature over the exact native resource before use. Renewal preserves lifecycle state. Verify drain before resize, destruction or release. For reuse, check the borrower and original managed owner or static host. Keep uncertain effects charged across cancellation, expiry and restart. Reconcile by signed observation only. Exclude cancelled owners from idle reuse and reject repeat reservations for cancelled or absent allocations. Preserve drain and cleanup for existing borrowers. Late cancelled arrivals require cleanup and cannot enroll. The library includes no production connectors." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/operations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/inspection.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedResourceModel a tx:Capability ;
+    rdfs:seeAlso tx:managedCapacityProviders ;
     rdfs:seeAlso tx:managedModelSessions ;
     rdfs:seeAlso tx:managedServiceExecution ;
     rdfs:seeAlso tx:managedStaticHosts ;

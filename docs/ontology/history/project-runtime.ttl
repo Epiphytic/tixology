@@ -868,7 +868,9 @@ tx:history tx:includes tx:managedResilienceQualification .
 
 tx:managedResilienceQualification a tx:PullRequest ;
     rdfs:label "test(agents): qualify supervisor isolation and crash recovery budgets" ;
-    tx:number 550 ; tx:state "open" ;
+    tx:number 550 ; tx:state "merged" ;
+    tx:mergeCommit commit:892fa3d646e4f0e30019954620b33ccf26c21426 ;
+    tx:mergedAt "2026-12-18T10:54:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/550> ;
     tx:workItem "plan-bc6a705634f39d54082869d83decc318faa098df634f25b0a4ca97d916d6cabc" ;
     tx:follows tx:managedSupervisionQualification ;
@@ -882,3 +884,27 @@ tx:managedResilienceQualification a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/test_split_qa.py>,
         <https://github.com/Epiphytic/tixology/blob/1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d/qa/codex_release_registry_native.py>,
         commit:1c94c9eb61d06033a75ceb2ad87fc1ae3cc8590d .
+
+tx:history tx:includes tx:managedCapacityProvidersChange .
+
+tx:managedCapacityProvidersChange a tx:PullRequest ;
+    rdfs:label "feat(provider): reserve scoped capacity and reconcile uncertain provisioning" ;
+    tx:number 551 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/551> ;
+    tx:workItem "plan-897134849d4bd7115c37a6442051dfe269a5d3e8132bf272c3238e93437493e9" ;
+    tx:follows tx:managedStaticHostsChange, tx:managedCommandAuthorityChange ;
+    tx:affects tx:managedResourceModel, tx:managedCapacityProviders, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a shared local ledger for signed provider reservations, enrollment, reuse and reconciliation. Check cost, concurrency and ownership across competing controllers. Include the crate in unit tests and lint. Update both graphs and record the merge of PR 550." ;
+    tx:verification "Nine active tests passed on each of macOS and Linux. Tests covered blocked and full ledgers, rejection of cancelled idle capacity and fresh reservation after verified cleanup. Formatting, strict Clippy and split QA passed. A separate release-mode profile took 1.195 seconds for 256 reservations including signing and confirmed saturation at 256 slots and 1280 cost units. Tests used synthetic connectors only." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/551/files>,
+        <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/src/store.rs>,
+        commit:26a80d65cd2deb00b95244665c88e93e750f9c3e .
+
+tx:retainUncertainProviderCharges a tx:Decision ;
+    rdfs:label "Retain capacity charges until the original effect is resolved" ;
+    tx:recordedIn tx:managedCapacityProvidersChange ;
+    tx:affects tx:managedCapacityProviders ;
+    rdfs:comment "A lost response can hide a completed or delayed allocation. Inspect the original operation without sending it again. Accept absence only when the connector guarantees that the operation cannot create capacity later." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/README.md> .

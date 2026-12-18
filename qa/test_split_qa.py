@@ -67,7 +67,7 @@ class SplitQA(unittest.TestCase):
             "managed-workflows,managed-templates"
         )
         self.assertEqual(commands("unit-tests").splitlines().count(combined), 1)
-        for crate in ("agent-journal", "agent-services", "agent-host", "agent-upgrade", "agent-router", "agent-router-cli", "agent-command-cli", "agent-status-cli", "agent-exec", "agent-terminal", "agent-adapters", "agent-transport", "agent-session", "agent-capture", "agent-screen-cli", "agent-rollout", "agent-pool", "agent-supervisor", "agent-supervisor-broker", "agentd"):
+        for crate in ("agent-journal", "agent-services", "agent-host", "agent-upgrade", "agent-router", "agent-router-cli", "agent-command-cli", "agent-status-cli", "agent-exec", "agent-terminal", "agent-adapters", "agent-transport", "agent-session", "agent-capture", "agent-screen-cli", "agent-rollout", "agent-pool", "agent-provider", "agent-supervisor", "agent-supervisor-broker", "agentd"):
             manifest = f"--manifest-path crates/{crate}/Cargo.toml"
             self.assertIn(f"cargo test --locked {manifest}", commands("unit-tests"))
             self.assertIn(f"cargo fmt {manifest} -- --check", commands("lint"))
