@@ -1,6 +1,7 @@
 //! Bind the durable input queue, live Tix authority and native transport.
 
 mod authority;
+pub mod capture;
 mod process;
 
 pub use authority::{AuthorityConfig, ClaimBinding, TixAuthority};
@@ -24,6 +25,8 @@ pub enum Error {
     Recovery,
     #[error("session recovery storage failed")]
     RecoveryIo(#[from] std::io::Error),
+    #[error("capture setup refused or unavailable")]
+    Capture,
     #[error(transparent)]
     Queue(#[from] tixology_agent_adapters::Error),
 }

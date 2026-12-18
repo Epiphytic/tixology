@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 tixology-agent-adapters = { path = "../agent-adapters" }
+tixology-agent-capture = { path = "../agent-capture" }
+tixology-workflow = { path = "../workflow", features = ["managed-events"] }
 tixology-agent-transport = { path = "../agent-transport" }
 tixology = { path = "../.." }
 libc = "0.2"
@@ -20,3 +22,6 @@ thiserror = "2"
 
 tempfile = "3"
 tixology-identity = { path = "../identity" }
+
+[dev-dependencies]
+rusqlite = { version = "0.40", features = ["bundled"] }
