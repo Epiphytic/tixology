@@ -1,9 +1,9 @@
-use sha2::{Digest, Sha256};
+#[path = "scoped_defaults/recreated.rs"]
+mod recreated;
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
-    time::UNIX_EPOCH,
 };
 
 const PUBLIC: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
@@ -60,8 +60,13 @@ impl Fixture {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        assert!(
+            output.status.success(),
+            "fixture Git command failed (exit code {:?})",
+            output.status.code()
+        );
+        String::from_utf8(output.stdout)
+            .unwrap_or_else(|_| panic!("Git returned invalid fixture metadata"))
     }
 
     fn command(&self, cwd: &Path, args: &[&str]) -> Command {
@@ -86,47 +91,18 @@ impl Fixture {
         self.command(cwd, args).output().unwrap()
     }
 
-    fn bind(&self, scope: &str, git_dir: &Path, top: &Path, profile: &str) {
-        let mut digest = Sha256::new();
-        digest.update(format!("{scope}\0"));
-        digest.update(
-            fs::canonicalize(git_dir)
-                .unwrap()
-                .as_os_str()
-                .as_encoded_bytes(),
-        );
-        let metadata = fs::metadata(git_dir).unwrap();
-        if let Ok(created) = metadata.created() {
-            digest.update(b"\0birth\0");
-            digest.update(
-                created
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-                    .to_be_bytes(),
-            );
-        } else {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::MetadataExt;
-                digest.update(b"\0inode\0");
-                digest.update(metadata.dev().to_be_bytes());
-                digest.update(metadata.ino().to_be_bytes());
-            }
-        }
-        if scope == "worktree" {
-            digest.update(b"\0");
-            digest.update(
-                fs::canonicalize(top)
-                    .unwrap()
-                    .as_os_str()
-                    .as_encoded_bytes(),
-            );
-        }
+    fn bind(
+        &self,
+        scope: &str,
+        git_dir: &Path,
+        top: &Path,
+        profile: &str,
+    ) -> recreated::ScopeIdentity {
+        let identity = recreated::identify(scope, git_dir, top);
         let path = self
             .root
             .join("tixology/scopes")
-            .join(format!("{}.json", hex::encode(digest.finalize())));
+            .join(format!("{}.json", hex::encode(identity.digest)));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut binding = serde_json::json!({
             "origin": "http://127.0.0.1:1",
@@ -138,6 +114,7 @@ impl Fixture {
             binding["checkout_root"] = serde_json::json!(fs::canonicalize(top).unwrap());
         }
         fs::write(path, binding.to_string()).unwrap();
+        identity
     }
 }
 
@@ -245,30 +222,7 @@ fn workspace_probe_returns_only_local_worktree_metadata() {
 
 #[test]
 fn recreated_worktree_requires_new_enrollment() {
-    let fixture = Fixture::new();
-    let common = fixture.checkout.join(".git");
-    fixture.bind(
-        "repository",
-        &common,
-        &fixture.checkout,
-        "fixture-maintainer",
-    );
-    fixture.bind(
-        "worktree",
-        &common.join("worktrees/linked"),
-        &fixture.linked,
-        "fixture-worker",
-    );
-    fixture.git(&["worktree", "remove", fixture.linked.to_str().unwrap()]);
-    fixture.git(&[
-        "worktree",
-        "add",
-        "--detach",
-        fixture.linked.to_str().unwrap(),
-    ]);
-    fs::create_dir_all(fixture.linked.join("nested/src")).unwrap();
-    let output = fixture.cli(&fixture.linked, &["pubkey"]);
-    assert!(stderr(output).contains("unconfigured linked worktree"));
+    recreated::assert_new_enrollment_required();
 }
 
 #[test]
