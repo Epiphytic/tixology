@@ -1,10 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    fs::{self, File, Metadata, OpenOptions, Permissions},
-    io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
-};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use tixology::execution_capabilities::WorkerSelection;
@@ -15,7 +9,6 @@ use crate::{
     token,
 };
 
-const MAX_SNAPSHOT: usize = 3 * 1024 * 1024;
 pub(crate) const MAX_QUEUE: usize = 128;
 pub(crate) const MAX_NAMED: usize = 256;
 pub(crate) const MAX_RATE: u16 = 1024;
@@ -79,135 +72,20 @@ pub(crate) struct Snapshot {
     pub(crate) checkpoint: Signed<Checkpoint>,
 }
 
-pub(crate) struct Store {
-    root: PathBuf,
-    directory: File,
-    _lock: File,
-    snapshot_id: Option<(u64, u64)>,
-}
-
-impl Store {
-    pub(crate) fn lock(root: &Path) -> Result<Self> {
-        if !root.is_absolute()
-            || root.canonicalize().map_err(|_| Error::Invalid)?.as_os_str() != root.as_os_str()
-        {
-            return Err(Error::Invalid);
-        }
-        let directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-            .open(root)
-            .map_err(|_| Error::Storage)?;
-        let info = directory.metadata().map_err(|_| Error::Storage)?;
-        if info.uid() != uid() || info.mode() & 0o7777 != 0o700 {
-            return Err(Error::Invalid);
-        }
-        for ancestor in root.ancestors().skip(1) {
-            let info = fs::symlink_metadata(ancestor).map_err(|_| Error::Invalid)?;
-            if !info.is_dir()
-                || (info.uid() != uid() && info.uid() != 0)
-                || (info.mode() & 0o022 != 0 && (info.uid() != 0 || info.mode() & 0o1000 == 0))
-            {
-                return Err(Error::Invalid);
-            }
-        }
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(root.join("lock"))
-            .map_err(|_| Error::Storage)?;
-        if !private(&lock.metadata().map_err(|_| Error::Storage)?) {
-            return Err(Error::Invalid);
-        }
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => return Err(Error::Busy),
-            Err(std::fs::TryLockError::Error(_)) => return Err(Error::Storage),
-        }
-        Ok(Self {
-            root: root.to_owned(),
-            directory,
-            _lock: lock,
-            snapshot_id: None,
-        })
-    }
-
-    pub(crate) fn read(&mut self) -> Result<Option<Vec<u8>>> {
-        let file = match OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.root.join("state.json"))
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(_) => return Err(Error::Storage),
-        };
-        let info = file.metadata().map_err(|_| Error::Storage)?;
-        if !private(&info) || info.len() > MAX_SNAPSHOT as u64 {
-            return Err(Error::Integrity);
-        }
-        let mut bytes = Vec::new();
-        file.take(MAX_SNAPSHOT as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::Storage)?;
-        if bytes.len() > MAX_SNAPSHOT {
-            return Err(Error::Integrity);
-        }
-        self.snapshot_id = Some(file_id(&info));
-        Ok(Some(bytes))
-    }
-
-    pub(crate) fn persist(&mut self, bytes: &[u8]) -> Result<()> {
-        if bytes.len() > MAX_SNAPSHOT {
-            return Err(Error::Capacity);
-        }
-        let directory = self.directory.metadata().map_err(|_| Error::Storage)?;
-        let named = fs::symlink_metadata(&self.root).map_err(|_| Error::Storage)?;
-        if !named.is_dir() || file_id(&directory) != file_id(&named) {
-            return Err(Error::Integrity);
-        }
-        let path = self.root.join("state.json");
-        let prior = match fs::symlink_metadata(&path) {
-            Ok(info) if private(&info) => Some(file_id(&info)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            _ => return Err(Error::Integrity),
-        };
-        if prior != self.snapshot_id {
-            return Err(Error::Integrity);
-        }
-        let mut file = tempfile::Builder::new()
-            .prefix(".pool-")
-            .permissions(Permissions::from_mode(0o600))
-            .tempfile_in(&self.root)
-            .map_err(|_| Error::Storage)?;
-        file.write_all(bytes).map_err(|_| Error::Storage)?;
-        file.as_file().sync_all().map_err(|_| Error::Storage)?;
-        let identity = file_id(&file.as_file().metadata().map_err(|_| Error::Storage)?);
-        if prior.is_some() {
-            file.persist(&path).map_err(|_| Error::Storage)?;
-        } else {
-            file.persist_noclobber(&path).map_err(|_| Error::Storage)?;
-        }
-        self.directory.sync_all().map_err(|_| Error::Storage)?;
-        self.snapshot_id = Some(identity);
-        Ok(())
-    }
-}
-
 pub(crate) fn encode(snapshot: &Snapshot) -> Result<(Vec<u8>, Anchor)> {
     let bytes = serde_json::to_vec(snapshot).map_err(|_| Error::Storage)?;
     let anchor = anchor(snapshot, &bytes)?;
     Ok((bytes, anchor))
 }
 
+pub(crate) fn snapshot_digest(bytes: &[u8]) -> [u8; 32] {
+    digest(b"tixology/agent-pool/snapshot/v1\0", bytes)
+}
+
 pub(crate) fn anchor(snapshot: &Snapshot, bytes: &[u8]) -> Result<Anchor> {
     Ok(Anchor {
         sequence: snapshot.state.sequence,
-        snapshot_digest: digest(b"tixology/agent-pool/snapshot/v1\0", bytes),
+        snapshot_digest: snapshot_digest(bytes),
         registry: snapshot
             .checkpoint
             .value
@@ -384,17 +262,4 @@ struct HostWork {
 struct Reservation {
     revision: u64,
     budget: Budget,
-}
-
-fn uid() -> u32 {
-    // SAFETY: geteuid has no arguments or memory preconditions.
-    unsafe { libc::geteuid() }
-}
-
-fn private(info: &Metadata) -> bool {
-    info.is_file() && info.uid() == uid() && info.mode() & 0o7777 == 0o600 && info.nlink() == 1
-}
-
-fn file_id(info: &Metadata) -> (u64, u64) {
-    (info.dev(), info.ino())
 }

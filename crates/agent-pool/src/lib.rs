@@ -1,17 +1,19 @@
 //! Persistent custody and scheduling for one enrolled host. A reservation
 //! does not launch a process or settle a broker claim.
 
+mod files;
 mod release;
 mod schedule;
 mod store;
 
+use files::Store;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
 };
-use store::{Phase, Slot, Snapshot, State, Store};
+use store::{Phase, Slot, Snapshot, State};
 use tixology_agent_host::{
     Budget, Capacity, Checkpoint, CheckpointAnchor, Registry, Runtime, Signed,
     placement::{ClaimOutcome, ClaimReceipt, ClaimRequest, ExactClaim, LiveView},
@@ -176,6 +178,7 @@ pub struct Status {
 pub enum ProofKind {
     Completed,
     ClaimAbsent,
+    NeverStartedAndSettled,
     Revoked,
     Cleaned,
 }
@@ -214,7 +217,7 @@ impl<A: DurableAuthority> Pool<A> {
     ) -> Result<Self> {
         validate_policy(&policy)?;
         let mut store = Store::lock(root)?;
-        if store.read()?.is_some() || authority.anchor()?.is_some() {
+        if authority.anchor()?.is_some() || store.read()?.is_some() || store.has_candidate()? {
             return Err(Error::Integrity);
         }
         let mut entropy = [0; 16];
@@ -246,8 +249,10 @@ impl<A: DurableAuthority> Pool<A> {
             checkpoint,
         };
         let (bytes, anchor) = store::encode(&snapshot)?;
-        store.persist(&bytes)?;
+        let candidate = store.stage(&bytes, &anchor)?;
         authority.advance_anchor(None, &anchor)?;
+        store.promote(&anchor, candidate)?;
+        store.prune(anchor.sequence)?;
         Ok(Self {
             authority,
             store,
@@ -261,9 +266,20 @@ impl<A: DurableAuthority> Pool<A> {
     pub fn open(root: &Path, policy: Policy, mut authority: A, now: u64) -> Result<Self> {
         validate_policy(&policy)?;
         let mut store = Store::lock(root)?;
-        let bytes = store.read()?.ok_or(Error::Integrity)?;
-        let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| Error::Integrity)?;
         let anchor = authority.anchor()?.ok_or(Error::Integrity)?;
+        let (bytes, candidate) = match store.read()? {
+            Some(bytes) if store::snapshot_digest(&bytes) == anchor.snapshot_digest => {
+                (bytes, None)
+            }
+            _ => {
+                let (bytes, id) = store.read_candidate(&anchor)?.ok_or(Error::Integrity)?;
+                if store::snapshot_digest(&bytes) != anchor.snapshot_digest {
+                    return Err(Error::Integrity);
+                }
+                (bytes, Some(id))
+            }
+        };
+        let snapshot: Snapshot = serde_json::from_slice(&bytes).map_err(|_| Error::Integrity)?;
         if snapshot.schema != 1
             || snapshot.state.policy != policy
             || store::anchor(&snapshot, &bytes)? != anchor
@@ -275,6 +291,10 @@ impl<A: DurableAuthority> Pool<A> {
         }
         let registry = store::verified_registry(&policy, &snapshot.checkpoint, &anchor, now)?;
         store::check_state(&snapshot.state, &registry)?;
+        if let Some(id) = candidate {
+            store.promote(&anchor, id)?;
+        }
+        store.prune(anchor.sequence)?;
         let mut pool = Self {
             authority,
             store,
@@ -356,8 +376,10 @@ impl<A: DurableAuthority> Pool<A> {
             }
             store::check_state(state, &self.registry)?;
             let (bytes, anchor) = store::encode(&self.snapshot)?;
-            self.store.persist(&bytes)?;
+            let candidate = self.store.stage(&bytes, &anchor)?;
             self.authority.advance_anchor(Some(&self.anchor), &anchor)?;
+            self.store.promote(&anchor, candidate)?;
+            self.store.prune(anchor.sequence)?;
             self.anchor = anchor;
             Ok(())
         })();
@@ -428,7 +450,7 @@ pub(crate) fn operation_id(state: &State, serial: u64, task: &str) -> Result<Str
     ))
     .map_err(|_| Error::Integrity)?;
     Ok(hex::encode(digest(
-        b"tixology/agent-pool/lease/v1 ",
+        b"tixology/agent-pool/lease/v1\0",
         &fields,
     )))
 }

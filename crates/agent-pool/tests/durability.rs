@@ -1,13 +1,13 @@
 mod common;
 
-use common::{Fixture, NOW, proofs};
+use common::{AnchorFailure, Fixture, NOW, accepted, proofs, signed_proof};
 use std::{
     fs,
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
 };
 use tixology_agent_host::placement::{ClaimOutcome, ClaimRequest, LiveView};
-use tixology_agent_pool::{Broker, Candidate, Error, IdentityMode};
+use tixology_agent_pool::{Broker, Candidate, Error, IdentityMode, ProofKind};
 
 #[test]
 fn pending_custody_is_durable_before_dispatch_and_held_on_reopen() {
@@ -185,4 +185,201 @@ fn lost_connectivity_after_acceptance_commit_holds_without_wake() {
     ));
     assert_eq!(pool.status(NOW).unwrap().held, 1);
     assert!(pool.custody(ticket.operation_id()).unwrap().claim.is_some());
+}
+
+#[test]
+fn recovers_the_anchored_snapshot_when_cas_did_not_commit() {
+    recovered_cas(AnchorFailure::Before, false);
+}
+
+#[test]
+fn recovers_the_new_snapshot_when_cas_committed_before_the_reply_was_lost() {
+    recovered_cas(AnchorFailure::After, true);
+}
+
+fn recovered_cas(failure: AnchorFailure, committed: bool) {
+    struct NoDispatch;
+    impl Broker for NoDispatch {
+        fn live(&mut self, _: &str) -> LiveView {
+            LiveView {
+                now_ms: NOW,
+                connected: true,
+                quarantined: false,
+            }
+        }
+        fn claim(&mut self, _: &ClaimRequest) -> ClaimOutcome {
+            panic!("claim dispatched after an uncertain anchor CAS");
+        }
+    }
+
+    let fixture = Fixture::new();
+    let mut pool = fixture.create();
+    pool.scale(1, NOW).unwrap();
+    let ticket = fixture.ticket(&mut pool, "cas", IdentityMode::Pooled, NOW);
+    fixture.fail_anchor(failure);
+    assert!(matches!(
+        fixture.pickup_with(&mut pool, &ticket, "cas", 1, &mut NoDispatch),
+        Err(Error::Storage)
+    ));
+    assert!(matches!(pool.status(NOW), Err(Error::Held)));
+    drop(pool);
+
+    let mut pool = fixture.open(NOW + 1).unwrap();
+    let status = pool.status(NOW + 1).unwrap();
+    if committed {
+        assert_eq!(status.held, 1);
+        assert_eq!(status.waiting, 0);
+        assert_eq!(pool.available(NOW + 1).unwrap().slots, 7);
+        let binding = pool.custody(ticket.operation_id()).unwrap().clone();
+        assert_eq!(
+            pool.held_request(&binding).unwrap().exact.operation_id,
+            ticket.operation_id()
+        );
+        pool.finish(&binding, &proofs(&binding, NOW + 1), NOW + 1)
+            .unwrap();
+    } else {
+        assert_eq!(status.held, 0);
+        assert_eq!(status.waiting, 1);
+        assert_eq!(pool.available(NOW + 1).unwrap().slots, 8);
+        fixture
+            .pickup(&mut pool, &ticket, "cas", 1, NOW + 1, false)
+            .unwrap();
+    }
+}
+
+#[test]
+fn expired_capacity_and_confirmed_never_started_settlement_release_a_held_claim() {
+    let fixture = Fixture::new();
+    let mut pool = fixture.create();
+    pool.scale(1, NOW).unwrap();
+    let ticket = fixture.ticket(&mut pool, "unlaunched", IdentityMode::Pooled, NOW);
+    assert!(matches!(
+        fixture.pickup(&mut pool, &ticket, "unlaunched", 1, NOW, true),
+        Err(Error::Held)
+    ));
+    let absent = pool.custody(ticket.operation_id()).unwrap().clone();
+    drop(pool);
+
+    let stale = NOW + 60_000;
+    let mut pool = fixture.open(stale).unwrap();
+    assert!(matches!(pool.available(stale), Err(Error::Registry)));
+    assert!(matches!(pool.scale(0, stale), Err(Error::Capacity)));
+    let request = pool.held_request(&absent).unwrap();
+    let matched = pool
+        .reconcile_claim(&absent, accepted(&request, NOW), stale)
+        .unwrap();
+    assert!(matches!(
+        pool.finish(&absent, &proofs(&absent, stale), stale),
+        Err(Error::Held)
+    ));
+    assert!(matches!(
+        pool.finish(&matched, &proofs(&absent, stale), stale),
+        Err(Error::Signature)
+    ));
+
+    let stale_proofs = [
+        signed_proof(&matched, ProofKind::Revoked, stale - 2),
+        signed_proof(&matched, ProofKind::NeverStartedAndSettled, stale - 1),
+        signed_proof(&matched, ProofKind::Cleaned, stale),
+    ];
+    assert!(matches!(
+        pool.finish(&matched, &stale_proofs, stale),
+        Err(Error::Signature)
+    ));
+    let wrong_order = [
+        signed_proof(&matched, ProofKind::Revoked, stale + 1),
+        signed_proof(&matched, ProofKind::NeverStartedAndSettled, stale),
+        signed_proof(&matched, ProofKind::Cleaned, stale + 2),
+    ];
+    assert!(matches!(
+        pool.finish(&matched, &wrong_order, stale + 2),
+        Err(Error::Signature)
+    ));
+    let new_proofs = [
+        signed_proof(&matched, ProofKind::Revoked, stale),
+        signed_proof(&matched, ProofKind::NeverStartedAndSettled, stale + 1),
+        signed_proof(&matched, ProofKind::Cleaned, stale + 2),
+    ];
+    pool.finish(&matched, &new_proofs, stale + 2).unwrap();
+    assert!(matches!(pool.available(stale + 2), Err(Error::Registry)));
+    assert!(pool.custody(ticket.operation_id()).is_none());
+    pool.scale(0, stale + 2).unwrap();
+}
+
+#[test]
+fn supervisor_can_cancel_an_unplaceable_predecessor_without_reordering_live_work() {
+    struct Offline;
+    impl Broker for Offline {
+        fn live(&mut self, _: &str) -> LiveView {
+            LiveView {
+                now_ms: NOW,
+                connected: false,
+                quarantined: false,
+            }
+        }
+        fn claim(&mut self, _: &ClaimRequest) -> ClaimOutcome {
+            panic!("unplaceable candidate dispatched");
+        }
+    }
+    let fixture = Fixture::new();
+    let mut pool = fixture.create();
+    pool.scale(1, NOW).unwrap();
+    let first = fixture.ticket(&mut pool, "unplaceable", IdentityMode::Ephemeral, NOW);
+    let second = fixture.ticket(&mut pool, "eligible", IdentityMode::Ephemeral, NOW);
+    assert!(matches!(
+        fixture.pickup_with(&mut pool, &first, "unplaceable", 1, &mut Offline),
+        Err(Error::Placement)
+    ));
+    assert!(matches!(
+        fixture.pickup(&mut pool, &second, "eligible", 2, NOW, false),
+        Err(Error::Fairness)
+    ));
+    pool.cancel(&first, NOW).unwrap();
+    fixture
+        .pickup(&mut pool, &second, "eligible", 2, NOW, false)
+        .unwrap();
+}
+
+#[test]
+fn delayed_cas_can_select_the_earlier_candidate_after_another_is_staged() {
+    let fixture = Fixture::new();
+    let mut pool = fixture.create();
+    fixture.fail_anchor(AnchorFailure::Before);
+    assert!(matches!(pool.scale(1, NOW + 1), Err(Error::Storage)));
+    drop(pool);
+
+    let mut pool = fixture.open(NOW + 2).unwrap();
+    assert_eq!(pool.status(NOW + 2).unwrap().installed, 0);
+    fixture.fail_anchor(AnchorFailure::DelayedPrevious);
+    assert!(matches!(pool.scale(2, NOW + 3), Err(Error::Storage)));
+    drop(pool);
+
+    let pool = fixture.open(NOW + 4).unwrap();
+    assert_eq!(pool.status(NOW + 4).unwrap().installed, 1);
+}
+
+#[test]
+fn a_live_pickup_must_enter_hold_before_never_started_settlement() {
+    let fixture = Fixture::new();
+    let mut pool = fixture.create();
+    pool.scale(1, NOW).unwrap();
+    let ticket = fixture.ticket(&mut pool, "launch-refused", IdentityMode::Ephemeral, NOW);
+    let pickup = fixture
+        .pickup(&mut pool, &ticket, "launch-refused", 1, NOW, false)
+        .unwrap();
+    let binding = &pickup.binding;
+    let closure = [
+        signed_proof(binding, ProofKind::Revoked, NOW + 2),
+        signed_proof(binding, ProofKind::NeverStartedAndSettled, NOW + 3),
+        signed_proof(binding, ProofKind::Cleaned, NOW + 4),
+    ];
+    assert!(matches!(
+        pool.finish(binding, &closure, NOW + 4),
+        Err(Error::Held)
+    ));
+    assert_eq!(pool.status(NOW + 4).unwrap().busy, 1);
+    pool.hold_custody(binding, NOW + 2).unwrap();
+    assert_eq!(pool.status(NOW + 2).unwrap().held, 1);
+    pool.finish(binding, &closure, NOW + 4).unwrap();
+    assert_eq!(pool.available(NOW + 4).unwrap().slots, 8);
 }

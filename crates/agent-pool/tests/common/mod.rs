@@ -31,22 +31,53 @@ fn actor(n: u8) -> String {
     public_key(&key(n)).unwrap()
 }
 
+#[derive(Clone, Copy)]
+pub enum AnchorFailure {
+    Before,
+    After,
+    DelayedPrevious,
+}
+
 #[derive(Clone, Default)]
-pub struct Authority(Arc<Mutex<Option<Anchor>>>);
+pub struct Authority {
+    anchor: Arc<Mutex<Option<Anchor>>>,
+    failure: Arc<Mutex<Option<AnchorFailure>>>,
+    pending: Arc<Mutex<Option<Anchor>>>,
+}
 impl DurableAuthority for Authority {
     fn anchor(&mut self) -> Result<Option<Anchor>> {
-        Ok(self.0.lock().unwrap().clone())
+        Ok(self.anchor.lock().unwrap().clone())
     }
     fn sign_checkpoint(&mut self, checkpoint: Checkpoint) -> Result<Signed<Checkpoint>> {
         sign_checkpoint(&key(1), checkpoint).map_err(|_| Error::Signature)
     }
     fn advance_anchor(&mut self, previous: Option<&Anchor>, next: &Anchor) -> Result<()> {
-        let mut anchor = self.0.lock().unwrap();
+        let mut anchor = self.anchor.lock().unwrap();
         if anchor.as_ref() != previous {
             return Err(Error::Integrity);
         }
-        *anchor = Some(next.clone());
-        Ok(())
+        let failure = self.failure.lock().unwrap().take();
+        match failure {
+            Some(AnchorFailure::Before) => {
+                *self.pending.lock().unwrap() = Some(next.clone());
+                Err(Error::Storage)
+            }
+            Some(AnchorFailure::DelayedPrevious) => {
+                let delayed = self.pending.lock().unwrap().take().unwrap();
+                assert_eq!(delayed.sequence, next.sequence);
+                assert_ne!(delayed.snapshot_digest, next.snapshot_digest);
+                *anchor = Some(delayed);
+                Err(Error::Storage)
+            }
+            Some(AnchorFailure::After) => {
+                *anchor = Some(next.clone());
+                Err(Error::Storage)
+            }
+            None => {
+                *anchor = Some(next.clone());
+                Ok(())
+            }
+        }
     }
 }
 
@@ -273,6 +304,10 @@ impl Fixture {
         pool.pickup(ticket, &placement, &view, broker)
     }
 
+    pub fn fail_anchor(&self, failure: AnchorFailure) {
+        *self.authority.failure.lock().unwrap() = Some(failure);
+    }
+
     pub fn open(&self, now: u64) -> Result<Pool<Authority>> {
         Pool::open(
             &self.root.path().canonicalize().unwrap(),
@@ -299,21 +334,25 @@ impl Broker for FixtureBroker {
         if self.uncertain {
             return ClaimOutcome::Uncertain;
         }
-        let token = format!(
-            "{:x}",
-            Sha256::digest(request.exact.operation_id.as_bytes())
-        );
-        ClaimOutcome::Accepted(ClaimReceipt {
-            task: ClaimedTask {
-                id: request.task.clone(),
-                path: request.exact.path.clone(),
-            },
-            generation: format!("{:x}", Sha256::digest(request.exact.grant.as_bytes())),
-            claim_id: format!("{:x}", Sha256::digest(token.as_bytes())),
-            token,
-            claim_grant_id: request.exact.grant.clone(),
-            expires_at: self.now / 1000 + 15,
-        })
+        ClaimOutcome::Accepted(accepted(request, self.now))
+    }
+}
+
+pub fn accepted(request: &ClaimRequest, now: u64) -> ClaimReceipt {
+    let token = format!(
+        "{:x}",
+        Sha256::digest(request.exact.operation_id.as_bytes())
+    );
+    ClaimReceipt {
+        task: ClaimedTask {
+            id: request.task.clone(),
+            path: request.exact.path.clone(),
+        },
+        generation: format!("{:x}", Sha256::digest(request.exact.grant.as_bytes())),
+        claim_id: format!("{:x}", Sha256::digest(token.as_bytes())),
+        token,
+        claim_grant_id: request.exact.grant.clone(),
+        expires_at: now / 1000 + 15,
     }
 }
 
@@ -327,17 +366,19 @@ pub fn proofs(binding: &Binding, now: u64) -> [SignedProof; 3] {
             ProofKind::Cleaned,
         ]
     })
-    .map(|kind| {
-        let value = Proof {
-            binding: binding.clone(),
-            kind,
-            at_ms: now,
-        };
-        let n = if kind == ProofKind::Cleaned { 2 } else { 1 };
-        let authorization = sign_request(&key(n), value.request(&actor(n)).unwrap()).unwrap();
-        SignedProof {
-            value,
-            authorization,
-        }
-    })
+    .map(|kind| signed_proof(binding, kind, now))
+}
+
+pub fn signed_proof(binding: &Binding, kind: ProofKind, at_ms: u64) -> SignedProof {
+    let value = Proof {
+        binding: binding.clone(),
+        kind,
+        at_ms,
+    };
+    let n = if kind == ProofKind::Cleaned { 2 } else { 1 };
+    let authorization = sign_request(&key(n), value.request(&actor(n)).unwrap()).unwrap();
+    SignedProof {
+        value,
+        authorization,
+    }
 }

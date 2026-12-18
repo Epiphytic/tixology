@@ -78,9 +78,27 @@ impl<A: DurableAuthority> Pool<A> {
         })
     }
 
+    /// Keep an accepted assignment in custody when the supervisor declines
+    /// or cannot verify launch. Holding does not prove it never started.
+    pub fn hold_custody(&mut self, binding: &Binding, now: u64) -> Result<()> {
+        self.clock(now)?;
+        let index = self.index(binding)?;
+        let lease = self.snapshot.state.slots[index]
+            .custody
+            .as_mut()
+            .ok_or(Error::Held)?;
+        if lease.phase != Phase::Held {
+            lease.phase = Phase::Held;
+            lease.observed_at = now;
+            self.persist(now)?;
+        }
+        Ok(())
+    }
+
     /// Verify completion and revocation for an accepted lease, or revocation
-    /// followed by positive claim absence for an unresolved attempt. Require
-    /// host-signed cleanup last. All proofs bind the exact reservation.
+    /// followed by positive claim absence for an unresolved attempt. A held
+    /// accepted lease may instead prove revocation and never-started settlement.
+    /// Host-signed cleanup is last. Each proof binds the exact reservation.
     pub fn finish(&mut self, binding: &Binding, proofs: &[SignedProof; 3], now: u64) -> Result<()> {
         self.clock(now)?;
         let state = &self.snapshot.state;
@@ -88,7 +106,18 @@ impl<A: DurableAuthority> Pool<A> {
         let lease = state.slots[index].custody.as_ref().ok_or(Error::Held)?;
         let host = self.registry.host(&binding.host).ok_or(Error::Registry)?;
         let kinds = if binding.claim.is_some() {
-            [ProofKind::Completed, ProofKind::Revoked, ProofKind::Cleaned]
+            if proofs[1].value.kind == ProofKind::NeverStartedAndSettled {
+                if lease.phase != Phase::Held {
+                    return Err(Error::Held);
+                }
+                [
+                    ProofKind::Revoked,
+                    ProofKind::NeverStartedAndSettled,
+                    ProofKind::Cleaned,
+                ]
+            } else {
+                [ProofKind::Completed, ProofKind::Revoked, ProofKind::Cleaned]
+            }
         } else {
             // Revocation fences a late arrival before the broker checks
             // that the original exact request left no lease.

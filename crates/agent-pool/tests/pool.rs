@@ -1,3 +1,4 @@
+#[allow(dead_code)]
 mod common;
 
 use common::{Fixture, NOW, proofs};
@@ -115,7 +116,11 @@ fn concurrent_pickups_stay_within_host_budget_and_scale_to_zero() {
                         false,
                     );
                     match result {
-                        Ok(_) | Err(Error::Capacity) => return,
+                        Ok(_) if i < 8 => return,
+                        Err(Error::Capacity) if i == 8 => return,
+                        Ok(_) | Err(Error::Capacity) => {
+                            panic!("unexpected outcome for contender {i}")
+                        }
                         Err(Error::Fairness) => thread::sleep(Duration::from_millis(1)),
                         Err(error) => panic!("{error}"),
                     }
