@@ -5,7 +5,7 @@ use std::{
     fs,
     time::Instant,
 };
-use tixology_agent_provider::{Adapter, Error, Phase};
+use tixology_agent_provider::{Adapter, Error, Feature, Phase};
 
 #[path = "optional/cloud.rs"]
 mod cloud;
@@ -88,6 +88,12 @@ fn run_matrix() {
     ]);
     let (_directory, path, mut ledger) = ledger(&policy);
     assert_eq!(ledger.discover().len(), 5);
+    let expected = BTreeSet::from([Feature::Create, Feature::Destroy]);
+    for provider in ["cloud", "kube", "vm", "tf"] {
+        assert_eq!(ledger.discover()[provider].features, expected, "{provider}");
+    }
+    let mut cloud_adapter =
+        tixology_agent_cloud::Cloud::new(cloud.clone(), cloud::Transport::default()).unwrap();
     let generic = demand("generic", "linux", 1);
     assert_eq!(ledger.plan(&generic, NOW).unwrap(), ["fleet"]);
     let steal = signed(
@@ -97,7 +103,10 @@ fn run_matrix() {
         "static-first",
         Action::Reserve(generic.clone()),
     );
-    assert!(matches!(ledger.reserve(&steal, NOW), Err(Error::State)));
+    assert!(matches!(
+        cloud_adapter.reserve(&mut ledger, &steal, NOW),
+        Err(Error::State)
+    ));
     let static_choice = signed(
         &policy,
         "fleet",
@@ -114,8 +123,6 @@ fn run_matrix() {
         Some("static:existing")
     );
 
-    let mut cloud_adapter =
-        tixology_agent_cloud::Cloud::new(cloud.clone(), cloud::Transport::default()).unwrap();
     let sparse = signed(
         &policy,
         "cloud",
@@ -128,6 +135,21 @@ fn run_matrix() {
         Err(Error::Invalid)
     ));
     assert!(ledger.allocation("sparse").unwrap().is_none());
+    assert_eq!(ledger.reserve(&sparse, NOW).unwrap().phase, Phase::Reserved);
+    let sparse_create = signed(&policy, "cloud", "sparse", "sparse-create", Action::Create);
+    assert!(matches!(
+        ledger.provision(&sparse_create, NOW, &mut cloud_adapter),
+        Err(Error::Invalid)
+    ));
+    assert_eq!(
+        ledger.allocation("sparse").unwrap().unwrap().phase,
+        Phase::Reserved
+    );
+    let sparse_cancel = signed(&policy, "cloud", "sparse", "sparse-cancel", Action::Cancel);
+    assert_eq!(
+        ledger.lifecycle(&sparse_cancel, NOW).unwrap().phase,
+        Phase::Absent
+    );
     let cloud_reserve = signed(
         &policy,
         "cloud",
@@ -185,18 +207,6 @@ fn run_matrix() {
             tf_fence = Some(row.fence);
         }
     }
-    let unsupported = signed(
-        &policy,
-        "vm",
-        "vm",
-        "vm-resize",
-        Action::Resize { units: 2 },
-    );
-    assert!(
-        ledger
-            .provision(&unsupported, NOW, &mut vm_adapter)
-            .is_err()
-    );
     let missing_review = signed(&policy, "tf", "tf", "tf-no-review", Action::Create);
     assert!(matches!(
         ledger.provision(&missing_review, NOW, &mut tf_adapter),
