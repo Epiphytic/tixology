@@ -3,16 +3,17 @@ use super::*;
 fn config() -> Config {
     Config::parse(
         &json!({"origin":"https://example.test","project":"project","root":"phase",
-           "reporter":"a".repeat(64),"reader":"obs-reader"})
+           "reporter":"a".repeat(64),"observation_prefix":"/task/observations/","reader":"obs-reader"})
         .to_string(),
         "https://example.test",
         "project",
         "phase",
+        "/task/phase/",
     )
     .unwrap()
 }
 fn observation() -> Value {
-    json!({"id":"obs-reader","tree":"task","path":"/task/phase/obs-reader/"})
+    json!({"id":"obs-reader","tree":"task","path":"/task/observations/obs-reader/"})
 }
 fn at_now() -> u64 {
     SystemTime::now()
@@ -128,4 +129,81 @@ fn catchup_does_not_release_old_graph_and_refetches_latest_on_every_view() {
             expected
         );
     }
+}
+
+#[test]
+fn rejects_observation_mapping_without_separate_scope_prefix() {
+    let mapping = json!({"origin":"https://example.test","project":"project","root":"phase",
+        "reporter":"a".repeat(64),"reader":"obs-reader"});
+    assert!(
+        Config::parse(
+            &mapping.to_string(),
+            "https://example.test",
+            "project",
+            "phase",
+            "/task/phase/"
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn refuses_overlapping_roots_and_observation_path_drift() {
+    for prefix in [
+        "/task/phase/",
+        "/task/phase/private/",
+        "/task/",
+        "/task/observations",
+        "/spec/observations/",
+    ] {
+        let mapping = json!({"origin":"https://example.test","project":"project","root":"phase",
+            "reporter":"a".repeat(64),"observation_prefix":prefix,"reader":"obs-reader"});
+        assert!(
+            Config::parse(
+                &mapping.to_string(),
+                "https://example.test",
+                "project",
+                "phase",
+                "/task/phase/"
+            )
+            .is_err()
+        );
+    }
+    let no_probe = config().read(
+        &mut |_| panic!("overlapping root must not trigger observation requests"),
+        "/task/observations/child/",
+        "task",
+    );
+    assert!(no_probe.is_none());
+    let graph = config().read(
+        &mut |request| {
+            assert_eq!(request.route, "/nodes/obs-reader");
+            Ok(json!({"id":"obs-reader","tree":"task","path":"/task/phase/obs-reader/"}))
+        },
+        "/task/phase/",
+        "task",
+    );
+    assert!(graph.is_none());
+}
+
+#[test]
+fn delegated_scope_only_probes_provisioned_observation_leaves() {
+    let mut conf = config();
+    conf.restrict_to_branches(&BTreeSet::from(["/task/phase/".into()]));
+    assert!(
+        conf.read(
+            &mut |_| panic!("out-of-branch observation request"),
+            "/task/phase/",
+            "task"
+        )
+        .is_none()
+    );
+
+    let mut conf = config();
+    conf.restrict_to_branches(&BTreeSet::from([
+        "/task/phase/".into(),
+        "/task/observations/obs-reader/".into(),
+    ]));
+    let now = at_now();
+    assert!(derive(&mut conf, &sample(now), &"a".repeat(64), now).is_some());
 }

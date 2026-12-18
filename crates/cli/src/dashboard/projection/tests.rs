@@ -408,7 +408,7 @@ fn managed_graph_clears_privileged_snapshot_on_revoked_observation_read() {
     let reporter = "a".repeat(64);
     let config = json!({
         "origin":"https://example.test", "project":"project", "root":"phase",
-        "reporter":reporter, "reader":"obs-reader", "supervisor":"obs-supervisor", "operator":"obs-operator"
+        "reporter":reporter, "observation_prefix":"/task/observations/", "reader":"obs-reader", "supervisor":"obs-supervisor", "operator":"obs-operator"
     });
     let mut projection = Projection::new("project", "phase");
     projection.managed_graph = Some(
@@ -417,6 +417,7 @@ fn managed_graph_clears_privileged_snapshot_on_revoked_observation_read() {
             "https://example.test",
             "project",
             "phase",
+            "/task/phase/",
         )
         .unwrap(),
     );
@@ -451,10 +452,12 @@ fn managed_graph_clears_privileged_snapshot_on_revoked_observation_read() {
                     "/nodes/obs-supervisor" if active != "supervisor" => Err(404),
                     "/nodes/obs-reader" if active == "none" => Err(404),
                     "/nodes/obs-supervisor" => {
-                        Ok(node("obs-supervisor", "/task/phase/obs-supervisor/"))
+                        Ok(node("obs-supervisor", "/task/observations/obs-supervisor/"))
                     }
-                    "/nodes/obs-operator" => Ok(node("obs-operator", "/task/phase/obs-operator/")),
-                    "/nodes/obs-reader" => Ok(node("obs-reader", "/task/phase/obs-reader/")),
+                    "/nodes/obs-operator" => {
+                        Ok(node("obs-operator", "/task/observations/obs-operator/"))
+                    }
+                    "/nodes/obs-reader" => Ok(node("obs-reader", "/task/observations/obs-reader/")),
                     "/tasks/obs-operator/turns?after=0"
                     | "/tasks/obs-supervisor/turns?after=0"
                     | "/tasks/obs-reader/turns?after=0" => {

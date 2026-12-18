@@ -102,10 +102,15 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         .ok_or_else(|| input_error("dashboard root path is unavailable"))?;
     viewer.check_path(root_path)?;
     let managed_graph = match env::var("TIX_DASHBOARD_MANAGED_GRAPH") {
-        Ok(value) => Some(
-            managed_graph::Config::parse(&value, origin, project, &args.root)
-                .map_err(input_error)?,
-        ),
+        Ok(value) => {
+            let mut graph =
+                managed_graph::Config::parse(&value, origin, project, &args.root, root_path)
+                    .map_err(input_error)?;
+            if let Viewer::Delegated(_, scope) = &viewer {
+                graph.restrict_to_branches(&scope.branches);
+            }
+            Some(graph)
+        }
         Err(env::VarError::NotPresent) => None,
         Err(_) => return Err(input_error("invalid managed graph observation mapping")),
     };

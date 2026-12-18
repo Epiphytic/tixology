@@ -11,7 +11,7 @@ use std::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::super::{Method, Request, validate_id, workflow_review::lower_hex};
+use super::super::{Method, Request, validate_id, validate_path, workflow_review::lower_hex};
 
 const MAX_CONFIG_BYTES: usize = 4096;
 const MAX_COMMENT_BYTES: usize = 16_384;
@@ -28,6 +28,7 @@ struct Mapping {
     project: String,
     root: String,
     reporter: String,
+    observation_prefix: String,
     reader: Option<String>,
     supervisor: Option<String>,
     operator: Option<String>,
@@ -35,12 +36,15 @@ struct Mapping {
 
 pub(super) struct Config {
     reporter: String,
+    observation_prefix: String,
     scopes: Vec<Observation>,
 }
 
 struct Observation {
     tier: &'static str,
     id: String,
+    path: String,
+    permitted: bool,
     after: u64,
 }
 
@@ -50,6 +54,7 @@ impl Config {
         origin: &str,
         project: &str,
         root: &str,
+        root_path: &str,
     ) -> Result<Self, &'static str> {
         let invalid = "invalid managed graph observation mapping";
         if input.len() > MAX_CONFIG_BYTES {
@@ -60,6 +65,7 @@ impl Config {
             || mapping.project != project
             || mapping.root != root
             || !lower_hex(&mapping.reporter, 64)
+            || !separate_task_branch(root_path, &mapping.observation_prefix)
         {
             return Err(invalid);
         }
@@ -74,7 +80,17 @@ impl Config {
                 if id == root || validate_id(&id).is_err() || !ids.insert(id.clone()) {
                     return Err(invalid);
                 }
-                scopes.push(Observation { tier, id, after: 0 });
+                let path = format!("{}{id}/", mapping.observation_prefix);
+                if validate_path(&path).is_err() {
+                    return Err(invalid);
+                }
+                scopes.push(Observation {
+                    tier,
+                    id,
+                    path,
+                    permitted: true,
+                    after: 0,
+                });
             }
         }
         if scopes.is_empty() {
@@ -82,8 +98,17 @@ impl Config {
         }
         Ok(Self {
             reporter: mapping.reporter,
+            observation_prefix: mapping.observation_prefix,
             scopes,
         })
+    }
+
+    /// A delegated identity can probe only explicitly provisioned branches.
+    /// Server authorization is still checked on every observation read.
+    pub(super) fn restrict_to_branches(&mut self, branches: &BTreeSet<String>) {
+        for scope in &mut self.scopes {
+            scope.permitted = branches.iter().any(|branch| scope.path.starts_with(branch));
+        }
     }
 
     pub(super) fn contains(&self, id: &str) -> bool {
@@ -102,8 +127,12 @@ impl Config {
         root_path: &str,
         ticket: &str,
     ) -> Option<Value> {
-        for scope in &mut self.scopes {
-            match scope.read(read, root_path, ticket, &self.reporter) {
+        if !separate_task_branch(root_path, &self.observation_prefix) {
+            self.clear();
+            return None;
+        }
+        for scope in self.scopes.iter_mut().filter(|scope| scope.permitted) {
+            match scope.read(read, ticket, &self.reporter) {
                 Err(401 | 403 | 404) => scope.after = 0,
                 Ok(result) => return result,
                 Err(_) => {
@@ -120,12 +149,10 @@ impl Observation {
     fn read(
         &mut self,
         read: &mut impl FnMut(Request) -> ReadResult,
-        root_path: &str,
         ticket: &str,
         reporter: &str,
     ) -> Result<Option<Value>, u16> {
-        let path = format!("{root_path}{}/", self.id);
-        check_node(read, &self.id, &path)?;
+        check_node(read, &self.id, &self.path)?;
         for _ in 0..PAGE_BUDGET {
             let page = read(Request::new(
                 Method::GET,
@@ -179,7 +206,7 @@ impl Observation {
             else {
                 return Err(503);
             };
-            check_node(read, &self.id, &path)?;
+            check_node(read, &self.id, &self.path)?;
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .ok()
@@ -214,6 +241,14 @@ impl Observation {
             "nodes":snapshot.nodes, "edges":snapshot.edges,
         }))
     }
+}
+
+fn separate_task_branch(root: &str, observations: &str) -> bool {
+    [root, observations]
+        .into_iter()
+        .all(|path| path.starts_with("/task/") && validate_path(path).is_ok())
+        && !root.starts_with(observations)
+        && !observations.starts_with(root)
 }
 
 fn check_node(
