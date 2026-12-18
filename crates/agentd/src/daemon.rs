@@ -21,6 +21,7 @@ use crate::{
     files::{Config, Desired, Root, SocketPath, valid_id},
     lifecycle::Lifecycle,
     protocol::{self, AgentStatus, CONTROL_TIMEOUT, MAX_CLIENTS, Reply, Request, Status},
+    recovery_guard,
 };
 
 const AGENT_MAILBOX: usize = 4;
@@ -131,9 +132,10 @@ impl Supervisor {
         self.revision = desired.revision;
     }
 
-    fn status(&self) -> Status {
+    fn status(&self, paused: bool) -> Status {
         Status {
             pid: std::process::id(),
+            paused,
             revision: self.revision,
             agents: self
                 .agents
@@ -183,11 +185,8 @@ impl Supervisor {
     }
 }
 
-pub async fn run(root: &Root) -> Result<()> {
-    let _lock = root.lock()?;
+fn activate(root: &Root) -> Result<Supervisor> {
     root.remove_abandoned_snapshot()?;
-    let path = root.socket();
-    SocketPath::remove_stale(&path).await?;
     let desired = root.desired()?;
     let lifecycle = Lifecycle::start(root, &desired.config)?;
     let mut supervisor = Supervisor {
@@ -195,6 +194,37 @@ pub async fn run(root: &Root) -> Result<()> {
         ..Supervisor::default()
     };
     supervisor.apply(desired);
+    Ok(supervisor)
+}
+
+fn recovery_health(root: &Root, supervisor: Option<&Supervisor>, paused: bool) -> Result<Reply> {
+    if !paused {
+        return Err("daemon must be paused for a recovery health check".into());
+    }
+    let config = match root.accepted_desired()? {
+        Some(desired) => desired.config,
+        None => root.config()?,
+    };
+    Lifecycle::validate_start(root, &config)?;
+    let status = supervisor.map_or_else(
+        || Supervisor::default().status(true),
+        |state| state.status(true),
+    );
+    Ok(Reply::Success(status))
+}
+
+pub async fn run(root: &Root) -> Result<()> {
+    let executable = std::env::current_exe()?.canonicalize()?;
+    let _running = recovery_guard::running_executable(&executable)?;
+    let _lock = root.lock()?;
+    let path = root.socket();
+    SocketPath::remove_stale(&path).await?;
+    let mut supervisor = if recovery_guard::paused(root)? {
+        None
+    } else {
+        let _gate = recovery_guard::write_gate(root)?;
+        Some(activate(root)?)
+    };
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let listener = UnixListener::bind(&path)?;
@@ -218,14 +248,57 @@ pub async fn run(root: &Root) -> Result<()> {
                 }
             }
             Some(command) = receive.recv() => {
-                let result = match command.request {
-                    Request::Stop => {
-                        let _ = command.respond.send(Reply::Success(supervisor.status()));
-                        break;
+                let paused = match recovery_guard::paused(root) {
+                    Ok(paused) => paused,
+                    Err(error) => {
+                        let _ = command.respond.send(Reply::Error { error: error.to_string() });
+                        continue;
                     }
-                    Request::Status => Ok(Reply::Success(supervisor.status())),
+                };
+                if matches!(&command.request, Request::Stop) {
+                    let status = supervisor.as_ref().map_or_else(
+                        || Supervisor::default().status(paused),
+                        |state| state.status(paused),
+                    );
+                    let _ = command.respond.send(Reply::Success(status));
+                    break;
+                }
+                if matches!(&command.request, Request::RecoveryHealth) {
+                    let result = recovery_health(root, supervisor.as_ref(), paused);
+                    let reply = result.unwrap_or_else(|error| Reply::Error { error: error.to_string() });
+                    let _ = command.respond.send(reply);
+                    continue;
+                }
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. });
+                let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
+                let _gate = if !read_only || needs_activation {
+                    match recovery_guard::write_gate(root) {
+                        Ok(gate) => Some(gate),
+                        Err(error) => {
+                            let _ = command.respond.send(Reply::Error { error: error.to_string() });
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
+                if needs_activation {
+                    supervisor = Some(activate(root)?);
+                }
+                let Some(supervisor) = supervisor.as_mut() else {
+                    let reply = match command.request {
+                        Request::Status | Request::RecoveryStatus => Reply::Success(Supervisor::default().status(paused)),
+                        _ => Reply::Error { error: "daemon is paused for recovery".into() },
+                    };
+                    let _ = command.respond.send(reply);
+                    continue;
+                };
+                let result = match command.request {
+                    Request::Stop => unreachable!("stop handled before activation"),
+                    Request::Status | Request::RecoveryStatus => Ok(Reply::Success(supervisor.status(paused))),
+                    Request::RecoveryHealth => unreachable!("recovery health handled before activation"),
                     Request::Notify { id } => supervisor.notify(&id).await
-                        .map(|()| Reply::Success(supervisor.status())),
+                        .map(|()| Reply::Success(supervisor.status(paused))),
                     Request::LifecycleStatus { id } => supervisor.active_lifecycle()
                         .and_then(|active| {
                             let status = active.status(&id)?;
@@ -264,7 +337,7 @@ pub async fn run(root: &Root) -> Result<()> {
                             // Stop and let the next startup read durable state.
                             root.persist(&desired)?;
                             supervisor.apply(desired);
-                            Ok(Reply::Success(supervisor.status()))
+                            Ok(Reply::Success(supervisor.status(paused)))
                         }
                         Err(error) => Err(error),
                     },

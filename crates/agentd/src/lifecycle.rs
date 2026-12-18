@@ -80,6 +80,19 @@ impl Lifecycle {
     /// Load the previously initialized ledger and reserve its next epoch
     /// durably before the control endpoint can accept signed requests.
     pub fn start(root: &Root, config: &Config) -> Result<Option<Self>> {
+        let active = Self::recover(root, config)?;
+        if let Some(active) = &active {
+            root.persist_lifecycle(&active.ledger.checkpoint()?, false)?;
+        }
+        Ok(active)
+    }
+
+    /// Validate startup compatibility without writing or adopting a new epoch.
+    pub fn validate_start(root: &Root, config: &Config) -> Result<()> {
+        Self::recover(root, config).map(drop)
+    }
+
+    fn recover(root: &Root, config: &Config) -> Result<Option<Self>> {
         let policy = policy(root).map_err(classify_config_error)?;
         let checkpoint = root.lifecycle_checkpoint().map_err(classify_config_error)?;
         let (policy, checkpoint) = match (policy, checkpoint) {
@@ -100,7 +113,6 @@ impl Lifecycle {
                 },
             )?;
         ensure_listeners(&ledger, config).map_err(classify_config_error)?;
-        root.persist_lifecycle(&ledger.checkpoint()?, false)?;
         Ok(Some(Self { policy, ledger }))
     }
 

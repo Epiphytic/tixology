@@ -285,6 +285,10 @@ tx:managedCommandAuthority a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/managed_authority.rs> .
 
 tx:managedOperationJournal a tx:Capability ;
+    rdfs:seeAlso tx:localAgentRecovery ;
+    rdfs:comment "Read-only inspection validates the journal against an independent instance ID, minimum generation and minimum watermark. Limit the database, WAL and shared memory file to 128 MiB each. Return schema version, generation, watermark and counts of pending and held effects and deliveries. SQLite may maintain the shared memory index. Preserve the database and committed WAL without retrying effects or acknowledging deliveries." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-journal/src/inspection.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-journal/tests/inspection.rs> ;
     rdfs:label "Recover managed commands and receipt delivery on a local Unix host" ;
     tx:partOf tx:managedEventContracts ;
     rdfs:comment "Use a private SQLite journal with WAL and full synchronization for one execution authority. Create only at enrollment. Reopen against an independently held instance ID, generation and minimum watermark. Refuse missing, foreign, stale or inconsistent storage. Recheck signed authority, permission and expiry on admission and effect claim. Reserve receipt space and commit the held attempt before dispatch. A duplicate grants no new attempt. Commit a verified terminal receipt and outgoing message together. Track delivery separately by message ID and attempt. After interruption, leave uncertain effects and deliveries held until a trusted verifier confirms the exact outcome or proves the attempt cannot still take effect. Persist evidence digests. Limit each stream to 256 records including reserved receipts, recovery pages to 32 commands, effects and deliveries to 32 attempts each and evidence to 4096 bytes. Keep exhausted deliveries visible for review. The caller supplies current Tix intent, policy, time and proof verification and performs all external actions." ;
@@ -424,7 +428,28 @@ tx:localAgentLifecycle a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/lifecycle_cli/recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/lifecycle_profile.py> .
 
+tx:localAgentRecovery a tx:Capability ;
+    rdfs:label "Recover and replace a paused local listener service offline" ;
+    tx:partOf tx:runtime ;
+    rdfs:seeAlso tx:localAgentListenerService, tx:localAgentLifecycle, tx:managedOperationJournal,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/agentd.md> ;
+    rdfs:comment "Install tix-agent-recover beside tix-agentd under the same account. Doctor and inspect report redacted diagnostics without a plugin or server. Pause persists across crashes and blocks daemon writes while retaining status access. Starting paused preserves the accepted configuration and lifecycle epoch. Stop the daemon for journal inspection. Reconcile a stopped, paused installation to identify the next explicit recovery action." ;
+    rdfs:comment "Require a paused, stopped daemon, matching installation and exclusive recovery and executable locks for replacement. Verify release provenance independently. Check the staged candidate against the trusted SHA-256 digest and recovery format floor. Start paused, check accepted state and stop before recording verification. Refuse resume with an unresolved upgrade. Rollback checks retained bytes and format without running the failed candidate. Explicit --no-rollback rescue skips the old executable and preserves its bytes for inspection only. A different rescue candidate may replace a pending rescue installation. Refuse it when an unverified normal upgrade still has a rollback target. Keep that upgrade and its rollback bytes intact." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/diagnostics.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/probe.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery_guard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager/account.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-upgrade/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/recovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-upgrade/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_recovery.py> .
+
 tx:localAgentListenerService a tx:Capability ;
+    rdfs:seeAlso tx:localAgentRecovery ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/recovery.rs> ;
     rdfs:seeAlso tx:localAgentLifecycle ;
     rdfs:label "Local listener service for an execution account" ;
     tx:partOf tx:runtime ;
@@ -439,7 +464,7 @@ tx:localAgentListenerService a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_profile.py> .
 
 tx:runtime a tx:Capability ;
-    rdfs:seeAlso tx:localAgentListenerService ;
+    rdfs:seeAlso tx:localAgentListenerService, tx:localAgentRecovery ;
     rdfs:comment "The shared registry routes classify discover, read, payload, receipt, mirror export, mirror read, mirror receipt, checkpoint export and checkpoint status as read-only POST requests on both hosts.\n\nA shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
     rdfs:label "Project runtimes and forest" ;
     rdfs:seeAlso tx:manifestRegistry, tx:localWorkerdFixtureIsolation,

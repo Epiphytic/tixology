@@ -24,6 +24,8 @@ const MAX_REPLY: usize = 65_536;
 #[serde(tag = "command", rename_all = "snake_case", from = "RequestFields")]
 pub enum Request {
     Status,
+    RecoveryStatus,
+    RecoveryHealth,
     Reload,
     Notify { id: String },
     LifecycleStatus { id: String },
@@ -38,6 +40,8 @@ pub enum Request {
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 enum RequestFields {
     Status {},
+    RecoveryStatus {},
+    RecoveryHealth {},
     Reload {},
     Notify { id: String },
     LifecycleStatus { id: String },
@@ -50,6 +54,8 @@ impl From<RequestFields> for Request {
     fn from(value: RequestFields) -> Self {
         match value {
             RequestFields::Status {} => Self::Status,
+            RequestFields::RecoveryStatus {} => Self::RecoveryStatus,
+            RequestFields::RecoveryHealth {} => Self::RecoveryHealth,
             RequestFields::Reload {} => Self::Reload,
             RequestFields::Notify { id } => Self::Notify { id },
             RequestFields::LifecycleStatus { id } => Self::LifecycleStatus { id },
@@ -69,6 +75,8 @@ pub struct AgentStatus {
 #[derive(Deserialize, Serialize)]
 pub struct Status {
     pub pid: u32,
+    #[serde(default)]
+    pub paused: bool,
     pub revision: u64,
     pub agents: Vec<AgentStatus>,
 }

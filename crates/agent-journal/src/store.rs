@@ -177,11 +177,7 @@ impl Journal {
         minimum_watermark: u64,
     ) -> Result<Self> {
         validate_floors(instance_id, minimum_generation, minimum_watermark)?;
-        let path = private_path(path)?;
-        let metadata = existing(&path)?.ok_or(JournalError::Missing)?;
-        private_file(&metadata)?;
-        sidecars(&path, true)?;
-        check_application_marker(&path)?;
+        let path = checked_journal_path(path)?;
 
         let mut conn = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.pragma_update(None, "query_only", true)?;
@@ -207,6 +203,15 @@ impl Journal {
             |row| row.get(0),
         )?)
     }
+}
+
+fn checked_journal_path(path: &Path) -> Result<PathBuf> {
+    let path = private_path(path)?;
+    let metadata = existing(&path)?.ok_or(JournalError::Missing)?;
+    private_file(&metadata)?;
+    sidecars(&path, true)?;
+    check_application_marker(&path)?;
+    Ok(path)
 }
 
 fn validate_floors(instance_id: &str, generation: u64, watermark: u64) -> Result<()> {
@@ -344,7 +349,7 @@ fn validate_database(
     instance_id: &str,
     min_generation: u64,
     min_watermark: u64,
-) -> Result<()> {
+) -> Result<(u64, u64)> {
     let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let app: i64 = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let mode: String = tx.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
@@ -381,10 +386,12 @@ fn validate_database(
     if stored_id != instance_id {
         return Err(JournalError::InstanceMismatch);
     }
-    if nonnegative(generation)? < min_generation || nonnegative(watermark)? < min_watermark {
+    let (generation, watermark) = (nonnegative(generation)?, nonnegative(watermark)?);
+    if generation < min_generation || watermark < min_watermark {
         return Err(JournalError::Rollback);
     }
-    crate::ops::validate_consistency(tx)
+    crate::ops::validate_consistency(tx)?;
+    Ok((generation, watermark))
 }
 
 fn read_generation(conn: &Connection) -> Result<u64> {
@@ -421,3 +428,7 @@ fn nonnegative(value: i64) -> Result<u64> {
 #[cfg(test)]
 #[path = "store_tests.rs"]
 mod tests;
+
+#[path = "inspection.rs"]
+mod inspection;
+pub use inspection::{JournalInspection, inspect_journal};

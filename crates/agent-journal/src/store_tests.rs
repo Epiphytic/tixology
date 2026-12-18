@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn marker_probe_preserves_other_sqlite_connection_locks() {
+fn inspection_preserves_other_sqlite_connection_locks() {
     const CHILD_DB: &str = "TIX_TEST_JOURNAL_LOCK_DB";
     if let Some(path) = std::env::var_os(CHILD_DB) {
         use std::os::fd::AsRawFd;
@@ -28,11 +28,11 @@ fn marker_probe_preserves_other_sqlite_connection_locks() {
     let mut journal = Journal::create(&path, "authority", 1).unwrap();
     let tx = journal.conn.transaction().unwrap();
     assert_eq!(generation(&tx).unwrap(), 1);
-    check_application_marker(&path).unwrap();
+    crate::inspect_journal(&path, "authority", 1, 0).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "store::tests::marker_probe_preserves_other_sqlite_connection_locks",
+            "store::tests::inspection_preserves_other_sqlite_connection_locks",
         ])
         .env(CHILD_DB, &path)
         .output()
@@ -200,4 +200,61 @@ fn exit_before_checkpoint_leaves_unpublished_journal_untouched() {
         (fs::read(&path).unwrap(), fs::read(&wal).unwrap()),
         original
     );
+}
+
+#[test]
+fn offline_inspection_reads_crash_wal_without_changing_durable_bytes() {
+    const CHILD_DB: &str = "TIX_TEST_INSPECTION_DB";
+    if let Some(path) = std::env::var_os(CHILD_DB) {
+        let path = Path::new(&path);
+        let mut journal = Journal::create(path, "inspection-test", 3).unwrap();
+        let transaction = journal.conn.transaction().unwrap();
+        assert_eq!(bump_watermark(&transaction).unwrap(), 1);
+        transaction.commit().unwrap();
+        std::process::exit(89);
+    }
+
+    use crate::inspect_journal;
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(
+        directory.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let path = directory.path().join("journal");
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "store::tests::offline_inspection_reads_crash_wal_without_changing_durable_bytes",
+        ])
+        .env(CHILD_DB, &path)
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(89));
+
+    // A restored offline journal can have committed WAL with no shared index.
+    fs::remove_file(directory.path().join("journal-shm")).unwrap();
+    let database_before = fs::read(&path).unwrap();
+    let wal = directory.path().join("journal-wal");
+    let wal_before = fs::read(&wal).unwrap();
+    assert!(!wal_before.is_empty());
+
+    let report = inspect_journal(&path, "inspection-test", 3, 1).unwrap();
+    assert_eq!(report.schema_version, 1);
+    assert_eq!(report.generation, 3);
+    assert_eq!(report.watermark, 1);
+    assert_eq!(report.pending_effects, 0);
+    assert_eq!(report.held_effects, 0);
+    assert_eq!(report.pending_deliveries, 0);
+    assert_eq!(report.held_deliveries, 0);
+    assert!(matches!(
+        inspect_journal(&path, "foreign", 3, 1),
+        Err(JournalError::InstanceMismatch)
+    ));
+    assert!(matches!(
+        inspect_journal(&path, "inspection-test", 3, 2),
+        Err(JournalError::Rollback)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), database_before);
+    assert_eq!(fs::read(&wal).unwrap(), wal_before);
 }
