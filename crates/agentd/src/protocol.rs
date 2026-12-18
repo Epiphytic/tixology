@@ -1,0 +1,116 @@
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{fs, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::UnixStream,
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+
+use crate::{
+    Result,
+    files::{Root, uid, verify_socket},
+};
+
+pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
+pub const MAX_CLIENTS: usize = 32;
+const MAX_REQUEST: usize = 1024;
+const MAX_REPLY: usize = 65_536;
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Status,
+    Reload,
+    Notify { id: String },
+    Stop,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct AgentStatus {
+    pub id: String,
+    pub events: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Status {
+    pub pid: u32,
+    pub revision: u64,
+    pub agents: Vec<AgentStatus>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Reply {
+    Success(Status),
+    Error { error: String },
+}
+
+pub struct Command {
+    pub request: Request,
+    pub respond: oneshot::Sender<Reply>,
+}
+
+async fn read<T: DeserializeOwned>(stream: &mut UnixStream, max: usize) -> Result<T> {
+    let bounded = stream.take((max + 1) as u64);
+    let mut line = Vec::new();
+    BufReader::new(bounded).read_until(b'\n', &mut line).await?;
+    if line.len() > max || line.last() != Some(&b'\n') {
+        return Err("invalid control frame".into());
+    }
+    Ok(serde_json::from_slice(&line)?)
+}
+
+async fn write(stream: &mut UnixStream, message: &impl Serialize) -> Result<()> {
+    let mut bytes = serde_json::to_vec(message)?;
+    bytes.push(b'\n');
+    stream.write_all(&bytes).await?;
+    Ok(())
+}
+
+fn peer(stream: &UnixStream) -> Result<()> {
+    if stream.peer_cred()?.uid() != uid() {
+        return Err("control peer does not own this daemon".into());
+    }
+    Ok(())
+}
+
+pub async fn client(root: &Root, request: Request) -> Result<Status> {
+    let path = root.socket();
+    verify_socket(&fs::symlink_metadata(&path)?)?;
+    timeout(CONTROL_TIMEOUT, async {
+        let mut stream = UnixStream::connect(path).await?;
+        peer(&stream)?;
+        write(&mut stream, &request).await?;
+        match read(&mut stream, MAX_REPLY).await? {
+            Reply::Success(status) => Ok(status),
+            Reply::Error { error } => Err(error.into()),
+        }
+    })
+    .await?
+}
+
+pub async fn serve(mut stream: UnixStream, send: mpsc::Sender<Command>) {
+    if peer(&stream).is_err() {
+        return;
+    }
+    let _ = timeout(CONTROL_TIMEOUT, async {
+        let reply = match read(&mut stream, MAX_REQUEST).await {
+            Ok(request) => {
+                let (respond, reply) = oneshot::channel();
+                if send.send(Command { request, respond }).await.is_err() {
+                    return Ok::<_, crate::Error>(());
+                }
+                match reply.await {
+                    Ok(reply) => reply,
+                    Err(_) => return Ok(()),
+                }
+            }
+            Err(_) => Reply::Error {
+                error: "invalid control request".into(),
+            },
+        };
+        write(&mut stream, &reply).await
+    })
+    .await;
+}
