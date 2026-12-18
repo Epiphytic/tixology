@@ -1,0 +1,41 @@
+@prefix m: <urn:tixology:managed:> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+m:Provider a rdfs:Class ; rdfs:label "Capacity provider" .
+m:Host a rdfs:Class ; rdfs:label "Project host enrollment" .
+m:Environment a rdfs:Class ; rdfs:label "Execution environment" .
+m:Service a rdfs:Class ; rdfs:label "Service identity" .
+m:AgentTemplate a rdfs:Class ; rdfs:label "Agent template" .
+m:Agent a rdfs:Class ; rdfs:label "Agent identity" .
+m:Installation a rdfs:Class ; rdfs:label "Placement on a host" .
+m:Assignment a rdfs:Class ; rdfs:label "Work assigned to an installation" .
+m:Session a rdfs:Class ; rdfs:label "Session for an assignment" .
+m:Command a rdfs:Class ; rdfs:label "Command in a session" .
+m:Release a rdfs:Class ; rdfs:label "Release identity" .
+m:WorkflowExecution a rdfs:Class ; rdfs:label "Execution of a released workflow" .
+m:Run a rdfs:Class ; rdfs:label "Command execution" .
+m:Artifact a rdfs:Class ; rdfs:label "Output of a run" .
+
+# The Rust validator checks the alternatives in each comment.
+# Two rdfs:domain statements would require both types.
+m:ownedBy a rdf:Property ; rdfs:range m:Provider ; rdfs:comment "The subject is an Agent or Service." .
+m:providedBy a rdf:Property ; rdfs:range m:Provider ; rdfs:comment "The subject is a Host or AgentTemplate." .
+m:inEnvironment a rdf:Property ; rdfs:domain m:Host ; rdfs:range m:Environment .
+m:installs a rdf:Property ; rdfs:domain m:Installation ; rdfs:comment "The object is an Agent or Service." .
+m:onHost a rdf:Property ; rdfs:domain m:Installation ; rdfs:range m:Host .
+m:usesTemplate a rdf:Property ; rdfs:domain m:Agent ; rdfs:range m:AgentTemplate .
+m:supervisedBy a rdf:Property ; rdfs:range m:Agent ; rdfs:comment "The subject is an Agent or Service." .
+m:assignedInstallation a rdf:Property ; rdfs:domain m:Assignment ; rdfs:range m:Installation .
+m:sessionAssignment a rdf:Property ; rdfs:domain m:Session ; rdfs:range m:Assignment .
+m:previousSession a rdf:Property ; rdfs:domain m:Session ; rdfs:range m:Session .
+m:commandSession a rdf:Property ; rdfs:domain m:Command ; rdfs:range m:Session .
+m:runCommand a rdf:Property ; rdfs:domain m:Run ; rdfs:range m:Command .
+m:runWorkflow a rdf:Property ; rdfs:domain m:Run ; rdfs:range m:WorkflowExecution .
+m:workflowRelease a rdf:Property ; rdfs:domain m:WorkflowExecution ; rdfs:range m:Release .
+m:artifactRun a rdf:Property ; rdfs:domain m:Artifact ; rdfs:range m:Run .
+m:desiredState a rdf:Property ; rdfs:domain m:Installation ; rdfs:range xsd:string ;
+    rdfs:comment "The target state is active or retired." .
+m:observedState a rdf:Property ; rdfs:domain m:Installation ; rdfs:range xsd:string ;
+    rdfs:comment "The last observation is running or stopped." .

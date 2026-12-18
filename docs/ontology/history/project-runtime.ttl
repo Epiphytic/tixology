@@ -99,3 +99,26 @@ tx:fixtureOverlapPreparationChange a tx:PullRequest ;
     tx:follows tx:poolWorkerdInspectorIsolationChange ;
     tx:affects tx:localWorkerdFixtureIsolation, tx:verification, tx:repositoryOntologies ;
     tx:workItem "rdf-e1-fixture-overlap" .
+
+tx:history tx:includes tx:managedResourceModelChange .
+
+tx:managedResourceModelChange a tx:PullRequest ;
+    rdfs:label "feat(ontology): model managed resource identities and session lineage" ;
+    tx:number 507 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/507> ;
+    tx:workItem "ms-model" ;
+    tx:affects tx:managedResourceModel, tx:projectPurpose, tx:repositoryOntologies ;
+    rdfs:comment "Define 14 managed resource classes and 17 properties. Share the ticket IRI encoder, validate project snapshots and trace outputs to the exact session. Correct the initial supervision rule to allow a service to name an agent supervisor. Add a bounded heartbeat projection. Update both repository graphs and record the merge of PR 508. Combine adjacent CI comments to recover ten statements within the publication limit while preserving every paragraph on its subject and all other triples." ;
+    tx:verification "The service supervision check failed before the correction. All seven managed_resources tests passed in release mode with ignored tests included. A repeat of the projection benchmark accepted 1,048,576 observations in 26.64 ms with four installations and 28.91 ms with all 1024 slots active. The full make lint suite passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/507/files>,
+        <https://github.com/Epiphytic/tixology/blob/587e01df55f635822f4f098d386321c47c944252/qa/tests/managed_resources.rs>,
+        <https://github.com/Epiphytic/tixology/blob/587e01df55f635822f4f098d386321c47c944252/docs/managed-services/vocabulary.ttl>,
+        commit:587e01df55f635822f4f098d386321c47c944252 .
+
+tx:separateManagedHeartbeatProjection a tx:Decision ;
+    rdfs:label "Keep session lineage durable and heartbeat observations local to one supervisor" ;
+    tx:recordedIn tx:managedResourceModelChange ;
+    tx:affects tx:managedResourceModel ;
+    rdfs:comment "Keep prior placements and distinct output occurrences available for queries after a restart. Bound observation storage by active installation capacity. Require the transport to check supervisor identity and epoch before passing updates to a new projection." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/587e01df55f635822f4f098d386321c47c944252/docs/managed-services/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/587e01df55f635822f4f098d386321c47c944252/crates/ontology/src/managed_resources/heartbeats.rs> .

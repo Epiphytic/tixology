@@ -294,12 +294,23 @@ tx:externalRecordReferences a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/imports.rs> .
 
+tx:managedResourceModel a tx:Capability ;
+    rdfs:label "Model project resources and trace artifacts to a session" ;
+    tx:partOf tx:projectPurpose ;
+    rdfs:comment "The ontology library with the render feature models project snapshots separately from ticket and repository graphs. Use a canonical IRI under urn:tixology:managed:resource/ with encoded project, fixed kind and encoded public ID. Distinguish provider ownership from host placement. An agent may supervise an agent or service. Ownership and supervision confer no authority. Track installation intent (active or retired) independently of observation (running or stopped). Preserve placements and assignments across replacement sessions. On reload, reject duplicate assertions, dangling or cross-project links, invalid types or states, cycles in supervision or previousSession and incomplete artifact lineage. Follow artifactRun, runCommand and commandSession to return only the outputs of the requested session. Keep heartbeat samples outside RDF. Within one supervisor lifetime only activation allocates a bounded slot or replaces its generation. Accept increasing sequences for that generation, retain only the latest and free the slot on matching retirement. This contract does not provision hosts." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/README.md> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/vocabulary.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/managed_resources.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/src/managed_resources/heartbeats.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/managed_resources.rs> .
+
 tx:projectPurpose a tx:Capability ;
     rdfs:label "Continuous software delivery through evolving project intent" ;
     rdfs:comment "At each claim, read the authorized intent and decisions linked to the tix. Check available evidence of active tix that share a dependency, feature or interface and use those relationships to identify changes and coordinate. Record decisions and submit ontology changes through the scoped project workflow so later agents can see accepted intent.\n\nTix stands for tickets. Its sound also refers to the ticks of a clock. Teams can change an interface or a decision in the time between two claims. Each claim lets the worker read the current project information. The plan calls for tests with 2, 20, 200 and 2,000 agents.\n\nTixology records what the software is meant to do, why decisions were made and how features and work relate. Each claim is an opportunity to ground the agent in the latest accepted project intent relevant to the tix and visible under current grants. The current intake contract supplies scoped ontology, specifications, rules and relevant decisions alongside pinned execution context. A product goal is to identify other authorized active tix that share a dependency, feature or interface during intake." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>,
         tx:claimContext,
         tx:currentOntologyIntake,
+        tx:managedResourceModel,
         tx:repositoryOntologies,
         tx:reviewedProposals ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md>,
