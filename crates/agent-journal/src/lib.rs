@@ -1,3 +1,4 @@
+pub mod ops;
 mod store;
 
 pub use store::{Journal, JournalError, Result};

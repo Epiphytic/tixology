@@ -23,7 +23,7 @@ CREATE TABLE journal_identity (
     watermark INTEGER NOT NULL CHECK(watermark >= 0)
 ) STRICT;
 ";
-const OPS_SCHEMA: &str = "";
+use crate::ops::OPS_SCHEMA;
 
 pub type Result<T> = std::result::Result<T, JournalError>;
 
@@ -399,6 +399,50 @@ fn nonnegative(value: i64) -> Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_probe_preserves_other_sqlite_connection_locks() {
+        const CHILD_DB: &str = "TIX_TEST_JOURNAL_LOCK_DB";
+        if let Some(path) = std::env::var_os(CHILD_DB) {
+            use std::os::fd::AsRawFd;
+            let file = File::open(path).unwrap();
+            // Probe SQLite's shared-reader lock range from a different process.
+            // F_GETLK only reports locks held by another process.
+            let mut probe: libc::flock = unsafe { std::mem::zeroed() };
+            probe.l_type = i16::try_from(i64::from(libc::F_WRLCK)).unwrap();
+            probe.l_whence = i16::try_from(libc::SEEK_SET).unwrap();
+            probe.l_start = 0x4000_0002;
+            probe.l_len = 510;
+            let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut probe) };
+            assert_eq!(result, 0);
+            assert_eq!(i64::from(probe.l_type), i64::from(libc::F_RDLCK));
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        fs::set_permissions(
+            directory.path(),
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+        let path = directory.path().canonicalize().unwrap().join("journal");
+        let mut journal = Journal::create(&path, "authority", 1).unwrap();
+        let tx = journal.conn.transaction().unwrap();
+        assert_eq!(generation(&tx).unwrap(), 1);
+        check_application_marker(&path).unwrap();
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "store::tests::marker_probe_preserves_other_sqlite_connection_locks",
+            ])
+            .env(CHILD_DB, &path)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
 
     #[test]
     fn write_contention_maps_to_busy_and_counter_advances_only_with_commit() {
