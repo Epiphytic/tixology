@@ -31,9 +31,13 @@ worktree or binary path fails validation.
    brief. A successful bootstrap completion opens the queue for delivery.
 
 Codex and Sol use the Codex app-server protocol. Sol requires
-`gpt-6.2-sol`. Local marketplace roots must declare the selected plugin in
+`gpt-6.2-sol`. Both engines must confirm workspace-write isolation with no
+extra writable roots, network access or implicit writes to /tmp or TMPDIR.
+Local marketplace roots must declare the selected plugin in
 `.agents/plugins/marketplace.json`. Claude uses restricted stream JSON with
-a neutral startup probe. Its inventory check does not enable plugin hooks.
+a neutral startup probe. It receives the pinned subagent model and checks
+reported assistant models, including subagent frames. Claude's home comes
+from the isolated launch environment. Its inventory check does not enable plugin hooks.
 A missing required receipt or unsupported capability stops delivery. Never
 infer success from terminal output or elapsed time.
 
