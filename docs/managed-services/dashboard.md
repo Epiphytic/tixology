@@ -64,11 +64,13 @@ Only the latest comment is considered. It must target the selected ticket.
 Use separate mappings for simultaneous independent traces. Publish within
 five minutes of observation. Older snapshots display a stale message
 without links. The dashboard reads up to four pages per refresh while
-catching up and rechecks the latest row on subsequent reads.
+catching up and rechecks the latest row on subsequent reads. It keeps
+only a pagination cursor when a tab is hidden. A newer non-comment
+update hides the graph until a new observation arrives.
 
 Keep snapshots within 16 KiB, 128 nodes and 256 edges. IDs use up to
-128 ASCII letters, digits, underscores or hyphens and must begin with a
-letter or digit. Every node must connect to the ticket. See the
+128 ASCII letters, digits, underscores or hyphens. Resource IDs other than the
+ticket ID must begin with a letter or digit. Every node must connect to the ticket. See the
 [schema](../../crates/cli/src/dashboard/managed_graph/schema.rs) and the
 [complete example](../../crates/cli/src/dashboard/managed_graph/tests.rs)
 for workflow steps, approvals, artifacts, reviewers, agents and services.
