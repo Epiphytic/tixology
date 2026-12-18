@@ -532,7 +532,9 @@ tx:history tx:includes tx:managedHostStatusChange .
 
 tx:managedHostStatusChange a tx:PullRequest ;
     rdfs:label "feat(status): request scoped host observations without waking models" ;
-    tx:number 531 ; tx:state "open" ;
+    tx:number 531 ; tx:state "merged" ;
+    tx:mergeCommit commit:b0e089cff8bce5bf2b0912fd443172edfb212124 ;
+    tx:mergedAt "2026-12-18T07:19:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/531> ;
     tx:workItem "plan-4855e5dcba74d467be50170717d9cd0f6954f7fc9199078b7daba8f523fc4a9d" ;
     tx:follows tx:localAgentLifecycleChange, tx:managedTaskCommandsChange ;
@@ -553,3 +555,21 @@ tx:scopeHostObservationTrust a tx:Decision ;
     tx:affects tx:managedHostStatus ;
     rdfs:comment "The reader trusts Tix to identify the reporter. Individual rows carry no independently verifiable agent signatures. Use separate daemons for listeners that require different readers. Require a matching refresh nonce before treating a snapshot as an answer to a specific request." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/778a0f8ae36c0abedc1449c7b384d42a4b917b33/docs/managed-services/status.md> .
+
+tx:history tx:includes tx:managedControlQualification .
+
+tx:managedControlQualification a tx:PullRequest ;
+    rdfs:label "test(control): qualify signed command recovery across disconnects and restarts" ;
+    tx:number 532 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/532> ;
+    tx:workItem "plan-ab9c20d9d4d49dc7f26d35fba9f46dc5d575e5016bf1f97ed70b3cfb4ce939d9" ;
+    tx:follows tx:managedTaskCommandsChange ;
+    tx:affects tx:managedTaskCommands, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Share signed command clients and extend the loopback relay to interrupt HTTP 201 responses. Exercise lost acknowledgments, offline capacity, two broker crashes, duplicate refusal, revocation and redaction in both conformance targets. Document recovery by operation ID. Simulate execution through target transitions and leave production command behavior unchanged. Update both graphs and record the merge of PR 531." ;
+    tx:verification "Seven split QA checks and both managed_commands.py and managed_control.py passed on SQLite and local workerd. Each recovery run on ARM64 macOS issued 171 requests after setup, verified rejection of the 33rd active submission and recovered all 32 final receipts. Median upstream response times were 25.41 and 5.42 ms, with maxima of 56.65 and 54.50 ms respectively. The first restart took 0.135 and 1.103 seconds. Draining 32 operations in 97 signed requests took 7.395 and 7.478 seconds including client and signing processes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/532/files>,
+        <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/docs/managed-services/commands.md>,
+        <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/managed_control.py>,
+        <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/managed_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/rdf_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/20393a949a12b061304ec35773628b49b13d0a46/qa/test_split_qa.py> .

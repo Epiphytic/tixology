@@ -77,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.observations.append((
             self.command, path, status, len(data), len(result), (time.monotonic() - started) * 1000,
         ))
-        if self.command == "POST" and status == 200 and (
+        if self.command == "POST" and status in (200, 201) and (
             path in self.server.drop_once or path in self.server.replays
         ):
             self.server.replays.setdefault(path, []).append((

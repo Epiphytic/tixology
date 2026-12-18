@@ -156,3 +156,45 @@ of 2048 bytes, checked refusal of the next submission and read all 32.
 This took 1.765 s on SQLite and 0.325 s on workerd. Each number describes
 one run. The same test checks duplicate and stale requests, mismatches,
 cancellation, expiry, revocation and uncertain outcomes.
+
+## Recover across a disconnect and restart
+
+If a submission loses its acknowledgement, look up its operation ID
+with `result` before deciding how to proceed. The broker may already
+have committed it. A second submission with that ID returns HTTP 409.
+After a restart, use `pending` to rediscover work. Reconcile any running
+operation with its executor before attempting an external effect.
+Revoking a command grant also cuts off receipt retrieval under that grant.
+
+Run the recovery fixture from the repository root.
+
+```sh
+for engine in sqlite workerd
+do
+  PYTHONPATH=crates/native/scripts uv run --with rdflib==7.4.0 --with cryptography python -B qa/managed_control.py "$engine"
+done
+```
+
+The loopback relay discards the first successful HTTP 201 response.
+An independent signed issuer reads the committed operation. The target
+stays offline until the active queue reaches 32 and the broker refuses
+the 33rd operation. The fixture kills the broker, restarts it on the same
+state behind the same origin and drains the queue with signed CLI calls.
+A second restart precedes lookup of all 32 final receipts and a revocation
+test. No coding agent or command executor runs. The target simulates
+execution by explicitly reporting the transitions.
+
+| macOS ARM64 | SQLite | Local workerd |
+|---|---:|---:|
+| Control requests after setup | 171 | 171 |
+| Median upstream response | 25.41 ms | 5.42 ms |
+| Maximum upstream response | 56.65 ms | 54.50 ms |
+| First broker restart | 0.135 s | 1.103 s |
+| Drain 32 operations in 97 requests | 7.395 s | 7.478 s |
+
+The relay times each upstream request through the response body.
+Drain time includes fresh client and signing processes for one pending
+read and three transitions per operation. The fixture checks client
+output, denial bodies and relay measurements for test keys, authorization
+headers and the lease token. Authorized participants receive command
+contents. Denials and relay measurements exclude the payload and result.
