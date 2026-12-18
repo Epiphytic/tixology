@@ -12,6 +12,7 @@ unit-tests:
 	python3 -B -m unittest discover -s qa -p test_graph_solvability_oracle.py
 	python3 -B qa/graph_solvability_oracle_digest.py --check
 	python3 -B qa/test_execution_brief.py
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_managed_resilience.py
 	python3 -B qa/test_agent_knowledge_trials.py
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_agent_knowledge_path_hook.py
 	python3 -m unittest discover -s qa -p test_composable_plan.py
@@ -140,6 +141,7 @@ conformance-native:
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_control.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py sqlite
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_resilience.py sqlite
 	python3 -B qa/agent_knowledge_handoff.py --host native
 	python3 -B qa/agent_knowledge_memory.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host native
@@ -163,6 +165,7 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_control.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_status.py workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_resilience.py workerd
 	python3 -B qa/agent_knowledge_handoff.py --host workerd
 	python3 -B qa/agent_knowledge_memory.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_brief.py --host workerd
