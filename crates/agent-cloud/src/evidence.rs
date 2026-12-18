@@ -83,7 +83,9 @@ impl<A: CloudApi> Cloud<A> {
             return None;
         }
         let presence = match (&request.effect, snapshot.evidence) {
-            (Effect::Create { .. }, Evidence::Absent) => Presence::Absent,
+            (Effect::Create { .. } | Effect::Resize { .. } | Effect::Destroy, Evidence::Absent) => {
+                Presence::Absent
+            }
             (Effect::Destroy | Effect::Resize { .. }, Evidence::Instance(instance))
                 if self.drained_precondition(request, &current, &instance) =>
             {

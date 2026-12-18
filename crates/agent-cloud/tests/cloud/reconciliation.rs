@@ -188,3 +188,69 @@ fn cloud_reservation_rejects_capacity_that_has_no_approved_machine() {
     ));
     assert!(ledger.allocation("work").unwrap().is_none());
 }
+
+#[test]
+fn fenced_resize_or_delete_settles_only_after_authoritative_expiration() {
+    for action in [Action::Destroy, Action::Resize { units: 2 }] {
+        let (_directory, path) = fixture();
+        let def = definition();
+        let policy = policy(&def);
+        let make = |nonce, action, now| signed(&policy, "work", nonce, action, now);
+        let mut ledger = Ledger::create(&path, &policy).unwrap();
+        let mut cloud = Cloud::new(def.clone(), Sim::default()).unwrap();
+        held_cloud(&mut ledger, &policy, &mut cloud);
+        ledger
+            .lifecycle(&make("drain", Action::Drain, NOW), NOW)
+            .unwrap();
+        let mut api = cloud.into_api();
+        api.instance.as_mut().unwrap().drained = true;
+        let mut cloud = Cloud::new(def.clone(), api).unwrap();
+        ledger
+            .reconcile(&make("drained", Action::Reconcile, NOW), NOW, &mut cloud)
+            .unwrap();
+        let mut api = cloud.into_api();
+        api.preflight_unknown = true;
+        let mut cloud = Cloud::new(def.clone(), api).unwrap();
+        assert!(matches!(
+            ledger.provision(&make("pending", action, NOW), NOW, &mut cloud),
+            Err(tixology_agent_provider::Error::Unknown)
+        ));
+        let mut api = cloud.into_api();
+        let pending = api.lookups.last().unwrap().operation.clone();
+        api.preflight_unknown = false;
+        api.terminal_not_executed = Some(pending.clone());
+        api.instance = None;
+        let mut cloud = Cloud::new(def.clone(), api).unwrap();
+        let expired = def.instance_expiry_ms;
+        let held = ledger.allocation("work").unwrap().unwrap();
+        assert!(matches!(
+            ledger.reconcile(
+                &make("inventory-miss", Action::Reconcile, expired),
+                expired,
+                &mut cloud
+            ),
+            Err(tixology_agent_provider::Error::Unknown)
+        ));
+        assert_eq!(ledger.allocation("work").unwrap().unwrap(), held);
+        drop(ledger);
+        let mut ledger = Ledger::open(&path, &policy).unwrap();
+        let mut api = cloud.into_api();
+        api.definitive_absence = true;
+        let mut cloud = Cloud::new(def, api).unwrap();
+        let gone = ledger
+            .reconcile(
+                &make("terminal-absence", Action::Reconcile, expired),
+                expired,
+                &mut cloud,
+            )
+            .unwrap();
+        assert_eq!(gone.phase, Phase::Absent);
+        assert_eq!(gone.units, 0);
+        assert_eq!(gone.resource, held.resource);
+        let api = cloud.into_api();
+        assert!(api.deletes.is_empty() && api.resizes.is_empty());
+        let latest = api.lookups.last().unwrap();
+        assert_eq!(latest.operation, pending);
+        assert_eq!(latest.mode, LookupMode::Current);
+    }
+}

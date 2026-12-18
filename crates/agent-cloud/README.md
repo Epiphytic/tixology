@@ -38,7 +38,8 @@ including delayed requests. This requires an authoritative provider
 guarantee and cannot be inferred from current inventory or elapsed time.
 The adapter then reads the exact current precondition under the same
 deadline. Resize and delete require the original drained instance and
-size. Create requires provider-confirmed terminal absence for the original
+size, or provider-confirmed terminal absence of that exact instance, such
+as after expiration. Create requires provider-confirmed terminal absence for the original
 create token. A definitive operation lookup proving the exact resource is
 gone can also settle to absence. A foreign instance, failed precondition,
 inventory miss, or timeout keeps the ledger pending and the charge held.
