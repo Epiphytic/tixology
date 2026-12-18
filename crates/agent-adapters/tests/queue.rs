@@ -351,3 +351,95 @@ fn assignment_pin_and_capacity_persist_without_message_eviction() {
         start.elapsed()
     );
 }
+
+#[test]
+fn inbox_persists_during_blocked_turn_and_remains_deduplicated_after_restart() {
+    use std::{sync::mpsc, time::Duration};
+
+    struct Blocking {
+        native: Native,
+        waiting: mpsc::SyncSender<()>,
+        proceed: mpsc::Receiver<()>,
+    }
+    impl Transport for Blocking {
+        fn start(
+            &mut self,
+            launch: &Launch,
+        ) -> std::result::Result<StartupReceipt, TransportError> {
+            self.native.start(launch)
+        }
+        fn submit(&mut self, input: &str) -> std::result::Result<Accepted, TransportError> {
+            self.native.submit(input)
+        }
+        fn wait(&mut self, accepted: &Accepted) -> std::result::Result<Completed, TransportError> {
+            self.waiting.send(()).unwrap();
+            self.proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+            self.native.wait(accepted)
+        }
+    }
+
+    let fixture = Fixture::new(Engine::Sol);
+    let mut queue = fixture.create();
+    let mut native = Native::default();
+    let mut authority = fixture.authority();
+    queue
+        .start(&mut native, &mut authority, &fixture.brief, 500)
+        .unwrap();
+    queue.enqueue("first", "ongoing turn").unwrap();
+    let inbox = queue.inbox();
+    let second_sender = inbox.clone();
+    let (entered, waiting) = mpsc::sync_channel(0);
+    let (proceed, resume) = mpsc::sync_channel(0);
+    let completion = std::thread::spawn(move || {
+        let mut transport = Blocking {
+            native,
+            waiting: entered,
+            proceed: resume,
+        };
+        let delivered = queue
+            .drive_next(&mut transport, &mut authority)
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivered.message_id, "first");
+        assert_eq!(transport.native.inputs.len(), 2);
+        assert_eq!(queue.status().unwrap().pending, 1);
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(
+        Queue::open(&fixture.queue, &fixture.assignment),
+        Err(Error::Busy)
+    ));
+    assert_eq!(
+        second_sender.enqueue("second", "next turn"),
+        Ok(Enqueue::Recorded)
+    );
+    assert_eq!(inbox.enqueue("second", "next turn"), Ok(Enqueue::Duplicate));
+    assert_eq!(inbox.enqueue("second", "different"), Err(Error::Conflict));
+    proceed.send(()).unwrap();
+    completion.join().unwrap();
+
+    let mut recovered = Queue::open(&fixture.queue, &fixture.assignment).unwrap();
+    assert_eq!(recovered.status().unwrap().state, State::Held);
+    assert_eq!(recovered.status().unwrap().pending, 1);
+    assert!(recovered.delivery("first").unwrap().is_some());
+    assert_eq!(
+        recovered.enqueue("second", "next turn"),
+        Ok(Enqueue::Duplicate)
+    );
+}
+
+#[test]
+fn escaped_inbox_handle_refuses_replaced_database_with_same_assignment() {
+    let fixture = Fixture::new(Engine::Sol);
+    let owner = fixture.create();
+    let stale = owner.inbox();
+    drop(owner);
+    fs::rename(&fixture.queue, fixture.queue.with_extension("old")).unwrap();
+    let mut replacement = fixture.create();
+    assert_eq!(stale.enqueue("first", "private input"), Err(Error::Invalid));
+    assert_eq!(replacement.status().unwrap().pending, 0);
+    assert_eq!(
+        replacement.enqueue("first", "private input"),
+        Ok(Enqueue::Recorded)
+    );
+}

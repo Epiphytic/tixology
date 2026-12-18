@@ -79,6 +79,11 @@ impl ManagedSession {
         Ok(result?)
     }
 
+    /// Cloneable enqueue-only access while this session waits for a native turn.
+    pub fn inbox(&self) -> tixology_agent_adapters::Inbox {
+        self.queue.inbox()
+    }
+
     pub fn enqueue(&mut self, id: &str, input: &str) -> Result<Enqueue> {
         Ok(self.queue.enqueue(id, input)?)
     }

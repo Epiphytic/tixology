@@ -1,6 +1,6 @@
 use std::{path::Path, time::Instant};
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -8,7 +8,7 @@ use crate::{
     Accepted, Assignment, Authority, Completed, Error, Gate, Result, SignedBrief, StartupReceipt,
     Transport, TransportError, TurnOutcome,
     model::token,
-    store::{Store, decode, encode, pin},
+    store::{InboxLocation, Store, decode, encode, pin},
 };
 
 pub const MAX_MESSAGES: usize = 256;
@@ -100,37 +100,16 @@ impl Queue {
         })
     }
 
-    /// Store one assignment-scoped message. Completed IDs remain fenced for
-    /// the lifetime of the assignment; their input text is discarded.
+    /// Return an enqueue-only handle usable from another thread while a
+    /// native turn is waiting. It cannot acquire or operate the session.
+    pub fn inbox(&self) -> Inbox {
+        Inbox {
+            location: self.store.inbox.clone(),
+        }
+    }
+
     pub fn enqueue(&mut self, id: &str, input: &str) -> Result<Enqueue> {
-        if !token(id) || input.trim().is_empty() || input.len() > MAX_INPUT_BYTES {
-            return Err(Error::Invalid);
-        }
-        let hash = Sha256::digest(input.as_bytes());
-        let conn = &mut self.store.conn;
-        let tx = conn.transaction()?;
-        let prior: Option<Vec<u8>> = tx
-            .query_row("SELECT digest FROM messages WHERE id=?1", [id], |row| {
-                row.get(0)
-            })
-            .optional()?;
-        if let Some(prior) = prior {
-            return if prior.as_slice() == hash.as_slice() {
-                Ok(Enqueue::Duplicate)
-            } else {
-                Err(Error::Conflict)
-            };
-        }
-        let count: u32 = tx.query_row("SELECT count(*) FROM messages", [], |row| row.get(0))?;
-        if count as usize >= MAX_MESSAGES {
-            return Err(Error::Capacity);
-        }
-        tx.execute(
-            "INSERT INTO messages(id,digest,content,phase) VALUES(?1,?2,?3,'pending')",
-            params![id, hash.as_slice(), input],
-        )?;
-        tx.commit()?;
-        Ok(Enqueue::Recorded)
+        enqueue(&mut self.store.conn, id, input)
     }
 
     /// Verify live authority first, then native startup attestation, then
@@ -333,6 +312,51 @@ impl Queue {
         })
         .transpose()
     }
+}
+
+/// A cloneable, assignment-pinned enqueue capability.
+#[derive(Clone)]
+pub struct Inbox {
+    location: InboxLocation,
+}
+
+impl Inbox {
+    /// Store an assignment-scoped message independently of the session owner.
+    /// A successful enqueue means SQLite committed the message. It provides
+    /// no dispatch authority.
+    pub fn enqueue(&self, id: &str, input: &str) -> Result<Enqueue> {
+        enqueue(&mut self.location.connect()?, id, input)
+    }
+}
+
+fn enqueue(conn: &mut Connection, id: &str, input: &str) -> Result<Enqueue> {
+    if !token(id) || input.trim().is_empty() || input.len() > MAX_INPUT_BYTES {
+        return Err(Error::Invalid);
+    }
+    let hash = Sha256::digest(input.as_bytes());
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let prior: Option<Vec<u8>> = tx
+        .query_row("SELECT digest FROM messages WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(prior) = prior {
+        return if prior.as_slice() == &hash[..] {
+            Ok(Enqueue::Duplicate)
+        } else {
+            Err(Error::Conflict)
+        };
+    }
+    let count: u32 = tx.query_row("SELECT count(*) FROM messages", [], |row| row.get(0))?;
+    if count as usize >= MAX_MESSAGES {
+        return Err(Error::Capacity);
+    }
+    tx.execute(
+        "INSERT INTO messages(id,digest,content,phase) VALUES(?1,?2,?3,'pending')",
+        params![id, &hash[..], input],
+    )?;
+    tx.commit()?;
+    Ok(Enqueue::Recorded)
 }
 
 fn wait(transport: &mut impl Transport, accepted: &Accepted) -> Result<Completed> {

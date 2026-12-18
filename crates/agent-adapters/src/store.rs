@@ -37,6 +37,7 @@ CREATE TABLE messages (
 pub(crate) struct Store {
     pub conn: Connection,
     _lock: Lock,
+    pub inbox: InboxLocation,
 }
 
 impl Store {
@@ -48,12 +49,8 @@ impl Store {
         let parent = checked_dir(parent, true)?;
         let path = parent.join(path.file_name().ok_or(Error::Invalid)?);
         let _lock = lock(&suffix(&path, ".lock"))?;
-        for name in ["-wal", "-shm"] {
-            if fs::symlink_metadata(suffix(&path, name)).is_ok() {
-                return Err(Error::Invalid);
-            }
-        }
         if create {
+            check_sidecars(&path, true)?;
             OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -61,21 +58,8 @@ impl Store {
                 .open(&path)
                 .map_err(|_| Error::Invalid)?;
         }
-        private_file(&path)?;
-        let rollback = suffix(&path, "-journal");
-        match fs::symlink_metadata(&rollback) {
-            Ok(_) if !create => private_file(&rollback)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            _ => return Err(Error::Invalid),
-        }
-        let mut conn = Connection::open_with_flags(
-            &path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
-        conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
-        conn.busy_timeout(Duration::ZERO)?;
-        conn.pragma_update(None, "synchronous", "FULL")?;
+        let inbox = InboxLocation::new(path, pin.to_owned())?;
+        let mut conn = connect(&inbox.path, create)?;
         if create {
             let tx = conn.transaction()?;
             tx.execute_batch(SCHEMA)?;
@@ -90,26 +74,90 @@ impl Store {
                 .and_then(|file| file.sync_all())
                 .map_err(|_| Error::Storage)?;
         } else {
-            let app: i64 = conn.pragma_query_value(None, "application_id", |row| row.get(0))?;
-            let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-            if app != APPLICATION_ID || version != 1 || mode != "delete" {
-                return Err(Error::Invalid);
-            }
-            let stored: String =
-                conn.query_row("SELECT pin FROM queue_state WHERE singleton=1", [], |row| {
-                    row.get(0)
-                })?;
-            if pin != stored {
-                return Err(Error::Invalid);
-            }
+            validate_pin(&conn, pin)?;
             conn.execute(
                 "UPDATE queue_state SET phase='held' WHERE phase != 'new'",
                 [],
             )?;
         }
-        Ok(Self { conn, _lock })
+        Ok(Self { conn, _lock, inbox })
     }
+}
+
+// The enqueue capability retains an identity for the original private file
+// without holding the owner's flock or any SQLite connection across calls.
+#[derive(Clone)]
+pub(crate) struct InboxLocation {
+    path: PathBuf,
+    identity: (u64, u64),
+    pub pin: String,
+}
+
+impl InboxLocation {
+    fn new(path: PathBuf, pin: String) -> Result<Self> {
+        Ok(Self {
+            identity: identity(&path)?,
+            path,
+            pin,
+        })
+    }
+
+    pub fn connect(&self) -> Result<Connection> {
+        let parent = self.path.parent().ok_or(Error::Invalid)?;
+        if checked_dir(parent, true)? != parent || identity(&self.path)? != self.identity {
+            return Err(Error::Invalid);
+        }
+        let conn = connect(&self.path, false)?;
+        if identity(&self.path)? != self.identity {
+            return Err(Error::Invalid);
+        }
+        validate_pin(&conn, &self.pin)?;
+        Ok(conn)
+    }
+}
+
+fn connect(path: &Path, create: bool) -> Result<Connection> {
+    private_file(path)?;
+    check_sidecars(path, create)?;
+    let conn = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    // Writers overlap only during short SQLite transactions, never dispatch
+    // or receipt polling. Bound contention without spuriously holding turns.
+    conn.busy_timeout(Duration::from_secs(2))?;
+    conn.pragma_update(None, "synchronous", "FULL")?;
+    Ok(conn)
+}
+
+fn check_sidecars(path: &Path, create: bool) -> Result<()> {
+    for name in ["-wal", "-shm", "-journal"] {
+        match fs::symlink_metadata(suffix(path, name)) {
+            Ok(meta) if !create && name == "-journal" && safe_file(&meta) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err(Error::Invalid),
+        }
+    }
+    Ok(())
+}
+
+fn validate_pin(conn: &Connection, pin: &str) -> Result<()> {
+    let app: i64 = conn.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+    if app != APPLICATION_ID || version != 1 || mode != "delete" {
+        return Err(Error::Invalid);
+    }
+    let stored: String =
+        conn.query_row("SELECT pin FROM queue_state WHERE singleton=1", [], |row| {
+            row.get(0)
+        })?;
+    if pin != stored {
+        return Err(Error::Invalid);
+    }
+    Ok(())
 }
 
 pub(crate) fn pin(assignment: &Assignment) -> Result<String> {
