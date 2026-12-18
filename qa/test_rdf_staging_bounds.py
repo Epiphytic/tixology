@@ -27,6 +27,14 @@ class Boundaries(unittest.TestCase):
                 self.assertEqual(struct.unpack_from(">II32s", data, 16 + 40*i),
                                  (len(part), len(lines[i]), sha256(part).digest()))
 
+    def test_validation_budget_accepts_late_progress_but_stops(self):
+        post = Mock(side_effect=[{"validated": False}] * 600 + [{"validated": True}])
+        self.assertTrue(bounds.validate(post, "/commit")["validated"])
+        stalled = Mock(return_value={"validated": False})
+        with self.assertRaisesRegex(AssertionError, "did not finish"):
+            bounds.validate(stalled, "/commit")
+        self.assertEqual(stalled.call_count, 1024)
+
     def test_rejection_must_preserve_rows_and_match_error(self):
         for changed, message in [(True, "expected"), (False, "unrelated")]:
             snapshot = Mock(side_effect=[("open", 9), ("open", 9+changed)])

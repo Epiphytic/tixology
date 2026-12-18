@@ -676,7 +676,7 @@ found a violation. Review the proposal again before deciding. A separate
 
 During a staged upload, if the server identifies a schema change at commit
 for that source, the CLI revalidates once and tries one more commit. The two
-passes share a budget of 512 validation steps. Transport retries have their
+passes share a budget of 1,024 validation steps. Transport retries have their
 own recovery deadline. If the pin changes again or the budget runs out, resume
 with the same destination, source, input bytes and options once the pin is stable.
 

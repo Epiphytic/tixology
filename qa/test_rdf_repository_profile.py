@@ -45,6 +45,16 @@ class RepositoryProfile(unittest.TestCase):
         self.assertEqual([v["id"] for v in normal["files"].values()],
                          ["file:" + path for path in sorted(data)])
 
+    def test_specification_can_outgrow_immutable_history_partitions(self):
+        data = {k.replace("history", "specification"): v.replace(b"history", b"specification")
+                for k, v in files(rows(10237), DUP).items()}
+        report = profile.family(data.__getitem__, "specification")
+        self.assertEqual(report["closure"]["statements"], 10240)
+        self.assertEqual(report["closure"]["exceeded"], [])
+        data[A.replace("history", "specification")] = rows(10238)
+        over = profile.family(data.__getitem__, "specification")
+        self.assertEqual(over["closure"]["exceeded"], ["statements"])
+
     def test_fallback_keeps_over_budget_file(self):
         data = files(rows(8193), DUP)
         report = profile.family(data.__getitem__, "history")

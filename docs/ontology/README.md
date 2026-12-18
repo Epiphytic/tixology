@@ -55,7 +55,7 @@ tix session run --no-prompt -- uv run --script deploy/cloudflare/publish_ontolog
 
 The signing identity determines which assertions the service returns. For a direct source, the reader returns those visible assertions. The service can omit restricted assertions without telling the reader. For a manifest snapshot, the reader checks each shard and the reconstructed graph before writing Turtle. If an assertion required by the manifest is hidden or missing, the command exits with an error and emits no Turtle.
 
-Install the reader before running this change’s first post-merge publication. The repository history already exceeds the 8,192-statement limit for a single source. Use CLI v0.28.0 or later, which supports offline Turtle preflight and resumable multipart imports. Confirm that the signed service capability for `rdf-stage-v1` is enabled. Have each history consumer read a previous snapshot using its usual signing identity. On a local service with the deployed limits, verify an oversized snapshot and a restricted identity. Then run the [repository publication command](../../AGENTS.md#work-on-the-live-dev-project) at the reviewed main commit. Compare the signed deployment reader’s result with the reviewed graph and verify each consumer’s expected view.
+Install the reader before running this change’s first post-merge publication. The repository history already exceeds the 8,192-statement limit for a direct v1 history snapshot. Use CLI v0.28.0 or later, which supports offline Turtle preflight and resumable multipart imports. Confirm that the signed service capability for `rdf-stage-v1` is enabled. Have each history consumer read a previous snapshot using its usual signing identity. On a local service with the deployed limits, verify an oversized snapshot and a restricted identity. Then run the [repository publication command](../../AGENTS.md#work-on-the-live-dev-project) at the reviewed main commit. Compare the signed deployment reader’s result with the reviewed graph and verify each consumer’s expected view.
 
 The publisher keeps the direct `history-<12-character-merge-sha>` binding when the complete history graph fits in one signed upload. For a larger snapshot, it stores up to 64 immutable RDF shards under `history-v1-shard-<sha256>` at `/history/repository/`. It verifies each shard before it writes `history-v1-manifest-<12-character-merge-sha>`. The manifest records shard membership, graph size and digests. A direct export of the legacy source name returns no graph for a sharded snapshot. Use the signed history reader for both formats.
 
@@ -98,8 +98,13 @@ Beads accepts an issue, an array of issues, or one issue per line. Use `-` as th
 An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Relative Turtle IRIs require an in-document base or an absolute `--base` IRI. With `--base`, the CLI sends resolved statements. The 64 KiB request limit includes JSON escaping and any expansion from resolving IRIs. Give each Turtle file its own source name to replace and export its assertions independently.
 
 A Turtle file that exceeds the single-request limit can use signed staged
-publication on a supporting service. Staging accepts up to 2 MiB of emitted
-N-Triples, 8,192 statements, and 64 parts. Individual parts fit in 48 KiB.
+publication on a supporting service. The expanded service accepts up to 2.5 MiB of emitted
+N-Triples, 10,240 statements, and 64 parts. Individual parts fit in 48 KiB.
+Check the signed service capabilities before uploading. Older hosts may
+still advertise 2 MiB and 8,192 statements. The v1 history publisher keeps
+those lower ceilings even on newer hosts so a retry reproduces the same
+immutable shard identities. Keep repository specification changes within
+the older limits until the deployment and signed readback are verified.
 Staging needs read and write access to a specification destination or read and
 append access to a history destination. A source revision becomes visible
 when all parts validate and an atomic commit succeeds against the expected
