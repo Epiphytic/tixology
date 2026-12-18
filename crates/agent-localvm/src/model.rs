@@ -208,6 +208,9 @@ pub struct Observation {
 pub trait Hypervisor {
     fn create(&mut self, request: &Boot<'_>, deadline: Instant) -> Option<Observation>;
     fn lookup(&mut self, request: &Lookup, deadline: Instant) -> Option<Observation>;
+    /// Compare the full immutable expected identity and recheck quiescence
+    /// atomically with disposal. The guest may have drifted from its reviewed
+    /// isolation. An observation that it was drained earlier is insufficient.
     fn dispose(
         &mut self,
         expected: &Guest,

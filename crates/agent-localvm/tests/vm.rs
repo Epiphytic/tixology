@@ -243,14 +243,23 @@ fn reboot_finds_orphan_and_proves_only_scoped_guest_and_overlay_disposed() {
     ledger
         .reconcile(&make("drained", Action::Reconcile), NOW, &mut adapter)
         .unwrap();
+    let mut state = adapter.into_hypervisor();
+    state.guests.get_mut(&found.id).unwrap().isolation.network = Network::Isolated {
+        segment: "drift-after-drain".into(),
+    };
+    let mut adapter = LocalVm::open(definition.clone(), state).unwrap();
     assert!(matches!(
         ledger.provision(&make("dispose", Action::Destroy), NOW, &mut adapter),
         Err(tixology_agent_provider::Error::Unknown)
     ));
-    let mut state = adapter.into_hypervisor();
+    let state = adapter.into_hypervisor();
     assert!(!state.guests.contains_key(&found.id));
     assert!(state.overlays.contains(&original.identity.overlay));
-    let mut adapter = LocalVm::open(definition.clone(), state.clone()).unwrap();
+    // The omitted guest is still not terminal while its overlay survives
+    // another host restart.
+    drop(ledger);
+    let mut ledger = Ledger::open(&fixture.db, &policy).unwrap();
+    let mut adapter = LocalVm::open(definition.clone(), Sim::reboot(state)).unwrap();
     assert!(
         ledger
             .reconcile(
@@ -260,6 +269,7 @@ fn reboot_finds_orphan_and_proves_only_scoped_guest_and_overlay_disposed() {
             )
             .is_err()
     );
+    let mut state = adapter.into_hypervisor();
     state.finish_disposal(&original);
     let mut adapter = LocalVm::open(definition, state).unwrap();
     assert_eq!(
@@ -309,4 +319,121 @@ fn destructive_preflight_refuses_a_swapped_guest_ownership_record() {
             .is_err()
     );
     assert!(adapter.into_hypervisor().disposals.is_empty());
+}
+
+#[test]
+fn explicit_exports_cannot_be_inside_the_configured_home() {
+    const CHILD: &str = "TIX_TEST_LOCAL_VM_CONFINED_EXPORTS";
+    if std::env::var_os(CHILD).is_some() {
+        let fixture = Fixture::new();
+        let home = std::env::home_dir().unwrap();
+        let mut definition = fixture.definition;
+        let export = std::env::var_os("TIX_TEST_LOCAL_VM_REAL_HOME_EXPORT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("export"));
+        definition.export_root = Some(export);
+        assert!(matches!(
+            LocalVm::open(definition, Sim::default()).unwrap().prepare(),
+            Err(tixology_agent_localvm::Error::Material)
+        ));
+        return;
+    }
+    let fixture = Fixture::new();
+    let home = fixture.root.path().join("home");
+    let export = home.join("export");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(&export).unwrap();
+    fs::set_permissions(&export, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "explicit_exports_cannot_be_inside_the_configured_home",
+        ])
+        .env(CHILD, "1")
+        .env("HOME", home);
+    let child = command.output().unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+
+    let real_home = nix::unistd::User::from_uid(nix::unistd::Uid::effective())
+        .unwrap()
+        .unwrap()
+        .dir
+        .canonicalize()
+        .unwrap();
+    let real_export = tempfile::Builder::new()
+        .prefix(".tix-vm-export-test-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(real_home)
+        .unwrap();
+    let child = command
+        .env("TIX_TEST_LOCAL_VM_REAL_HOME_EXPORT", real_export.path())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stdout)
+    );
+}
+
+#[test]
+fn signed_synchronous_destroy_checks_quiescence_at_disposal() {
+    for wake_before_disposal in [false, true] {
+        let fixture = Fixture::new();
+        let definition = fixture.definition.clone();
+        let policy = fixture.policy(&definition);
+        let mut ledger = fixture.ledger(&policy);
+        let mut adapter = LocalVm::open(definition.clone(), Sim::default()).unwrap();
+        adapter.prepare().unwrap();
+        let make = |nonce, action| auth(&policy, "job", nonce, action, NOW);
+        ledger
+            .reserve(&make("reserve", Action::Reserve(demand("job"))), NOW)
+            .unwrap();
+        let created = ledger
+            .provision(&make("create", Action::Create), NOW, &mut adapter)
+            .unwrap();
+        let resource = created.resource.unwrap();
+        ledger
+            .lifecycle(&make("drain", Action::Drain), NOW)
+            .unwrap();
+        let mut state = adapter.into_hypervisor();
+        state.guests.get_mut(&resource.id).unwrap().drained = true;
+        let mut adapter = LocalVm::open(definition.clone(), state).unwrap();
+        ledger
+            .reconcile(&make("drained", Action::Reconcile), NOW, &mut adapter)
+            .unwrap();
+        let mut state = adapter.into_hypervisor();
+        state
+            .guests
+            .get_mut(&resource.id)
+            .unwrap()
+            .isolation
+            .memory_mib += 1;
+        state.synchronous_dispose = true;
+        state.wake_before_disposal = wake_before_disposal;
+        let mut adapter = LocalVm::open(definition, state).unwrap();
+        let result = ledger.provision(&make("destroy", Action::Destroy), NOW, &mut adapter);
+        let vm = adapter.into_hypervisor();
+        if wake_before_disposal {
+            assert!(matches!(
+                result,
+                Err(tixology_agent_provider::Error::Unknown)
+            ));
+            assert!(vm.disposals.is_empty());
+            assert!(vm.guests.contains_key(&resource.id));
+            assert_eq!(vm.overlays.len(), 1);
+        } else {
+            let disposed = result.unwrap();
+            assert_eq!(disposed.phase, Phase::Absent);
+            assert_eq!(disposed.resource, Some(resource.clone()));
+            assert_eq!(vm.disposals, [resource.id]);
+            assert!(vm.guests.is_empty() && vm.overlays.is_empty());
+        }
+    }
 }

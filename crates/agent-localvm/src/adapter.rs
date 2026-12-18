@@ -111,14 +111,12 @@ impl<H: Hypervisor> LocalVm<H> {
         })
     }
 
-    fn matches(&self, guest: &Guest, lookup: &Lookup) -> bool {
-        let identity = &guest.identity;
+    fn matches_identity(identity: &Identity, lookup: &Lookup) -> bool {
         identity.host == lookup.host
             && identity.owner == lookup.owner
             && identifier(&identity.id)
             && identifier(&identity.create_token)
             && identity.overlay == overlay(&identity.create_token)
-            && guest.isolation == self.isolation
             && match &lookup.key {
                 Key::CreateToken(token) => identity.create_token == *token,
                 Key::Guest(id) => identity.id == *id,
@@ -135,7 +133,10 @@ impl<H: Hypervisor> LocalVm<H> {
             return None;
         }
         let presence = match observation.evidence {
-            Evidence::Guest(guest) if self.matches(&guest, lookup) => {
+            Evidence::Guest(guest)
+                if Self::matches_identity(&guest.identity, lookup)
+                    && guest.isolation == self.isolation =>
+            {
                 let resource = Resource {
                     id: guest.identity.id,
                     units: 1,
@@ -195,7 +196,9 @@ impl<H: Hypervisor> LocalVm<H> {
             return None;
         }
         match observation.evidence {
-            Evidence::Guest(guest) if guest.drained && self.matches(&guest, &current) => {
+            Evidence::Guest(guest)
+                if guest.drained && Self::matches_identity(&guest.identity, &current) =>
+            {
                 self.hypervisor.dispose(&guest, &lookup.operation, deadline)
             }
             Evidence::Disposed => Some(Observation {

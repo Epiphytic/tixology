@@ -5,6 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+use nix::unistd::{Uid, User};
 use rustix::fs::{Mode, OFlags, open, openat};
 use sha2::{Digest, Sha256};
 
@@ -73,11 +74,13 @@ fn directory(path: &Path) -> Result<File> {
 }
 
 fn export_directory(path: &Path) -> Result<File> {
-    let home = std::env::home_dir()
-        .and_then(|home| home.canonicalize().ok())
-        .ok_or(Error::Material)?;
-    if home.starts_with(path) {
-        return Err(Error::Material);
+    let account_home = User::from_uid(Uid::effective())
+        .map_err(|_| Error::Material)?
+        .ok_or(Error::Material)?
+        .dir;
+    reject_home_overlap(path, &account_home)?;
+    if let Some(home) = std::env::var_os("HOME") {
+        reject_home_overlap(path, Path::new(&home))?;
     }
     let directory = directory(path)?;
     let metadata = directory.metadata().map_err(|_| Error::Material)?;
@@ -85,6 +88,17 @@ fn export_directory(path: &Path) -> Result<File> {
         return Err(Error::Material);
     }
     Ok(directory)
+}
+
+fn reject_home_overlap(export: &Path, home: &Path) -> Result<()> {
+    if !home.is_absolute() {
+        return Err(Error::Material);
+    }
+    let home = home.canonicalize().map_err(|_| Error::Material)?;
+    if home.starts_with(export) || export.starts_with(&home) {
+        return Err(Error::Material);
+    }
+    Ok(())
 }
 
 fn regular(directory: &File, name: &std::ffi::OsStr, export: bool) -> Result<File> {

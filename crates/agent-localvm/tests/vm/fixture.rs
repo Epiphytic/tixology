@@ -124,6 +124,8 @@ pub(super) struct Sim {
     pub boots: usize,
     pub disposals: Vec<String>,
     pub lost_boot: bool,
+    pub synchronous_dispose: bool,
+    pub wake_before_disposal: bool,
     pub ready: bool,
     pub images: Vec<Vec<u8>>,
     pub mounts: Vec<(String, Vec<u8>)>,
@@ -138,6 +140,8 @@ impl Default for Sim {
             boots: 0,
             disposals: vec![],
             lost_boot: false,
+            synchronous_dispose: false,
+            wake_before_disposal: false,
             ready: true,
             images: vec![],
             mounts: vec![],
@@ -233,15 +237,36 @@ impl Hypervisor for Sim {
     fn dispose(
         &mut self,
         expected: &Guest,
-        _operation: &str,
+        operation: &str,
         deadline: Instant,
     ) -> Option<Observation> {
         assert!(deadline > Instant::now());
-        assert_eq!(self.guests.get(&expected.identity.id), Some(expected));
+        let id = &expected.identity.id;
+        if self.wake_before_disposal {
+            self.guests.get_mut(id)?.drained = false;
+        }
+        // This is one atomic comparison in the simulated hypervisor.
+        let observed = self.guests.get(id)?;
+        if observed.identity != expected.identity || !observed.drained {
+            return None;
+        }
         assert!(expected.drained);
-        self.guests.remove(&expected.identity.id).unwrap();
-        self.disposals.push(expected.identity.id.clone());
-        // The writable overlay remains. No disappearance proof until it is gone.
-        None
+        self.guests.remove(id)?;
+        self.disposals.push(id.clone());
+        if !self.synchronous_dispose {
+            // The writable overlay remains. No proof until it is gone.
+            return None;
+        }
+        self.finish_disposal(expected);
+        Some(Observation {
+            lookup: Lookup {
+                host: expected.identity.host.clone(),
+                owner: expected.identity.owner.clone(),
+                key: Key::Guest(id.clone()),
+                operation: operation.into(),
+                query: Query::Settle,
+            },
+            evidence: Evidence::Disposed,
+        })
     }
 }
