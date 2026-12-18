@@ -111,8 +111,12 @@ must pass authorization again. Tasks without references need no controller.
    }
    ```
 
-3. A trusted supervisor creates a private Unix socket pair. Pass one end
-   to the manager's `tix secrets recipient-controller --fd FD --recipes FILE
+3. Start the worker signing session first. Run the trusted supervisor
+   inside `tix --profile worker session run -- /absolute/path/to/supervisor`.
+   Automatic session creation refuses an inherited controller descriptor.
+   The supervisor creates a private Unix socket pair. Pass one end
+   to the independent manager outside the worker signing session. The
+   manager runs `tix secrets recipient-controller --fd FD --recipes FILE
    --policy-sha256 DIGEST`. Pin the SHA-256 of the exact policy file bytes.
    Pass the peer to `agent-launch.py` with `--secret-controller-fd FD` and
    `--secret-consumer-policy /absolute/path/to/policy.json` before the host

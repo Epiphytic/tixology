@@ -18,6 +18,15 @@ Use the same skill to record a scoped fact with a finite lifetime.
 
 The hook sends the turn ID and a short comment through `tix turn-update --stdin`. These are the only fields in the signed tix update. If you enable the local trace, it can also record text from the user. Antigravity uses local transcript data to identify separate turns that have the same prompt.
 
+## Managed secret delivery
+
+For a protected macOS Codex assignment, start the worker signing session
+before passing `--secret-controller-fd` to the launcher. The supervisor
+must connect the private descriptor to an independently authorized manager.
+See [managed Codex consumers](../../docs/scoped-secrets.md#managed-codex-consumers)
+for the policy file, supported hosts and a setup example. Tasks without
+secret references need no controller.
+
 ## Phased build pool
 
 From the configured operator checkout, run `"$plugin/scripts/phased-worker.sh" OPERATION IDENTITY_FILE` once per slot. Use one unique operation and absolute pointer path per worker. Pass the pointer with `TIXOLOGY_IDENTITY_FILE` and the original receipt’s public key with `agent-launch.py --expected-signer "$public_key"`. The worker can claim across the project and propose changes to tix and specifications. Independent reviewers approve proposed changes. [Phase setup and dispatch](skills/phase-dependency-review/SKILL.md#enroll-phased-builders)
