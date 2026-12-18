@@ -846,6 +846,7 @@ tx:cliCompatibilityDoctor a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/doctor.rs> .
 
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:managedStreamSubscriber ;
     rdfs:seeAlso tx:cliCompatibilityDoctor ;
     rdfs:seeAlso tx:cliCurrentAssignment ;
     rdfs:seeAlso tx:cliRoleHelp ;
