@@ -122,6 +122,9 @@ must pass authorization again. Tasks without references need no controller.
    `--secret-consumer-policy /absolute/path/to/policy.json` before the host
    separator. Each process inherits only its own endpoint. Close the
    supervisor's extra copies. The worker host must never inherit the FD.
+   Use the same CLI build for the manager controller and the worker.
+   Drain the assignment and restart the controller when upgrading this
+   private protocol.
 4. Inside the authorized assignment run `tix secrets consume registry-read`.
    The pinned program receives the value on stdin with an empty environment.
    Its output is discarded. Choose a program that never logs the value or
