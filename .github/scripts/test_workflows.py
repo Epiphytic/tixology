@@ -455,7 +455,7 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertEqual(jobs["publish"]["needs"], ["select", "build"])
         self.assertNotIn("if", jobs["publish"])
         self.assertEqual(build["runs-on"]["group"], "epiphytic-ci")
-        self.assertIn("|| matrix.labels", build["runs-on"]["labels"])
+        self.assertEqual(build["runs-on"]["labels"], "${{ matrix.labels }}")
         self.assertEqual({
             row["target"]: (row["labels"], row.get("image"))
             for row in build["strategy"]["matrix"]["include"]
@@ -610,63 +610,11 @@ class MacOSFileEventsWorkflow(unittest.TestCase):
 
 
 class DeveloperID(unittest.TestCase):
-    def test_sign_before_rosetta_skip_and_attestation(self):
-        build = workflow("release.yml")["jobs"]["build"]
-        steps = build["steps"]
+    def test_build_cannot_select_a_signer(self):
+        spec = workflow("release.yml")
+        for marker in ("TIX_MACOS_DEVELOPER_ID_SHA1", "sign-macos.sh", "tix-developer-id", "developer_id"):
+            self.assertNotIn(marker, str(spec))
+        steps = spec["jobs"]["build"]["steps"]
         compile_step = next(s for s in steps if s.get("id") == "compile")
-        self.assertIn("tix-developer-id", build["runs-on"]["labels"])
-        self.assertIn("TIX_MACOS_DEVELOPER_ID_SHA1", compile_step["env"])
-        script = compile_step["run"]
-        self.assertLess(script.index("lipo -verify_arch"), script.index("sign-macos.sh"))
-        self.assertLess(script.index("sign-macos.sh"), script.index("Rosetta"))
+        self.assertIn("lipo -verify_arch", compile_step["run"])
         self.assertIn("actions/attest@", steps[steps.index(compile_step)+1]["uses"])
-
-    def test_select_validates_identity_before_scheduling(self):
-        job = workflow("release.yml")["jobs"]["select"]
-        self.assertEqual(job["outputs"]["developer_id"], "${{ steps.apple.outputs.fingerprint }}")
-        step = next(s for s in job["steps"] if s.get("id") == "apple")
-        self.assertEqual(step["env"]["IDENTITY"], "${{ vars.TIX_MACOS_DEVELOPER_ID_SHA1 }}")
-        for value in ("", "ab" * 20, "invalid", "aa" * 20 + "\nother=value"):
-            with tempfile.TemporaryDirectory() as tmp:
-                output = Path(tmp, "output")
-                result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True,
-                                        env=dict(IDENTITY=value, GITHUB_OUTPUT=str(output)))
-                if value in ("", "ab" * 20):
-                    self.assertEqual(result.returncode, 0)
-                    self.assertEqual(output.read_text(), f"fingerprint={value.upper()}\n")
-                else:
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse(output.exists())
-
-    def test_signing_policy(self):
-        fingerprint = "AB" * 20
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            tool = root / "codesign"
-            tool.write_text('#!/bin/bash\necho "$@" >> calls\n[[ $1 != "$FAIL" ]]\n')
-            tool.chmod(0o700)
-            for identity, failure, ok in [
-                ("", "", True), ("-", "", False), (fingerprint, "--force", False),
-                (fingerprint, "--verify", False), (fingerprint, "", True),
-            ]:
-                with self.subTest(identity=identity, failure=failure):
-                    log = root / "calls"
-                    log.write_text("")
-                    result = subprocess.run(
-                        ["bash", WORKFLOWS.parent / "scripts/sign-macos.sh", "tix"],
-                        cwd=root, capture_output=True, text=True,
-                        env=dict(PATH=tmp + ":/usr/bin:/bin", HOME=tmp, FAIL=failure,
-                                 TIX_MACOS_DEVELOPER_ID_SHA1=identity))
-                    self.assertEqual(result.returncode == 0, ok, result.stderr)
-                    calls = log.read_text().splitlines()
-                    if identity != fingerprint:
-                        self.assertEqual(calls, [])
-                    elif ok:
-                        sign, verify = calls
-                        self.assertIn("--keychain " + tmp + "/Library/Keychains/tix-release.keychain-db", sign)
-                        for flag in ("--timestamp", "--options runtime", "--sign " + fingerprint,
-                                     "--identifier org.epiphytic.tix"):
-                            self.assertIn(flag, sign)
-                        for flag in ("--verify", "--strict", "anchor apple generic",
-                                     "1.2.840.113635.100.6.1.13", fingerprint):
-                            self.assertIn(flag, verify)

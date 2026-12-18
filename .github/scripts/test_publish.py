@@ -126,6 +126,20 @@ class PublishTests(unittest.TestCase):
     def release(self):
         return json.loads((self.path / "state.json").read_text())
 
+    def test_apple_attachment(self):
+        self.assertEqual(self.publish().returncode, 0)
+        release = self.release()
+        attachment = {"name": "tix-macos-developer-id.zip", "state": "uploaded",
+                      "digest": "sha256:" + "a" * 64, "size": 123, "uploader": {"id": 62965078}}
+        for changes, accepted in [({}, True), ({"name": "extra"}, False),
+                                  ({"uploader": {"id": 1}}, False), ({"state": "new"}, False)]:
+            release["assets"] = release["assets"][:5] + [dict(attachment, **changes)]
+            (self.path / "state.json").write_text(json.dumps(release))
+            self.assertEqual(self.publish().returncode == 0, accepted)
+        release["assets"] = release["assets"][1:]
+        (self.path / "state.json").write_text(json.dumps(release))
+        self.assertNotEqual(self.publish().returncode, 0)
+
     def test_rerun_preserves_published_asset_bytes(self):
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)

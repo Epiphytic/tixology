@@ -82,28 +82,48 @@ Run `make check` to test the native server and local workerd. Run `make profile`
 
 ### Sign macOS releases with Developer ID
 
-By default, the release workflow uses the existing build runners and GitHub
-attestations. To sign both Mac binaries, first prepare an isolated Apple
-Silicon runner in the `epiphytic-ci` group. Use the labels `self-hosted`,
-`macOS`, `ARM64`, and `tix-developer-id`. Restrict access to the release
-workflow on `main` in the runner provisioning policy. Labels alone do not
-restrict access. Do not put the signing identity on shared build or PR runners.
+GitHub Actions builds and attests five original assets. The build jobs have
+no access to the Apple identity. Do not register the Mac that has the
+identity as an Actions runner. Use a separate macOS account with no
+workflow jobs. Run a reviewed local copy of
+[`apple_release.py`](.github/scripts/apple_release.py) with Python 3.11 or
+later and GitHub CLI at `/opt/homebrew/bin/gh`. Use a private installation
+directory with mode 0700. Put the 40-digit Developer ID Application
+certificate fingerprint in a file named `fingerprint` in that directory.
+Keep the private key in Keychain.
 
-1. Provision a Developer ID Application identity in the release runner's
-   `~/Library/Keychains/tix-release.keychain-db`. Keep the private key on
-   the signer. Permit unattended signing only for the approved release job.
-2. Check the identity with
-   `security find-identity -v -p codesigning ~/Library/Keychains/tix-release.keychain-db`.
-   Verify access to Apple's timestamp service.
-3. Set the GitHub repository variable `TIX_MACOS_DEVELOPER_ID_SHA1` to the
-   certificate's 40 hexadecimal digits. Set it only after runner admission
-   works. Otherwise, the Mac jobs will wait for a matching runner.
+The signer accepts no command arguments. Start it from a LaunchAgent
+with Python options `-I -B`. Set the working directory to `/`. Use a
+900-second interval. To stop signing, unload the LaunchAgent. Update
+the installed script only after a separate review. Do not run a copy
+from a pull request or from an automatic checkout.
 
-Each Mac build uses the identifier `org.epiphytic.tix`, a secure timestamp,
-and the hardened runtime. The workflow checks the certificate and signature
-before GitHub attests the final bytes. A signing failure stops publication.
-This step does not notarize the release. For a publication retry, rerun only
-failed jobs to reuse the original signed artifacts.
+The signer checks the latest stable Epiphytic/tixology release. It
+checks the tag, main history, publisher, successful release workflow and
+publication step. It verifies both original Mac files before signing
+either one. Each attestation must bind the file name and digest to a
+self-hosted build in the same release run on a push to main. A retry
+can reuse artifacts from an earlier attempt of that run. The signer
+checks the release again before each signature and upload. It never
+runs the binaries.
+
+The signer writes `tix-macos-developer-id.zip` and `receipt.json` in
+its private directory. Releases with the Apple attachment marker accept
+one additional archive from the designated publisher. Earlier releases
+keep the local archive only. Never replace the original assets. If an
+upload is interrupted, keep the receipt and archive together. Run the
+signer again to compare the digest. Stop on a mismatch. If GitHub
+shows an incomplete upload, stop the agent. Confirm the release ID,
+archive name, publisher ID and incomplete status. An operator can
+remove only the incomplete archive after the upload process stops.
+Keep all five original assets. Start the agent with the same receipt.
+
+The archive contains both Mac binaries and a manifest of the original
+and signed SHA-256 digests. GitHub attests the original files. The
+Developer ID signature covers each signed copy. Check the Apple identity
+and identifier `org.epiphytic.tix` before use. The signer requests a
+secure timestamp and the hardened runtime. It does not notarize the
+files. The installer continues to verify the original GitHub assets.
 
 Keep the same Apple team and identifier across updates. Keychain can request
 access again for each profile on the first signed release. See the
