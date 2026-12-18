@@ -28,6 +28,7 @@ pub const REVOKED: u8 = 7;
 pub const INITIATOR: u8 = 8;
 pub const APPROVER: u8 = 9;
 pub const AUTHORITY: u8 = 10;
+pub const INFRASTRUCTURE: u8 = 11;
 
 pub fn key(n: u8) -> String {
     format!("{n:064x}")

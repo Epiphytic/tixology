@@ -18,7 +18,14 @@ use tixology_workflow::{
 
 use crate::local::*;
 
-#[derive(Deserialize, Serialize)]
+#[path = "services/operator_evidence.rs"]
+mod operator_evidence;
+#[path = "services/review_decision.rs"]
+mod review_decision;
+pub use operator_evidence::{EVIDENCE, OperatorEvidence};
+pub use review_decision::{ReviewDecision, ReviewError, Verdict};
+
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Artifact {
     pub bytes: Vec<u8>,
     pub digest: [u8; 32],
@@ -37,8 +44,7 @@ impl Artifact {
         }
     }
 
-    pub fn build(binding: &Binding) -> Self {
-        let bytes = b"MS05 deterministic reviewed artifact\n".to_vec();
+    pub fn build(binding: &Binding, bytes: Vec<u8>) -> Self {
         let request = Self::request(binding, &bytes);
         Self {
             digest: request.envelope_digest,
@@ -53,32 +59,6 @@ impl Artifact {
         assert_eq!(self.digest, request.envelope_digest);
         assert_eq!(self.builder.request, request);
         self.builder.verify().unwrap();
-    }
-
-    fn review_request(&self, binding: &Binding) -> Request {
-        Request {
-            actor: actor(REVIEWER),
-            permission: Permission::Observe,
-            grant_digest: digest(
-                &serde_json::to_vec(&("ms05-artifact-review-v1", &binding.exact)).unwrap(),
-            ),
-            envelope_digest: self.digest,
-        }
-    }
-
-    pub fn sign_review(&self, binding: &Binding) -> SignedRequest {
-        assert_eq!(binding.exact.signer, actor(REVIEWER));
-        sign(REVIEWER, self.review_request(binding))
-    }
-
-    pub fn verify_review(&self, binding: &Binding, reviewed: &SignedRequest) {
-        assert_eq!(reviewed.request, self.review_request(binding));
-        assert_ne!(reviewed.request.actor, self.builder.request.actor);
-        assert_eq!(
-            reviewed.request.envelope_digest,
-            self.builder.request.envelope_digest
-        );
-        reviewed.verify().unwrap();
     }
 }
 
@@ -193,8 +173,8 @@ impl Service {
                 },
                 Principal {
                     key: actor(BUILDER),
-                    role: Role::Reviewer,
-                    permissions: [Permission::Observe].into(),
+                    role: Role::Worker,
+                    permissions: [self.permission].into(),
                 },
             ],
         )
@@ -209,31 +189,25 @@ impl Service {
             journal
                 .revoke_grant(self.authority(), revoked_grant.grant.digest().unwrap())
                 .unwrap();
-            for (who, expected) in [
-                (BUILDER, AuthorityError::Policy),
-                (REVOKED, AuthorityError::Revoked),
-            ] {
-                let grant = grant(&self.stream, who, self.permission);
-                let envelope = command(&self.stream, who, self.id, &bytes);
-                let request = proof(&envelope, who, self.permission, &grant);
-                let admission = Admission {
-                    permission: self.permission,
-                    envelope: &envelope,
-                    payload: &bytes,
-                    request: &request,
-                    chain: &[grant],
-                };
-                let denied = Executor::new(&mut journal, &self.registry).admit(
-                    &self.intent,
-                    self.authority(),
-                    admission,
-                    now,
-                );
-                assert!(
-                    matches!(denied, Err(Error::Journal(OpsError::Authority(error))) if error == expected),
-                    "{denied:?}"
-                );
-            }
+            let envelope = command(&self.stream, REVOKED, self.id, &bytes);
+            let request = proof(&envelope, REVOKED, self.permission, &revoked_grant);
+            let admission = Admission {
+                permission: self.permission,
+                envelope: &envelope,
+                payload: &bytes,
+                request: &request,
+                chain: &[revoked_grant],
+            };
+            let denied = Executor::new(&mut journal, &self.registry).admit(
+                &self.intent,
+                self.authority(),
+                admission,
+                now,
+            );
+            assert!(matches!(
+                denied,
+                Err(Error::Journal(OpsError::Authority(AuthorityError::Revoked)))
+            ));
         }
         let envelope = command(&self.stream, self.requestor, self.id, &bytes);
         let grant = grant(&self.stream, self.requestor, self.permission);
@@ -307,7 +281,7 @@ impl Service {
             claim.command.payload_digest,
             digest(&self.registry.payload(&self.intent).unwrap())
         );
-        for who in [BUILDER, REVOKED, SUPERVISOR, REVIEWER]
+        for who in [BUILDER, REVOKED, SUPERVISOR, REVIEWER, INFRASTRUCTURE]
             .into_iter()
             .filter(|who| *who != self.callback)
         {

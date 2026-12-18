@@ -1,7 +1,13 @@
+#[path = "support/evidence_tests.rs"]
+mod evidence_tests;
 #[path = "support/hosts.rs"]
 mod hosts;
+#[path = "support/idle.rs"]
+mod idle;
 #[path = "support/local.rs"]
 mod local;
+#[path = "support/model.rs"]
+mod model;
 #[path = "support/services.rs"]
 mod services;
 #[path = "support/supervision.rs"]
@@ -12,11 +18,12 @@ use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
-use tixology_agent_host::{ControlAction, DesiredState, ObservedState};
+use tixology_agent_host::{ControlAction, ObservedState};
 use tixology_agent_pool::{Binding, Identity, IdentityMode};
 use tixology_agent_services::{Callback, CallbackClaim};
 use tixology_agent_supervisor::{
@@ -25,7 +32,10 @@ use tixology_agent_supervisor::{
 
 use hosts::{BUILD_HOST, ClaimBroker, REVIEW_HOST, enrolled_registries};
 use local::*;
-use services::{Artifact, Service, callback};
+use model::Model;
+use services::{
+    Artifact, EVIDENCE, OperatorEvidence, ReviewDecision, ReviewError, Service, Verdict, callback,
+};
 use supervision::{FEEDBACK, PROPOSAL, Ports, current};
 
 const CHILD: &str = "TIX_MS05_QUALIFICATION_STAGE";
@@ -48,7 +58,7 @@ fn fixture() -> tempfile::TempDir {
 }
 
 fn child(root: &Path, stage: &str) -> std::process::Output {
-    Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
             "multi_role_project_survives_the_initiator_and_supervisor_restarts",
@@ -56,8 +66,24 @@ fn child(root: &Path, stage: &str) -> std::process::Output {
         .env_clear()
         .env(CHILD, stage)
         .current_dir(root)
-        .output()
-        .unwrap()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "qualification stage {stage} timed out: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.wait_with_output().unwrap()
 }
 
 #[test]
@@ -110,6 +136,8 @@ fn multi_role_project_survives_the_initiator_and_supervisor_restarts() {
     assert_eq!(proof["idle_ticks"], 16);
     assert_eq!(proof["idle_broker_calls"], 0);
     assert_eq!(proof["idle_model_calls"], 0);
+    assert_eq!(proof["model_dispatches"], 1);
+    assert_eq!(proof["pools_drained"], true);
     assert_eq!(proof["ephemeral_custody"], false);
     eprintln!("MS05 offline evidence {proof}");
 }
@@ -138,8 +166,8 @@ fn run_stage(stage: &str, root: &Path) {
         "build" => build(root),
         "review" => review(root),
         "finish" => finish(root),
-        "idle" => idle(root, NOW + 30_000, false),
-        "idle-restart" => idle(root, NOW + 40_000, true),
+        "idle" => idle::idle(root, NOW + 30_000, false),
+        "idle-restart" => idle::idle(root, NOW + 40_000, true),
         _ => panic!("unexpected stage {stage}"),
     }
 }
@@ -147,6 +175,7 @@ fn run_stage(stage: &str, root: &Path) {
 fn intake(root: &Path) {
     directory(&root.join("claims"));
     directory(&root.join("completion"));
+    directory(&root.join("model-calls"));
     let (build_registry, review_registry) = enrolled_registries();
     let mut build = BUILD_HOST.create(root, build_registry);
     let review = REVIEW_HOST.create(root, review_registry);
@@ -200,7 +229,7 @@ fn build(root: &Path) {
         supervisor.tick(context, &mut ports).unwrap(),
         Tick::Sleep { .. }
     ));
-    assert_eq!((ports.broker_calls, ports.model_calls), (0, 0));
+    assert_eq!(ports.broker_calls, 0);
     supervisor.acknowledge(PROPOSAL, context).unwrap();
 
     let mut pool = BUILD_HOST.pool(root, now);
@@ -209,29 +238,38 @@ fn build(root: &Path) {
         now,
         calls: 0,
     };
-    let named = BUILD_HOST.pickup(
-        &mut pool,
-        &mut broker,
-        "supervise",
-        SUPERVISOR,
-        IdentityMode::Named("supervisor".into()),
-    );
+    let named = BUILD_HOST
+        .pickup(
+            &mut pool,
+            &mut broker,
+            "supervise",
+            SUPERVISOR,
+            IdentityMode::Named("supervisor".into()),
+        )
+        .binding;
     assert_eq!(named.identity, Identity::Named("supervisor".into()));
-    let builder = BUILD_HOST.pickup(
+    let pickup = BUILD_HOST.pickup(
         &mut pool,
         &mut broker,
         "build",
         BUILDER,
         IdentityMode::Pooled,
     );
+    let builder = &pickup.binding;
     assert_eq!(builder.identity, Identity::Pooled(builder.slot));
     assert_ne!(builder.slot, named.slot);
     assert_eq!(pool.status(now).unwrap().busy, 2);
-    BUILD_HOST.register_claim(&mut ledger, "builder", &builder, now);
+    BUILD_HOST.register_claim(&mut ledger, "builder", builder, now);
     BUILD_HOST.checkpoint(root, &ledger);
     once(&root.join("named.json"), &named);
-    once(&root.join("builder.json"), &builder);
-    once(&root.join("artifact.json"), &Artifact::build(&builder));
+    once(&root.join("builder.json"), builder);
+    let mut model = Model::new(root);
+    let bytes = model.tick(&pool, Some(&pickup), now).unwrap();
+    assert_eq!(model.calls, 1);
+    once(
+        &root.join("artifact.json"),
+        &Artifact::build(builder, bytes),
+    );
 }
 
 fn review(root: &Path) {
@@ -250,13 +288,15 @@ fn review(root: &Path) {
         now,
         calls: 0,
     };
-    let reviewer = REVIEW_HOST.pickup(
-        &mut review_pool,
-        &mut broker,
-        "review",
-        REVIEWER,
-        IdentityMode::Ephemeral,
-    );
+    let reviewer = REVIEW_HOST
+        .pickup(
+            &mut review_pool,
+            &mut broker,
+            "review",
+            REVIEWER,
+            IdentityMode::Ephemeral,
+        )
+        .binding;
     assert_eq!(
         reviewer.identity,
         Identity::Ephemeral(reviewer.work_id.clone())
@@ -269,11 +309,49 @@ fn review(root: &Path) {
     directory(&root.join("review-session"));
     once(&root.join("review-session/custody.json"), &reviewer.work_id);
     let review = Service::review(&artifact, &reviewer);
-    let review_claim = review.claim(root, now);
-    once(
-        &root.join("review-decision.json"),
-        &artifact.sign_review(&reviewer),
+    let self_review = review.sign_review(&artifact, &builder, &reviewer, BUILDER, Verdict::Approve);
+    assert_eq!(
+        review.verify_review(&artifact, &builder, &reviewer, &self_review, now),
+        Err(ReviewError::Workflow(
+            tixology_workflow::managed_workflows::WorkflowError::Approval
+        ))
     );
+    let review_claim = review.claim(root, now);
+    let decision = review.sign_review(&artifact, &builder, &reviewer, REVIEWER, Verdict::Approve);
+    review
+        .verify_review(&artifact, &builder, &reviewer, &decision, now)
+        .unwrap();
+    let mut forged = decision.clone();
+    forged.verdict = Verdict::Reject;
+    assert!(matches!(
+        review.verify_review(&artifact, &builder, &reviewer, &forged, now),
+        Err(ReviewError::Authority(_))
+    ));
+    let mut wrong_binding = reviewer.clone();
+    wrong_binding.admission += 1;
+    assert!(matches!(
+        review.verify_review(&artifact, &builder, &wrong_binding, &decision, now),
+        Err(ReviewError::Authority(_))
+    ));
+    let mut wrong_artifact = artifact.clone();
+    wrong_artifact.digest[0] ^= 1;
+    assert!(matches!(
+        review.verify_review(&wrong_artifact, &builder, &reviewer, &decision, now),
+        Err(ReviewError::Authority(_))
+    ));
+    let revoked = review.sign_review(&artifact, &builder, &reviewer, REVOKED, Verdict::Approve);
+    assert_eq!(
+        review.verify_review(&artifact, &builder, &reviewer, &revoked, now),
+        Err(ReviewError::Authority(
+            tixology_workflow::managed_authority::AuthorityError::Revoked
+        ))
+    );
+    let rejected = review.sign_review(&artifact, &builder, &reviewer, REVIEWER, Verdict::Reject);
+    assert_eq!(
+        review.verify_review(&artifact, &builder, &reviewer, &rejected, now),
+        Err(ReviewError::Binding)
+    );
+    once(&root.join("review-decision.json"), &decision);
     once(
         &root.join("review-callback.json"),
         &callback(&review_claim, REVIEWER),
@@ -306,7 +384,7 @@ fn review(root: &Path) {
     };
     assert_eq!(action.operation, operation);
     assert_eq!(action.phase, Phase::AwaitingReceipt);
-    assert_eq!((ports.broker_calls, ports.model_calls), (1, 0));
+    assert_eq!(ports.broker_calls, 1);
     let dispatch: Dispatch = load(&root.join("escalation.json"));
     assert_eq!(dispatch.operation, operation);
     let request = Service::intervention(&dispatch).claim(root, now);
@@ -329,8 +407,11 @@ fn finish(root: &Path) {
     let reviewer: Binding = load(&root.join("reviewer.json"));
     let artifact: Artifact = load(&root.join("artifact.json"));
     artifact.verify(&builder);
-    artifact.verify_review(&reviewer, &load(&root.join("review-decision.json")));
     let review = Service::review(&artifact, &reviewer);
+    let decision: ReviewDecision = load(&root.join("review-decision.json"));
+    review
+        .verify_review(&artifact, &builder, &reviewer, &decision, now)
+        .unwrap();
     let dispatch: Dispatch = load(&root.join("escalation.json"));
     let intervention = Service::intervention(&dispatch);
     let mut review_pool = REVIEW_HOST.pool(root, now);
@@ -349,8 +430,11 @@ fn finish(root: &Path) {
     let review_message = review.accept(root, &review_callback.claim, &review_callback, now);
     assert_ne!(review_message, intervention_message);
     once(
-        &root.join("operator-confirmed.json"),
-        &supervision::receipt(&dispatch, CommandState::Succeeded, now),
+        &root.join(EVIDENCE),
+        &OperatorEvidence {
+            message: intervention_message,
+            callback: operator_callback,
+        },
     );
 
     let mut supervisor = Supervisor::open(&root.join("supervisor.db"), policy).unwrap();
@@ -363,7 +447,7 @@ fn finish(root: &Path) {
         (action.phase, action.state, action.version),
         (Phase::Finished, Some(CommandState::Succeeded), Some(4))
     );
-    assert_eq!((ports.broker_calls, ports.model_calls), (1, 0));
+    assert_eq!(ports.broker_calls, 1);
     supervisor.acknowledge(FEEDBACK, context).unwrap();
     once(
         &root.join("completion/workflow.json"),
@@ -394,93 +478,4 @@ fn finish(root: &Path) {
     BUILD_HOST.settle(&mut build_pool, &builder, now);
     BUILD_HOST.settle(&mut build_pool, &load(&root.join("named.json")), now);
     BUILD_HOST.checkpoint(root, &ledger);
-}
-
-#[derive(Deserialize, Serialize)]
-struct Idle {
-    ticks: u32,
-    broker_calls: u32,
-    model_calls: u32,
-    epoch: u64,
-}
-
-fn idle(root: &Path, now: u64, restarted: bool) {
-    let completion: Completion = load(&root.join("completion/workflow.json"));
-    let artifact: Artifact = load(&root.join("artifact.json"));
-    let reviewer: Binding = load(&root.join("reviewer.json"));
-    let dispatch: Dispatch = load(&root.join("escalation.json"));
-    assert!(now > dispatch.expires_at && now > reviewer.claim.as_ref().unwrap().expires_ms);
-    assert_eq!(completion.artifact, artifact.digest);
-    assert_eq!(completion.operation, dispatch.operation);
-    let review_pool = REVIEW_HOST.pool(root, now);
-    let ephemeral_custody = review_pool.custody(&reviewer.work_id).is_some();
-    assert!(!ephemeral_custody);
-    assert_eq!(review_pool.available(now).unwrap().slots, REVIEW_HOST.slots);
-    assert!(!root.join("review-session").exists());
-    let review_ledger = REVIEW_HOST.recover(root, now);
-    let retired = review_ledger
-        .agent_status(&reviewer.work_id, now)
-        .unwrap()
-        .unwrap();
-    assert_eq!(retired.desired, DesiredState::Retired);
-    REVIEW_HOST.checkpoint(root, &review_ledger);
-
-    let policy = supervision::policy();
-    let authority = supervision::authority(&policy);
-    let mut supervisor = Supervisor::open(&root.join("supervisor.db"), policy.clone()).unwrap();
-    let mut ledger = BUILD_HOST.recover(root, now);
-    let mut ports = Ports::new(root, now);
-    let mut ticks = 0;
-    for offset in 0..8 {
-        let at = now + offset * policy.reconcile_ms;
-        BUILD_HOST.report(&mut ledger, "supervisor", at, ObservedState::Sleeping);
-        ports.now = at;
-        assert_eq!(
-            supervisor
-                .tick(current(&ledger, authority.revocations(), at), &mut ports)
-                .unwrap(),
-            Tick::Sleep {
-                until: at + policy.reconcile_ms
-            }
-        );
-        assert!(supervisor.pending().unwrap().is_empty());
-        ticks += 1;
-    }
-    assert_eq!(
-        completion.watermarks,
-        [
-            Service::review(&artifact, &reviewer).drained(root, completion.review),
-            Service::intervention(&dispatch).drained(root, completion.intervention)
-        ]
-    );
-    BUILD_HOST.checkpoint(root, &ledger);
-    let broker_calls = ports.broker_calls;
-    assert_eq!((broker_calls, ports.model_calls), (0, 0));
-    let observation = Idle {
-        ticks,
-        broker_calls,
-        model_calls: ports.model_calls,
-        epoch: ledger.epoch(),
-    };
-    if restarted {
-        let before: Idle = load(&root.join("idle.json"));
-        assert_eq!(observation.epoch, before.epoch + 1);
-        let original: String = load(&root.join("escalation-read.json"));
-        assert_eq!(original, dispatch.operation);
-        once(
-            &root.join("qualified.json"),
-            &serde_json::json!({
-                "pool_claims": fs::read_dir(root.join("claims")).unwrap().count(),
-                "escalation_submissions": u8::from(root.join("escalation.json").is_file()),
-                "escalation_results": u8::from(root.join("escalation-read.json").is_file()),
-                "completion_count": fs::read_dir(root.join("completion")).unwrap().count(),
-                "idle_ticks": before.ticks + observation.ticks,
-                "idle_broker_calls": before.broker_calls + observation.broker_calls,
-                "idle_model_calls": before.model_calls + observation.model_calls,
-                "ephemeral_custody": ephemeral_custody,
-            }),
-        );
-    } else {
-        once(&root.join("idle.json"), &observation);
-    }
 }

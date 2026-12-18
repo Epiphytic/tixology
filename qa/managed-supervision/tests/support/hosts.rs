@@ -17,8 +17,8 @@ use tixology_agent_host::{
     sign_agent_control, sign_agent_report, sign_capacity, sign_checkpoint, sign_enrollment,
 };
 use tixology_agent_pool::{
-    Anchor, Binding, Broker, Candidate, DurableAuthority, Error, IdentityMode, ModelBudget, Policy,
-    Pool, Proof, ProofKind, Result, SignedProof,
+    Anchor, Binding, Broker, Candidate, DurableAuthority, Error, IdentityMode, ModelBudget, Pickup,
+    Policy, Pool, Proof, ProofKind, Result, SignedProof,
 };
 use tixology_workflow::managed_events::digest;
 
@@ -59,7 +59,7 @@ impl Host {
 
     pub fn enroll(self) -> Signed<Enrollment> {
         sign_enrollment(
-            &key(OPERATOR),
+            &key(INFRASTRUCTURE),
             Enrollment {
                 project: PROJECT.into(),
                 host: HostSpec {
@@ -82,7 +82,7 @@ impl Host {
     fn policy(self) -> Policy {
         Policy {
             project: PROJECT.into(),
-            operator: actor(OPERATOR),
+            operator: actor(INFRASTRUCTURE),
             host: self.id.into(),
             min_slots: self.slots,
             max_slots: self.slots,
@@ -103,7 +103,7 @@ impl Host {
 
     fn ledger_policy(self) -> LedgerPolicy {
         LedgerPolicy {
-            operator: actor(OPERATOR),
+            operator: actor(INFRASTRUCTURE),
             enrollment: self.enroll(),
             cadence_ms: 1_000,
             ttl_ms: 10_000,
@@ -170,7 +170,10 @@ impl Host {
             expires_at: now + 1_000,
         };
         ledger
-            .apply_control(&sign_agent_control(&key(OPERATOR), control).unwrap(), now)
+            .apply_control(
+                &sign_agent_control(&key(INFRASTRUCTURE), control).unwrap(),
+                now,
+            )
             .unwrap();
     }
 
@@ -233,7 +236,7 @@ impl Host {
         task: &str,
         signer: u8,
         identity: IdentityMode,
-    ) -> Binding {
+    ) -> Pickup {
         let now = broker.now;
         let ticket = pool
             .enqueue(
@@ -302,9 +305,7 @@ impl Host {
             capabilities: &serde_json::from_value(labels).unwrap(),
             exact: &exact,
         };
-        pool.pickup(&ticket, &placement, &view, broker)
-            .unwrap()
-            .binding
+        pool.pickup(&ticket, &placement, &view, broker).unwrap()
     }
 
     pub fn settle(self, pool: &mut Pool<Authority>, binding: &Binding, now: u64) {
@@ -312,7 +313,7 @@ impl Host {
             let signer = if kind == ProofKind::Cleaned {
                 self.signer
             } else {
-                OPERATOR
+                INFRASTRUCTURE
             };
             let value = Proof {
                 binding: binding.clone(),
@@ -335,7 +336,8 @@ impl Host {
 
 pub fn enrolled_registries() -> (Registry, Registry) {
     assert_ne!(actor(BUILD_HOST.signer), actor(REVIEW_HOST.signer));
-    let mut registry = Registry::new(PROJECT, &actor(OPERATOR)).unwrap();
+    assert_ne!(actor(OPERATOR), actor(INFRASTRUCTURE));
+    let mut registry = Registry::new(PROJECT, &actor(INFRASTRUCTURE)).unwrap();
     for host in [BUILD_HOST, REVIEW_HOST] {
         registry.enroll(&host.enroll()).unwrap();
         registry
@@ -359,8 +361,10 @@ pub fn enrolled_registries() -> (Registry, Registry) {
     }
     let checkpoint = registry.checkpoint();
     let anchor = checkpoint.anchor().unwrap();
-    let bytes = serde_json::to_vec(&sign_checkpoint(&key(OPERATOR), checkpoint).unwrap()).unwrap();
-    let replica = Registry::restore(PROJECT, &actor(OPERATOR), &anchor, Some(&bytes), NOW).unwrap();
+    let bytes =
+        serde_json::to_vec(&sign_checkpoint(&key(INFRASTRUCTURE), checkpoint).unwrap()).unwrap();
+    let replica =
+        Registry::restore(PROJECT, &actor(INFRASTRUCTURE), &anchor, Some(&bytes), NOW).unwrap();
     (registry, replica)
 }
 
@@ -371,7 +375,7 @@ impl DurableAuthority for Authority {
         Ok(try_load(&self.0))
     }
     fn sign_checkpoint(&mut self, checkpoint: Checkpoint) -> Result<Signed<Checkpoint>> {
-        sign_checkpoint(&key(OPERATOR), checkpoint).map_err(|_| Error::Signature)
+        sign_checkpoint(&key(INFRASTRUCTURE), checkpoint).map_err(|_| Error::Signature)
     }
     fn advance_anchor(&mut self, previous: Option<&Anchor>, next: &Anchor) -> Result<()> {
         if self.anchor()?.as_ref() != previous

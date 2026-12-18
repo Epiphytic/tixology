@@ -12,7 +12,7 @@ use tixology_workflow::{
     managed_events::digest,
 };
 
-use crate::{hosts::BUILD_HOST, local::*};
+use crate::{hosts::BUILD_HOST, local::*, services::OperatorEvidence};
 
 pub const PROPOSAL: &str = "project-proposal";
 pub const FEEDBACK: &str = "review-feedback";
@@ -130,7 +130,6 @@ pub struct Ports<'a> {
     root: &'a Path,
     pub now: u64,
     pub broker_calls: u32,
-    pub model_calls: u32,
 }
 
 impl<'a> Ports<'a> {
@@ -139,7 +138,6 @@ impl<'a> Ports<'a> {
             root,
             now,
             broker_calls: 0,
-            model_calls: 0,
         }
     }
 
@@ -168,8 +166,6 @@ impl Broker for Ports<'_> {
     fn submit(&mut self, command: &Dispatch) -> Result<Receipt, BrokerError> {
         self.broker_calls += 1;
         if command.command != NOTIFY {
-            // The fixture's model adapter records requests without executing them.
-            self.model_calls += 1;
             return Err(BrokerError::Rejected);
         }
         once(&self.root.join("escalation.json"), command);
@@ -178,11 +174,14 @@ impl Broker for Ports<'_> {
 
     fn result(&mut self, command: &Dispatch) -> Result<Receipt, BrokerError> {
         self.broker_calls += 1;
-        let sent: Dispatch = load(&self.root.join("escalation.json"));
-        assert!(sent == *command);
+        let sent: Dispatch =
+            try_load(&self.root.join("escalation.json")).ok_or(BrokerError::NotFound)?;
+        if sent != *command {
+            return Err(BrokerError::Rejected);
+        }
+        let accepted_at = OperatorEvidence::verified_at(self.root, command)?;
         once(&self.root.join("escalation-read.json"), &sent.operation);
-        let terminal: Receipt = load(&self.root.join("operator-confirmed.json"));
-        Ok(terminal)
+        Ok(receipt(command, CommandState::Succeeded, accepted_at))
     }
 }
 
