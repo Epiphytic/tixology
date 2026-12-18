@@ -2,11 +2,13 @@
 
 mod model;
 mod queue;
+mod retirement;
 mod store;
 pub mod transport;
 
 pub use model::{Assignment, Brief, Engine, Launch, SOL_MODEL, SignedBrief};
 pub use queue::{Delivery, Enqueue, Inbox, MAX_INPUT_BYTES, MAX_MESSAGES, Queue, State, Status};
+pub use retirement::{RetiredIntent, RetiredIntentState, Retirement, RetirementBoundary};
 pub use transport::*;
 
 pub type Result<T> = std::result::Result<T, Error>;
