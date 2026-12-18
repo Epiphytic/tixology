@@ -213,3 +213,67 @@ fn secure_artifact(path: &Path, executable: bool) -> Output<File> {
     }
     Ok(file)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn consumer(executable: &Path, args: &[&str]) -> Consumer {
+        Consumer {
+            argv: std::iter::once(executable.to_str().unwrap().to_owned())
+                .chain(args.iter().map(|arg| (*arg).to_owned()))
+                .collect(),
+            sha256: hex::encode(Sha256::digest(fs::read(executable).unwrap())),
+            timeout_seconds: 1,
+            prefetch: false,
+        }
+    }
+
+    #[test]
+    fn policy_and_executable_never_follow_a_link_or_trust_user_writable_code() {
+        let private = tempfile::tempdir_in("/tmp").unwrap();
+        fs::set_permissions(private.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let policy = private.path().canonicalize().unwrap().join("policy.json");
+        fs::write(&policy, r#"{"version":1,"consumers":{}}"#).unwrap();
+        fs::set_permissions(&policy, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(Policy::load(&policy).is_ok());
+        let link = policy.with_extension("link");
+        symlink(&policy, &link).unwrap();
+        assert!(Policy::load(&link).is_err());
+        fs::set_permissions(&policy, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(Policy::load(&policy).is_err());
+
+        let program = policy.with_extension("program");
+        fs::copy("/usr/bin/tee", &program).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o555)).unwrap();
+        assert!(consumer(&program, &[]).verify().is_err());
+    }
+
+    #[test]
+    fn a_verified_consumer_gets_input_and_a_hung_consumer_is_reaped() {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let expiry = now().unwrap() + 30;
+        let tee = consumer(Path::new("/usr/bin/tee"), &[]);
+        tee.run("synthetic-stdin-value", expiry, || true).unwrap();
+        let mut wrong = consumer(Path::new("/usr/bin/tee"), &[]);
+        wrong.sha256 = "0".repeat(64);
+        assert!(wrong.run("unavailable", expiry, || true).is_err());
+        assert!(tee.run("unavailable", expiry, || false).is_err());
+        let sleeper = ["/bin/sleep", "/usr/bin/sleep"]
+            .into_iter()
+            .find(|path| Path::new(path).is_file())
+            .unwrap();
+        let sleeper = Path::new(sleeper).canonicalize().unwrap();
+        let started = Instant::now();
+        assert!(
+            consumer(&sleeper, &["10"])
+                .run("fixture", expiry, || true)
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+}

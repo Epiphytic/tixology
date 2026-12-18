@@ -34,15 +34,15 @@ pub(crate) struct Args {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(
-    tag = "action",
-    content = "binding",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Control {
-    Authorize(SecretBinding),
-    Retire(SecretBinding),
+    Authorize {
+        binding: SecretBinding,
+        prefetch: bool,
+    },
+    Retire {
+        binding: SecretBinding,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -122,7 +122,7 @@ impl<'a> Claim<'a> {
                 alive,
             };
             for reference in references {
-                if !claim.live() {
+                if !claim.live() || cutoff.is_some_and(|until| Instant::now() >= until) {
                     return Err(unavailable());
                 }
                 let consumer = policy
@@ -130,11 +130,7 @@ impl<'a> Claim<'a> {
                     .remove(&reference.reference)
                     .ok_or_else(unavailable)?;
                 consumer.verify()?;
-                if consumer.prefetch && !reference.prefetch {
-                    return Err(failure(
-                        "scoped secret prefetch is forbidden by the provider",
-                    ));
-                }
+                let prefetch = consumer.prefetch;
                 let private_key = Zeroizing::new(random_id()?);
                 let key = tixology_identity::public_key(&private_key).map_err(|_| unavailable())?;
                 let binding = SecretBinding {
@@ -165,7 +161,7 @@ impl<'a> Claim<'a> {
                         consumer,
                     },
                 );
-                if !exchange(&claim.controller, &Control::Authorize(binding.clone()))? {
+                if !authorize(&claim.controller, binding.clone(), prefetch)? {
                     return Err(failure(
                         "secret manager denied scoped recipient authorization",
                     ));
@@ -306,11 +302,8 @@ impl Drop for Claim<'_> {
             }
             let _ = self
                 .controller
-                .set_read_timeout(Some(Duration::from_millis(50)));
-            let _ = self
-                .controller
                 .set_write_timeout(Some(Duration::from_millis(50)));
-            let _ = exchange(&self.controller, &Control::Retire(binding));
+            let _ = write_record(&self.controller, &Control::Retire { binding });
         }
     }
 }
@@ -393,23 +386,18 @@ fn write_record(mut stream: &UnixStream, message: &impl Serialize) -> Output<()>
     stream.write_all(&bytes).map_err(|_| invalid())
 }
 
-fn exchange(stream: &UnixStream, control: &Control) -> Output<bool> {
-    let request = match control {
-        Control::Authorize(binding) => format!("authorize:{}", binding.request_id),
-        Control::Retire(binding) => format!("retire:{}", binding.request_id),
-    };
-    write_record(stream, control)?;
-    let mut reader = io::BufReader::new(stream);
-    for _ in 0..64 {
-        let reply: ControlReply =
-            read_record(&mut reader)?.ok_or_else(|| failure("secret controller disconnected"))?;
-        if reply.request == request {
-            return Ok(reply.approved);
-        }
+fn authorize(stream: &UnixStream, binding: SecretBinding, prefetch: bool) -> Output<bool> {
+    let request = binding.request_id.clone();
+    write_record(stream, &Control::Authorize { binding, prefetch })?;
+    let reply: ControlReply = read_record(&mut io::BufReader::new(stream))?
+        .ok_or_else(|| failure("secret controller disconnected"))?;
+    if reply.request == request {
+        Ok(reply.approved)
+    } else {
+        Err(failure(
+            "secret controller response did not match the active request",
+        ))
     }
-    Err(failure(
-        "secret controller response did not match the active request",
-    ))
 }
 
 #[cfg(test)]

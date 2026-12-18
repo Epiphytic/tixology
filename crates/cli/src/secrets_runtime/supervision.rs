@@ -617,7 +617,22 @@ pub(super) struct ManagedReference {
     pub(super) manager: String,
     pub(super) checkout_generation: String,
     pub(super) expires_at: i64,
-    pub(super) prefetch: bool,
+}
+
+pub(super) fn managed_provider_ready(binding: &SecretBinding, prefetch: bool) -> bool {
+    let selection = Selection {
+        reference: binding.reference.clone(),
+        status: None,
+        manager: Some(binding.manager.clone()),
+        checkout_generation: Some(binding.checkout_generation.clone()),
+        checkout_expires_at: Some(binding.expires_at),
+    };
+    now().is_ok_and(|current| {
+        selection
+            .live_state(&binding.deployment, &binding.worker, current)
+            .and_then(|state| state.scoped.get(&binding.reference).copied())
+            .is_some_and(|allowed| !prefetch || allowed)
+    })
 }
 
 pub(super) fn managed_references(
@@ -654,10 +669,6 @@ pub(super) fn managed_references(
                 .max_ttl
                 .filter(|ttl| (1..=3600).contains(ttl))
                 .ok_or_else(unavailable)?;
-            let state = selected
-                .live_state(&target.deployment, &target.key, current)
-                .ok_or_else(unavailable)?;
-            let prefetch = *state.scoped.get(&reference).ok_or_else(unavailable)?;
             let expires_at = catalog
                 .expires_at
                 .min(selected.checkout_expires_at.ok_or_else(unavailable)?)
@@ -673,7 +684,6 @@ pub(super) fn managed_references(
                     .clone()
                     .ok_or_else(unavailable)?,
                 expires_at,
-                prefetch,
             })
         })
         .collect()
