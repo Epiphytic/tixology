@@ -6,6 +6,7 @@ from functools import partial
 from hashlib import sha256
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -18,7 +19,17 @@ BASE = f"{PROJECT}/tasks/{TASK}"
 PATH = BASE + "/managed-commands"
 
 
+def private_cli(root, cli):
+    # Cargo can emit group-writable hardlinks under umask 0002. Model a
+    # private installation without changing any shared build artifact.
+    installed = root / "tixology"
+    shutil.copyfile(cli, installed)
+    installed.chmod(0o700)
+    return installed
+
+
 def exercise(root, origin, signer, cli, binary, harness):
+    cli = private_cli(root, cli)
     api = partial(signed, origin, signer)
     api("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
     api("POST", PROJECT + "/nodes", {

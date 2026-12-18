@@ -39,7 +39,7 @@ def build(tmp):
     assert re.fullmatch("[0-9a-f]{64}", digest)
     base = dict(image="sha256:" + digest, workdir="/app", env={"LANG": "C"})
     commands = {
-        "build": dict(base, argv=["/usr/bin/gcc", "-c", "/app/tiny.c", "-o", "/tmp/tiny.o"],
+        "build": dict(base, argv=["/usr/bin/gcc", "-ffreestanding", "-c", "/app/tiny.c", "-o", "/tmp/tiny.o"],
                       choices={"compile": []}),
         "probe": dict(base, argv=["/app/probe"], choices={n: [n] for n in ("test", "wait", "flood")}),
     }
