@@ -73,7 +73,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             output.write_all(&signed)?;
             output.write_all(b"\n")?;
         }
-        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-registry-manifest < manifest.json | sign-registry-checkpoint < checkpoint.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
+        [command] if matches!(command.as_str(), "sign-managed-event" | "sign-managed-checkpoint") => {
+            use tixology_identity::managed_stream::{MAX_SIGNED_BYTES, sign_checkpoint, sign_event};
+            let mut body = Vec::new();
+            io::stdin().take(MAX_SIGNED_BYTES as u64 + 1).read_to_end(&mut body)?;
+            if body.len() > MAX_SIGNED_BYTES {
+                return Err("managed stream claim exceeds size limit".into());
+            }
+            let signed = if command == "sign-managed-event" {
+                serde_json::to_string(&sign_event(&secret, serde_json::from_slice(&body)?)?)?
+            } else {
+                serde_json::to_string(&sign_checkpoint(&secret, serde_json::from_slice(&body)?)?)?
+            };
+            println!("{signed}");
+        }
+        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-registry-manifest < manifest.json | sign-registry-checkpoint < checkpoint.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | sign-managed-event < event.json | sign-managed-checkpoint < checkpoint.json | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
     }
     Ok(())
 }

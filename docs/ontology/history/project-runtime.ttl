@@ -319,7 +319,9 @@ tx:history tx:includes tx:localAgentLifecycleChange .
 
 tx:localAgentLifecycleChange a tx:PullRequest ;
     rdfs:label "feat(agentd): persist signed lifecycle controls and fence heartbeat replay" ;
-    tx:number 525 ; tx:state "open" ;
+    tx:number 525 ; tx:state "merged" ;
+    tx:mergeCommit commit:b81b1e84a4d8c5a8f400d04e3132cedaf8684dff ;
+    tx:mergedAt "2026-12-18T05:35:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/525> ;
     tx:workItem "plan-92091879f4f97507da8ef6b3ba3fe254d57cc9d8e6c86956f6bdde8f21102574" ;
     tx:follows tx:localAgentListenerServiceChange ;
@@ -364,3 +366,28 @@ tx:separateListenerStateFromCounters a tx:Decision ;
     tx:affects tx:localAgentListenerService ;
     rdfs:comment "Restoring the last accepted snapshot prevents an invalid edit from replacing the listener set after a crash. Notification counts belong to individual running tasks. All tasks share one operating system identity and address space. Separate trust boundaries require separate accounts or virtual machines." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/docs/managed-services/agentd.md> .
+
+tx:history tx:includes tx:managedTaskStreamsChange .
+
+tx:managedTaskStreamsChange a tx:PullRequest ;
+    rdfs:label "feat(stream): deliver signed managed task events and replay checkpoints" ;
+    tx:number 523 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/523> ;
+    tx:workItem "plan-3100ce885e0dfc5e1358d6bd4f02bd388fcec4cc33f85308448073d732864d09" ;
+    tx:follows tx:managedEventContractsChange ;
+    tx:affects tx:managedTaskStreams, tx:watches, tx:managedEventContracts, tx:migrations, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add event and checkpoint signing, migrations 128 and 129, scoped HTTP replay and one-shot WebSocket notifications on native and Worker. Only explicit publications enter the feed. Expose the current generation and previous checkpoint, reclaim live slots through operator retirement and preserve unresolved events when access ends. Run the signed fixture in both conformance targets and include the capacity profile in ordinary domain tests. Update both graphs, record the merge of PR 525 and recover 14 specification statements by combining workflow package comments while preserving every paragraph on its subject and all other triples." ;
+    tx:verification "The signed qa/managed_stream.py fixture passed on SQLite and local workerd for nine reference kinds, duplicate and out-of-order delivery, cursor scope, restart, checkpoint recovery, live revocation, generation discovery and retirement. The new retirement case initially failed on both hosts. After the fix, each returned an empty page for the advertised next generation and delivered a wake for its first post to a reader already subscribed. Domain tests reject replay of the retired generation and generations beyond the advertised successor. The fixture’s standard library WebSocket client opened 64 Worker sockets, saw HTTP 429 on the next upgrade and verified close code 4003 on all 64 after revocation. Domain coverage includes rejection at 128 live streams, slot reuse, stale generation refusal and preservation of archived evidence. On an Apple M5 Max the release-mode in-memory SQLite profile took 91.020 ms for 256 signed writes, 348 microseconds to refuse the next write and 382 microseconds to replay 64 events. This measurement excludes HTTP and durable storage." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/523/files>,
+        <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/crates/domain/src/managed_stream/retirement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/docs/managed-services/events.md>,
+        <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/qa/managed_stream.py>,
+        <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/crates/domain/tests/authority/managed_stream.rs> .
+
+tx:managedReferenceReplayAuthority a tx:Decision ;
+    rdfs:label "Use signed references to prompt an authoritative read" ;
+    tx:recordedIn tx:managedTaskStreamsChange ;
+    tx:affects tx:managedTaskStreams, tx:watches ;
+    rdfs:comment "A socket wake tells readers to resume scoped HTTP replay. A cursor grants no access and a command reference grants no authority to execute. The publisher supplies complete replacement state when retiring a prefix. Readers verify the snapshot and save progress with applied state." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6269513a7f2be5eadce4e90c06d6c6b9af0afa3c/docs/managed-services/events.md> .

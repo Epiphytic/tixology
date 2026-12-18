@@ -14,6 +14,7 @@ pub mod client;
 pub mod evidence;
 mod jwt;
 pub mod managed_authority;
+pub mod managed_stream;
 pub mod memory_session;
 mod spiffe;
 mod trust;
