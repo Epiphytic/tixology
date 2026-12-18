@@ -3,6 +3,8 @@
 
 mod model;
 
+use std::collections::{BTreeMap, btree_map::Entry};
+
 use serde_json::{Value, json};
 
 use crate::{
@@ -30,6 +32,20 @@ fn conflict(message: &str) -> Failure {
 
 fn reply(status: u16, body: Value) -> Reply {
     Reply { status, body }
+}
+
+pub(super) struct PendingCommands {
+    target: String,
+    by_audience: BTreeMap<String, i64>,
+}
+
+impl PendingCommands {
+    pub(super) fn for_target(&self, target: &str, audience: &str) -> i64 {
+        if self.target == target {
+            return self.by_audience.get(audience).copied().unwrap_or(0);
+        }
+        0
+    }
 }
 
 impl Operation<'_> {
@@ -61,7 +77,7 @@ impl Operation<'_> {
         self.now_micros / 1000
     }
 
-    fn command_task_path(&self, task: &str) -> Result<String, Failure> {
+    pub(super) fn command_task_path(&self, task: &str) -> Result<String, Failure> {
         tixology::validate_id(task).map_err(|_| not_found())?;
         self.query(
             "SELECT path FROM nodes WHERE id=?1 AND substr(path,1,6)='/task/'",
@@ -72,7 +88,7 @@ impl Operation<'_> {
         .ok_or_else(not_found)
     }
 
-    fn command_readable(&self, principal: &str, path: &str) -> Result<bool, Failure> {
+    pub(super) fn command_readable(&self, principal: &str, path: &str) -> Result<bool, Failure> {
         Ok(!self.key_revoked(principal)? && self.permitted_for(principal, "task", path, READ)?)
     }
 
@@ -295,6 +311,48 @@ impl Operation<'_> {
             }
         }
         Ok(reply(200, json!({"items":items})))
+    }
+
+    // One grouped query, with no command bodies or identifiers in the
+    // projection. The live task lease determines the only possible target.
+    pub(super) fn pending_commands_by_audience(
+        &self,
+        task: &str,
+        path: &str,
+    ) -> Result<Option<PendingCommands>, Failure> {
+        let Some(lease) = self.command_lease(task, path)? else {
+            return Ok(None);
+        };
+        let owner = lease["owner"].as_str().ok_or_else(Failure::internal)?;
+        if !self.command_readable(owner, path)? {
+            return Ok(None);
+        }
+        let mut counts = BTreeMap::new();
+        let mut issuers = BTreeMap::new();
+        for row in self.query(
+            &format!("SELECT g.audience,g.issuer,count(*) AS size FROM managed_task_commands c
+                      JOIN managed_command_grants g USING(grant)
+                      WHERE g.task_id=?1 AND g.target=?2 AND g.generation=?3 AND g.revoked_at IS NULL
+                        AND c.expires_at>?4 AND {ACTIVE_STATES} GROUP BY g.audience,g.issuer"),
+            &[json!(task), json!(owner), lease["generation"].clone(), json!(self.command_now())],
+        )? {
+            let issuer = row["issuer"].as_str().ok_or_else(Failure::internal)?;
+            let readable = match issuers.entry(issuer.to_owned()) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => {
+                    *entry.insert(self.command_readable(issuer, path)?)
+                }
+            };
+            if readable {
+                let audience = row["audience"].as_str().ok_or_else(Failure::internal)?;
+                let size = row["size"].as_i64().ok_or_else(Failure::internal)?;
+                *counts.entry(audience.to_owned()).or_default() += size;
+            }
+        }
+        Ok(Some(PendingCommands {
+            target: owner.to_owned(),
+            by_audience: counts,
+        }))
     }
 
     fn command_fence_live(&self, task: &str, path: &str, record: &Record) -> Result<bool, Failure> {

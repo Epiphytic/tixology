@@ -297,6 +297,8 @@ tx:managedCommandExecution a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_exec_probe.c> .
 
 tx:managedTaskCommands a tx:Capability ;
+    rdfs:seeAlso tx:managedHostStatus ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_status.py> ;
     rdfs:seeAlso tx:managedCommandExecution ;
     rdfs:label "Broker task commands and retain versioned outcomes" ;
     tx:partOf tx:managedEventContracts ;
@@ -535,7 +537,30 @@ tx:localAgentListenerService a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_profile.py> .
 
+tx:managedHostStatus a tx:Capability ;
+    rdfs:label "Request task-scoped host observations without waking a model" ;
+    tx:partOf tx:runtime ;
+    rdfs:seeAlso tx:localAgentLifecycle, tx:managedTaskCommands, tx:cli,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/status.md> ;
+    rdfs:comment "Under /projects/{project}/tasks/{task}/managed-status, the operator binds a unique host ID to distinct reporter and reader keys with task read access and a grant deadline. Authenticate requests through Tix. Missing or inaccessible hosts return 404. Revocation clears earlier snapshots. Limit signed bodies to 32 KiB and each project to 64 host bindings. Each host permits eight unexpired requests and 65536 distinct refresh nonces over its lifetime. Exceeding either limit returns 429. Expiry preserves used nonces. Different hosts may use the same nonce independently. A new refresh or snapshot clears expired answer bodies only for that host." ;
+    rdfs:comment "Use tix-agent-status with a private policy pinning host, origin, task, identities and signing profile. List or get cached observations, request a refresh and follow its nonce. Exit 3 when the poll budget ends and exit 4 for an uncertain write. A refresh lasts at most 15 seconds and ends at grant expiry. One snapshot can answer up to eight outstanding requests. Return 409 for nonce reuse on the same host, stale answers, observations predating their requests and out-of-order snapshots. Report skips local daemon probes when no requests are pending." ;
+    rdfs:comment "Only a matching live answer is current. A recent snapshot without that answer is cached. A host that never reported is unknown. After 15 seconds without a new snapshot the host is disconnected, which describes report age and cannot prove a process stopped. Return daemon version, pause state, observation time and up to 32 listeners with a truncation flag. Fresh reports may include progress, runtime version and report time. Count active task commands for the host audience only when the reporter owns the current lease and issuer access remains valid. Omit command payloads, results and lease tokens." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0131_managed_task_status.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_status/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/managed_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/report.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/transport.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/managed_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/tests/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_status.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:runtime a tx:Capability ;
+    rdfs:seeAlso tx:managedHostStatus ;
     rdfs:seeAlso tx:localAgentListenerService, tx:localAgentRecovery ;
     rdfs:comment "The shared registry routes classify discover, read, payload, receipt, mirror export, mirror read, mirror receipt, checkpoint export and checkpoint status as read-only POST requests on both hosts.\n\nA shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
     rdfs:label "Project runtimes and forest" ;
