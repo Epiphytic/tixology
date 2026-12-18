@@ -535,6 +535,6 @@ PATH="${PATH#"$sandbox/tools:"}" PYTHONDONTWRITEBYTECODE=1 \
     python3 -B -m unittest discover -s "$repo_root/qa" -p test_codex_release_installer.py
 
 PATH="${PATH#"$sandbox/tools:"}" PYTHONPATH="$repo_root/qa" \
-    python3 -B -m unittest test_update_schedule test_live_updates test_codex_release_launch
+    python3 -B -m unittest test_update_schedule test_live_updates test_codex_release_launch test_hook_marketplace
 
 printf 'Installer checks passed\n'

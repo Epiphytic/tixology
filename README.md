@@ -35,6 +35,8 @@ Local builds execute code from that checkout without GitHub attestation.
 To stop the checks, run `bash setup.sh --disable-auto-updates`.
 See [automatic updates and live Codex hooks](docs/workflow/codex-plugin-release-selection.md#automatic-updates).
 
+For concurrent plain Codex sessions, [protect active hook paths](docs/workflow/codex-plugin-release-selection.md#protect-active-hook-paths).
+
 On macOS, you can sign the CLI locally after GitHub attestation verification.
 Get the public fingerprint from `security find-identity -v -p codesigning`.
 Select a Developer ID Application identity. Replace `FINGERPRINT` with its

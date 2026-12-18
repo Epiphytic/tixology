@@ -82,6 +82,62 @@ the repository option. The next successful stable plugin installation
 clears the local selection. To switch immediately, also run
 `bash setup.sh --update-if-newer`. Disabling the timer keeps installed files.
 
+### Protect active hook paths
+
+Codex can refresh a Git marketplace when another session starts. This
+can remove files that an active session still needs. A live hook cannot
+select an update if Codex removes its entry point first.
+
+To protect plain Codex launches, you can select a local copy of the
+verified hook marketplace. This setting applies to one Codex home.
+Use Python 3.11 or later and install `lsof`. Use a standard Git marketplace
+at `https://github.com/Epiphytic/tixology.git` with no ref. Enable
+`agent-turn@tixology`. Install agent-turn 0.30.0 or later. Use the same
+version as the verified stable release. Review its native hooks in Codex.
+
+1. Close all Codex sessions that use this home. Keep them closed until
+   the command finishes. The idle check cannot prevent a new launch.
+2. In the verified release checkout, run `bash setup.sh` to stage the
+   stable bundle. Keep your usual signing settings.
+3. Run the enrollment command from that checkout.
+
+```sh
+python3 -B integrations/agent-turn/scripts/codex_hook_marketplace.py enable
+```
+
+The command checks the installed files against the staged release. It
+uses the Codex configuration service to change only the marketplace
+source and source type. It keeps the original hook registration, cache
+and trust settings. The local copy stays under
+`$CODEX_HOME/tixology-releases/hook-marketplace-COMMIT`. Keep this copy
+while the configuration refers to it. Collection of old release bundles
+does not remove it.
+
+Use standard setup or the automatic update schedule for new releases.
+The native Git upgrade command does not apply to a local marketplace.
+Compatible hooks use the latest verified installation. For changed hook
+registrations and new skills, use a reviewed release with `tix codex`.
+Native review is still required. An explicit plugin replacement or manual
+cache removal can still interrupt active sessions.
+
+To restore the original Git marketplace, close all sessions again. Run
+the following command from a verified release checkout. The next plain
+Codex launch can refresh the plugin. The local copy stays available.
+
+```sh
+python3 -B integrations/agent-turn/scripts/codex_hook_marketplace.py disable
+```
+
+If the verified copy is missing, damaged or rejected, the command stops.
+Close Codex. Check that the local marketplace source is the Tix copy
+that you selected. In `$CODEX_HOME/config.toml`, restore these two values
+in the existing `[marketplaces.tixology]` table. Keep all other settings.
+
+```toml
+source_type = "git"
+source = "https://github.com/Epiphytic/tixology.git"
+```
+
 ### Live Codex hooks
 
 For a standard Git marketplace, install agent-turn 0.29.0 or later once.
@@ -94,7 +150,7 @@ the code of a running worker. Use a new launch for those changes.
 
 Set `TIXOLOGY_CODEX_PIN=1` before launch to keep the selected hook code
 and use the recorded release on exact resume. This setting does not pin
-the CLI. A marketplace ref or a custom marketplace source also stops
+the CLI. A marketplace ref or an unrelated custom marketplace source also stops
 automatic plugin selection. The managed startup receipt always identifies
 the native package. A live hook holds a file lock until it exits.
 

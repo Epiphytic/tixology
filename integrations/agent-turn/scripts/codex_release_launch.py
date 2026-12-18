@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import os
@@ -138,6 +139,12 @@ def review_native(command, env, scope, selection, *, hold_options=()):
     """Read native hook trust before startup. Never initialize a thread or write config."""
     cwd = Path(scope["workspace"])
     args = [command[0], *hold_options, *selection.options, "app-server", "--listen", "stdio://"]
+    with native_rpc(args, env, cwd) as exchange:
+        return trusted_hooks(exchange("hooks/list", {"cwds": [str(cwd)]}, 2), cwd, selection)
+
+
+@contextmanager
+def native_rpc(args, env, cwd):
     deadline = time.monotonic() + 12
     with subprocess.Popen(args, env=env, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process, selectors.DefaultSelector() as reader:
@@ -175,7 +182,7 @@ def review_native(command, env, scope, selection, *, hold_options=()):
         try:
             exchange("initialize", {"clientInfo": {"name": "tixology-release-review", "version": "1"}}, 1)
             exchange("initialized")
-            return trusted_hooks(exchange("hooks/list", {"cwds": [str(cwd)]}, 2), cwd, selection)
+            yield exchange
         finally:
             process.kill()
 
@@ -193,7 +200,9 @@ def marketplace_guard(home):
     config = tomllib.loads(path.read_text(encoding="utf-8"))
     source = config.get("marketplaces", {}).get("tixology", {})
     plugin = config.get("plugins", {}).get("agent-turn@tixology", {})
-    pinned = bool(plugin.get("enabled") is False or source.get("ref") or source.get("source_type") == "local"
+    if source.get("source_type") == "local":
+        return (), plugin.get("enabled") is not True or not release_registry().hook_marketplace(home, source)
+    pinned = bool(plugin.get("enabled") is False or source.get("ref")
                   or source.get("source") not in (None, "https://github.com/Epiphytic/tixology.git",
                                                   "https://github.com/Epiphytic/tixology"))
     if source.get("source_type") != "git":
