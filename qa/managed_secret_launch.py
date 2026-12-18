@@ -42,6 +42,24 @@ class ManagedSecretLaunch(unittest.TestCase):
             self.assertIsNone(session.receipt)
         self.assertTrue((self.root / "evicted").is_file())
 
+    def test_null_task_document_still_requires_signed_no_secret_readback(self):
+        snapshot = {"task": {"id": "ticket", "document": None}, "revision": 1}
+        with patch.object(subprocess, "run") as signed:
+            signed.return_value.stdout = '{"status":"not_required"}'
+            managed_secrets.require_no_secrets("tix", {}, BINDING, snapshot)
+            self.assertEqual(signed.call_args.args[0], [
+                "tix", "secrets", "claim-readiness", "ticket", "--generation", "a" * 64,
+                "--revision", "1"])
+            signed.return_value.stdout = '{"status":"ready"}'
+            with self.assertRaises(ValueError):
+                managed_secrets.require_no_secrets("tix", {}, BINDING, snapshot)
+
+    def test_malformed_or_required_references_never_fall_back(self):
+        for document in ([], {"secret_references": None},
+                         {"secret_references": {"effective": ["private"]}}):
+            with self.subTest(document=document), self.assertRaises(ValueError):
+                managed_secrets.require_no_secrets("tix", {}, BINDING, {"task": {"document": document}})
+
     def test_invalid_readiness_is_redacted_and_evicted(self):
         with self.assertRaisesRegex(ValueError, "readiness") as error:
             with managed_secrets.start(self.fixture({"status": CANARY}), {}, BINDING, 1, None):

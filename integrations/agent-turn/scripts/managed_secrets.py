@@ -70,7 +70,18 @@ def _readiness(process):
 
 def require_no_secrets(binary, env, binding, snapshot):
     task = snapshot.get("task", {})
-    effective = task.get("document", task).get("secret_references", {}).get("effective", [])
+    if not isinstance(task, dict):
+        raise ValueError("invalid task in managed secret intake")
+    # Ordinary nodes can have no document. Still verify the signed claim below.
+    document = task.get("document", task)
+    if document is None:
+        document = {}
+    if not isinstance(document, dict):
+        raise ValueError("invalid task document in managed secret intake")
+    references = document.get("secret_references", {})
+    if not isinstance(references, dict) or not isinstance(references.get("effective", []), list):
+        raise ValueError("invalid secret references in managed secret intake")
+    effective = references.get("effective", [])
     revision = snapshot.get("revision")
     generation = binding.get("generation")
     message = "required secrets need a CLI with managed recipient support"
