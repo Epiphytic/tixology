@@ -122,7 +122,7 @@ done
 ```
 
 On macOS ARM64, a signed refresh followed by an asynchronous read took
-1.198 s on SQLite and 1.180 s on local workerd. Each run included a
+1.194 s on SQLite and 1.187 s on local workerd. Each run included a
 200 ms reporting delay and the default one-second follow interval.
 The fixture checked active, idle, held and unregistered listeners, one
 pending command, caching, loss of contact, missing hosts and revocation.
