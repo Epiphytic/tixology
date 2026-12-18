@@ -98,6 +98,15 @@ impl Journal {
     /// Initialize a new journal in a private directory. The caller assigns
     /// a fresh identity for this journal incarnation and retains it externally.
     pub fn create(path: &Path, instance_id: &str, generation: u64) -> Result<Self> {
+        Self::initialize(path, instance_id, generation, |_| {})
+    }
+
+    fn initialize(
+        path: &Path,
+        instance_id: &str,
+        generation: u64,
+        after_commit: impl FnOnce(&Path),
+    ) -> Result<Self> {
         validate_floors(instance_id, generation, 0)?;
         let path = private_path(path)?;
         let parent = path.parent().ok_or(JournalError::InvalidPath)?;
@@ -123,8 +132,11 @@ impl Journal {
 
         let mut conn = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         durability(&conn)?;
-        // Commit the application marker into the main database before opening
-        // WAL. Reopen can check the marker without accessing foreign sidecars.
+        // Establish WAL before the application marker can admit reopeners.
+        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+        if mode != "wal" {
+            return Err(JournalError::InvalidDatabase);
+        }
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         initialize_schema(&tx)?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -137,8 +149,18 @@ impl Journal {
             ),
         )?;
         tx.commit()?;
-        let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
-        if mode != "wal" {
+        after_commit(&path);
+
+        // Publish the marker in the main file before returning. Reopen can
+        // verify it without reading foreign sidecars, even after a crash.
+        let (busy, frames, checkpointed): (i64, i64, i64) =
+            conn.query_row("PRAGMA wal_checkpoint(FULL)", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+        if busy != 0 {
+            return Err(JournalError::Busy);
+        }
+        if frames < 0 || checkpointed != frames {
             return Err(JournalError::InvalidDatabase);
         }
         File::open(parent)?.sync_all()?;
@@ -397,98 +419,5 @@ fn nonnegative(value: i64) -> Result<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marker_probe_preserves_other_sqlite_connection_locks() {
-        const CHILD_DB: &str = "TIX_TEST_JOURNAL_LOCK_DB";
-        if let Some(path) = std::env::var_os(CHILD_DB) {
-            use std::os::fd::AsRawFd;
-            let file = File::open(path).unwrap();
-            // Probe SQLite's shared-reader lock range from a different process.
-            // F_GETLK only reports locks held by another process.
-            let mut probe: libc::flock = unsafe { std::mem::zeroed() };
-            probe.l_type = i16::try_from(i64::from(libc::F_WRLCK)).unwrap();
-            probe.l_whence = i16::try_from(libc::SEEK_SET).unwrap();
-            probe.l_start = 0x4000_0002;
-            probe.l_len = 510;
-            let result = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut probe) };
-            assert_eq!(result, 0);
-            assert_eq!(i64::from(probe.l_type), i64::from(libc::F_RDLCK));
-            return;
-        }
-        let directory = tempfile::tempdir().unwrap();
-        fs::set_permissions(
-            directory.path(),
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .unwrap();
-        let path = directory.path().canonicalize().unwrap().join("journal");
-        let mut journal = Journal::create(&path, "authority", 1).unwrap();
-        let tx = journal.conn.transaction().unwrap();
-        assert_eq!(generation(&tx).unwrap(), 1);
-        check_application_marker(&path).unwrap();
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "store::tests::marker_probe_preserves_other_sqlite_connection_locks",
-            ])
-            .env(CHILD_DB, &path)
-            .output()
-            .unwrap();
-        assert!(
-            result.status.success(),
-            "{}",
-            String::from_utf8_lossy(&result.stdout)
-        );
-    }
-
-    #[test]
-    fn write_contention_maps_to_busy_and_counter_advances_only_with_commit() {
-        let directory = tempfile::tempdir().unwrap();
-        fs::set_permissions(
-            directory.path(),
-            std::os::unix::fs::PermissionsExt::from_mode(0o700),
-        )
-        .unwrap();
-        let path = directory.path().join("journal");
-        let mut first = Journal::create(&path, "authority", 2).unwrap();
-        let backup = directory.path().join("old-backup");
-        // No writes have reached WAL yet. This copy has the original watermark.
-        fs::copy(&path, &backup).unwrap();
-        let mut second = Journal::open(&path, "authority", 2, 0).unwrap();
-        let transaction = first
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap();
-        assert_eq!(generation(&transaction).unwrap(), 2);
-        assert_eq!(bump_watermark(&transaction).unwrap(), 1);
-        let error = second
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap_err();
-        assert!(matches!(JournalError::from(error), JournalError::Busy));
-        assert_eq!(second.watermark().unwrap(), 0);
-        transaction.rollback().unwrap();
-        let transaction = second
-            .conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .unwrap();
-        assert_eq!(bump_watermark(&transaction).unwrap(), 1);
-        transaction.commit().unwrap();
-        let floor = first.watermark().unwrap();
-        assert_eq!(floor, 1);
-        assert!(matches!(
-            Journal::open(&backup, "authority", 2, floor),
-            Err(JournalError::Rollback)
-        ));
-        assert_eq!(
-            Journal::open(&path, "authority", 2, 1)
-                .unwrap()
-                .watermark()
-                .unwrap(),
-            1
-        );
-    }
-}
+#[path = "store_tests.rs"]
+mod tests;
