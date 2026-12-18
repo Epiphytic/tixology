@@ -164,7 +164,11 @@ esac
         )
         self.assertIn("cargo clippy --locked --manifest-path $crate/Cargo.toml --all-targets", result.stdout)
         for crate, features in (
-            ("workflow", "workflow-role-preview,governance-signatures"),
+            (
+                "workflow",
+                "workflow-role-preview,governance-signatures,managed-events,managed-authority,"
+                "managed-workflows,managed-templates",
+            ),
             ("cli", "workflow-role-preview"),
         ):
             command = f"cargo clippy --locked --manifest-path crates/{crate}/Cargo.toml"

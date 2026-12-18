@@ -237,7 +237,9 @@ tx:history tx:includes tx:managedServiceContractQualification .
 
 tx:managedServiceContractQualification a tx:PullRequest ;
     rdfs:label "test(workflow): verify managed service recovery and ticket compatibility" ;
-    tx:number 514 ; tx:state "open" ;
+    tx:number 514 ; tx:state "merged" ;
+    tx:mergeCommit commit:9b7aaaa0d5318d28de10da71f2103cb4c9c32f25 ;
+    tx:mergedAt "2026-12-18T04:06:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/514> ;
     tx:workItem "ms-01" ;
     tx:follows tx:managedLaunchTemplatesChange ;
