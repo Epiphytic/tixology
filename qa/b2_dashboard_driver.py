@@ -382,6 +382,15 @@ def observe_loss(root, transport, sessions, armed):
             "response_ms": lost["response_ms"] if armed else None}
 
 
+def isolate_worker(command, keyring):
+    """Hide the private bus and native profiles after the signing broker starts."""
+    if not keyring:
+        return command
+    return ["/usr/bin/bwrap", "--unshare-pid", "--die-with-parent", "--bind", "/", "/", "--proc", "/proc",
+            "--tmpfs", keyring["XDG_RUNTIME_DIR"], "--dir", keyring["XDG_RUNTIME_DIR"] + "/home",
+            "--unsetenv", "DBUS_SESSION_BUS_ADDRESS", "--unsetenv", "XDG_RUNTIME_DIR", "--", *command]
+
+
 def managed_child(root, sessions, marker, keys, worker_grant, fault_cli, host, release_intent, *, armed):
     target = sessions.target
     checkout, base, head, codex, plugin, hooks = host
@@ -442,8 +451,10 @@ def managed_child(root, sessions, marker, keys, worker_grant, fault_cli, host, r
                           "TIXOLOGY_DEBUG_COMMAND_HISTORY": "1"}
     started = time.monotonic()
     with history.serving(Responses) as (_, origin):
-        args = sessions.command("worker", sys.executable, "-B", SCRIPT, "_launch", binary,
-                                plugin / "scripts/agent-launch.py", loop, keys["worker"], tap, origin, "release")
+        invocation = [sys.executable, "-B", SCRIPT, "_launch", binary,
+                      plugin / "scripts/agent-launch.py", loop, keys["worker"], tap, origin, "release"]
+        keyring = sessions.env if sys.platform == "linux" and (target.origin, target.project) == DEV else {}
+        args = sessions.command("worker", *isolate_worker(invocation, keyring))
         with managed.on_pty(args, env, checkout, root) as process:
             code = process.wait(timeout=85)
     if errors:
@@ -717,6 +728,44 @@ def local(args):
     return results
 
 
+def dev_keyring():
+    """Require a guest-only credential store before the first signed request."""
+    if sys.platform == "darwin":
+        managed.require_isolated_vm()
+        return {}
+    env = os.environ
+    require(sys.platform == "linux" and env.get("TIX_QA_LINUX_VM") == "1"
+            and env.get("TIX_QA_PRIVATE_SESSION") == "1" and not env.get("SSH_AUTH_SOCK"),
+            "use a disposable Linux guest and private Secret Service")
+    detect = "/usr/bin/systemd-detect-virt"
+    guest = subprocess.check_output([detect, "--vm"], env={}, text=True, timeout=5)
+    container = subprocess.run([detect, "--container"], env={}, capture_output=True, text=True, timeout=5)
+    require(container.returncode == 1 and container.stdout.strip() == "none", "containers are not supported")
+    require(guest.strip() in {"apple", "kvm", "qemu"}, "unverified virtual machine")
+    shared = {"9p", "virtiofs", "vboxsf", "cifs", "nfs", "nfs4", "fuse.sshfs", "fuse.vmhgfs-fuse", "smb3"}
+    require(not any(line.split(" - ", 1)[1].split()[0] in shared
+                    for line in Path("/proc/self/mountinfo").read_text().splitlines()),
+            "remove host and shared mounts")
+    require({name for _, name in socket.if_nameindex()} == {"lo"}, "isolate the guest network namespace")
+    answers = socket.getaddrinfo(urlsplit(DEV[0]).hostname, 443, type=socket.SOCK_STREAM)
+    require({row[4][0] for row in answers} == {"127.0.0.2"}, "use the fixed Dev TLS relay")
+    for key in ("HOME", "XDG_RUNTIME_DIR"):
+        directory = Path(env.get(key, ""))
+        require(directory.is_absolute() and directory.resolve() == directory and directory.is_dir()
+                and directory.stat().st_uid == os.getuid() and not directory.stat().st_mode & 0o077,
+                "use private canonical guest directories")
+    runtime = Path(env["XDG_RUNTIME_DIR"])
+    require(Path(env["HOME"]) == runtime / "home" and runtime.parent == Path("/tmp").resolve()
+            and re.fullmatch(r"[a-zA-Z0-9_.-]+", runtime.name)
+            and not any(env.get(k) for k in ("XDG_CONFIG_HOME", "XDG_DATA_HOME")),
+            "use a disposable home inside the private guest runtime")
+    bus = runtime / "bus"
+    require(env.get("DBUS_SESSION_BUS_ADDRESS") == "unix:path=" + str(bus)
+            and not bus.is_symlink() and bus.is_socket() and bus.stat().st_uid == os.getuid(),
+            "use a private session bus socket")
+    return {k: env[k] for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")}
+
+
 def dev(args):
     scope = private_path(args.scope)
     info = scope.lstat()
@@ -737,12 +786,12 @@ def dev(args):
     revision = managed.git(None, SCRIPT.parents[1], *git_flags, "rev-parse", "HEAD")
     changes = managed.git(None, SCRIPT.parents[1], *git_flags, "status", "--porcelain", "--untracked-files=all")
     require(revision == spec["revision"] and not changes, "Dev requires the clean reviewed driver revision")
-    managed.require_isolated_vm()
+    keyring = dev_keyring()
     with dev_journal_guard(journal, target, spec["parent_path"]):
-        return run_dev(target, journal, cli, variant, spec)
+        return run_dev(target, journal, cli, variant, spec, keyring)
 
 
-def run_dev(target, journal, cli, variant, spec):
+def run_dev(target, journal, cli, variant, spec, keyring):
     # Use the existing native store from this isolated VM. The fixture never
     # imports an identity or copies Keychain items into its work directories.
     root = Path(tempfile.mkdtemp(prefix="b2-dash-dev-", dir="/tmp"))
@@ -752,6 +801,7 @@ def run_dev(target, journal, cli, variant, spec):
             env.pop(key)
             if key in os.environ:
                 env[key] = os.environ[key]
+        env.update(keyring)
         env.update(TIXOLOGY_ORIGIN=target.origin, TIXOLOGY_PROJECT=target.project,
                    NO_PROXY="127.0.0.1,tix.dev.epiphytic.org")
         sessions = Sessions(cli, target, env, spec["profiles"], root)

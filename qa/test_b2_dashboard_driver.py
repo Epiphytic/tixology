@@ -275,6 +275,53 @@ class TransportIntegrationTests(unittest.TestCase):
         self.qualify(workerd=Path(os.environ["TIX_COMBINED_WORKER_CONFIG"]))
 
 
+class DevGuestTests(unittest.TestCase):
+    def test_isolated_guest(self):
+        import socket
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory(dir="/tmp") as root, socket.socket(socket.AF_UNIX) as bus:
+            path = Path(root).resolve()
+            (path/"home").mkdir(mode=0o700)
+            bus.bind(str(path / "bus"))
+            env = {"TIX_QA_PRIVATE_SESSION": "1", "TIX_QA_LINUX_VM": "1", "HOME": str(path/"home"),
+                   "DBUS_SESSION_BUS_ADDRESS": "unix:path=" + str(path / "bus"),
+                   "XDG_RUNTIME_DIR": str(path)}
+            with patch.dict(os.environ, env, clear=True), patch.object(sys, "platform", "linux"), \
+                 patch.object(driver.socket, "if_nameindex", return_value=[(1, "lo")]) as interfaces, \
+                 patch.object(driver.socket, "getaddrinfo", return_value=[(None, None, None, None, ("127.0.0.2", 443))]) as dns, \
+                 patch.object(driver.subprocess, "run", return_value=Mock(returncode=1, stdout="none")) as container, \
+                 patch.object(driver.subprocess, "check_output", return_value="apple\n") as vm, \
+                 patch.object(Path, "read_text", return_value="1 0 8:1 / / rw - ext4 /dev/root rw\n") as mounts:
+                self.assertEqual(driver.dev_keyring(), {k: env[k] for k in (
+                    "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")})
+                for key in (*env, "SSH_AUTH_SOCK"):
+                    with self.subTest(key=key), patch.dict(os.environ, {key: "invalid"}), self.assertRaises(ValueError):
+                        driver.dev_keyring()
+                for mock, value in [(interfaces, [(1, "lo"), (2, "eth0")]),
+                                    (dns, [(None, None, None, None, ("192.0.2.1", 443))]),
+                                    (container, Mock(returncode=0, stdout="docker")), (vm, "none\n"), (mounts, "2 0 8:2 / /Users rw - virtiofs host rw\n")]:
+                    previous, mock.return_value = mock.return_value, value
+                    with self.assertRaises(ValueError):
+                        driver.dev_keyring()
+                    mock.return_value = previous
+
+    def test_worker_hides_private_bus_and_home(self):
+        args = driver.isolate_worker(["python3", "_launch"], {"XDG_RUNTIME_DIR": "/tmp/private"})
+        self.assertIn("--unshare-pid", args)
+        self.assertIn("--proc", args)
+        self.assertEqual(args[args.index("--tmpfs") + 1], "/tmp/private")
+        self.assertIn("DBUS_SESSION_BUS_ADDRESS", args)
+        self.assertIn("XDG_RUNTIME_DIR", args)
+        self.assertEqual(args[-2:], ["python3", "_launch"])
+        self.assertEqual(driver.isolate_worker(["local"], {}), ["local"])
+
+    def test_macos_still_requires_vm(self):
+        from unittest.mock import patch
+        with patch.object(sys, "platform", "darwin"), patch.object(driver.managed, "require_isolated_vm") as gate:
+            self.assertEqual(driver.dev_keyring(), {})
+            gate.assert_called_once()
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["_broker"]:
         broker_case(*(Path(value) for value in sys.argv[2:5]), sys.argv[5])

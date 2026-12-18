@@ -276,3 +276,32 @@ The Stop handoff records startup evidence without changing the tix state.
 A managed worker or detached-review handoff still needs its own authorized
 test and independent reviewer. Keep those results separate from the
 attached launcher evidence.
+
+## Run the scoped loss test in a disposable Linux VM
+
+Use `qa/b2_dashboard_driver.py --dev` with a reviewed scope and digest.
+Use a clean guest checkout. Do not mount host files or forward SSH agents.
+Use a fresh private directory immediately under `/tmp` for `XDG_RUNTIME_DIR`.
+Use its private `home` subdirectory for `HOME`. Set both modes to 0700.
+Start a private session bus at `unix:path=$XDG_RUNTIME_DIR/bus`.
+Start an empty Secret Service there. Create four new profiles in that store.
+Use short-lived grants only for the fixture branch. Keep the CLI and
+fault CLI paths and SHA-256 values fixed. Verify grant retirement before
+you destroy the guest.
+
+Use a network namespace with only the loopback device. Map
+`tix.dev.epiphytic.org` to `127.0.0.2` in that namespace. Provide an
+administrator-controlled TCP relay from that address on port 443 to
+the same Dev host and port outside the namespace. Keep TLS intact.
+Do not expose a proxy with a selectable destination. Check the endpoint
+and the namespace before you set `TIX_QA_LINUX_VM=1` and
+`TIX_QA_PRIVATE_SESSION=1`. Keep the relay socket outside worker access.
+Use a fresh VM for each independent trust domain.
+
+Install Bubblewrap at `/usr/bin/bwrap`. After the worker broker starts,
+the driver masks the bus and native home in a private mount namespace.
+It also gives the worker a private process list. Verify the mount and
+credential isolation before a live run. Use only the synthetic provider.
+The driver checks the exact origin, reviewed profiles, paths, grants,
+binary digests and terminal plan. Preserve the journal on a failure.
+Do not reuse a child or replace a journal to bypass a recovery check.
