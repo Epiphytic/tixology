@@ -12,10 +12,14 @@ worktree or binary path fails validation.
    claim ID, lease generation, pinned revision, signer and execution brief
    digest in `ClaimBinding`. Include the worktree, Tix binary and plugin
    sources. Set the assignment's authority digest with `ClaimBinding::digest`.
-2. Pin the engine, model, executable, home, plugin IDs and timeouts. Have the
-   configured operator sign `Brief::request()` with the exact assignment, a
+2. Pin the engine, model, executable, home, plugin IDs and timeouts. Startup
+   allows up to 120 seconds and a turn allows up to 1,800 seconds. Keep the
+   native executable and plugin sources outside the worktree and home. The operator
+   must be the live task grant issuer and distinct from the worker. Have
+   that issuer sign `Brief::request()` with the exact assignment, a
    role prompt of up to 1,024 bytes, the Tix execution brief envelope of up to
-   16,384 bytes and an expiry in Unix milliseconds.
+   512 KiB plus 128 bytes for framing and an expiry in Unix milliseconds.
+   The signature covers the authority digest and the complete brief.
 3. Pass the private binding, broker socket and capability through
    `AuthorityConfig`. Only the Tix subprocess receives the broker environment.
    This assumes trusted processes under the same OS account. Use separate OS
