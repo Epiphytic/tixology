@@ -738,7 +738,10 @@ def dev_keyring():
             and env.get("TIX_QA_PRIVATE_SESSION") == "1" and not env.get("SSH_AUTH_SOCK"),
             "use a disposable Linux guest and private Secret Service")
     detect = "/usr/bin/systemd-detect-virt"
-    guest = subprocess.check_output([detect, "--vm"], env={}, text=True, timeout=5)
+    try:
+        guest = subprocess.check_output([detect, "--vm"], env={}, text=True, timeout=5)
+    except subprocess.CalledProcessError as error:
+        raise ValueError("unverified virtual machine") from error
     container = subprocess.run([detect, "--container"], env={}, capture_output=True, text=True, timeout=5)
     require(container.returncode == 1 and container.stdout.strip() == "none", "containers are not supported")
     require(guest.strip() in {"apple", "kvm", "qemu"}, "unverified virtual machine")
@@ -763,7 +766,14 @@ def dev_keyring():
     require(env.get("DBUS_SESSION_BUS_ADDRESS") == "unix:path=" + str(bus)
             and not bus.is_symlink() and bus.is_socket() and bus.stat().st_uid == os.getuid(),
             "use a private session bus socket")
-    return {k: env[k] for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")}
+    keyring = {k: env[k] for k in ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")}
+    probe = ["/bin/sh", "-ec", 'test -z "${DBUS_SESSION_BUS_ADDRESS+x}" && '
+             'test -z "${XDG_RUNTIME_DIR+x}" && test ! -e "$1" && test -d "$2"', "probe", str(bus), env["HOME"]]
+    try:
+        subprocess.run(isolate_worker(probe, keyring), env=keyring, capture_output=True, check=True, timeout=5)
+    except subprocess.CalledProcessError as error:
+        raise ValueError("worker credential isolation failed") from error
+    return keyring
 
 
 def dev(args):

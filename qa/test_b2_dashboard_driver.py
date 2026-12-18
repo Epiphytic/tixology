@@ -294,6 +294,9 @@ class DevGuestTests(unittest.TestCase):
                  patch.object(Path, "read_text", return_value="1 0 8:1 / / rw - ext4 /dev/root rw\n") as mounts:
                 self.assertEqual(driver.dev_keyring(), {k: env[k] for k in (
                     "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")})
+                self.assertEqual(container.call_args.args[0][0], "/usr/bin/bwrap")
+                with patch.object(driver.subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, "vm")), self.assertRaises(ValueError):
+                    driver.dev_keyring()
                 for key in (*env, "SSH_AUTH_SOCK"):
                     with self.subTest(key=key), patch.dict(os.environ, {key: "invalid"}), self.assertRaises(ValueError):
                         driver.dev_keyring()
