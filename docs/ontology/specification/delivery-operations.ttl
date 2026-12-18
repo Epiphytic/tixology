@@ -2,11 +2,14 @@
 @prefix tx: <urn:tixology:repo:> .
 
 tx:cliFederatedProfiles a tx:Capability ;
+    rdfs:comment "The CLI verifies OIDC token signatures through the AWS-LC provider for jsonwebtoken. RS256 requires an RSA key of at least 2048 bits. Verify the issuer, audience and intended token use independently of the signature." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.lock> ;
     rdfs:label "Interactive OIDC and SPIFFE workload profiles" ;
     rdfs:comment "An explicit OIDC profile uses a browser, a one-shot loopback callback, PKCE S256, state and nonce. The CLI validates the ID token for the login client, checks at_hash when present and derives its project principal from the separately validated API access token. It stores session credentials in the OS keystore, refreshes tokens and supports logout. DPoP token and resource requests use separate proof forms. A qualifying resource nonce challenge retries once with a fresh proof, including watch upgrades. A JWT-SVID profile fetches a token for the pinned identity and audience from the local Workload API. An X.509-SVID profile presents the selected certificate on HTTPS and secure WebSockets. OIDC discovery and key reads can retry transient failures. A grant exchange retries a verified pre-send connection failure within the recovery budget. One explicit DPoP nonce challenge permits a fresh proof even when the recovery budget is zero. An ambiguous authorization-code or refresh-token exchange returns an uncertain outcome and directs the caller to log in again. Before submitting a refresh, the CLI persists a flag under the serialized profile lock. A flagged profile cannot submit another refresh until the flag is cleared after storing a replacement session, after a definite exchange failure, or by login or logout. Credential profile and inventory locks wait under the caller budget and try once at zero. JWT-SVID and X.509-SVID acquisition retry transient Workload API connection, unavailable and deadline failures under the recovery window. Configuration, authority and invalid credential responses stop acquisition. The CLI checks the returned identity and applicable audience before use. Workload API recovery applies only to fetching credentials." ;
     rdfs:seeAlso tx:recoveryReports,
         tx:workerCredentialLifecycle ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/oidc.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/oidc.rs>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/federation.rs>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/recovery_budget.rs>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/workload_tls.rs>,
@@ -14,7 +17,7 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     tx:partOf tx:signingProfiles ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/oidc.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/oidc.rs>,
         <https://github.com/Epiphytic/tixology/blob/f7e78271b152c1609e6caae6f171d7de28810254/crates/cli/src/federation_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/feat/cli-error-recovery/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/jwt.rs>,
