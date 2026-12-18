@@ -28,6 +28,8 @@ type Result<T> = std::result::Result<T, Error>;
 
 mod native;
 
+const MAX_BRIEF_BYTES: usize = 512 * 1024;
+
 pub struct ManagedSession {
     queue: Queue,
     authority: TixAuthority,

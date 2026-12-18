@@ -87,6 +87,8 @@ impl ClaimBinding {
             || self.revision == 0
             || self.project != assignment.project
             || self.signer != assignment.signer
+            || assignment.operator == assignment.signer
+            || !hex(&assignment.operator)
             || self.worktree != assignment.launch.worktree
             || self
                 .plugin_sources
@@ -110,7 +112,8 @@ impl ClaimBinding {
     fn check_envelope(&self, envelope: &Value) -> Result<()> {
         let payload = &envelope["payload"];
         let wire = serde_json::to_vec(payload).map_err(|_| Error::Brief)?;
-        if envelope.as_object().is_none_or(|fields| fields.len() != 2)
+        if wire.len() > crate::MAX_BRIEF_BYTES
+            || envelope.as_object().is_none_or(|fields| fields.len() != 2)
             || envelope["sha256"] != self.brief_sha256
             || format!("{:x}", Sha256::digest(&wire)) != self.brief_sha256
             || payload["format"] != "execution-brief-v1"
@@ -157,6 +160,26 @@ impl TixAuthority {
             return Err(Error::Pin);
         }
         let uid = unsafe { libc::geteuid() };
+        let native = &self.assignment.launch.executable;
+        let separate = |path: &Path| {
+            [&binding.worktree, home]
+                .into_iter()
+                .all(|root| !path.starts_with(root) && !root.starts_with(path))
+        };
+        let native_info = protected(native, uid)?;
+        if !protected(home, uid)?.is_dir()
+            || !separate(native)
+            || !native_info.is_file()
+            || native_info.mode() & 0o111 == 0
+            || native_info.mode() & 0o7000 != 0
+        {
+            return Err(Error::Pin);
+        }
+        for source in binding.plugin_sources.values().flatten() {
+            if !separate(source) || !protected(source, uid)?.is_dir() {
+                return Err(Error::Pin);
+            }
+        }
         let binary = protected(&binding.tix_binary, uid)?;
         let tree = protected(&binding.worktree, uid)?;
         let socket = protected(&self.config.socket, uid)?;
@@ -235,6 +258,7 @@ impl TixAuthority {
             || enrollment["claim_id"] != pin.claim_id
             || grant["id"] != pin.grant
             || grant["recipient"] != pin.signer
+            || grant["issuer"] != self.assignment.operator
             || grant["branch"] != pin.grant_branch
             || grant["tree"] != "task"
             || grant.get("revoked_at") != Some(&Value::Null)

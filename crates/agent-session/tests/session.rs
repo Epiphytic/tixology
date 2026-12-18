@@ -124,7 +124,7 @@ impl Fixture {
         let binding = &fixture.config.binding;
         fixture.put("enrollment", json!({
             "task_id":binding.task,"generation":binding.lease_generation,"claim_id":binding.claim_id,
-            "grant":{"id":binding.grant,"recipient":binding.signer,"branch":binding.grant_branch,
+            "grant":{"id":binding.grant,"issuer":fixture.assignment.operator,"recipient":binding.signer,"branch":binding.grant_branch,
                      "tree":"task","actions":["read","claim"],"revoked_at":null,"expires_at":null}
         }));
         fixture.put("status", json!({"id":binding.task,"path":binding.task_path,"status":"claimed","claimant":binding.signer,
@@ -252,4 +252,140 @@ fn signed_bootstrap_and_turn_use_native_receipts_then_revocation_holds_queue() {
     .unwrap();
     assert_eq!(reopened.status().unwrap().state, State::Held);
     assert_eq!(reopened.delivery("message").unwrap().unwrap(), delivery);
+}
+
+#[test]
+fn binding_requires_operator_to_be_live_grant_issuer() {
+    let mut fixture = Fixture::new();
+    fixture.assignment.operator = tixology_identity::public_key(&format!("{:064x}", 3)).unwrap();
+    let path = fixture.config.binding.worktree.join("enrollment");
+    let mut receipt: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    receipt["grant"]["issuer"] =
+        json!(tixology_identity::public_key(&format!("{:064x}", 1)).unwrap());
+    fixture.put("enrollment", receipt);
+    let mut authority = fixture.new_authority();
+    assert!(
+        authority
+            .authorize(&fixture.assignment, Gate::Startup)
+            .is_err()
+    );
+
+    fixture
+        .assignment
+        .operator
+        .clone_from(&fixture.assignment.signer);
+    assert!(TixAuthority::new(fixture.authority_config(), &fixture.assignment).is_err());
+}
+
+#[test]
+fn native_executable_and_plugin_sources_are_outside_agent_writable_paths() {
+    use tixology_agent_session::ManagedSession;
+    let mut fixture = Fixture::new();
+    let root = fixture._dir.path().canonicalize().unwrap();
+    let db = root.join("queue.sqlite");
+    let outside = fixture.assignment.launch.executable.clone();
+    fixture.assignment.launch.executable = fixture.assignment.launch.worktree.join("native");
+    fs::copy(outside, &fixture.assignment.launch.executable).unwrap();
+    assert!(ManagedSession::create(&db, &fixture.assignment, fixture.authority_config()).is_err());
+    assert!(!db.exists());
+
+    fixture.assignment.launch.executable = root.join("native");
+    let source = fixture.assignment.launch.home.join("plugin");
+    fs::DirBuilder::new().mode(0o700).create(&source).unwrap();
+    let name = "fixture@local".to_owned();
+    fixture
+        .config
+        .binding
+        .plugin_sources
+        .insert(name.clone(), Some(source));
+    fixture.assignment.launch.plugins.insert(name);
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    assert!(ManagedSession::create(&db, &fixture.assignment, fixture.authority_config()).is_err());
+    assert!(!db.exists());
+}
+
+fn with_padded_brief(mut fixture: Fixture, payload_len: usize) -> Fixture {
+    let path = fixture.config.binding.worktree.join("brief");
+    let envelope: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let mut payload = envelope["payload"].clone();
+    payload["task"]["document"] = json!("");
+    let extra = payload_len - serde_json::to_vec(&payload).unwrap().len();
+    payload["task"]["document"] = json!("x".repeat(extra));
+    let canonical = serde_json::to_vec(&payload).unwrap();
+    assert_eq!(canonical.len(), payload_len);
+    fixture.config.binding.brief_sha256 = format!("{:x}", Sha256::digest(&canonical));
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    fixture.put(
+        "brief",
+        json!({"payload":payload,"sha256":fixture.config.binding.brief_sha256}),
+    );
+    fixture
+}
+
+#[test]
+fn bootstrap_authority_accepts_the_full_tix_payload_limit() {
+    let fixture = with_padded_brief(Fixture::new(), 512 * 1024);
+    let mut authority = fixture.new_authority();
+    assert!(
+        authority
+            .authorize(&fixture.assignment, Gate::Bootstrap)
+            .is_ok()
+    );
+
+    let fixture = with_padded_brief(Fixture::new(), 512 * 1024 + 1);
+    let mut authority = fixture.new_authority();
+    assert!(
+        authority
+            .authorize(&fixture.assignment, Gate::Bootstrap)
+            .is_err()
+    );
+}
+
+#[test]
+fn bridges_sol_and_claude_with_pinned_external_plugins() {
+    use tixology_agent_session::ManagedSession;
+    for (engine, model, id) in [
+        (Engine::Sol, "gpt-6.2-sol", "fixture@local"),
+        (Engine::Claude, "claude-sonnet-4-6", "fixture@inline"),
+    ] {
+        let mut fixture = Fixture::new();
+        let root = fixture._dir.path().canonicalize().unwrap();
+        let path = root.join("plugin");
+        fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        if engine == Engine::Sol {
+            let manifest = path.join(".agents/plugins");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&manifest)
+                .unwrap();
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(path.join("content"))
+                .unwrap();
+            write(&manifest.join("marketplace.json"), br#"{"name":"local","plugins":[{"name":"fixture","source":{"source":"local","path":"./content"}}]}"#, 0o600);
+        }
+        fixture
+            .config
+            .binding
+            .plugin_sources
+            .insert(id.into(), Some(path));
+        fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+        fixture.assignment.launch.engine = engine;
+        fixture.assignment.launch.model = model.into();
+        fixture.assignment.launch.plugins.insert(id.into());
+        let mut session = ManagedSession::create(
+            &root.join("queue.sqlite"),
+            &fixture.assignment,
+            fixture.authority_config(),
+        )
+        .unwrap();
+        let startup = session.start(&fixture.signed_brief()).unwrap();
+        assert_eq!(startup.model, model);
+        assert!(startup.plugins.contains(id));
+        session.enqueue("turn", "operator input").unwrap();
+        let delivery = session.drive_next().unwrap().unwrap();
+        assert_eq!(delivery.accepted.session_id, startup.session_id);
+        assert_eq!(delivery.completed.turn_id, delivery.accepted.turn_id);
+    }
 }

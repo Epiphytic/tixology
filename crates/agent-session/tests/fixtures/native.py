@@ -9,16 +9,45 @@ assert not any("private marker" in arg for arg in sys.argv)
 assert Path(os.environ["HOME"]) != Path.cwd()
 Path("launched").touch()
 turn = 0
+installed = False
 for line in sys.stdin:
     msg = json.loads(line)
+    if "--input-format" in sys.argv:
+        session = sys.argv[sys.argv.index("--session-id") + 1]
+        model = sys.argv[sys.argv.index("--model") + 1]
+        if msg["type"] == "control_request":
+            print(json.dumps({"type": "control_response", "response": {
+                "subtype": "success", "request_id": msg["request_id"]}}), flush=True)
+            continue
+        turn += 1
+        plugins = []
+        if "--plugin-dir" in sys.argv:
+            plugins = [{"source": "fixture@inline", "path": sys.argv[sys.argv.index("--plugin-dir") + 1]}]
+        with Path("prompts.jsonl").open("a") as out:
+            out.write(json.dumps(msg["message"]["content"]) + "\n")
+        for event in [
+            {"type":"system","subtype":"init","session_id":session,"permissionMode":"dontAsk",
+             "model":model,"plugins":plugins},
+            {"type":"user","session_id":session,"isReplay":True,"uuid":msg["uuid"],"message":msg["message"]},
+            {"type":"assistant","session_id":session,"message":{"model":model}},
+            {"type":"result","session_id":session,"subtype":"success","is_error":False,"uuid":f"result-{turn}"},
+        ]:
+            print(json.dumps(event), flush=True)
+        continue
     method = msg["method"]
     if method == "initialized":
         continue
     result = {}
     if method == "initialize":
         result = {"codexHome": os.environ["CODEX_HOME"]}
+    elif method == "marketplace/add":
+        result = {"marketplaceName":"local", "installedRoot":msg["params"]["source"]}
+    elif method == "plugin/install":
+        installed = True
+        result = {"appsNeedingAuth":[]}
     elif method == "plugin/installed":
-        result = {"marketplaces": [], "marketplaceLoadErrors": []}
+        markets = [{"plugins": [{"id":"fixture@local","enabled":True,"installed":True}]}] if installed else []
+        result = {"marketplaces": markets, "marketplaceLoadErrors": []}
     elif method == "thread/start":
         result = {
             "thread": {"id": "session-1"}, "model": msg["params"]["model"],

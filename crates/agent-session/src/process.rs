@@ -8,7 +8,9 @@ use std::{
 
 use tixology_agent_adapters::AuthorityDenied;
 
-const LIMIT: usize = 512 * 1024 + 128;
+// Tix writes the raw compact JSON body and a line ending. Its limit is
+// on the canonical payload; the outer object and SHA-256 add under 128 bytes.
+const LIMIT: usize = crate::MAX_BRIEF_BYTES + 128;
 const DEADLINE: Duration = Duration::from_secs(5);
 
 pub(crate) fn call(command: &mut Command) -> Result<Vec<u8>, AuthorityDenied> {
