@@ -43,6 +43,9 @@ impl Podman {
             return Err(Error("executor requires a dedicated non-root account"));
         }
         trusted_path(Path::new(PODMAN), true)?;
+        if hooks.as_os_str().as_bytes().contains(&b',') {
+            return Err(Error("executor hook directory path contains a comma"));
+        }
         let runtime = PathBuf::from(format!("/run/user/{uid}"));
         let metadata = fs::symlink_metadata(&runtime)?;
         if !metadata.is_dir() || metadata.uid() != uid || !runtime_mode(metadata.mode()) {
@@ -188,6 +191,15 @@ impl Runtime for Podman {
         selection: Selection<'_>,
         cancelled: &AtomicBool,
     ) -> Result<String> {
+        let image = &selection.command.image;
+        let inspect = self.call(&["image", "inspect", "--format", "{{.Id}}", image])?;
+        let id = std::str::from_utf8(&inspect.stdout)
+            .map_err(|_| Error("invalid local image ID"))?
+            .trim();
+        let id = id.strip_prefix("sha256:").unwrap_or(id);
+        if !inspect.status.success() || image.strip_prefix("sha256:") != Some(id) {
+            return Err(Error("pinned local image ID is unavailable"));
+        }
         let args = create_args(record, definition, selection)?;
         let output = match process::run(
             self.command().args(args),
@@ -244,17 +256,16 @@ impl Runtime for Podman {
                 {
                     return Ok(Completed::unknown(Detail::RuntimeUncertain));
                 }
-                if exit.code == 0 {
-                    Ok(Completed {
-                        outcome: Outcome::Succeeded,
-                        detail: Detail::Completed,
-                    })
-                } else {
-                    Ok(Completed {
-                        outcome: Outcome::Failed,
-                        detail: Detail::CommandFailed,
-                    })
-                }
+                let (outcome, detail) = match exit.code {
+                    0 => (Outcome::Succeeded, Detail::Completed),
+                    1..=127 => (Outcome::Failed, Detail::CommandFailed),
+                    _ => (Outcome::Unknown, Detail::RuntimeUncertain),
+                };
+                Ok(Completed {
+                    outcome,
+                    detail,
+                    capture: Some(output.summary),
+                })
             }
         }
     }

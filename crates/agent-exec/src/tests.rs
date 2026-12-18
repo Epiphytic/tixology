@@ -103,6 +103,7 @@ impl Runtime for Mock<'_> {
         Ok(Completed {
             outcome: Outcome::Succeeded,
             detail: Detail::Completed,
+            capture: None,
         })
     }
 
@@ -341,4 +342,8 @@ fn process_hides_raw_output_and_limits_both_pipes() {
     };
     assert!(output.status.success());
     assert!(output.stdout.is_empty());
+    assert_eq!(output.summary.stdout_bytes, 7);
+    assert_eq!(output.summary.stderr_bytes, 0);
+    let expected: [u8; 32] = Sha256::digest("private").into();
+    assert_eq!(output.summary.stdout_sha256, expected);
 }

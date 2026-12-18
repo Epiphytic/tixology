@@ -59,6 +59,17 @@ impl Detail {
 pub(crate) struct Completed {
     pub outcome: Outcome,
     pub detail: Detail,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureSummary>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CaptureSummary {
+    pub stdout_bytes: usize,
+    pub stderr_bytes: usize,
+    pub stdout_sha256: [u8; 32],
+    pub stderr_sha256: [u8; 32],
 }
 
 impl Completed {
@@ -66,6 +77,7 @@ impl Completed {
         Self {
             outcome: Outcome::Unknown,
             detail,
+            capture: None,
         }
     }
 }

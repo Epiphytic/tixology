@@ -9,11 +9,15 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use crate::{Error, Result, ledger::Detail};
+use crate::{
+    Error, Result,
+    ledger::{CaptureSummary, Detail},
+};
 
 pub(crate) struct Output {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
+    pub summary: CaptureSummary,
 }
 
 pub(crate) enum Completion {
@@ -122,10 +126,16 @@ pub(crate) fn run(
             && err_eof
             && let Some(status) = child.0.try_wait()?
         {
-            let _digests = (out.digest.finalize(), err.digest.finalize());
+            let summary = CaptureSummary {
+                stdout_bytes: out.count,
+                stderr_bytes: err.count,
+                stdout_sha256: out.digest.finalize().into(),
+                stderr_sha256: err.digest.finalize().into(),
+            };
             return Ok(Completion::Exited(Output {
                 status,
                 stdout: out.retained.unwrap_or_default(),
+                summary,
             }));
         }
         thread::sleep(Duration::from_millis(5));

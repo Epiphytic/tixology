@@ -113,8 +113,10 @@ fn run() -> Result<()> {
         std::thread::Builder::new()
             .name("executor-cancellation".into())
             .spawn(move || {
-                let mut byte = [0];
-                let _ = stdin.read(&mut byte);
+                let mut cancellation = Vec::new();
+                let _ = stdin
+                    .take((MAX_FRAME + 1) as u64)
+                    .read_until(b'\n', &mut cancellation);
                 notify.store(true, Ordering::Release);
             })?;
         supervisor::execute(
