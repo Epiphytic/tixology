@@ -25,7 +25,8 @@ the active generation and advance the capacity sequence. A total above
 the enrolled maximum or below existing reservations is refused.
 
 Supply trusted time in milliseconds. Use `available` for a snapshot and
-`admit` to check the requirements and reserve capacity together. Each live work ID can hold capacity on only one host in the project. Keep
+`admit` to check the requirements and reserve capacity together. Each
+live work ID can hold capacity on only one host in the project. Keep
 the returned revision with the work ID. Releasing an old reservation
 requires its matching revision. A successful admission does not prove
 that a launch succeeded. Reconcile interrupted effects with the
