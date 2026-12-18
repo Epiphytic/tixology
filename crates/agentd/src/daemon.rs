@@ -81,7 +81,7 @@ impl Agent {
         let count = Arc::clone(&events);
         let task = tokio::spawn(async move {
             while let Some(received) = inbox.recv().await {
-                let _ = count.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                let _ = count.try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                     current.checked_add(1)
                 });
                 let _ = received.send(());
