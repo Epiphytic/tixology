@@ -128,16 +128,20 @@ fn peer(stream: &UnixStream) -> Result<()> {
 }
 
 pub async fn client(root: &Root, request: Request) -> Result<Reply> {
+    match client_reply(root, request).await? {
+        Reply::Error { error } => Err(error.into()),
+        other => Ok(other),
+    }
+}
+
+pub(crate) async fn client_reply(root: &Root, request: Request) -> Result<Reply> {
     let path = root.socket();
     verify_socket(&fs::symlink_metadata(&path)?)?;
     timeout(CONTROL_TIMEOUT, async {
         let mut stream = UnixStream::connect(path).await?;
         peer(&stream)?;
         write(&mut stream, &request, MAX_REQUEST).await?;
-        match read(&mut stream, MAX_REPLY).await? {
-            Reply::Error { error } => Err(error.into()),
-            other => Ok(other),
-        }
+        read(&mut stream, MAX_REPLY).await
     })
     .await?
 }
