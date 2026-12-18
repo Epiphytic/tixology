@@ -1,10 +1,15 @@
 use std::{
-    fs,
+    env, fs, io,
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    process::Command,
+    thread,
     time::{Duration, Instant},
 };
 
-use tixology_agent_transport::{Engine, Error, Launch, Plugin, Session, TurnOutcome};
+use tixology_agent_transport::{
+    Engine, Error, Launch, Plugin, ProcessIdentity, Session, TurnOutcome,
+};
 
 const PROMPT: &str = "private marker\n雪";
 const CODEX_MODEL: &str = "gpt-6.2";
@@ -23,6 +28,14 @@ impl Fixture {
             .tempdir()
             .unwrap();
         let directory = root.path().canonicalize().unwrap();
+        let launch = Self::prepare(directory, engine, mode);
+        Self {
+            _root: root,
+            launch,
+        }
+    }
+
+    fn prepare(directory: PathBuf, engine: Engine, mode: &str) -> Launch {
         let executable = directory.join("mock");
         fs::write(&executable, include_str!("fixtures/native.py")).unwrap();
         fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -44,22 +57,19 @@ impl Fixture {
             Engine::Sol => (SOL_MODEL, "fixture@local"),
             Engine::Claude => (CLAUDE_MODEL, "fixture@inline"),
         };
-        Self {
-            _root: root,
-            launch: Launch {
-                engine,
-                executable,
-                worktree,
-                home,
-                model: model.into(),
-                plugins: vec![Plugin {
-                    id: id.into(),
-                    source: Some(plugin),
-                }],
-                loopback: None,
-                startup_timeout: Duration::from_secs(3),
-                turn_timeout: Duration::from_secs(3),
-            },
+        Launch {
+            engine,
+            executable,
+            worktree,
+            home,
+            model: model.into(),
+            plugins: vec![Plugin {
+                id: id.into(),
+                source: Some(plugin),
+            }],
+            loopback: None,
+            startup_timeout: Duration::from_secs(3),
+            turn_timeout: Duration::from_secs(3),
         }
     }
 
@@ -306,4 +316,135 @@ fn claude_receives_the_pinned_subagent_model() {
     let session = Session::start(&fixture.launch).unwrap();
     assert_eq!(session.startup().model, CLAUDE_MODEL);
     session.stop().unwrap();
+}
+
+#[test]
+fn drain_closes_stdin_and_confirms_the_owned_group_is_gone() {
+    for mode in ["drain-eof", "drain-descendant"] {
+        let fixture = Fixture::new(Engine::Codex, mode);
+        let mut session = Session::start(&fixture.launch).unwrap();
+        let receipt = session.process_identity().unwrap();
+        assert_eq!(
+            receipt,
+            serde_json::from_slice(&serde_json::to_vec(&receipt).unwrap()).unwrap()
+        );
+        assert!(!receipt.verify_stopped().unwrap());
+        let ack = session.submit(PROMPT).unwrap();
+        assert_eq!(session.wait(&ack).unwrap().outcome, TurnOutcome::Succeeded);
+        session.drain().unwrap();
+        assert!(receipt.verify_stopped().unwrap());
+        assert!(fixture.launch.worktree.join("received-eof").is_file());
+        if mode == "drain-descendant" {
+            assert!(fixture.launch.worktree.join("descendant-reaped").is_file());
+            let output =
+                fs::read_to_string(fixture.launch.worktree.join("descendant-pid")).unwrap();
+            let pid: libc::pid_t = output.parse().unwrap();
+            // SAFETY: Signal zero only queries the fixture PID.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
+        }
+    }
+}
+
+#[test]
+fn stale_birth_does_not_confirm_a_live_process_has_stopped() {
+    let fixture = Fixture::new(Engine::Codex, "drain-eof");
+    let session = Session::start(&fixture.launch).unwrap();
+    let live = session.process_identity().unwrap();
+    let mut wire = serde_json::to_value(&live).unwrap();
+    let ticks = wire["birth"]["seconds_or_ticks"].as_u64().unwrap();
+    wire["birth"]["seconds_or_ticks"] = (ticks + 1).into();
+    let stale: ProcessIdentity = serde_json::from_value(wire).unwrap();
+    assert!(matches!(
+        stale.verify_stopped(),
+        Err(Error::IdentityMismatch)
+    ));
+    assert!(!live.verify_stopped().unwrap());
+    session.drain().unwrap();
+    assert!(live.verify_stopped().unwrap());
+}
+
+#[test]
+fn supervisor_restart_holds_a_live_orphan_until_it_exits() {
+    #[cfg(target_os = "linux")]
+    if env::var_os("TIX_PROCESS_TEST_SUBREAPER").is_none() {
+        let receiver = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "supervisor_restart_holds_a_live_orphan_until_it_exits",
+            ])
+            .env("TIX_PROCESS_TEST_SUBREAPER", "1")
+            .output()
+            .unwrap();
+        assert!(
+            receiver.status.success(),
+            "{}",
+            String::from_utf8_lossy(&receiver.stdout)
+        );
+        return;
+    }
+    // Isolate the test's Linux orphan reaper from the rest of the suite and
+    // avoid relying on a container's PID 1 to clean up the fixture.
+    #[cfg(target_os = "linux")]
+    // SAFETY: This dedicated test subprocess marks only itself as a subreaper.
+    unsafe {
+        assert_eq!(libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0), 0)
+    };
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let directory = root.path().canonicalize().unwrap();
+    let child = Command::new(env::current_exe().unwrap())
+        .args(["--exact", "supervisor_exit_fixture", "--quiet"])
+        .env("TIX_PROCESS_TEST_ROOT", &directory)
+        .output()
+        .unwrap();
+    assert!(child.status.success(), "fixture supervisor failed");
+    let identity: ProcessIdentity =
+        serde_json::from_slice(&fs::read(directory.join("process.json")).unwrap()).unwrap();
+    assert!(!identity.verify_stopped().unwrap());
+    fs::write(directory.join("work/orphan-exit"), b"").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    #[cfg(target_os = "linux")]
+    let orphan = serde_json::to_value(&identity).unwrap()["leader"]
+        .as_u64()
+        .unwrap() as libc::pid_t;
+    while !identity.verify_stopped().unwrap() {
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: The dedicated test subreaper adopted this known fixture
+            // after the supervisor exited. Wait only for its PID.
+            let reaped = unsafe { libc::waitpid(orphan, std::ptr::null_mut(), libc::WNOHANG) };
+            assert!(reaped == 0 || reaped == orphan);
+        }
+        assert!(Instant::now() < deadline, "fixture orphan did not exit");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn supervisor_exit_fixture() {
+    let Some(root) = env::var_os("TIX_PROCESS_TEST_ROOT") else {
+        return;
+    };
+    let directory = Path::new(&root);
+    let launch = Fixture::prepare(directory.to_owned(), Engine::Codex, "orphan");
+    let session = Session::start(&launch).unwrap();
+    fs::write(
+        directory.join("process.json"),
+        serde_json::to_vec(&session.process_identity().unwrap()).unwrap(),
+    )
+    .unwrap();
+    std::process::exit(0);
+}
+
+#[test]
+fn drain_refuses_an_acknowledged_turn_without_a_completed_boundary() {
+    let fixture = Fixture::new(Engine::Codex, "drain-eof");
+    let mut session = Session::start(&fixture.launch).unwrap();
+    let identity = session.process_identity().unwrap();
+    session.submit(PROMPT).unwrap();
+    assert!(matches!(session.drain(), Err(Error::Outstanding)));
+    assert!(identity.verify_stopped().unwrap());
 }

@@ -1,20 +1,24 @@
 use std::{
     io::{self, Read, Write},
     os::{fd::AsRawFd, unix::process::CommandExt},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{ChildStdin, ChildStdout, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
 use serde_json::Value;
 
-use crate::{Error, MAX_PROMPT, Result};
+use crate::{
+    Error, MAX_PROMPT, ProcessIdentity, Result,
+    process::{Group, Scope},
+};
 
 // A prompt byte can expand into a six-byte JSON escape. Claude echoes the
 // complete prompt in its acknowledgement, so the limit applies in both directions.
 const MAX_FRAME: usize = MAX_PROMPT * 6 + 4096;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 4096;
+const EOF_GRACE: Duration = Duration::from_millis(250);
 
 pub(crate) struct Budget {
     pub(crate) deadline: Instant,
@@ -43,16 +47,16 @@ impl Budget {
 }
 
 pub(crate) struct Wire {
-    child: Child,
-    input: ChildStdin,
+    group: Group,
+    input: Option<ChildStdin>,
     output: ChildStdout,
     buffered: Vec<u8>,
     scan_from: usize,
-    reaped: bool,
 }
 
 impl Wire {
     pub(crate) fn spawn(mut command: Command) -> Result<Self> {
+        let scope = Scope::current()?;
         let mut child = command
             .process_group(0)
             .stdin(Stdio::piped())
@@ -63,14 +67,13 @@ impl Wire {
         let input = child.stdin.take().expect("piped native input");
         let output = child.stdout.take().expect("piped native output");
         let wire = Self {
-            child,
-            input,
+            group: Group::capture(child, scope)?,
+            input: Some(input),
             output,
             buffered: Vec::new(),
             scan_from: 0,
-            reaped: false,
         };
-        nonblocking(&wire.input)?;
+        nonblocking(wire.input.as_ref().expect("native input at spawn"))?;
         nonblocking(&wire.output)?;
         Ok(wire)
     }
@@ -82,13 +85,14 @@ impl Wire {
         }
         line.push(b'\n');
         let mut next = line.as_slice();
+        let input = self.input.as_mut().ok_or(Error::Io)?;
         while !next.is_empty() {
             budget.check()?;
-            match self.input.write(next) {
+            match input.write(next) {
                 Ok(0) => return Err(Error::Io),
                 Ok(count) => next = &next[count..],
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    wait_fd(&self.input, libc::POLLOUT, budget.deadline)?;
+                    wait_fd(input, libc::POLLOUT, budget.deadline)?;
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 Err(_) => return Err(Error::Io),
@@ -134,27 +138,31 @@ impl Wire {
         }
     }
 
+    pub(crate) fn process_identity(&self) -> &ProcessIdentity {
+        self.group.identity()
+    }
+
+    pub(crate) fn drain(&mut self) -> Result<()> {
+        self.input.take();
+        let deadline = Instant::now() + EOF_GRACE;
+        let mut discarded = [0; 8192];
+        while Instant::now() < deadline && !self.group.leader_exited()? {
+            match self.output.read(&mut discarded) {
+                Ok(0) => thread::sleep(Duration::from_millis(5)),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
+        self.group.stop(true)
+    }
+
     pub(crate) fn stop(&mut self) -> Result<()> {
-        if self.reaped {
-            return Ok(());
-        }
-        // SAFETY: Until try_wait succeeds the unreaped child pins the process
-        // group ID created at spawn. Target only that group.
-        let killed = unsafe { libc::killpg(self.child.id() as libc::pid_t, libc::SIGKILL) };
-        if killed != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
-            return Err(Error::Io);
-        }
-        let deadline = Instant::now() + Duration::from_millis(500);
-        loop {
-            if self.child.try_wait().map_err(|_| Error::Io)?.is_some() {
-                self.reaped = true;
-                return Ok(());
-            }
-            if Instant::now() >= deadline {
-                return Err(Error::Timeout);
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+        self.input.take();
+        self.group.stop(false)
     }
 }
 
