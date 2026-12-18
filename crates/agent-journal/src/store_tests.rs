@@ -156,3 +156,48 @@ fn completed_create_survives_exit_without_sqlite_close() {
     assert_eq!(journal.generation().unwrap(), 4);
     assert_eq!(journal.watermark().unwrap(), 0);
 }
+
+#[test]
+fn exit_before_checkpoint_leaves_unpublished_journal_untouched() {
+    const CHILD_DB: &str = "TIX_TEST_CRASH_BEFORE_FIRST_CHECKPOINT";
+    if let Some(path) = std::env::var_os(CHILD_DB) {
+        let _result =
+            Journal::initialize(Path::new(&path), "authority", 4, |_| std::process::exit(60));
+        panic!("creation skipped the fault injection");
+    }
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(
+        directory.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let path = directory.path().join("journal");
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "store::tests::exit_before_checkpoint_leaves_unpublished_journal_untouched",
+        ])
+        .env(CHILD_DB, &path)
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(60),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    let wal = directory.path().join("journal-wal");
+    let original = (fs::read(&path).unwrap(), fs::read(&wal).unwrap());
+    assert!(matches!(
+        Journal::open(&path, "authority", 4, 0),
+        Err(JournalError::InvalidDatabase)
+    ));
+    assert!(matches!(
+        Journal::create(&path, "authority", 4),
+        Err(JournalError::AlreadyExists)
+    ));
+    assert_eq!(
+        (fs::read(&path).unwrap(), fs::read(&wal).unwrap()),
+        original
+    );
+}
