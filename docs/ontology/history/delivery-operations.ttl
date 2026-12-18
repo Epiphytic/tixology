@@ -3690,7 +3690,9 @@ tx:history tx:includes tx:phase142LintRepair .
 
 tx:phase142LintRepair a tx:PullRequest ;
     rdfs:label "fix(cli): restore phase lint for the worker eligibility error" ;
-    tx:number 506 ; tx:state "open" ;
+    tx:number 506 ; tx:state "merged" ;
+    tx:mergeCommit commit:28629dee8cf194710de9a8e8194707aad6f03ded ;
+    tx:mergedAt "2026-12-18T00:36:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/506> ;
     tx:follows tx:phaseRelease1420 ;
     tx:affects tx:cliReleasePublication, tx:secretDelivery, tx:repositoryOntologies ;
