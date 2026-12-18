@@ -15,6 +15,11 @@ struct Broker {
     lost_after_dispatch: bool,
     uncertain: bool,
     corrupt_receipt: bool,
+    replay: bool,
+    pending: Option<serde_json::Value>,
+    server_receipt: Option<serde_json::Value>,
+    dedicated: bool,
+    reduced_capacity: bool,
     ineligible: bool,
     fail_persistence: bool,
     phases: Vec<&'static str>,
@@ -28,6 +33,12 @@ impl ClaimAdapter for Broker {
     }
 
     fn persist(&mut self, _: &Checkpoint, entry: JournalEntry<'_>) -> bool {
+        match &entry {
+            JournalEntry::Pending(reservation) => {
+                self.pending = Some(serde_json::to_value(reservation).unwrap())
+            }
+            JournalEntry::Accepted(..) | JournalEntry::Released(..) => self.pending = None,
+        }
         self.phases.push(match entry {
             JournalEntry::Pending(_) => "pending",
             JournalEntry::Accepted(_, _) => "accepted",
@@ -36,8 +47,12 @@ impl ClaimAdapter for Broker {
         !self.fail_persistence
     }
 
+    fn is_pending(&mut self, reservation: &Reservation) -> bool {
+        self.pending.as_ref() == Some(&serde_json::to_value(reservation).unwrap())
+    }
+
     fn claim(&mut self, request: &ClaimRequest) -> ClaimOutcome {
-        assert_eq!(self.phases, ["pending"]);
+        assert!(self.phases == ["pending"] || (self.replay && self.phases == ["pending", "claim"]));
         self.phases.push("claim");
         assert_eq!(request.route(), format!("/tasks/{TASK}/claim"));
         assert_eq!(
@@ -48,14 +63,16 @@ impl ClaimAdapter for Broker {
             race.wait();
         }
         self.live.connected = !self.lost_after_dispatch;
-        if self.uncertain {
-            return ClaimOutcome::Uncertain;
+        if self.replay
+            && let Some(receipt) = &self.server_receipt
+        {
+            return ClaimOutcome::Accepted(serde_json::from_value(receipt.clone()).unwrap());
         }
         if self.shared.swap(true, Ordering::AcqRel) {
             return ClaimOutcome::Rejected;
         }
         let token = "d".repeat(64);
-        ClaimOutcome::Accepted(ClaimReceipt {
+        let receipt = ClaimReceipt {
             task: ClaimedTask {
                 id: request.task.clone(),
                 path: request.exact.path.clone(),
@@ -69,7 +86,13 @@ impl ClaimAdapter for Broker {
                 request.exact.grant.clone()
             },
             expires_at: 6,
-        })
+        };
+        if self.uncertain {
+            self.server_receipt = Some(serde_json::to_value(receipt).unwrap());
+            ClaimOutcome::Uncertain
+        } else {
+            ClaimOutcome::Accepted(receipt)
+        }
     }
 }
 
@@ -81,18 +104,23 @@ fn execute(id: &str, broker: &mut Broker) -> (bool, Option<Refusal>, Budget) {
         registry
             .enroll(&sign_enrollment(&secret(1), record.clone()).unwrap())
             .unwrap();
+        let mut report = capacity(&record, 1, 1, 1000);
+        if broker.reduced_capacity {
+            report.total.slots = 3;
+        }
         registry
-            .update_capacity(
-                &sign_capacity(&secret(seed), capacity(&record, 1, 1, 1000)).unwrap(),
-                1000,
-            )
+            .update_capacity(&sign_capacity(&secret(seed), report).unwrap(), 1000)
             .unwrap();
         if name == id {
             target = Some(record);
         }
     }
     let target = target.unwrap();
-    let allowed = ["host-a".to_string(), "host-b".to_string()].into();
+    let allowed: std::collections::BTreeSet<_> = if broker.dedicated {
+        [id.to_owned()].into()
+    } else {
+        ["host-a".to_string(), "host-b".to_string()].into()
+    };
     let policy = Policy::new(
         1,
         [(
@@ -108,7 +136,7 @@ fn execute(id: &str, broker: &mut Broker) -> (bool, Option<Refusal>, Budget) {
     )
     .unwrap();
     let requirements =
-        serde_json::from_value(serde_json::json!({"project.host": ["host-a", "host-b"]})).unwrap();
+        serde_json::from_value(serde_json::json!({"project.host": allowed})).unwrap();
     let capabilities = serde_json::from_value(serde_json::json!({"project.host": id})).unwrap();
     let request = ExactClaim {
         operation_id: "b".repeat(64),
@@ -151,10 +179,21 @@ fn execute(id: &str, broker: &mut Broker) -> (bool, Option<Refusal>, Budget) {
         requirements: &requirements,
         eligibility: &policy,
         allowed_hosts: &allowed,
-        affinity: Affinity::Any,
+        affinity: if broker.dedicated {
+            Affinity::Dedicated(id)
+        } else {
+            Affinity::Any
+        },
         lease_seconds: 5,
     };
-    let result = placement.acquire(&mut registry, &view, broker);
+    let mut result = placement.acquire(&mut registry, &view, broker);
+    if broker.replay {
+        assert!(matches!(result, Err(Refusal::Uncertain)));
+        assert_eq!(registry.available(id, 1000).unwrap().slots, 3);
+        let pending = serde_json::from_value(broker.pending.clone().unwrap()).unwrap();
+        broker.uncertain = false;
+        result = placement.replay_pending(&mut registry, &view, pending, broker);
+    }
     (
         result.is_ok(),
         result.err(),
@@ -171,6 +210,11 @@ fn broker() -> Broker {
         },
         lost_after_dispatch: false,
         corrupt_receipt: false,
+        replay: false,
+        pending: None,
+        server_receipt: None,
+        dedicated: false,
+        reduced_capacity: false,
         ineligible: false,
         fail_persistence: false,
         uncertain: false,
@@ -257,4 +301,32 @@ fn placement_requires_fresh_eligible_capacity_and_durable_pending_before_dispatc
     assert_eq!(failure, Some(Refusal::Persistence));
     assert_eq!(budget.slots, 3);
     assert_eq!(storage_failure.phases, ["pending"]);
+}
+
+#[test]
+fn placement_replays_uncertain_request_without_second_admission() {
+    let mut adapter = broker();
+    adapter.uncertain = true;
+    adapter.replay = true;
+    let (wakes, failure, budget) = execute("host-a", &mut adapter);
+    assert!(wakes, "{failure:?}");
+    assert_eq!(budget.slots, 3);
+    assert_eq!(adapter.phases, ["pending", "claim", "claim", "accepted"]);
+}
+
+#[test]
+fn dedicated_placement_requires_and_consumes_enrolled_maximum() {
+    let mut insufficient = broker();
+    insufficient.dedicated = true;
+    insufficient.reduced_capacity = true;
+    let (_, failure, budget) = execute("host-a", &mut insufficient);
+    assert_eq!(failure, Some(Refusal::Registry(Error::Capacity)));
+    assert_eq!(budget.slots, 3);
+    assert!(insufficient.phases.is_empty());
+
+    let mut full = broker();
+    full.dedicated = true;
+    let (wakes, failure, budget) = execute("host-a", &mut full);
+    assert!(wakes, "{failure:?}");
+    assert_eq!(budget.slots, 0);
 }

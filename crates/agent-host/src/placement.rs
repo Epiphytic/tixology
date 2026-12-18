@@ -51,7 +51,8 @@ use crate::{Checkpoint, Error, Registry, Requirement};
 
 const HOST_LABEL: &str = "project.host";
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExactClaim {
     pub operation_id: String,
     pub path: String,
@@ -61,7 +62,8 @@ pub struct ExactClaim {
     pub previous_generation: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ClaimRequest {
     #[serde(skip)]
     pub task: String,
@@ -156,14 +158,46 @@ impl From<Error> for Refusal {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(from = "StoredReservation")]
 pub struct Reservation {
     pub project: String,
     pub task: String,
     pub host: String,
     pub admission: u64,
     pub work_id: String,
+    pub host_generation: u64,
+    pub requirement_digest: [u8; 32],
     pub request: ClaimRequest,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredReservation {
+    project: String,
+    task: String,
+    host: String,
+    admission: u64,
+    work_id: String,
+    host_generation: u64,
+    requirement_digest: [u8; 32],
+    request: ClaimRequest,
+}
+
+impl From<StoredReservation> for Reservation {
+    fn from(mut stored: StoredReservation) -> Self {
+        stored.request.task = stored.task.clone();
+        Self {
+            project: stored.project,
+            task: stored.task,
+            host: stored.host,
+            admission: stored.admission,
+            work_id: stored.work_id,
+            host_generation: stored.host_generation,
+            requirement_digest: stored.requirement_digest,
+            request: stored.request,
+        }
+    }
 }
 
 pub enum JournalEntry<'a> {
@@ -179,6 +213,11 @@ pub trait ClaimAdapter {
     fn live(&mut self, host: &str) -> LiveView;
     fn persist(&mut self, checkpoint: &Checkpoint, entry: JournalEntry<'_>) -> bool;
     fn claim(&mut self, request: &ClaimRequest) -> ClaimOutcome;
+    /// Confirm the exact journal entry remains pending, under the same exclusive
+    /// caller ownership used for persistence. An accepted entry cannot replay.
+    fn is_pending(&mut self, _reservation: &Reservation) -> bool {
+        false
+    }
 }
 
 pub struct WakePermit {
@@ -311,6 +350,8 @@ impl Placement<'_> {
         }
         let mut requirement = self.requirement.clone();
         if matches!(self.affinity, Affinity::Dedicated(_)) {
+            // Reserve the enrolled maximum so later capacity increases cannot
+            // open this host to another assignment during dedicated work.
             requirement.budget = host.spec().maximum;
         }
         Ok(requirement)
@@ -349,6 +390,91 @@ impl Placement<'_> {
             .min_by_key(|candidate| (!self.affinity.prefers(candidate.host), candidate.host))
     }
 
+    /// Replay the exact broker request for a durable pending admission.
+    /// A rejection of a replay cannot prove the earlier attempt never acquired.
+    pub fn replay_pending(
+        &self,
+        registry: &mut Registry,
+        view: &ReadyView<'_>,
+        reservation: Reservation,
+        adapter: &mut impl ClaimAdapter,
+    ) -> Result<WakePermit, Refusal> {
+        self.validate(registry)?;
+        let before = adapter.live(view.host);
+        let requirement = self.check(registry, view, before)?;
+        self.check_reservation(registry, view, &reservation, &requirement)?;
+        registry.available(view.host, before.now_ms)?;
+        if !adapter.is_pending(&reservation) {
+            return Err(Refusal::Persistence);
+        }
+        match adapter.claim(&reservation.request) {
+            ClaimOutcome::Accepted(receipt) => {
+                self.complete(registry, view, reservation, receipt, before, adapter)
+            }
+            ClaimOutcome::Rejected | ClaimOutcome::Uncertain => Err(Refusal::Uncertain),
+        }
+    }
+
+    fn request(&self, view: &ReadyView<'_>) -> ClaimRequest {
+        ClaimRequest {
+            task: self.task.into(),
+            lease_seconds: self.lease_seconds,
+            exact: view.exact.clone(),
+            worker_selection: WorkerSelection {
+                policy_revision: Some(view.policy_revision),
+                capabilities: view.capabilities.clone(),
+                ..WorkerSelection::default()
+            },
+        }
+    }
+
+    fn work_id(&self) -> String {
+        format!("{:x}", Sha256::digest(self.task.as_bytes()))
+    }
+
+    fn requirement_digest(&self, requirement: &Requirement) -> Result<[u8; 32], Refusal> {
+        let bytes = serde_json::to_vec(&(
+            &self.requirements,
+            &requirement.os,
+            &requirement.arch,
+            &requirement.sandbox,
+            &requirement.runtime,
+            &requirement.capabilities,
+            &requirement.budget,
+        ))
+        .map_err(|_| Refusal::InvalidPin)?;
+        Ok(Sha256::new()
+            .chain_update(b"tix-placement-requirement-v1\0")
+            .chain_update(bytes)
+            .finalize()
+            .into())
+    }
+
+    fn check_reservation(
+        &self,
+        registry: &Registry,
+        view: &ReadyView<'_>,
+        reservation: &Reservation,
+        requirement: &Requirement,
+    ) -> Result<(), Refusal> {
+        if reservation.project != self.project
+            || reservation.task != self.task
+            || reservation.host != view.host
+            || reservation.host_generation != view.host_generation
+            || reservation.work_id != self.work_id()
+            || reservation.requirement_digest != self.requirement_digest(requirement)?
+            || reservation.request != self.request(view)
+        {
+            return Err(Refusal::InvalidPin);
+        }
+        let host = registry.host(view.host).ok_or(Error::MissingHost)?;
+        let work = host.work.get(&reservation.work_id).ok_or(Error::Conflict)?;
+        if work.revision != reservation.admission || work.budget != requirement.budget {
+            return Err(Error::Conflict.into());
+        }
+        Ok(())
+    }
+
     pub fn acquire(
         &self,
         registry: &mut Registry,
@@ -358,7 +484,8 @@ impl Placement<'_> {
         self.validate(registry)?;
         let initial = adapter.live(view.host);
         let requirement = self.check(registry, view, initial)?;
-        let work_id = format!("{:x}", Sha256::digest(self.task.as_bytes()));
+        let work_id = self.work_id();
+        let requirement_digest = self.requirement_digest(&requirement)?;
         let admission = registry.admit(view.host, &work_id, &requirement, initial.now_ms)?;
         let reservation = Reservation {
             project: self.project.into(),
@@ -366,16 +493,9 @@ impl Placement<'_> {
             host: view.host.into(),
             admission,
             work_id,
-            request: ClaimRequest {
-                task: self.task.into(),
-                lease_seconds: self.lease_seconds,
-                exact: view.exact.clone(),
-                worker_selection: WorkerSelection {
-                    policy_revision: Some(view.policy_revision),
-                    capabilities: view.capabilities.clone(),
-                    ..WorkerSelection::default()
-                },
-            },
+            host_generation: view.host_generation,
+            requirement_digest,
+            request: self.request(view),
         };
         if !adapter.persist(&registry.checkpoint(), JournalEntry::Pending(&reservation)) {
             return Err(Refusal::Persistence);
@@ -400,31 +520,41 @@ impl Placement<'_> {
                 Err(Refusal::BrokerRejected)
             }
             ClaimOutcome::Accepted(receipt) => {
-                let after = adapter.live(view.host);
-                if after.now_ms < before.now_ms
-                    || !receipt.matches(&reservation.request, after.now_ms)
-                {
-                    return Err(Refusal::Uncertain);
-                }
-                if !adapter.persist(
-                    &registry.checkpoint(),
-                    JournalEntry::Accepted(&reservation, &receipt),
-                ) {
-                    return Err(Refusal::Persistence);
-                }
-                let wake = adapter.live(view.host);
-                if wake.now_ms < after.now_ms || !receipt.matches(&reservation.request, wake.now_ms)
-                {
-                    return Err(Refusal::Uncertain);
-                }
-                self.check(registry, view, wake)?;
-                registry.available(view.host, wake.now_ms)?;
-                Ok(WakePermit {
-                    reservation,
-                    receipt,
-                })
+                self.complete(registry, view, reservation, receipt, before, adapter)
             }
         }
+    }
+
+    fn complete(
+        &self,
+        registry: &Registry,
+        view: &ReadyView<'_>,
+        reservation: Reservation,
+        receipt: ClaimReceipt,
+        before: LiveView,
+        adapter: &mut impl ClaimAdapter,
+    ) -> Result<WakePermit, Refusal> {
+        let after = adapter.live(view.host);
+        if after.now_ms < before.now_ms || !receipt.matches(&reservation.request, after.now_ms) {
+            return Err(Refusal::Uncertain);
+        }
+        if !adapter.persist(
+            &registry.checkpoint(),
+            JournalEntry::Accepted(&reservation, &receipt),
+        ) {
+            return Err(Refusal::Persistence);
+        }
+        let wake = adapter.live(view.host);
+        if wake.now_ms < after.now_ms || !receipt.matches(&reservation.request, wake.now_ms) {
+            return Err(Refusal::Uncertain);
+        }
+        let requirement = self.check(registry, view, wake)?;
+        self.check_reservation(registry, view, &reservation, &requirement)?;
+        registry.available(view.host, wake.now_ms)?;
+        Ok(WakePermit {
+            reservation,
+            receipt,
+        })
     }
 }
 
