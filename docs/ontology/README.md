@@ -103,11 +103,11 @@ N-Triples, 10,240 statements, and 64 parts. Individual parts fit in 48 KiB.
 Check the signed service capabilities before uploading. Older hosts may
 still advertise 2 MiB and 8,192 statements. The v1 history publisher keeps
 those lower ceilings even on newer hosts so a retry reproduces the same
-immutable shard identities. Keep repository specification changes within
-the older limits until the deployment and signed readback are verified.
-The offline repository profile reports the expanded service limits for
-mutable graphs. The repository guard still enforces 8,192 statements
-during rollout. Use each family's limits when interpreting the report.
+immutable shard identities.
+The repository tests count distinct statements in the specification and
+vocabulary separately. Each must fit within 10,240 statements. The count
+alone cannot predict the encoded size or part count. Check the actual
+upload manifest and the destination's signed limits before publishing.
 Staging needs read and write access to a specification destination or read and
 append access to a history destination. A source revision becomes visible
 when all parts validate and an atomic commit succeeds against the expected

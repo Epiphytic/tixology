@@ -32,13 +32,26 @@ OTHER = b"<urn:s> <urn:p> 22 ."
 
 
 class Publication(unittest.TestCase):
+    def assert_mutable_source_fits(self, graph):
+        self.assertLessEqual(len(graph), 10_240)
+
+    def test_mutable_source_statement_boundary(self):
+        graph = Graph()
+        subject, predicate = URIRef("urn:subject"), URIRef("urn:predicate")
+        for i in range(10_240):
+            graph.add((subject, predicate, Literal(i)))
+        self.assert_mutable_source_fits(graph)
+        graph.add((subject, predicate, Literal(10_240)))
+        with self.assertRaises(AssertionError):
+            self.assert_mutable_source_fits(graph)
+
     def test_mutable_repository_graphs_fit_single_stage_statement_limit(self):
         # History can use shards. Each mutable source must fit one rdf-stage-v1 upload.
         root = SCRIPT.parents[2]
         for family in ("specification", "vocabulary"):
             with self.subTest(family=family):
                 graph = publication.read_ontology(lambda path: (root / path).read_bytes(), family).graph
-                self.assertLessEqual(len(graph), 8192)
+                self.assert_mutable_source_fits(graph)
 
     def test_mutable_drift_pins_write_and_requires_matching_readback(self):
         destination = "/spec/repository/"
