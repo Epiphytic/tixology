@@ -889,7 +889,9 @@ tx:history tx:includes tx:managedCapacityProvidersChange .
 
 tx:managedCapacityProvidersChange a tx:PullRequest ;
     rdfs:label "feat(provider): reserve scoped capacity and reconcile uncertain provisioning" ;
-    tx:number 551 ; tx:state "open" ;
+    tx:number 551 ; tx:state "merged" ;
+    tx:mergeCommit commit:3920392537f4dbce79efcc830d065dcd289e25f0 ;
+    tx:mergedAt "2026-12-18T11:05:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/551> ;
     tx:workItem "plan-897134849d4bd7115c37a6442051dfe269a5d3e8132bf272c3238e93437493e9" ;
     tx:follows tx:managedStaticHostsChange, tx:managedCommandAuthorityChange ;
@@ -908,3 +910,19 @@ tx:retainUncertainProviderCharges a tx:Decision ;
     tx:affects tx:managedCapacityProviders ;
     rdfs:comment "A lost response can hide a completed or delayed allocation. Inspect the original operation without sending it again. Accept absence only when the connector guarantees that the operation cannot create capacity later." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/26a80d65cd2deb00b95244665c88e93e750f9c3e/crates/agent-provider/README.md> .
+
+tx:history tx:includes tx:nativeSlotSchedulerMigrationChange .
+
+tx:nativeSlotSchedulerMigrationChange a tx:PullRequest ;
+    rdfs:label "feat(pool): fence native scheduler migration and rollback" ;
+    tx:number 554 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/554> ;
+    tx:workItem "plan-8873bd70af48d91a9e3360c760053082090b99868359974f43cb3ba857bf5f15" ;
+    tx:affects tx:managedAgentPool, tx:nativeSlotSchedulerMigration, tx:repositoryOntologies ;
+    rdfs:comment "Add read-only inventory, offline source staging and signed transfer for a dedicated native slot. Require independent ownership confirmation to prevent duplicate dispatch after interruption or deletion of local state. Keep existing custody with the guardian. All six observed slots lacked verified readiness for transfer. Document the synthetic canary and rollback, update both graphs and record the merge of PR 553." ;
+    tx:verification "On macOS and Linux all 19 agent-pool tests passed, including final Python guard interoperability. Seven guard tests, seven split QA checks and strict Clippy passed. After serializing subprocess fixtures, stress checks passed 25 times on macOS and 30 on Linux. The disposable slot 4 fixture used local locks, child exit and synthetic broker receipts to verify held custody and signed settlement before rollback. No live migration occurred." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/554/files>,
+        <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/docs/managed-services/migration.md>,
+        <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/crates/agent-pool/tests/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/qa/test_scheduler_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/474e3bafe9e0d353e45a54f28445656a37f59459/Makefile> .

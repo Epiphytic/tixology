@@ -156,6 +156,19 @@ impl<A: DurableAuthority> Pool<A> {
         view: &ReadyView<'_>,
         broker: &mut impl Broker,
     ) -> Result<Pickup> {
+        if self.snapshot.state.migration.is_some() {
+            return Err(Error::Held);
+        }
+        self.pickup_reserved(ticket, placement, view, broker)
+    }
+
+    pub(crate) fn pickup_reserved(
+        &mut self,
+        ticket: &Ticket,
+        placement: &Placement<'_>,
+        view: &ReadyView<'_>,
+        broker: &mut impl Broker,
+    ) -> Result<Pickup> {
         let state = &self.snapshot.state;
         let policy = &state.policy;
         let host = policy.host.clone();
