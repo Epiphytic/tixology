@@ -605,7 +605,9 @@ tx:history tx:includes tx:managedServiceExecutionChange .
 
 tx:managedServiceExecutionChange a tx:PullRequest ;
     rdfs:label "feat(services): authorize typed executor actions and reconcile signed callbacks" ;
-    tx:number 535 ; tx:state "open" ;
+    tx:number 535 ; tx:state "merged" ;
+    tx:mergeCommit commit:7aa0424fbcbc48bbd911047779c2d7c08b7d4fb2 ;
+    tx:mergedAt "2026-12-18T08:08:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/535> ;
     tx:workItem "plan-3a4cdb0673e0fbf600a73b87222273015713f132a79012ce0b127c7f622be375" ;
     tx:follows tx:managedWorkflowEvaluationChange, tx:managedOperationJournalChange ;

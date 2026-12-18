@@ -3826,3 +3826,22 @@ tx:managedServiceRewindRepair a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_knowledge_memory_schema_117.sql>,
         <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_ticket_duplicate_schema_118.sql>,
         <https://github.com/Epiphytic/tixology/blob/cbb681cee79e632c05fd239b2a40316610c3134d/qa/fixtures/restore_task_deferral_schema_120.sql> .
+
+tx:history tx:includes tx:phaseRelease1440AfterQualificationRepairs .
+
+tx:phaseRelease1440AfterQualificationRepairs a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.44.0 after qualification repairs" ;
+    tx:number 539 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/539> ;
+    tx:follows tx:agentListenerCounterLintRepair, tx:managedServiceRewindRepair, tx:managedServiceExecutionChange ;
+    tx:supersedes tx:phaseRelease1440 ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Release run 50249061563 failed before tagging the PR 533 candidate. Regenerate v1.44.0 notes from v1.43.0 through 7aa0424f with phase.notes. Include the previous candidate, both qualification fixes, terminal sessions and the service executor. Retain the unpublished minor version, link both candidates in the specification and record the merge of PR 535." ;
+    tx:verification "Local checks verified the repairs for lint in PR 536 and unit, native conformance and worker conformance in PR 537. All 68 script tests and full lint on Rust 1.100.1 passed. The comparison link and all 20 entries match first-parent history byte for byte. The 3611-byte file has SHA-256 0d81ca9db9e561dc036e9305dc470331b01ed325e209bed6340614e7019464c1." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/539/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144123>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144207>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144229>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50249061563/job/154980144029>,
+        <https://github.com/Epiphytic/tixology/blob/1ff6f458ae29530829897f57d5df3ac788cce214/releases/v1.44.0.md>,
+        commit:1ff6f458ae29530829897f57d5df3ac788cce214 .
