@@ -162,6 +162,7 @@ fn comments(after: u64, latest: Option<u32>) -> Comments {
         id: "ticket".into(),
         after,
         latest,
+        turns_only: false,
         all: latest.is_none(),
     }
 }
@@ -179,9 +180,42 @@ fn history_page(
 }
 
 #[test]
+fn latest_history_uses_a_single_native_tail_with_the_resume_cursor() {
+    let result = comment_history(&comments(50, Some(2)), &mut |request| {
+        assert_eq!(request.route, "/tasks/ticket/turns?latest=2&after=50");
+        let mut tail = json_reply(&history_page([1_500, 1_501], 1_501, None)).unwrap();
+        tail["mode"] = json!("latest");
+        tail["kind"] = Value::Null;
+        Ok(body(tail))
+    })
+    .unwrap();
+    assert_eq!(result["cursor"], 1_501);
+    assert_eq!(result["updates"][0]["sequence"], 1_500);
+    assert_eq!(result["updates"][1]["sequence"], 1_501);
+}
+
+#[test]
+fn exact_missing_error_is_preserved_when_the_leaf_scan_fails() {
+    let err = read_node("leaf", &mut |request| match request.route.as_str() {
+        "/nodes/leaf" => Err(reply_error(http::StatusCode::NOT_FOUND)),
+        "/tasks/list" => Err(reply_error(http::StatusCode::NOT_IMPLEMENTED)),
+        _ => panic!("unexpected {}", request.route),
+    })
+    .unwrap_err();
+    let text = err.1.to_string();
+    assert!(text.starts_with("HTTP 404 Not Found"), "{text}");
+    assert!(text.contains("HTTP 501"));
+    assert!(text.contains("Use an exact tix ID"));
+}
+
+#[test]
 fn comments_all_and_latest_walk_pages_in_order_and_keep_the_resume_cursor() {
     for limit in [None, Some(2), Some(1)] {
         let pages = |request: Request| match request.route.as_str() {
+            "/tasks/ticket/turns?latest=1&after=40" => {
+                Err(reply_error(http::StatusCode::BAD_REQUEST))
+            }
+            "/tasks/ticket/turns?latest=2&after=40" => Ok(history_page([9], 9, None)),
             "/tasks/ticket/turns?after=40" => Ok(history_page([41, 45], 45, Some(45))),
             "/tasks/ticket/turns?after=45" => Ok(history_page([51], 51, None)),
             _ => panic!("unexpected {}", request.route),
@@ -203,6 +237,7 @@ fn comments_all_and_latest_walk_pages_in_order_and_keep_the_resume_cursor() {
 #[test]
 fn comments_reject_invalid_cursor_and_incomplete_history_even_for_latest() {
     let args = comments(10, Some(1));
+    // An old host that ignores the tail query is followed with legacy paging.
     let invalid =
         comment_history(&args, &mut |_| Ok(history_page([10], 10, Some(10)))).unwrap_err();
     assert!(invalid.1.to_string().contains("invalid comment history"));
@@ -211,11 +246,76 @@ fn comments_reject_invalid_cursor_and_incomplete_history_even_for_latest() {
     assert!(invalid.1.to_string().contains("invalid comment history"));
 
     let mut cursor = args.after;
-    let error = comment_history(&args, &mut |_| {
+    let error = comment_history(&args, &mut |request| {
+        if request.route.contains("?latest=") {
+            return Err(reply_error(http::StatusCode::BAD_REQUEST));
+        }
         cursor += 1;
         Ok(history_page([cursor], cursor, Some(cursor)))
     })
     .unwrap_err();
     assert!(error.1.to_string().contains("exceeds the scan bound"));
     assert_eq!(cursor - args.after, COMMENT_PAGES as u64);
+}
+
+#[test]
+fn tail_rejects_denial_without_fallback_and_checks_scope_and_watermark() {
+    let mut args = comments(1, Some(1));
+    args.turns_only = true;
+    let denied = comment_history(&args, &mut |request| {
+        assert_eq!(
+            request.route,
+            "/tasks/ticket/turns?latest=1&after=1&kind=turn_update"
+        );
+        Err(reply_error(http::StatusCode::NOT_FOUND))
+    })
+    .unwrap_err();
+    assert_eq!(denied.1.to_string(), "HTTP 404 Not Found");
+
+    let good = json!({
+        "mode":"latest", "kind":"turn_update", "cursor":800, "next_cursor":null,
+        "updates":[{"task_id":"ticket","kind":"turn_update","sequence":3}]
+    });
+    let result = comment_history(&args, &mut |_| Ok(body(good.clone()))).unwrap();
+    assert_eq!(result["cursor"], 800);
+    for (key, bad) in [
+        ("cursor", json!(2)),
+        ("kind", Value::Null),
+        ("next_cursor", json!(800)),
+        (
+            "updates",
+            json!([{"task_id":"private","sequence":3,"kind":"turn_update"}]),
+        ),
+        (
+            "updates",
+            json!([{"task_id":"ticket","sequence":3,"kind":"comment"}]),
+        ),
+    ] {
+        let mut result = good.clone();
+        result[key] = bad;
+        let error = comment_history(&args, &mut |_| Ok(body(result.clone()))).unwrap_err();
+        assert!(error.1.to_string().contains("invalid latest turn history"));
+    }
+}
+
+#[test]
+fn an_old_host_can_return_filtered_latest_from_complete_legacy_pages() {
+    let mut args = comments(10, Some(1));
+    args.turns_only = true;
+    let mut first = json_reply(&history_page([11, 12], 12, Some(12))).unwrap();
+    first["updates"][1]["kind"] = json!("comment");
+    let mut second = json_reply(&history_page([15], 15, None)).unwrap();
+    second["updates"][0]["kind"] = json!("comment");
+    let output = comment_history(&args, &mut |request| match request.route.as_str() {
+        "/tasks/ticket/turns?latest=1&after=10&kind=turn_update" => {
+            Err(reply_error(http::StatusCode::BAD_REQUEST))
+        }
+        "/tasks/ticket/turns?after=10" => Ok(body(first.clone())),
+        "/tasks/ticket/turns?after=12" => Ok(body(second.clone())),
+        _ => panic!("unexpected {}", request.route),
+    })
+    .unwrap();
+    assert_eq!(output["cursor"], 15);
+    assert_eq!(output["updates"].as_array().unwrap().len(), 1);
+    assert_eq!(output["updates"][0]["sequence"], 11);
 }

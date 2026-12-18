@@ -304,6 +304,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0129_managed_stream_retirement.sql"),
     include_str!("../../../migrations/0130_managed_task_commands.sql"),
     include_str!("../../../migrations/0131_managed_task_status.sql"),
+    include_str!("../../../migrations/0132_task_turn_tail.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

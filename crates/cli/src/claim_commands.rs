@@ -140,7 +140,7 @@ pub(crate) enum TicketCommand {
     Comment { id: String, comment: String },
     /// Read comments and turn updates as JSON
     #[command(
-        after_help = "Examples:\n  tix comments ID --latest 5 | jq '.updates[]'\n  tix comments ID --all | jq '.updates[] | select(.kind == \"turn_update\")'\n  Use the returned .cursor with --after to read subsequent updates."
+        after_help = "Examples:\n  tix comments ID --latest 5 | jq '.updates[]'\n  tix comments ID --latest --turns-only\n  Use the returned .cursor with --after to read subsequent updates. The cursor includes ordinary comments even when only turn updates are shown."
     )]
     #[command(name = "comments")]
     CommentsPaged(pages::Comments),

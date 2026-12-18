@@ -24,6 +24,9 @@ pub(crate) struct Comments {
     /// Return the newest N updates in sequence order (default N is 1)
     #[arg(long, num_args = 0..=1, default_missing_value = "1", value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100), conflicts_with = "all")]
     latest: Option<u32>,
+    /// Select recorded turn updates and skip ordinary comments
+    #[arg(long, requires = "latest")]
+    turns_only: bool,
     /// Return all updates within the scan bound, or report an error
     #[arg(long)]
     all: bool,
@@ -109,9 +112,6 @@ impl<'a> Connection<'a> {
         let bytes = Zeroizing::new(recovery_budget::with_attempt(Some(deadline), |_| {
             operation(&mut exchange)
         })?);
-        if Instant::now() >= deadline {
-            return Err(failure("signed page scan timed out"));
-        }
         let mut stdout = io::stdout().lock();
         stdout.write_all(&bytes).map_err(unknown_outcome)?;
         if !bytes.is_empty() && !bytes.ends_with(b"\n") {
@@ -163,16 +163,26 @@ fn read_node(target: &str, exchange: &mut Exchange<'_>) -> Output<Vec<u8>> {
             "read requires an exact ID, canonical /task/ path, or task path leaf",
         ));
     };
-    let Some((id, path)) = find_task(target, path, exchange)? else {
-        return Err(
-            missing.unwrap_or_else(|| failure("no readable tix matches the task path or leaf"))
-        );
-    };
-    let body = exchange(node_request(&id)).map_err(|error| error.diagnostic)?;
-    if !matches_node(&json_reply(&body)?, &id, Some(&path)) {
-        return Err(failure("tix changed during lookup; retry with an exact ID"));
+    let resolved = (|| {
+        let Some((id, path)) = find_task(target, path, exchange)? else {
+            return Ok(None);
+        };
+        let body = exchange(node_request(&id)).map_err(|error| error.diagnostic)?;
+        if !matches_node(&json_reply(&body)?, &id, Some(&path)) {
+            return Err(failure("tix changed during lookup; retry with an exact ID"));
+        }
+        Ok(Some(body))
+    })();
+    match (resolved, missing) {
+        (Ok(Some(body)), _) => Ok(body),
+        (Ok(None), missing) => Err(missing
+            .unwrap_or_else(|| failure("no readable tix matches the task path or leaf"))),
+        (Err((_, diagnostic)), Some((code, exact))) => Err((
+            code,
+            format!("{exact}\nTask path lookup failed. {diagnostic}\nUse an exact tix ID or canonical path.").into(),
+        )),
+        (Err(error), None) => Err(error),
     }
-    Ok(body)
 }
 
 fn find_task(
@@ -284,10 +294,90 @@ fn comment_history(args: &Comments, exchange: &mut Exchange<'_>) -> Output<Value
     if args.after > MAX_SEQUENCE {
         return Err(input_error("after must be a valid comment sequence"));
     }
+    if let Some(limit) = args.latest
+        && let Some(tail) = comment_tail(args, limit, exchange)?
+    {
+        return Ok(tail);
+    }
+    forward_history(args, exchange)
+}
+
+fn comment_tail(args: &Comments, limit: u32, exchange: &mut Exchange<'_>) -> Output<Option<Value>> {
+    let kind = args.turns_only.then_some("turn_update");
+    let filter = if kind.is_some() {
+        "&kind=turn_update"
+    } else {
+        ""
+    };
+    let request = Request::new(
+        Method::GET,
+        format!(
+            "/tasks/{}/turns?latest={limit}&after={}{filter}",
+            args.id, args.after
+        ),
+        None,
+    );
+    let bytes = match exchange(request) {
+        Ok(bytes) => bytes,
+        // Legacy hosts reject any query other than the exact after cursor.
+        Err(error) if error.status == Some(http::StatusCode::BAD_REQUEST) => return Ok(None),
+        Err(error) => return Err(error.diagnostic),
+    };
+    if bytes.len() > COMMENT_BYTES {
+        return Err(failure(
+            "latest history exceeds the response limit; request fewer updates",
+        ));
+    }
+    let mut page = json_reply(&bytes)?;
+    if page.get("mode").is_none() {
+        // Some legacy hosts may ignore new parameters. Re-read all pages
+        // from the requested cursor instead of accepting an unmarked page.
+        return Ok(None);
+    }
+    let invalid = || failure("invalid latest turn history response");
+    if page["mode"] != "latest"
+        || page.get("kind") != Some(&json!(kind))
+        || page.get("next_cursor") != Some(&Value::Null)
+    {
+        return Err(invalid());
+    }
+    let cursor = page["cursor"]
+        .as_u64()
+        .filter(|cursor| (args.after..=MAX_SEQUENCE).contains(cursor))
+        .ok_or_else(invalid)?;
+    let rows = page["updates"].as_array_mut().ok_or_else(invalid)?;
+    if rows.len() > limit as usize {
+        return Err(invalid());
+    }
+    let mut last = args.after;
+    for row in rows.iter() {
+        last = checked_update(row, &args.id, last).ok_or_else(invalid)?;
+        if args.turns_only && row["kind"] != "turn_update" {
+            return Err(invalid());
+        }
+    }
+    if last > cursor || !args.turns_only && last != cursor {
+        return Err(invalid());
+    }
+    Ok(Some(
+        json!({"updates":std::mem::take(rows), "cursor":cursor, "next_cursor":null}),
+    ))
+}
+
+fn checked_update(row: &Value, id: &str, after: u64) -> Option<u64> {
+    (row["task_id"] == id)
+        .then(|| row["sequence"].as_u64())
+        .flatten()
+        .filter(|next| (after + 1..=MAX_SEQUENCE).contains(next))
+}
+
+fn forward_history(args: &Comments, exchange: &mut Exchange<'_>) -> Output<Value> {
     let bound = || {
-        failure(
-            "comment history exceeds the scan bound; read one page with tix comments ID --after CURSOR",
-        )
+        failure(if args.latest.is_some() {
+            "this host does not confirm native latest history and the fallback exceeds the scan bound; upgrade the host or read one page with tix comments ID --after CURSOR"
+        } else {
+            "comment history exceeds the scan bound; read one page with tix comments ID --after CURSOR"
+        })
     };
     let invalid = || failure("invalid comment history page or cursor");
     let mut after = args.after;
@@ -306,14 +396,10 @@ fn comment_history(args: &Comments, exchange: &mut Exchange<'_>) -> Output<Value
         }
         let mut cursor = after;
         for row in rows.drain(..) {
-            let next = row["sequence"]
-                .as_u64()
-                .filter(|next| (cursor + 1..=MAX_SEQUENCE).contains(next))
-                .ok_or_else(invalid)?;
-            if row["task_id"] != args.id {
-                return Err(invalid());
+            cursor = checked_update(&row, &args.id, cursor).ok_or_else(invalid)?;
+            if args.turns_only && row["kind"] != "turn_update" {
+                continue;
             }
-            cursor = next;
             if args
                 .latest
                 .is_some_and(|limit| updates.len() == limit as usize)
