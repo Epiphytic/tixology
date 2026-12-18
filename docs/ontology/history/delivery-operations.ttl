@@ -3707,7 +3707,9 @@ tx:history tx:includes tx:phaseRelease1420AfterLintRepair .
 
 tx:phaseRelease1420AfterLintRepair a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.42.0" ;
-    tx:number 508 ; tx:state "open" ;
+    tx:number 508 ; tx:state "merged" ;
+    tx:mergeCommit commit:e4d374cf73803af7b0959ef5400c802b84f1b3fa ;
+    tx:mergedAt "2026-12-18T00:51:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/508> ;
     tx:follows tx:phase142LintRepair ;
     tx:supersedes tx:phaseRelease1420 ;
