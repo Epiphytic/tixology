@@ -410,14 +410,43 @@ fn supervisor_restart_holds_a_live_orphan_until_it_exits() {
     let orphan = serde_json::to_value(&identity).unwrap()["leader"]
         .as_u64()
         .unwrap() as libc::pid_t;
-    while !identity.verify_stopped().unwrap() {
-        #[cfg(target_os = "linux")]
-        {
-            // SAFETY: The dedicated test subreaper adopted this known fixture
-            // after the supervisor exited. Wait only for its PID.
-            let reaped = unsafe { libc::waitpid(orphan, std::ptr::null_mut(), libc::WNOHANG) };
-            assert!(reaped == 0 || reaped == orphan);
+    #[cfg(target_os = "linux")]
+    {
+        while !directory.join("work/orphan-exiting").exists() {
+            assert!(Instant::now() < deadline, "fixture did not enter teardown");
+            thread::sleep(Duration::from_millis(10));
         }
+        // Dropping dumpability can make /proc identity unreadable as the
+        // process exits. That ambiguity must keep the production check closed.
+        // SAFETY: geteuid has no arguments or memory preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(matches!(
+                identity.verify_stopped(),
+                Err(Error::IdentityMismatch)
+            ));
+        }
+        fs::write(directory.join("work/orphan-reap"), b"").unwrap();
+        loop {
+            let mut status = 0;
+            // SAFETY: This dedicated subreaper adopted the known orphan.
+            // Wait only for its PID and keep the bounded fixture deadline.
+            let reaped = unsafe { libc::waitpid(orphan, &mut status, libc::WNOHANG) };
+            if reaped == orphan {
+                assert!(libc::WIFEXITED(status));
+                assert_eq!(libc::WEXITSTATUS(status), 0);
+                break;
+            }
+            assert!(
+                reaped == 0 || io::Error::last_os_error().raw_os_error() == Some(libc::EINTR),
+                "could not reap fixture orphan"
+            );
+            assert!(Instant::now() < deadline, "fixture orphan did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(identity.verify_stopped().unwrap());
+    }
+    #[cfg(not(target_os = "linux"))]
+    while !identity.verify_stopped().unwrap() {
         assert!(Instant::now() < deadline, "fixture orphan did not exit");
         thread::sleep(Duration::from_millis(10));
     }
@@ -430,6 +459,27 @@ fn supervisor_exit_fixture() {
     };
     let directory = Path::new(&root);
     let launch = Fixture::prepare(directory.to_owned(), Engine::Codex, "orphan");
+    #[cfg(target_os = "linux")]
+    {
+        use std::io::Write;
+        // Reproduce the transient /proc ownership change at teardown.
+        let mut script = fs::OpenOptions::new()
+            .append(true)
+            .open(&launch.executable)
+            .unwrap();
+        script
+            .write_all(
+                br#"
+import ctypes
+assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE
+publish("orphan-exiting")
+deadline = time.monotonic() + 8
+while not Path("orphan-reap").is_file() and time.monotonic() < deadline:
+    time.sleep(0.01)
+"#,
+            )
+            .unwrap();
+    }
     let session = Session::start(&launch).unwrap();
     fs::write(
         directory.join("process.json"),
