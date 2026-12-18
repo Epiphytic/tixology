@@ -7,6 +7,7 @@ use tixology_identity::managed_authority::{Permission, Request, SignedRequest, v
 use crate::{Error, Result};
 
 pub const SOL_MODEL: &str = "gpt-6.2-sol";
+const MAX_EXECUTION_BRIEF_BYTES: usize = 512 * 1024 + 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -49,13 +50,18 @@ impl Assignment {
             || !token(&self.project)
             || !valid_principal(&self.signer)
             || !valid_principal(&self.operator)
+            || self.operator == self.signer
             || self.authority_digest == [0; 32]
             || !(1..=i64::MAX as u64).contains(&self.generation)
-            || !token(&launch.model)
-            || launch.plugins.len() > 32
-            || !launch.plugins.iter().all(|id| token(id))
-            || !(1..=300_000).contains(&launch.startup_timeout_ms)
-            || !(1..=3_600_000).contains(&launch.turn_timeout_ms)
+            || !launch_identifier(&launch.model)
+            || launch.plugins.len() > 64
+            || !launch.plugins.iter().all(|id| {
+                id.split_once('@').is_some_and(|(name, origin)| {
+                    launch_identifier(name) && launch_identifier(origin)
+                })
+            })
+            || !(1..=120_000).contains(&launch.startup_timeout_ms)
+            || !(1..=1_800_000).contains(&launch.turn_timeout_ms)
             || (launch.engine == Engine::Sol && launch.model != SOL_MODEL)
         {
             return Err(Error::Invalid);
@@ -78,7 +84,7 @@ impl Brief {
         if self.role_prompt.trim().is_empty()
             || self.role_prompt.len() > 1024
             || self.tix_brief.trim().is_empty()
-            || self.tix_brief.len() > 16_384
+            || self.tix_brief.len() > MAX_EXECUTION_BRIEF_BYTES
             || self.expires_at_ms == 0
         {
             return Err(Error::Invalid);
@@ -88,7 +94,7 @@ impl Brief {
         Ok(Request {
             actor: self.assignment.operator.clone(),
             permission: Permission::Configure,
-            grant_digest: Sha256::digest(b"tixology-agent-adapter-brief-v1").into(),
+            grant_digest: self.assignment.authority_digest,
             envelope_digest: Sha256::new()
                 .chain_update(b"tixology-agent-adapter-brief-v1\0")
                 .chain_update(bytes)
@@ -124,4 +130,13 @@ pub(crate) fn token(value: &str) -> bool {
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:@/".contains(&byte))
+}
+
+// Match native model IDs and the two components of native plugin IDs.
+fn launch_identifier(value: &str) -> bool {
+    (1..=128).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphanumeric()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }

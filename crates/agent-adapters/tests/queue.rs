@@ -443,3 +443,72 @@ fn escaped_inbox_handle_refuses_replaced_database_with_same_assignment() {
         Ok(Enqueue::Recorded)
     );
 }
+
+#[test]
+fn queue_rejects_invalid_native_launch_and_same_operator() {
+    let fixture = Fixture::new(Engine::Codex);
+    let mut assignment = fixture.assignment.clone();
+    assignment.launch.startup_timeout_ms = 120_001;
+    assert!(matches!(
+        Queue::create(&fixture.queue, &assignment),
+        Err(Error::Invalid)
+    ));
+    assignment = fixture.assignment.clone();
+    assignment.launch.turn_timeout_ms = 1_800_001;
+    assert!(matches!(
+        Queue::create(&fixture.queue, &assignment),
+        Err(Error::Invalid)
+    ));
+    assignment = fixture.assignment.clone();
+    assignment.launch.model = "model@unsupported".into();
+    assert!(matches!(
+        Queue::create(&fixture.queue, &assignment),
+        Err(Error::Invalid)
+    ));
+    assignment = fixture.assignment.clone();
+    assignment.launch.plugins = BTreeSet::from(["name".into(), "name@".into()]);
+    assert!(matches!(
+        Queue::create(&fixture.queue, &assignment),
+        Err(Error::Invalid)
+    ));
+    assignment = fixture.assignment.clone();
+    assignment.operator = assignment.signer.clone();
+    assert!(matches!(
+        Queue::create(&fixture.queue, &assignment),
+        Err(Error::Invalid)
+    ));
+    assignment = fixture.assignment.clone();
+    let moved = assignment.launch.worktree.join("runtime");
+    fs::copy(&assignment.launch.executable, &moved).unwrap();
+    assignment.launch.executable = moved;
+    assert!(matches!(
+        Queue::create(&fixture.queue, &assignment),
+        Err(Error::Invalid)
+    ));
+}
+
+#[test]
+fn brief_uses_exact_claim_digest_and_separate_payload_bounds() {
+    let fixture = Fixture::new(Engine::Sol);
+    let mut brief = fixture.brief.brief.clone();
+    brief.tix_brief = "x".repeat(512 * 1024 + 128);
+    brief.role_prompt = "r".repeat(1024);
+    let request = brief.request().unwrap();
+    assert_eq!(request.grant_digest, fixture.assignment.authority_digest);
+    let signed = SignedBrief {
+        authorization: sign_request(&key(1), request).unwrap(),
+        brief: brief.clone(),
+    };
+    let mut queue = fixture.create();
+    let mut native = Native::default();
+    queue
+        .start(&mut native, &mut fixture.authority(), &signed, 500)
+        .unwrap();
+    assert_eq!(native.inputs[0].len(), brief.tix_brief.len() + 1024 + 2);
+    assert_eq!(
+        queue.enqueue("ordinary", &"x".repeat(16_385)),
+        Err(Error::Invalid)
+    );
+    brief.tix_brief.push('x');
+    assert!(matches!(brief.request(), Err(Error::Invalid)));
+}

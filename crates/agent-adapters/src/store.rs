@@ -176,6 +176,8 @@ pub(crate) fn pin(assignment: &Assignment) -> Result<String> {
     }
     let executable = &launch.executable;
     if !executable.is_absolute()
+        || executable.starts_with(&worktree)
+        || executable.starts_with(&home)
         || executable.canonicalize().map_err(|_| Error::Invalid)? != *executable
     {
         return Err(Error::Invalid);
