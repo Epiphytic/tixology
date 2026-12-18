@@ -314,3 +314,27 @@ tx:separateHostCapacityAndLifecycle a tx:Decision ;
     rdfs:comment "A host reports its total schedulable budget including live reservations. The registry subtracts allocations locally. A capacity report cannot undo an operator drain or retirement. Returning a host requires a new generation so earlier reports cannot authorize work." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/docs/managed-services/static-hosts.md>,
         <https://github.com/Epiphytic/tixology/blob/eaa05217cf2991ee4b2beba537af60fc2c4cd477/crates/agent-host/src/registry.rs> .
+
+tx:history tx:includes tx:localAgentListenerServiceChange .
+
+tx:localAgentListenerServiceChange a tx:PullRequest ;
+    rdfs:label "feat(agentd): supervise local listeners across service restarts" ;
+    tx:number 522 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/522> ;
+    tx:workItem "plan-7c5a0f7d516eefdb4f19b80c6b784ed5479dadf6d3aad6e012e72e8d96781572" ;
+    tx:follows tx:managedStaticHostsChange ;
+    tx:affects tx:runtime, tx:localAgentListenerService, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a private per-account listener service with local control, reload, recovery and user service management. Include agentd tests and lint in split QA. Update both graphs and record the merge of PR 521. Combine specification comments in agent-hosts and delivery-operations to recover ten statements while preserving each paragraph on its subject and all other triples." ;
+    tx:verification "All 18 agentd tests passed on macOS and Linux. The Ubuntu systemd lifecycle passed on a real user manager. Launchd checks covered fixtures and plist lint only. The ARM64 profile sampled 1, 100 and 500 listeners for 60 seconds each after shell exit, including invalid reload and recovery after forced process death. Samples held 11 descriptors and idle CPU remained below measurement resolution. With 500 listeners, macOS startup, reload and restore took 77.94, 23.26 and 22.08 ms with 3407872 bytes resident. Ubuntu 24.04 took 25.69, 5.08 and 3.14 ms with 3579904 bytes resident." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/522/files>,
+        <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/docs/managed-services/agentd.md>,
+        <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/crates/agentd/tests/local.rs>,
+        <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/crates/agentd/src/manager_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/qa/agentd_profile.py> .
+
+tx:separateListenerStateFromCounters a tx:Decision ;
+    rdfs:label "Persist accepted listener configuration and keep counters in memory" ;
+    tx:recordedIn tx:localAgentListenerServiceChange ;
+    tx:affects tx:localAgentListenerService ;
+    rdfs:comment "Restoring the last accepted snapshot prevents an invalid edit from replacing the listener set after a crash. Notification counts belong to individual running tasks. All tasks share one operating system identity and address space. Separate trust boundaries require separate accounts or virtual machines." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/75c38109b78b092e6af2258d59f852fd6cc52875/docs/managed-services/agentd.md> .
