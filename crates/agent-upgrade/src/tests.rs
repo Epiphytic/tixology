@@ -17,7 +17,10 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let home = std::env::var_os("HOME").expect("test requires a private home");
-        let dir = tempfile::tempdir_in(home).unwrap();
+        let dir = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir_in(home)
+            .unwrap();
         let real_dir = dir.path().canonicalize().unwrap();
         let daemon = real_dir.join("tix-agentd");
         let candidate = real_dir.join("download");
@@ -71,6 +74,25 @@ fn check_candidate_copy_before_probe_and_restore_prior_after_verification() {
         })
         .unwrap();
     assert_eq!(fs::read(&f.daemon).unwrap(), NEXT);
+    assert_eq!(fs::metadata(&f.daemon).unwrap().mode() & 0o777, 0o500);
+    assert_eq!(
+        fs::metadata(&f.upgrade.state_dir).unwrap().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(f.upgrade.state_dir.join("state.json"))
+            .unwrap()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(f.upgrade.backup(&digest(PRIOR)))
+            .unwrap()
+            .mode()
+            & 0o777,
+        0o500
+    );
     assert_eq!(f.phase(), Phase::Swapped);
     f.upgrade.verify().unwrap();
     assert_eq!(f.phase(), Phase::Verified);
@@ -103,7 +125,7 @@ fn rejects_unsafe_destination_and_ancestor_paths() {
     assert!(Upgrade::new(&alias).is_err());
     let base = f.daemon.parent().unwrap();
     let subdir = base.join("unsafe");
-    fs::create_dir(&subdir).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&subdir).unwrap();
     fs::set_permissions(&subdir, Permissions::from_mode(0o775)).unwrap();
     let daemon = subdir.join("tix-agentd");
     executable(&daemon, PRIOR);
