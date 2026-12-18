@@ -123,7 +123,19 @@ per page. It accepts up to 128 streams per project and 256 outstanding
 bodies per stream. At capacity, stop on HTTP 429. Checkpoint before
 retrying. After 4,096 events, checkpoint the entire generation and
 start the next generation at sequence 1. Readers must select the new
-generation explicitly. Preserve any required state across that change.
+generation explicitly. After a 4003 close, GET `/head?publisher=KEY`
+under the feed. A reader with live access can discover the current
+generation and verify the previous signed snapshot in `prior_checkpoint`.
+A 404 conceals missing access. If more than one generation was missed,
+reconcile against authoritative state before dispatching any work.
+
+The operator can POST `{"publisher":"KEY","generation":1}` to `/retire`
+under a feed with a fully checkpointed generation. Retirement frees a
+live slot, keeps the signed snapshot and prevents reuse of the old
+generation. For a deleted task or revoked publisher with outstanding
+events, retirement archives the stream without dropping its evidence.
+Up to 128 such unresolved streams can be archived. Reconcile them
+before that separate storage limit is reached.
 
 Run the disposable fixture from the repository root for both hosts.
 
@@ -131,11 +143,11 @@ Run the disposable fixture from the repository root for both hosts.
 for host in sqlite workerd
 do
   PYTHONPATH=crates/native/scripts WRANGLER_SEND_METRICS=false \
-    uv run --with websockets==15.0.1 --with rdflib==7.4.0 --with cryptography \
+    uv run --with rdflib==7.4.0 --with cryptography \
     python -B qa/managed_stream.py "$host"
 done
 cargo test --locked --release --manifest-path crates/domain/Cargo.toml \
-  --test authority managed_stream_profile_full_uncheckpointed_window -- --ignored --nocapture
+  --test authority managed_stream_profile_full_uncheckpointed_window -- --nocapture
 ```
 
 An Apple M5 Max in-memory SQLite run took 91.020 ms for 256 signed

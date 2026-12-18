@@ -1,17 +1,17 @@
 """Check signed managed stream delivery against disposable local hosts."""
 
 import argparse
+from base64 import b64encode
+from contextlib import ExitStack, contextmanager
 from functools import partial
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, time
-from urllib.parse import urlencode
-
-from websockets.sync.client import connect
-from websockets.exceptions import ConnectionClosed
+from urllib.parse import urlencode, urlsplit
 
 from run import native, suite_worker
 from signing import OPERATOR, SECRET, authorize, build_signer
@@ -33,14 +33,43 @@ def sign(signer, command, **fields):
     ))
 
 
-def watch(origin, signer):
+@contextmanager
+def watch(origin, signer, expect=101):
     target = PATH + "/watch?" + SELECTOR
     auth = authorize(signer, origin, "GET", target, None, f"{4:064x}")
-    return connect(origin.replace("http://", "ws://") + target,
-                   additional_headers={"Authorization": auth}, proxy=None, close_timeout=2)
+    dest = urlsplit(origin)
+    key = b64encode(os.urandom(16)).decode("ascii")
+    with socket.create_connection((dest.hostname, dest.port), timeout=5) as sock:
+        sock.sendall((
+            f"GET {target} HTTP/1.1\r\nHost: {dest.netloc}\r\n"
+            f"Authorization: {auth}\r\nConnection: Upgrade\r\n"
+            "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n\r\n"
+        ).encode("ascii"))
+        with sock.makefile("rb") as stream:
+            status = stream.readline()
+            assert int(status.split()[1]) == expect, status
+            for line in stream:
+                if line == b"\r\n":
+                    break
+            else:
+                raise AssertionError("Incomplete WebSocket response")
+            yield stream
 
 
-def exercise(host, state, signer):
+def frame(stream):
+    # Managed sockets only send small, unfragmented text and close frames.
+    opcode, size = stream.read(2)
+    assert opcode in (0x81, 0x88) and size <= 125
+    data = stream.read(size)
+    assert len(data) == size
+    if opcode == 0x88:
+        assert size >= 2
+        return int.from_bytes(data[:2], "big")
+    return json.loads(data)
+
+
+def exercise(host, state, signer, check_capacity):
     with host(state, crash_on_exit=True) as origin:
         api = partial(signed, origin, signer)
         api("POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
@@ -66,7 +95,7 @@ def exercise(host, state, signer):
             initial = api("GET", replay, actor=4)
             assert initial["events"] == []
             assert not api("POST", PATH, events[0])["duplicate"]
-            assert json.loads(ws.recv(timeout=5)) == {"type": "wake"}
+            assert frame(ws) == {"type": "wake"}
         assert api("POST", PATH, events[0])["duplicate"]
         first = api("GET", replay + "&limit=1", actor=4)
         assert first["events"] == events[:1]
@@ -89,7 +118,7 @@ def exercise(host, state, signer):
                 cursor = page["cursor"]
             assert caught == events[1:-1] and not page["more"]
             api("POST", PATH, events[-1])
-            assert json.loads(ws.recv(timeout=5)) == {"type": "wake"}
+            assert frame(ws) == {"type": "wake"}
         checkpoint = sign(signer, "checkpoint", sequence=8, head_digest=receipt["digest"],
                           references=[event["record"]["reference"] for event in events[:-1]])
         api("POST", PATH + "/checkpoint", checkpoint)
@@ -98,13 +127,40 @@ def exercise(host, state, signer):
         assert gap["checkpoint"] == checkpoint
         tail = api("GET", replay + "&after=" + gap["cursor"], actor=4)
         assert tail["events"] == events[-1:] and not tail["more"]
-        with watch(origin, signer) as ws:
-            api("POST", PROJECT + "/grants/reader/revoke")
-            try:
-                raise AssertionError(ws.recv(timeout=5))
-            except ConnectionClosed as exc:
-                assert exc.rcvd and exc.rcvd.code == 4003, exc
+        pointer = PATH + "/head?publisher=" + OPERATOR
+        assert api("GET", pointer, actor=4)["generation"] == 1
+        retire = {"publisher": OPERATOR, "generation": 1}
+        api("POST", PATH + "/retire", retire, expect=409)
+        last = api("POST", PATH, events[-1])
+        complete = sign(signer, "checkpoint", sequence=9, head_digest=last["digest"],
+                        references=[event["record"]["reference"] for event in events])
+        api("POST", PATH + "/checkpoint", complete)
+        if check_capacity:
+            with ExitStack() as stack:
+                sockets = [stack.enter_context(watch(origin, signer)) for _ in range(64)]
+                stack.enter_context(watch(origin, signer, expect=429))
+                api("POST", PROJECT + "/grants/reader/revoke")
+                for ws in sockets:
+                    assert frame(ws) == 4003
+        else:
+            with watch(origin, signer) as ws:
+                api("POST", PROJECT + "/grants/reader/revoke")
+                assert frame(ws) == 4003
         api("GET", replay, actor=4, expect=404)
+        api("GET", pointer, actor=4, expect=404)
+        api("POST", PATH + "/retire", retire)
+        retired = api("GET", pointer)
+        assert retired["prior_checkpoint"] == complete
+        assert retired["retired"] and retired["generation"] == 2 and retired["head"] == 0
+        api("POST", PATH, events[0], expect=409)
+        second = sign(signer, "event", generation=2, sequence=1, operation_key="next",
+                      expires_at=int(time() * 1000) + 300000, reference=dict(kind="comment", id="n"))
+        api("POST", PATH, second)
+        current = api("GET", pointer)
+        assert current["prior_checkpoint"] == complete
+        assert not current["retired"] and current["generation"] == 2 and current["head"] == 1
+        api("GET", replay, expect=404)
+        assert api("GET", replay.replace("generation=1", "generation=2"))["events"] == [second]
         print("Replay, checkpoint recovery, reconnect and live revocation passed.")
 
 
@@ -113,4 +169,5 @@ if __name__ == "__main__":
     parser.add_argument("host", choices=["sqlite", "workerd"])
     args = parser.parse_args()
     with TemporaryDirectory(prefix="managed-stream-") as directory:
-        exercise(native if args.host == "sqlite" else suite_worker(), Path(directory), build_signer())
+        exercise(native if args.host == "sqlite" else suite_worker(), Path(directory),
+                 build_signer(), args.host == "workerd")
