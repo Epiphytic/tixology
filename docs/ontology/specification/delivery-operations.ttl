@@ -1001,6 +1001,7 @@ tx:codexManagedReleaseRetention a tx:Capability ;
 
 
 tx:codexManagedReleaseLaunch a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
     rdfs:seeAlso tx:managedSessionRollout, <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#pin-a-fresh-managed-launch> ;
     rdfs:comment "From agent-turn 0.31.0, leave TIXOLOGY_CODEX_RELEASE_PIN unset to follow the latest eligible verified installation. For one fresh managed Codex launch accept an installed full commit and manifest SHA-256 separated by a colon. Require the selector even without a registry. Refuse missing, rejected, changed, incompatible or untrusted targets and conflicts with resume, retained launches or marketplace settings. Consume the request and pass the reviewed release, host version and hook pin to the worker without replacing its ticket binding. Preserve the CLI and default selection." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py> ;

@@ -799,8 +799,12 @@ class AgentTurn(unittest.TestCase):
             "sys.exit(exit_status)\n"
         )
         binary.chmod(0o700)
+        # An enrolled developer home would inject release flags into the fake host.
+        codex_home = self.directory / "codex-home"
+        codex_home.mkdir(mode=0o700)
         self.env = {
             **os.environ,
+            "CODEX_HOME": str(codex_home),
             "TIXOLOGY_PROFILE": "fixture",
             "TIXOLOGY_TURN_BINDING": str(self.binding),
             "TIXOLOGY_TURN_BINARY": str(binary),
@@ -816,7 +820,7 @@ class AgentTurn(unittest.TestCase):
         for option in ("TIXOLOGY_TURN_STATE", "TIXOLOGY_TURN_COMMENT", "TIXOLOGY_SESSION_SOCKET",
                        "TIXOLOGY_SESSION_CAPABILITY", "TIXOLOGY_KEYCHAIN", "TIXOLOGY_RECOVERY_BUDGET_MS",
                        "TIXOLOGY_IDENTITY_FILE", "TIXOLOGY_ORIGIN", "TIXOLOGY_PROJECT",
-                       "TIXOLOGY_HANDOFF_CHECKPOINTS"):
+                       "TIXOLOGY_HANDOFF_CHECKPOINTS", "TIXOLOGY_CODEX_RELEASE_PIN"):
             self.env.pop(option, None)
         self.codex = {
             "hook_event_name": "Stop",

@@ -2014,10 +2014,11 @@ tx:agentTurnStagedReadLimitChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/556> ;
     tx:workItem "finding-1d6b923eceaac0a41c5bcd3f6c4bf932901a8fcdbe1c0cd48f4e3ee1849883b5" ;
     tx:follows tx:phaseRelease1440AfterFixtureIsolation ;
-    tx:affects tx:resumableRdfPublication, tx:currentOntologyIntake, tx:repositoryOntologies ;
-    rdfs:comment "The agent-turn helper rejected staged sources larger than 2 MiB even when the service accepted them. Raise its read ceiling to 2.5 MiB and set both plugin manifests to 0.32.1. Preserve service limits and immutable history packing. Document filtered reads and record the merge of PR 555." ;
-    tx:verification "PR 553 release jobs 155100721119 and 155100721146 failed at qa/rdf_stage.py line 485. The 2,122,824-byte canonical export from dd93c29a reproduced the failure locally. With 0.32.1 the same 2,126,472-byte fixture from 6c57c221 read back byte for byte on SQLite and local workerd. Both LargeOntologyIntake tests and seven assignment telemetry tests passed, including exact-limit and overflow checks." ;
+    tx:affects tx:resumableRdfPublication, tx:currentOntologyIntake, tx:codexManagedReleaseLaunch, tx:repositoryOntologies ;
+    rdfs:comment "The agent-turn helper rejected staged sources larger than 2 MiB even when the service accepted them. Raise its read ceiling to 2.5 MiB and set both plugin manifests to 0.32.1. Preserve service limits and immutable history packing. Give the fake launcher a private temporary CODEX_HOME and clear inherited TIXOLOGY_CODEX_RELEASE_PIN so developer settings cannot alter test commands. Production launcher behavior stays unchanged. Document filtered reads and record the merge of PR 555." ;
+    tx:verification "PR 553 release jobs 155100721119 and 155100721146 failed at qa/rdf_stage.py line 485. The 2,122,824-byte canonical export from dd93c29a reproduced the failure locally. With 0.32.1 the same 2,126,472-byte fixture from 6c57c221 read back byte for byte on SQLite and local workerd. Both LargeOntologyIntake tests and seven assignment telemetry tests passed, including exact-limit and overflow checks. Two launcher command JSON tests failed at dd93c29a with an enrolled developer home and both passed with an isolated CODEX_HOME. An inherited pin reproduced one failure. Both launcher tests passed after clearing it. The isolated run passed 125 tests." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/556/files>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721119>,
         <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721146>,
         <https://github.com/Epiphytic/tixology/blob/dd93c29ad24ca1b36655ba75ad116e00a9c0c93f/qa/rdf_stage.py#L485>,
