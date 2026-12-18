@@ -634,6 +634,7 @@ impl Adapter for CheckingAdapter {
 #[test]
 #[ignore = "profiles representative single-ledger reservation contention and cost"]
 fn profile_256_reservations() {
+    const NOW: u64 = 10;
     let (_dir, db) = fixture();
     let mut policy = policy();
     let spec = policy.providers.get_mut("cloud").unwrap();
@@ -651,15 +652,15 @@ fn profile_256_reservations() {
                 provider: "cloud".into(),
                 shortage: target.shortage.clone(),
                 nonce: format!("nonce-{index}"),
-                issued_at: 1,
-                expires_at: 100,
+                issued_at: NOW - 1,
+                expires_at: NOW + 90,
                 action: Action::Reserve(target),
             },
             true,
         );
-        ledger.reserve(&request, 1_000).unwrap();
+        ledger.reserve(&request, NOW).unwrap();
     }
-    assert!(ledger.plan(&demand(), 10).unwrap().is_empty());
+    assert!(ledger.plan(&fresh_demand(), NOW).unwrap().is_empty());
     eprintln!(
         "256 signed reservations (including signing), saturation confirmed: {:?}",
         start.elapsed()
