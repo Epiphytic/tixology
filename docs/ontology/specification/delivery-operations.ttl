@@ -933,7 +933,25 @@ tx:agentOperatorCli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_status.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_supervisor.py> .
 
+tx:supervisorSetupGuide a tx:Capability ;
+    rdfs:label "Guide supervisors through worker selection and provider checks" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:ticketTemplatesAndLint, tx:advisoryWorkerSelection, tx:scopedSecretManagement, tx:claimSecretReadiness, tx:managedSecretRecipients, tx:managedAgentSupervisor ;
+    rdfs:comment "CLI help and the setup guide distinguish offline task drafts from signed path previews. Check saved effective references, compare public labels with ready and why, and repeat the same selection at claim time. Skipping preferences preserves mandatory eligibility. Independently check task-readiness on the provider host for the intended worker and effective work revision before dispatch. Recheck both after reassignment. Distinguish this check from claim-readiness for the live owner. Explain provider renewal, worker signing before private controller handoff, release and recovery." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/supervisor-setup.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/worker_selection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/manage-agents/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/guide_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_supervisor_guide.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/task_secret_authoring.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:supervisorSetupGuide ;
     rdfs:comment "The read command and its visible aliases show and get prefer exact IDs, then resolve a readable canonical task path or unique leaf. Scan at most 32 pages of 100 records and recheck the selected task. Use exact IDs for changes. Accept renew and report aliases, explicit JSON flags for queue reads and a tasks queue selector for watches. Keep task and branch status filters separate from queue notifications." ;
     rdfs:seeAlso tx:taskProgressHandoffs, tx:phaseStatusSnapshot, tx:advisoryWorkerSelection ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages.rs> ;

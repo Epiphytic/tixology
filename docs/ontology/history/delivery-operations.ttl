@@ -4097,7 +4097,9 @@ tx:history tx:includes tx:phaseRelease1450 .
 
 tx:phaseRelease1450 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.45.0 with isolated signing and managed recipients" ;
-    tx:number 575 ; tx:state "open" ;
+    tx:number 575 ; tx:state "merged" ;
+    tx:mergeCommit commit:2c11df3c7d9733f4c2b6f8e7a272fd6b465bc90c ;
+    tx:mergedAt "2026-12-18T22:29:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/575> ;
     tx:follows tx:cliOidcProviderChange, tx:standaloneMacSigningChange, tx:linuxDevDashboardIsolationChange, tx:managedSecretRecipientsChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -4105,3 +4107,19 @@ tx:phaseRelease1450 a tx:PullRequest ;
     tx:verification "phase.validate returned v1.45.0 and PR 575. The four generated entries match the commits since v1.44.0 through 6ecd9049." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e3a4277870043375fee53ddedbde50473420176f/releases/v1.45.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.44.0...6ecd90495ec1b448775cfef4bcbbe43b30710d38> .
+
+tx:history tx:includes tx:supervisorSetupGuideChange .
+
+tx:supervisorSetupGuideChange a tx:PullRequest ;
+    rdfs:label "docs(supervisor): verify worker matching and scoped provider setup" ;
+    tx:number 576 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/576> ;
+    tx:follows tx:managedSecretRecipientsChange ;
+    tx:affects tx:supervisorSetupGuide, tx:cli, tx:ticketTemplatesAndLint, tx:advisoryWorkerSelection, tx:scopedSecretManagement, tx:managedSecretRecipients, tx:repositoryOntologies ;
+    rdfs:comment "Expand command help and agent-turn 0.33.1 guidance to separate worker matching from provider readiness and authorization. Add a supervisor walkthrough and run its template, signed default reference and selection examples in native conformance. Record the guide contract and the merge of PR 575." ;
+    tx:verification "CLI tests and Clippy passed, along with two supervisor guide checks and seven telemetry checks. Signed task authoring passed on SQLite and local workerd. Twenty previews at 64 references and 128 paths took 556 ms on SQLite and 169 ms on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/576/files>,
+        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/docs/supervisor-setup.md>,
+        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/crates/cli/tests/guide_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/qa/test_supervisor_guide.py>,
+        <https://github.com/Epiphytic/tixology/blob/28a695626fe3f74c327b451bde73d3815bcaca8d/qa/task_secret_authoring.py> .
