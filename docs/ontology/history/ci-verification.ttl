@@ -988,7 +988,9 @@ tx:history tx:includes tx:managedReleaseLintCheck .
 
 tx:managedReleaseLintCheck a tx:PullRequest ;
     rdfs:label "fix(ci): verify all managed features in the release lint check" ;
-    tx:number 516 ; tx:state "open" ;
+    tx:number 516 ; tx:state "merged" ;
+    tx:mergeCommit commit:d79104f47515ffffd6fc6bc5a9b64943a8547553 ;
+    tx:mergedAt "2026-12-18T04:14:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/516> ;
     tx:workItem "finding-fc455907ac67de3225e4960bfb76dcd85e41d14dee68e97111315b74d6c46829" ;
     tx:follows tx:managedServiceContractQualification ;

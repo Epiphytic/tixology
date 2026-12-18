@@ -3720,3 +3720,31 @@ tx:phaseRelease1420AfterLintRepair a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50193964310>,
         <https://github.com/Epiphytic/tixology/blob/9f82793aa477bdf636750845c8207e7271c958d2/releases/v1.42.0.md>,
         commit:9f82793aa477bdf636750845c8207e7271c958d2 .
+
+tx:history tx:includes tx:phaseRelease1430, tx:phaseRelease1430AfterLintCheck .
+
+tx:phaseRelease1430 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.43.0" ;
+    tx:number 515 ; tx:state "closed" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/515> ;
+    tx:follows tx:managedServiceContractQualification ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "The initial v1.43.0 candidate covered PR 507 and PRs 510 through 514. It closed without merging after script discovery exposed an outdated lint expectation on its base." ;
+    tx:verification "Preparation run 50222258543 succeeded at 9b7aaaa0. The six-entry candidate predates the lint correction in PR 516." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/515>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50222258543>,
+        <https://github.com/Epiphytic/tixology/blob/bb3bb709bbafd32118e8ff6a8db9fda2731383f4/releases/v1.43.0.md> .
+
+tx:phaseRelease1430AfterLintCheck a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.43.0" ;
+    tx:number 517 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/517> ;
+    tx:follows tx:managedReleaseLintCheck ;
+    tx:supersedes tx:phaseRelease1430 ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Regenerate the v1.43.0 candidate after PR 516 corrected the lint test. Keep the minor increment set by PR 507 and PRs 510 through 513. Include the merged fix and omit the unmerged candidate. Update both graphs and record the merge of PR 516." ;
+    tx:verification "Preparation run 50223250296 succeeded at d79104f4. The comparison link and all seven entries match the first-parent commits and subjects in order since v1.42.0. The 1324-byte file has SHA-256 cab6f664318415737dedbbf18e023d6bc54cf63af989b1f531dadbdfc8cb1140. All 68 script tests passed with umask 0002." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/517/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50223250296>,
+        <https://github.com/Epiphytic/tixology/blob/78006e61fd04339916a365a89f2d9915cbe50eb2/releases/v1.43.0.md>,
+        commit:78006e61fd04339916a365a89f2d9915cbe50eb2 .
