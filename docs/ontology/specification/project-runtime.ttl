@@ -570,7 +570,24 @@ tx:managedHostStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_status.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedPtySessions a tx:Capability ;
+    rdfs:label "Manage private tmux sessions and direct pseudoterminals" ;
+    tx:partOf tx:runtime ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/terminal.md> ;
+    rdfs:comment "A trusted local supervisor starts an absolute executable with an explicit terminal size. Start and resize accept 1 through 500 rows and columns. Deliver nonempty UTF-8 text up to 64 KiB without appending a newline. Permit line feeds and reject other control characters. Interrupt separately. A timeout can follow partial delivery. Reconcile before retrying." ;
+    rdfs:comment "Read-only observers can detach without stopping the child. Limit observations to 64 KiB. Both backends flag truncation. Retain the beginning of the tmux screen and the most recent direct PTY output. Use process inspection for running or exited state with an exit code, signal or unknown cause. Treat screen contents as sensitive untrusted data. Neither successful input nor a visible prompt proves task completion." ;
+    rdfs:comment "The direct PTY handle owns the child process group and cannot produce a resume checkpoint. Stopping or dropping the handle initiates cleanup. Open direct PTY descriptors with close-on-exec. Linux requires TIOCGPTPEER. A replacement supervisor can resume a private tmux session using a secret checkpoint. Verify the executable, directory, socket, server and pane identities and the capability hash. A missing socket, mismatch or ambiguous reply requires reconciliation before any replacement or resend. Use a canonical private mode 0700 directory with trusted ancestors and a generated socket path of at most 103 bytes. Each tmux command and lock wait has a separate three-second limit." ;
+    rdfs:comment "Stop tmux explicitly. Verify pane process birth, parent and group before sending TERM. Recheck identity before escalating to KILL after a 200 ms grace period. Require both pane exit and disappearance of the original group before removing the session. Preserve the checkpoint and directory if termination is uncertain, including when the leader dies with group members remaining. Process identity checks and group signaling cannot be atomic across both platforms. Other groups or sessions need separate lifecycle controls. Processes under the same account share a trust boundary." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/src/direct.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/src/tmux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/src/process.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/tests/terminal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-terminal/src/direct.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:runtime a tx:Capability ;
+    rdfs:seeAlso tx:managedPtySessions ;
     rdfs:seeAlso tx:managedHostStatus ;
     rdfs:seeAlso tx:localAgentListenerService, tx:localAgentRecovery ;
     rdfs:comment "The shared registry routes classify discover, read, payload, receipt, mirror export, mirror read, mirror receipt, checkpoint export and checkpoint status as read-only POST requests on both hosts.\n\nA shared Rust domain serves HTTP under /projects/{project}/. The native host stores one SQLite file per case-sensitive project ID and provides a loopback HTTP listener and an optional mTLS listener. The Worker selects a SQLite-backed Durable Object by project ID. Each deployment owns its project data and, in cold-root mode, its authority ledger. The ledger uses deployment-authority.sqlite3 on native and the reserved /v1/deployment Durable Object per Worker site." ;
