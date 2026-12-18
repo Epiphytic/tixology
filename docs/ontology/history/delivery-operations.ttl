@@ -3895,3 +3895,18 @@ tx:phaseRelease1440AfterFixtureIsolation a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50258144468/job/155074986949>,
         <https://github.com/Epiphytic/tixology/blob/f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9/releases/v1.44.0.md>,
         commit:f6b60de2c9925ff3cd95bb3b6c8bafe7f1b49cc9 .
+
+tx:history tx:includes tx:projectScopedAgentHelpCheck .
+
+tx:projectScopedAgentHelpCheck a tx:PullRequest ;
+    rdfs:label "test(cli): cover native agent help with global flags" ;
+    tx:number 561 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/561> ;
+    tx:follows tx:agentOperatorCliChange ;
+    tx:affects tx:cliRoleHelp, tx:agentOperatorCli, tx:repositoryOntologies ;
+    rdfs:comment "PR 548 introduced the agent command. Correct the test to expect native agent usage when the project option precedes help. Use coordinator for the prefixed error case and retain the exact offline role guide checks. Include the failing arguments in exit code diagnostics. Preserve runtime behavior, clarify the specification and record the PR 556 merge." ;
+    tx:verification "Reproduced PR 553 job 155100721171 at crates/cli/tests/role_help.rs line 86. The invocation tix --project demo help agent returned 0 where the test expected 2. All three role help tests then passed. Formatting and strict Clippy passed for the test target." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/561/files>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50284894004/job/155100721171>,
+        <https://github.com/Epiphytic/tixology/blob/dd93c29ad24ca1b36655ba75ad116e00a9c0c93f/crates/cli/tests/role_help.rs#L80-L89>,
+        <https://github.com/Epiphytic/tixology/blob/2ed73db2c7ddd37887d9e9d0089ba3dce5fbedb2/crates/cli/tests/role_help.rs> .
