@@ -518,7 +518,7 @@ tixology watch --branch /task/review/ --status completed
 tixology status review
 ```
 
-A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. It accepts exactly one scope, `--task` or `--branch`. Use `--status open`, `claimed`, or `completed` to filter events. A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
+A watch streams committed status changes as one JSON object per line, with `id`, `path`, and `status`. Choose one task scope with `--task` or `--branch`. The `--status` filter accepts `open`, `claimed`, `deferred`, `completed`, `resolved`, `awaiting_review`, `reviewing`, `held` and `accepted`. Use `--queue tasks` or `--queue approvals` separately for [queue notifications](../../docs/watches.md). A branch watch requires read permission covering the whole branch. Watches connect directly to the configured origin without using HTTP proxy settings. HTTPS origins use certificate-verified WebSockets.
 
 The status response includes `claimant`, `generation`, and `expires_at` for a current claim with valid authority.
 These fields are absent when the status read cannot confirm an active claim.
