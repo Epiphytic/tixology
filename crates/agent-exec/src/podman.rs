@@ -162,15 +162,21 @@ impl Podman {
 
 impl Runtime for Podman {
     fn check(&self) -> Result<()> {
-        let output = self.call(&[
-            "info",
-            "--format",
-            "{{.Host.Security.Rootless}} {{.Host.CgroupVersion}}",
-        ])?;
-        if !output.status.success()
-            || std::str::from_utf8(&output.stdout).map(str::trim).ok() != Some("true v2")
-        {
-            return Err(Error("Podman must be local, rootless and use cgroups v2"));
+        let output = process::run(
+            self.command().args(["info", "--format", "{{json .Host}}"]),
+            CONTROL_DEADLINE,
+            None,
+            64 * 1024,
+            4096,
+            true,
+        )?;
+        let Completion::Exited(output) = output else {
+            return Err(Error("container runtime metadata unavailable"));
+        };
+        if !output.status.success() || !safe_runtime(&output.stdout) {
+            return Err(Error(
+                "Podman must be rootless with cgroups v2, seccomp and CPU, memory and PID controllers",
+            ));
         }
         Ok(())
     }
@@ -265,6 +271,34 @@ impl Runtime for Podman {
     }
 }
 
+fn safe_runtime(output: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Host {
+        security: Security,
+        cgroup_version: String,
+        cgroup_controllers: Vec<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Security {
+        rootless: bool,
+        seccomp_enabled: bool,
+    }
+
+    serde_json::from_slice::<Host>(output).is_ok_and(|host| {
+        host.security.rootless
+            && host.security.seccomp_enabled
+            && host.cgroup_version == "v2"
+            && ["cpu", "memory", "pids"].iter().all(|controller| {
+                host.cgroup_controllers
+                    .iter()
+                    .any(|found| found == controller)
+            })
+    })
+}
+
 fn create_args(
     record: &Record,
     definition: &Definition,
@@ -277,7 +311,6 @@ fn create_args(
         "--http-proxy=false",
         "--network=none",
         "--no-hosts",
-        "--dns=none",
         "--image-volume=ignore",
         "--no-healthcheck",
         "--cap-drop=all",
@@ -288,7 +321,7 @@ fn create_args(
         "--pid=private",
         "--ipc=private",
         "--uts=private",
-        "--userns=private",
+        "--userns=nomap",
         "--cgroupns=private",
         "--cgroups=enabled",
         "--systemd=false",
