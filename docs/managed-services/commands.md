@@ -6,9 +6,11 @@ The participants trust the configured Tix service to report who signed a
 request. Use HTTPS outside local testing. A [routed reference](routing.md)
 can tell a client when to look. It carries no execution authority.
 
-The command client records decisions. It never starts the requested
-program. Before starting an effect, the target needs a separate local
-[authorization decision](authority.md) and a durable [journal](journal.md).
+Sending a command and recording a running transition do not start a
+program. The target can use [execute](execution.md) for a locally
+approved program with its own durable execution ledger. Other handlers
+need their own local [authorization decision](authority.md) and durable
+[journal](journal.md).
 Use opaque references for sensitive inputs. The service retains payloads
 and results, and the client prints them to standard output.
 

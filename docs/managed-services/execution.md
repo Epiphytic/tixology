@@ -127,3 +127,16 @@ PYTHONPATH=crates/native/scripts python3 -B qa/agent_exec.py \
 
 Confirm that `podman ps -a` shows no containers. Remove the disposable
 VM after collecting the measurements.
+
+On an Ubuntu 24.04 ARM64 VM with Podman 4.9.3 and a signed local SQLite
+broker, the compile operation finished in 1.070 s and the test in 0.829 s.
+The test checked numeric identity, network interfaces, capabilities,
+seccomp, environment, read-only application files and the configured CPU,
+memory and process limits from inside the container. The target rejected
+an injected choice in 0.126 s before starting the executor. Output overflow
+at a 65,536-byte cap returned an uncertain result in 0.778 s. Cancellation
+of a process with a detached child took 1.494 s from submission through
+cleanup. A 12 s timeout returned in 12.713 s. Both reported uncertain
+effects. A separate forced executor death left no containers after recovery
+and the same operation could not start again. These are single runs of
+the debug binaries including broker and client overhead.
