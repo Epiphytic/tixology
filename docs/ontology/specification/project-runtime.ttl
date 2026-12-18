@@ -449,7 +449,24 @@ tx:managedStaticHosts a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/tests/registration/reservation.rs> .
 
+tx:managedServiceExecution a tx:Capability ;
+    rdfs:label "Authorize deterministic service actions and reconcile callbacks" ;
+    tx:partOf tx:managedResourceModel ;
+    rdfs:seeAlso tx:managedWorkflowEvaluation, tx:managedCommandAuthority, tx:managedOperationJournal, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/services.md> ;
+    rdfs:comment "Bind a signed action and earliest start to a registry of up to 128 typed definitions with approved digests and optional callback keys. Check current authority at admission and again when claiming a due effect. Require Configure for Tix actions, Execute for processes, approved HTTP integrations, timers and child workflows, Lifecycle for sessions, Provision for providers and Message for approval requests or notifications. Approval requests leave decisions to authorized reviewers." ;
+    rdfs:comment "Only a fresh durable claim permits the host to dispatch an adapter. Inspect held attempts against the original registry. Confirm a signature over the command, attempt, result and receipt envelope or require trusted local proof for keyless adapters. Retry only after recording verified absence of the effect." ;
+    rdfs:comment "Start a pinned child workflow under the signed actor after a fresh claim. Restore nested state from trusted snapshots up to 64 KiB matching the registered root and catalog digest. Restoration grants no execution authority." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/src/contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/src/workflow.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/src/callback.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/tests/contracts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/tests/service.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-services/tests/workflow.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:managedResourceModel a tx:Capability ;
+    rdfs:seeAlso tx:managedServiceExecution ;
     rdfs:seeAlso tx:managedStaticHosts ;
     rdfs:seeAlso tx:managedEventContracts, tx:managedWorkflowEvaluation, tx:managedLaunchTemplates ;
     rdfs:label "Model project resources and trace artifacts to a session" ;

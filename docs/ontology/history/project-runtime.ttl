@@ -580,7 +580,9 @@ tx:history tx:includes tx:managedPtySessionsChange .
 
 tx:managedPtySessionsChange a tx:PullRequest ;
     rdfs:label "feat(runtime): manage private tmux and direct PTY sessions" ;
-    tx:number 534 ; tx:state "open" ;
+    tx:number 534 ; tx:state "merged" ;
+    tx:mergeCommit commit:152f3f18c5e45619c782d9004b477785d1f2f1bb ;
+    tx:mergedAt "2026-12-18T08:04:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/534> ;
     tx:workItem "plan-52385c604f77ebc96a4c58e6d7fd0e674aa5585c917c2a177779b1520556ff51" ;
     tx:affects tx:runtime, tx:managedPtySessions, tx:verification, tx:repositoryOntologies ;
@@ -598,3 +600,28 @@ tx:terminalOwnershipAndResume a tx:Decision ;
     tx:affects tx:managedPtySessions ;
     rdfs:comment "Use a direct PTY when the supervisor owns the child lifetime. Use tmux when a successor must reconnect. Keep the checkpoint private and require independent command receipts before treating work as complete." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/eda68eea3197d3309409bc034f74727db935d48e/docs/managed-services/terminal.md> .
+
+tx:history tx:includes tx:managedServiceExecutionChange .
+
+tx:managedServiceExecutionChange a tx:PullRequest ;
+    rdfs:label "feat(services): authorize typed executor actions and reconcile signed callbacks" ;
+    tx:number 535 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/535> ;
+    tx:workItem "plan-3a4cdb0673e0fbf600a73b87222273015713f132a79012ce0b127c7f622be375" ;
+    tx:follows tx:managedWorkflowEvaluationChange, tx:managedOperationJournalChange ;
+    tx:affects tx:managedResourceModel, tx:managedServiceExecution, tx:managedWorkflowEvaluation, tx:managedOperationJournal, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a local library for scheduled service claims, callback verification and nested workflow recovery. Leave external actions and storage to the host. Include the crate in split QA and lint. Update both graphs and record the merge of PR 534." ;
+    tx:verification "Three integration tests, seven split QA checks, formatting and strict Clippy passed on Rust 1.100.1. A child process exited after saving a signed result. Recovery confirmed it twice with one delivery identity and one observed effect. Tests also covered nested timeout recovery, early timers and cycles. On ARM64 macOS, 25 runs of the compiled service fixture took 4.542 seconds total with median 181 ms and maximum 216 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/535/files>,
+        <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/docs/managed-services/services.md>,
+        <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/crates/agent-services/tests/contracts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/crates/agent-services/tests/service.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/crates/agent-services/tests/workflow.rs>,
+        commit:ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1 .
+
+tx:bindServiceRecoveryRegistry a tx:Decision ;
+    rdfs:label "Retain the original registry while service attempts remain unresolved" ;
+    tx:recordedIn tx:managedServiceExecutionChange ;
+    tx:affects tx:managedServiceExecution ;
+    rdfs:comment "Changing the registry digest prevents recovery under the replacement definitions. Keep the original public keys and registry to verify existing attempts and require live grants for new dispatch." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ae0f5cecc1d7ff6d620ab1b25e0d51d7820159d1/docs/managed-services/services.md> .
