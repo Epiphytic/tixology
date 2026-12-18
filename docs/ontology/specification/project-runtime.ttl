@@ -576,7 +576,32 @@ tx:localWorkerdFixtureIsolation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/fixture_overlap.py> .
 
+tx:managedAgentSupervisor a tx:Capability ;
+    rdfs:label "Recover scoped supervisor decisions across worker and session loss" ;
+    tx:partOf tx:localAgentLifecycle ;
+    rdfs:seeAlso tx:managedStreamSubscriber, tx:managedTaskCommands, tx:managedAgentPool,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/supervisor.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/README.md> ;
+    rdfs:comment "A wake prompts the supervisor to read the authorized backlog. Route signed references for proposals, dependency changes, worker failures, stale work, review feedback, capacity alerts and instructions. Retain at most 256 events per stream generation, including acknowledged IDs for duplicate detection. Preserve the private journal across restarts and drain outstanding effects before rotating generations." ;
+    rdfs:comment "Allow one operator-defined action per event. Require an exact signed approval independent of the publisher, supervisor and target. Restart also requires a signed delegation for the specialist and startup choice. Before dispatch recheck current authority, fresh supervisor lifecycle evidence and the approved worker generation, revision and desired state. The trusted host supplies the ledger, clock, revocations and signing session." ;
+    rdfs:comment "Make at most one broker call per tick and persist the shared next-call deadline across restarts. Commit the operation before submission. After interruption read only that operation. Hold after eight consecutive unresolved reads, an unresolved deadline, a mismatched receipt or an unknown outcome. Valid ongoing receipts reset the failure count. For retry-limit or deadline holds, a locally authorized operator may invoke recover_result for one paced read without submission. Acknowledge pre-dispatch authority or target holds while retaining the decision and operation ID." ;
+    rdfs:comment "The broker adapter checks scope and receipts around a bounded tix-agent-command subprocess. Bind the approved choice, event, agent, generation and desired revision to the payload digest. Under lifecycle serialization the receiver verifies a current authenticated Running receipt against the exact operation, project, task, target, deadline, local policy and enrolled ledger. The external host must apply a separate matching operator-signed AgentControl. Preserve assignment custody until exit, revocation and cleanup are verified." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/broker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/bounds.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/liveness.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor-broker/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/managed_supervisor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
+
 tx:localAgentLifecycle a tx:Capability ;
+    rdfs:seeAlso tx:managedAgentSupervisor ;
     rdfs:comment "If the service dies after persisting an epoch but before binding the socket, restart skips that epoch and rejects its signed messages. If it dies after committing a hold but before replying, restart preserves the hold and rejects replay of the committed control sequence." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_crash_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py> ;

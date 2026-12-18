@@ -812,3 +812,30 @@ tx:retainUncertainPlacement a tx:Decision ;
     tx:affects tx:managedHostPlacement ;
     rdfs:comment "Only Tix can settle a cross-host claim race. A lost response can conceal an accepted lease even when a later replay fails. Require reconciliation before reusing that slot." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/bfd627b97a347617037a5fa39ef568492f1a6309/crates/agent-host/src/placement.rs> .
+
+tx:history tx:includes tx:managedAgentSupervisorChange .
+
+tx:managedAgentSupervisorChange a tx:PullRequest ;
+    rdfs:label "feat(supervisor): recover scoped decisions across worker and session loss" ;
+    tx:number 547 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/547> ;
+    tx:workItem "plan-a638687accc2322fde31a8da7a99a269fdaaf08a0877535353cbb57823b39c02" ;
+    tx:follows tx:localAgentLifecycleChange, tx:managedTaskCommandsChange ;
+    tx:affects tx:localAgentLifecycle, tx:managedAgentSupervisor, tx:managedTaskCommands, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a persistent supervisor inbox, independently approved decisions and a scoped command broker adapter. Persist broker pacing and verify the intended worker revision at the receiver. The host retains responsibility for separately signed lifecycle controls. Include both crates in unit tests and lint and run signed reply-loss checks in both conformance targets. Update both graphs and record the merge of PR 546." ;
+    tx:verification "Four broker tests and nine supervisor tests passed on each of macOS and Linux. The warm serial supervisor run on macOS took 3.64 seconds with 54853632 bytes peak resident memory including Cargo. Tests covered 256 retained events and two outstanding operations with eight failed reads each. On SQLite and local workerd the signed fixture discarded the submit reply and retrieved the original command in a new signing session. The adapter rejected an altered desired revision. A separate target accepted, started and finished the original operation. The final record matched a direct signed read, the queue emptied and revocation denied further access. No real host command ran. The Apple Silicon round trip took 630 ms on SQLite and 574 ms on local workerd excluding build, setup and revocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/547/files>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/docs/managed-services/supervisor.md>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/tests/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/tests/liveness.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/tests/bounds.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor-broker/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/qa/managed_supervisor.py>,
+        commit:e97262d2a2d738c721ad7afd4f89359740859e00 .
+
+tx:readSupervisorResultAfterInterruption a tx:Decision ;
+    rdfs:label "Resolve an uncertain submission by its original operation ID" ;
+    tx:recordedIn tx:managedAgentSupervisorChange ;
+    tx:affects tx:managedAgentSupervisor ;
+    rdfs:comment "A lost reply can hide a successful submission. Even a crash before broker receipt leaves the saved operation restricted to result reads. Require operator reconciliation when evidence remains inconclusive." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e97262d2a2d738c721ad7afd4f89359740859e00/crates/agent-supervisor/src/custody.rs> .

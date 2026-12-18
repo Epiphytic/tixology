@@ -648,7 +648,9 @@ tx:history tx:includes tx:managedResourceDashboardChange .
 
 tx:managedResourceDashboardChange a tx:PullRequest ;
     rdfs:label "feat(dashboard): navigate authorized managed resource observations" ;
-    tx:number 546 ; tx:state "open" ;
+    tx:number 546 ; tx:state "merged" ;
+    tx:mergeCommit commit:7161d62f2ba1b34ace1c77158880ea4fa97ab1d3 ;
+    tx:mergedAt "2026-12-18T09:56:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/546> ;
     tx:workItem "plan-86267851b91d4e086e5dc2625ed1d59a4e28105f323d5a9c7f26311d08479ca1" ;
     tx:affects tx:localAgentActivityDashboard, tx:managedResourceDashboard, tx:verification, tx:repositoryOntologies ;
