@@ -639,22 +639,23 @@ tx:managedSessionCaptureChange a tx:PullRequest ;
     tx:workItem "plan-fe818efc72062be84d438fd9c78026e33b093e84335bb85fb4a0d8ce741195be" ;
     tx:follows tx:managedModelSessionsChange, tx:managedPtySessionsChange ;
     tx:affects tx:runtime, tx:managedModelSessions, tx:managedPtySessions, tx:managedSessionCapture, tx:verification, tx:repositoryOntologies ;
-    rdfs:comment "Add bounded model event metadata capture, a private read audit and an operator CLI for authorized terminal screens. Isolate journal identities, support authorized reads after closure and sweep expired events and audits. Withhold uncertain screen fragments, filter formatting controls and bound request framing. Include capture and screen crates in tests and lint. Update both graphs and record the merge of PR 541." ;
-    tx:verification "Six journal, 21 transport, 20 session, 16 terminal and six screen CLI tests plus strict lint passed on ARM64 macOS and a disposable Lima Ubuntu 26.10 aarch64 guest with Rust 1.100.1 and umask 0002. The earlier local profile at e9198319 took 10.81 seconds for 4097 durable writes and an authorized 128-record page, with a 110592-byte database and a one-record retention gap. The terminal fixture took 0.63 seconds for 127 rows of 240 Unicode characters plus a final status row, requesting 128 rows and checking truncation within 64 KiB." ;
+    rdfs:comment "Add bounded model event metadata capture, a private read audit and an operator CLI for authorized terminal screens. Isolate journal identities, support authorized reads after closure and sweep expired events and audits. Withhold uncertain screen fragments, share Unicode checks across allowlist construction and reply validation and bound request framing. Include capture and screen crates in tests and lint. Update both graphs and record the merge of PR 541." ;
+    tx:verification "At 025acdd6, six journal, 21 transport, 20 session, 16 terminal and six screen CLI tests plus strict lint passed on ARM64 macOS and a disposable Lima Ubuntu 26.10 aarch64 guest with Rust 1.100.1 and umask 0002. At c655275b, affected crate tests and strict lint passed locally on Rust 1.100.1. Both allowlist and reply tests rejected combining acute accent U+0301 and variation selector U+E0100. The earlier local profile at e9198319 took 10.81 seconds for 4097 durable writes and an authorized 128-record page, with a 110592-byte database and a one-record retention gap. The terminal fixture took 0.63 seconds for 127 rows of 240 Unicode characters plus a final status row, requesting 128 rows and checking truncation within 64 KiB." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/542/files>,
         <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/docs/managed-services/capture.md>,
-        <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-capture/tests/capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-capture/tests/capture.rs>,
         <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-terminal/tests/capture.rs>,
         <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-screen-cli/tests/screen.rs>,
         <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-session/tests/session/capture.rs>,
-        commit:e9198319adeec52c526d0e4c822db6884c8f0c6f, commit:025acdd6e903cec0a22b28b0f4c92b425e69736b .
+        <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-screen-cli/src/lib.rs>,
+        commit:c655275b443b2104847591d665429314ba867257, commit:e9198319adeec52c526d0e4c822db6884c8f0c6f, commit:025acdd6e903cec0a22b28b0f4c92b425e69736b .
 
 tx:separateScreenAndTranscriptAccess a tx:Decision ;
     rdfs:label "Authorize screens independently of transcript metadata" ;
     tx:recordedIn tx:managedSessionCaptureChange ;
     tx:affects tx:managedSessionCapture ;
     rdfs:comment "Terminal rows can contain sensitive output. Let the trusted host approve fixed status lines and record each authorized attempt before observation. Keep model event metadata independent of screen contents and require separate proof for each read." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/025acdd6e903cec0a22b28b0f4c92b425e69736b/crates/agent-capture/src/access.rs> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c655275b443b2104847591d665429314ba867257/crates/agent-capture/src/access.rs> .
 
 tx:history tx:includes tx:managedPtySessionsChange .
 
