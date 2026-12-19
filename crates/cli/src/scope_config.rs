@@ -3,6 +3,7 @@ use std::{
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
     process::Command,
+    time::SystemTime,
 };
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,8 @@ use crate::{
 };
 
 type Result<T> = std::result::Result<T, CliError>;
+
+mod worktree_generation;
 
 pub(crate) struct Checkout {
     root: PathBuf,
@@ -154,14 +157,35 @@ impl Checkout {
     }
 
     pub(crate) fn trace_binding(&self) -> Result<Option<Binding>> {
-        if let Some(binding) = Binding::read(&self.worktree_binding()?)? {
+        if let Some(binding) = self.read_worktree_binding()? {
             return Ok(Some(binding));
         }
         self.enrolled_repository()
     }
 
-    pub(crate) fn worktree_binding(&self) -> Result<PathBuf> {
-        worktree_location(self.worktree_git_dir(), self.worktree_root())
+    fn read_worktree_binding(&self) -> Result<Option<Binding>> {
+        match self.worktree_binding()? {
+            Some(path) => Binding::read(&path),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn worktree_binding(&self) -> Result<Option<PathBuf>> {
+        if self.is_linked() {
+            worktree_location(self.worktree_git_dir(), self.worktree_root())
+        } else {
+            location(
+                "worktree",
+                self.worktree_git_dir(),
+                Some(self.worktree_root()),
+            )
+            .map(Some)
+        }
+    }
+
+    pub(crate) fn prepare_worktree_binding(&self) -> Result<PathBuf> {
+        self.verify_linked()?;
+        prepare_worktree_location(self.worktree_git_dir(), self.worktree_root())
     }
 }
 
@@ -185,23 +209,84 @@ fn scope_dir() -> Option<PathBuf> {
     )
 }
 
-pub(crate) fn worktree_location(metadata_dir: &Path, root: &Path) -> Result<PathBuf> {
-    location("worktree", metadata_dir, Some(root))
+pub(crate) fn worktree_location(metadata_dir: &Path, root: &Path) -> Result<Option<PathBuf>> {
+    let metadata = fs::metadata(metadata_dir).map_err(failure)?;
+    worktree_id(metadata_dir, root, &metadata, metadata.created().ok())?
+        .map(binding_location)
+        .transpose()
+}
+
+pub(crate) fn prepare_worktree_location(metadata_dir: &Path, root: &Path) -> Result<PathBuf> {
+    if fs::metadata(metadata_dir)
+        .map_err(failure)?
+        .created()
+        .is_err()
+    {
+        worktree_generation::ensure(metadata_dir)?;
+    }
+    worktree_location(metadata_dir, root)?
+        .ok_or_else(|| input_error("Git worktree enrollment marker disappeared"))
+}
+
+fn worktree_id(
+    metadata_dir: &Path,
+    root: &Path,
+    metadata: &fs::Metadata,
+    created: Option<SystemTime>,
+) -> Result<Option<String>> {
+    let generation = worktree_generation::read(metadata_dir)?;
+    if created.is_none() && generation.is_none() {
+        return Ok(None);
+    }
+    // Marked checkouts keep their inode-based metadata input even if birth
+    // time becomes available after enrollment.
+    let created = if generation.is_some() { None } else { created };
+    scope_id_with_metadata(
+        "worktree",
+        metadata_dir,
+        Some(root),
+        metadata,
+        created,
+        generation.as_ref(),
+    )
+    .map(Some)
 }
 
 fn location(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<PathBuf> {
+    binding_location(scope_id(scope, metadata_dir, root)?)
+}
+
+fn binding_location(id: String) -> Result<PathBuf> {
     let directory =
         scope_dir().ok_or_else(|| input_error("set HOME or an absolute XDG_CONFIG_HOME"))?;
-    Ok(directory.join(format!("{}.json", scope_id(scope, metadata_dir, root)?)))
+    Ok(directory.join(format!("{id}.json")))
 }
 
 fn scope_id(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<String> {
+    let metadata = fs::metadata(metadata_dir).map_err(failure)?;
+    scope_id_with_metadata(
+        scope,
+        metadata_dir,
+        root,
+        &metadata,
+        metadata.created().ok(),
+        None,
+    )
+}
+
+fn scope_id_with_metadata(
+    scope: &str,
+    metadata_dir: &Path,
+    root: Option<&Path>,
+    metadata: &fs::Metadata,
+    created: Option<SystemTime>,
+    generation: Option<&[u8; 32]>,
+) -> Result<String> {
     let mut digest = Sha256::new();
     digest.update(scope);
     digest.update(b"\0");
     digest.update(metadata_dir.as_os_str().as_encoded_bytes());
-    let metadata = fs::metadata(metadata_dir).map_err(failure)?;
-    if let Ok(created) = metadata.created() {
+    if let Some(created) = created {
         let instant = created
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(failure)?;
@@ -219,6 +304,10 @@ fn scope_id(scope: &str, metadata_dir: &Path, root: Option<&Path>) -> Result<Str
     if let Some(root) = root {
         digest.update(b"\0");
         digest.update(root.as_os_str().as_encoded_bytes());
+    }
+    if let Some(generation) = generation {
+        digest.update(b"\0enrollment-v1\0");
+        digest.update(generation);
     }
     Ok(hex::encode(digest.finalize()))
 }
@@ -337,7 +426,7 @@ fn configured_binding() -> Result<Option<(Binding, bool)>> {
     let Some(checkout) = Checkout::discover(&env::current_dir().map_err(failure)?)? else {
         return Ok(None);
     };
-    let worktree = Binding::read(&checkout.worktree_binding()?)?;
+    let worktree = checkout.read_worktree_binding()?;
     let repository = checkout.enrolled_repository()?;
     let worktree_enrolled = worktree.is_some();
     let Some(binding) = worktree.or(repository) else {
@@ -464,7 +553,7 @@ pub(crate) fn print_workspace(options: &Options) -> Result<()> {
     let unbound = || input_error("no Tixology worktree binding");
     let checkout =
         Checkout::discover(&env::current_dir().map_err(failure)?)?.ok_or_else(unbound)?;
-    let binding = match Binding::read(&checkout.worktree_binding()?)? {
+    let binding = match checkout.read_worktree_binding()? {
         Some(binding) => binding,
         None if !checkout.is_linked() => checkout.enrolled_repository()?.ok_or_else(unbound)?,
         None => return Err(unbound()),
@@ -481,3 +570,6 @@ pub(crate) fn print_workspace(options: &Options) -> Result<()> {
     serde_json::to_writer(&mut stdout, &public_reference).map_err(failure)?;
     writeln!(stdout).map_err(failure)
 }
+
+#[cfg(test)]
+mod tests;

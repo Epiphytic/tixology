@@ -98,11 +98,11 @@ impl Fixture {
         top: &Path,
         profile: &str,
     ) -> recreated::ScopeIdentity {
-        let identity = recreated::identify(scope, git_dir, top);
+        let (digest, identity) = recreated::enrollment_identity(scope, git_dir, top);
         let path = self
             .root
             .join("tixology/scopes")
-            .join(format!("{}.json", hex::encode(identity.digest)));
+            .join(format!("{}.json", hex::encode(digest)));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut binding = serde_json::json!({
             "origin": "http://127.0.0.1:1",
@@ -193,6 +193,11 @@ fn workspace_probe_requires_a_worktree_registration() {
     );
     let output = fixture.cli(&fixture.linked, &["credentials", "workspace"]);
     assert!(stderr(output).contains("no Tixology worktree binding"));
+    assert!(
+        !common
+            .join("worktrees/linked/tixology-worktree-enrollment")
+            .exists()
+    );
 }
 
 #[test]

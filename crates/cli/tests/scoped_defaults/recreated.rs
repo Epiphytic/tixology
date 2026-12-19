@@ -59,6 +59,16 @@ impl MetadataKey {
 /// Mirrors the enrollment digest for fixture generation and equality evidence.
 /// This digest and its inputs must never enter the assertion diagnostic.
 fn digest(scope: &str, git_dir: &Path, root: Option<&Path>, metadata: MetadataKey) -> [u8; 32] {
+    binding_digest(scope, git_dir, root, metadata, None)
+}
+
+fn binding_digest(
+    scope: &str,
+    git_dir: &Path,
+    root: Option<&Path>,
+    metadata: MetadataKey,
+    generation: Option<&[u8; 32]>,
+) -> [u8; 32] {
     let mut digest = Sha256::new();
     digest.update(scope);
     digest.update(b"\0");
@@ -80,6 +90,10 @@ fn digest(scope: &str, git_dir: &Path, root: Option<&Path>, metadata: MetadataKe
         digest.update(b"\0");
         digest.update(root.as_os_str().as_encoded_bytes());
     }
+    if let Some(generation) = generation {
+        digest.update(b"\0enrollment-v1\0");
+        digest.update(generation);
+    }
     digest.finalize().into()
 }
 
@@ -97,6 +111,49 @@ pub(super) fn identify(scope: &str, git_dir: &Path, top: &Path) -> ScopeIdentity
         digest: digest(scope, &git_dir, root.as_deref(), metadata),
         mode: metadata.mode(),
     }
+}
+
+/// Create an external test binding for a live checkout, supplying the private
+/// generation only on filesystems where the CLI cannot observe birth time.
+pub(super) fn enrollment_identity(
+    scope: &str,
+    git_dir: &Path,
+    top: &Path,
+) -> ([u8; 32], ScopeIdentity) {
+    let identity = identify(scope, git_dir, top);
+    if scope != "worktree" || matches!(identity.mode, MetadataMode::Birth) {
+        return (identity.digest, identity);
+    }
+    let git_dir = fs::canonicalize(git_dir).unwrap();
+    let root = fs::canonicalize(top).unwrap();
+    let marker = git_dir.join("tixology-worktree-enrollment");
+    if !marker.exists() {
+        let mut generation = [0; 32];
+        getrandom::fill(&mut generation).unwrap();
+        fs::write(&marker, format!("v1:{}\n", hex::encode(generation))).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    let text = fs::read_to_string(&marker).unwrap();
+    let mut generation = [0; 32];
+    hex::decode_to_slice(
+        text.strip_prefix("v1:").unwrap().trim_end_matches('\n'),
+        &mut generation,
+    )
+    .unwrap();
+    (
+        binding_digest(
+            scope,
+            &git_dir,
+            Some(&root),
+            MetadataKey::from_directory(&git_dir),
+            Some(&generation),
+        ),
+        identity,
+    )
 }
 
 #[derive(Clone, Copy, Debug)]

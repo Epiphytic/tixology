@@ -632,7 +632,7 @@ fn enroll_worktree(checkout: &Checkout, args: &InitArgs, options: &Options) -> R
         .ok_or_else(|| input_error("enroll the primary checkout with tix init --repo first"))?;
     check_target(options, &repository.origin, Some(&repository.project))?;
 
-    let path = checkout.worktree_binding()?;
+    let path = checkout.prepare_worktree_binding()?;
     let _lock = lock_for(&path)?;
     let (scope, id) = if args.full {
         (Scope::Full, None)

@@ -111,7 +111,9 @@ impl Worktree {
             Err(error) => return Err(failure(error)),
         }
         let current = crate::scope_config::worktree_location(&self.git_dir, &self.root)?;
-        Ok(current.file_name() == self.registration.file_name())
+        // A missing weak-filesystem marker blocks signing. Keep the inventory
+        // entry until a replacement generation or checkout removal settles custody.
+        Ok(current.is_none_or(|path| path.file_name() == self.registration.file_name()))
     }
 
     fn remove_registration(&self, profile: &str, public_key: &str) -> Result<()> {
@@ -436,7 +438,7 @@ pub(crate) fn scoped_worktree(
     }
     let checkout = crate::scope_config::Checkout::discover(root)?
         .ok_or_else(|| input_error("worktree registration requires a Git checkout"))?;
-    if !checkout.is_linked() || checkout.worktree_binding()? != registration {
+    if !checkout.is_linked() || checkout.worktree_binding()?.as_deref() != Some(registration) {
         return Err(input_error("worktree registration does not match checkout"));
     }
     let common_dir = checkout.common_dir().to_owned();
@@ -927,7 +929,7 @@ mod worktree_tests {
             let marker = root.join(".git");
             fs::write(&marker, format!("gitdir: {}\n", git_dir.display())).unwrap();
             fs::write(git_dir.join("gitdir"), format!("{}\n", marker.display())).unwrap();
-            let hash = crate::scope_config::worktree_location(&git_dir, &root).unwrap();
+            let hash = crate::scope_config::prepare_worktree_location(&git_dir, &root).unwrap();
             let registration = self
                 .0
                 .join("tixology/scopes")
@@ -964,6 +966,37 @@ mod worktree_tests {
         fs::create_dir(&worktree.root).unwrap();
         fs::write(worktree.root.join(".git"), b"another checkout").unwrap();
         assert!(!worktree.survives().unwrap());
+    }
+
+    #[test]
+    fn replacement_generation_retires_only_the_old_enrollment() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TestDirectory::new();
+        let mut old = dir.worktree();
+        let marker = old.git_dir.join("tixology-worktree-enrollment");
+        let set_generation = |hex_digit: &str| {
+            fs::write(&marker, format!("v1:{}\n", hex_digit.repeat(64))).unwrap();
+            fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        let registration = |worktree: &Worktree| {
+            let location =
+                crate::scope_config::worktree_location(&worktree.git_dir, &worktree.root)
+                    .unwrap()
+                    .unwrap();
+            worktree
+                .registration
+                .with_file_name(location.file_name().unwrap())
+        };
+        set_generation("a");
+        old.registration = registration(&old);
+        assert!(old.survives().unwrap());
+
+        set_generation("b");
+        let mut replacement = old.clone();
+        replacement.registration = registration(&replacement);
+        assert!(!old.survives().unwrap());
+        assert!(replacement.survives().unwrap());
     }
 
     #[test]
