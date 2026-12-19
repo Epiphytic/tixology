@@ -4166,7 +4166,9 @@ tx:history tx:includes tx:phaseRelease1450AfterHandoffAndStartupFixes .
 
 tx:phaseRelease1450AfterHandoffAndStartupFixes a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.45.0 with handoff and startup fixes" ;
-    tx:number 580 ; tx:state "open" ;
+    tx:number 580 ; tx:state "merged" ;
+    tx:mergeCommit commit:964a6221ae599d898313df8b71b4ce0f3f91893a ;
+    tx:mergedAt "2026-12-19T00:18:44Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/580> ;
     tx:supersedes tx:phaseRelease1450 ;
     tx:follows tx:nullDocumentReadinessChange, tx:supervisorSetupGuideChange, tx:launchdStartupLockIsolationChange, tx:jointWorkerDeliveryQualificationChange ;

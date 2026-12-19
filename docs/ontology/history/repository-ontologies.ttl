@@ -694,3 +694,17 @@ tx:deployedMutableOntologyLimitsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/d19f6dcf87e2eb64bf9f42abff53d5f42dbbcce5/qa/tests/repository_ontology.rs>,
         <https://github.com/Epiphytic/tixology/blob/d19f6dcf87e2eb64bf9f42abff53d5f42dbbcce5/deploy/cloudflare/tests/test_publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/d19f6dcf87e2eb64bf9f42abff53d5f42dbbcce5/docs/ontology/README.md> .
+
+tx:history tx:includes tx:codeSearchCoarseChangeTimeChange .
+
+tx:codeSearchCoarseChangeTimeChange a tx:PullRequest ;
+    rdfs:label "fix(cli): revalidate code search with whole-second change times" ;
+    tx:number 582 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/582> ;
+    tx:workItem "finding-7f6e12d565e06976afa48d32fb855661224660f5ffb49a5b782b46fd8587d361" ;
+    tx:affects tx:repositoryCodeSearch, tx:repositoryOntologies ;
+    rdfs:comment "A same-tick rewrite with a restored modification time can leave the cached metadata unchanged. Verify source bytes twice when the change time is a whole second or identity is unavailable. Retain warm reuse for matching high-resolution stamps. Update the search contract and record the merge of PR 580." ;
+    tx:verification "The stale result regression reproduced on Linux ext2 but passed on tmpfs. Two deterministic tests for a warm nonmatch and a rewrite after capture failed before the fix and passed afterward. On macOS 42 code graph tests passed and two were ignored. Clippy and formatting passed. In profile_warm_source_revalidation, 12 warm queries over 96 sources with 32 KiB payloads took 1.231 seconds and 12 reads on APFS versus 2.763 seconds and 2304 reads with simulated whole-second change times." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/582/files>,
+        <https://github.com/Epiphytic/tixology/blob/c6e442e196682f585a58395fe1f635f290a1c8ee/crates/cli/src/code_graph/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c6e442e196682f585a58395fe1f635f290a1c8ee/crates/cli/src/code_graph/search/tests.rs> .
