@@ -699,7 +699,9 @@ tx:history tx:includes tx:codeSearchCoarseChangeTimeChange .
 
 tx:codeSearchCoarseChangeTimeChange a tx:PullRequest ;
     rdfs:label "fix(cli): revalidate code search with whole-second change times" ;
-    tx:number 582 ; tx:state "open" ;
+    tx:number 582 ; tx:state "merged" ;
+    tx:mergeCommit commit:203b7e8ce5e0f5b2deade422d422ceb7c4c639b2 ;
+    tx:mergedAt "2026-12-19T01:11:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/582> ;
     tx:workItem "finding-7f6e12d565e06976afa48d32fb855661224660f5ffb49a5b782b46fd8587d361" ;
     tx:affects tx:repositoryCodeSearch, tx:repositoryOntologies ;
