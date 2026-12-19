@@ -383,9 +383,24 @@ fn matches(
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 struct Identity([i128; 8]);
 
+impl Identity {
+    fn supports_stat_reuse(&self) -> bool {
+        // A whole-second ctime can survive a same-tick rewrite with restored mtime.
+        self.0[7] != 0
+    }
+}
+
 #[cfg(unix)]
 fn identity(meta: &fs::Metadata) -> Option<Identity> {
     use std::os::unix::fs::MetadataExt;
+    #[cfg(test)]
+    let (change_seconds, change_nanos) = if COARSE_CHANGE_TIME.with(std::cell::Cell::get) {
+        (1_700_000_000, 0)
+    } else {
+        (meta.ctime(), meta.ctime_nsec())
+    };
+    #[cfg(not(test))]
+    let (change_seconds, change_nanos) = (meta.ctime(), meta.ctime_nsec());
     Some(Identity([
         meta.dev().into(),
         meta.ino().into(),
@@ -393,9 +408,14 @@ fn identity(meta: &fs::Metadata) -> Option<Identity> {
         meta.mode().into(),
         meta.mtime().into(),
         meta.mtime_nsec().into(),
-        meta.ctime().into(),
-        meta.ctime_nsec().into(),
+        change_seconds.into(),
+        change_nanos.into(),
     ]))
+}
+
+#[cfg(all(unix, test))]
+thread_local! {
+    pub(super) static COARSE_CHANGE_TIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(not(unix))]
@@ -419,6 +439,28 @@ fn stat_source(root: &Path, relative: &str) -> std::result::Result<Option<Identi
 struct Stamp {
     digest: String,
     identity: Option<Identity>,
+}
+
+impl Stamp {
+    fn supports_stat_reuse(&self) -> bool {
+        self.identity
+            .as_ref()
+            .is_some_and(Identity::supports_stat_reuse)
+    }
+
+    fn verify_bytes(
+        &self,
+        root: &Path,
+        path: &str,
+        read: &mut impl FnMut(&Path, &str) -> Result<Vec<u8>>,
+    ) -> std::result::Result<Vec<u8>, Failure> {
+        let bytes = read(root, path).map_err(stale)?;
+        if self.identity != stat_source(root, path)? || manifest::file_digest(&bytes) != self.digest
+        {
+            return Err(stale(format!("{path}: source bytes or identity changed")));
+        }
+        Ok(bytes)
+    }
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -570,13 +612,8 @@ fn search(
             identity: stat_source(&root, &path)?,
         };
         let needed = requested.contains(&path);
-        if needed || stamp.identity.is_none() || cache.sources.get(&path) != Some(&stamp) {
-            let bytes = read(&root, &path).map_err(stale)?;
-            if stamp.identity != stat_source(&root, &path)?
-                || manifest::file_digest(&bytes) != stamp.digest
-            {
-                return Err(stale(format!("{path}: source bytes or identity changed")));
-            }
+        if needed || !stamp.supports_stat_reuse() || cache.sources.get(&path) != Some(&stamp) {
+            let bytes = stamp.verify_bytes(&root, &path, read)?;
             if needed {
                 captured.insert(path.clone(), bytes);
             }
@@ -612,7 +649,10 @@ fn search(
         return Err(stale("source index changed during search"));
     }
     for (path, stamp) in &source_stamps {
-        if stat_source(&root, path)? != stamp.identity {
+        // Metadata alone may also miss a rewrite after the first byte check.
+        if !stamp.supports_stat_reuse() {
+            stamp.verify_bytes(&root, path, read)?;
+        } else if stat_source(&root, path)? != stamp.identity {
             return Err(stale(format!("{path}: identity changed during search")));
         }
     }

@@ -51,20 +51,89 @@ fn warm_aliases_and_restored_mtime() {
             .iter()
             .all(|hit| hit.ambiguous && hit.excerpt.is_some())
     );
-    assert_eq!(reads, ["a.py", "b.md", "c.py", "a.py", "b.md"]);
-    let path = root.join("c.py");
-    let modified = fs::metadata(&path).unwrap().modified().unwrap();
-    fs::write(&path, "def newer(): pass\n").unwrap();
-    fs::File::options()
-        .write(true)
-        .open(&path)
-        .unwrap()
-        .set_times(fs::FileTimes::new().set_modified(modified))
-        .unwrap();
-    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+    let coarse = coarse_paths(root);
+    let mut expected = vec!["a.py", "b.md", "c.py"];
+    expected.extend(&coarse);
+    expected.extend(["a.py", "b.md"]);
+    if coarse.contains(&"c.py") {
+        expected.push("c.py");
+    }
+    expected.extend(coarse);
+    assert_eq!(reads, expected);
+    rewrite_preserving_mtime(&root.join("c.py"), "def newer(): pass\n");
     let stale = query(root, "same");
     assert_eq!(stale.status, Status::Stale);
     assert!(stale.results.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn coarse_change_time_revalidates_warm_non_matches() {
+    use crate::code_graph::search::COARSE_CHANGE_TIME;
+
+    let temp = initialized();
+    let root = temp.path();
+    COARSE_CHANGE_TIME.with(|flag| flag.set(true));
+    let initial = query(root, "same");
+    rewrite_preserving_mtime(&root.join("c.py"), "def newer(): pass\n");
+    let changed = query(root, "same");
+    COARSE_CHANGE_TIME.with(|flag| flag.set(false));
+    assert_eq!(initial.status, Status::Current);
+    assert_eq!(changed.status, Status::Stale);
+    assert!(changed.results.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn coarse_change_time_rechecks_sources_after_capture() {
+    use crate::code_graph::search::COARSE_CHANGE_TIME;
+
+    let temp = initialized();
+    let root = temp.path();
+    COARSE_CHANGE_TIME.with(|flag| flag.set(true));
+    let mut rewritten = false;
+    let report = request(root, "same", None, |root, path| {
+        let actual = root.join(path);
+        let bytes = fs::read(&actual).unwrap();
+        if path == "a.py" && !rewritten {
+            rewrite_preserving_mtime(&actual, "def gone(): pass\n");
+            rewritten = true;
+        }
+        Ok(bytes)
+    });
+    COARSE_CHANGE_TIME.with(|flag| flag.set(false));
+    assert!(rewritten);
+    assert_eq!(report.status, Status::Stale);
+    assert!(report.results.is_empty());
+}
+
+fn coarse_paths(root: &Path) -> Vec<&'static str> {
+    let paths = ["a.py", "b.md", "c.py"];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        paths
+            .into_iter()
+            .filter(|path| fs::metadata(root.join(path)).unwrap().ctime_nsec() == 0)
+            .collect()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = root;
+        paths.to_vec()
+    }
+}
+
+fn rewrite_preserving_mtime(path: &Path, contents: &str) {
+    let modified = fs::metadata(path).unwrap().modified().unwrap();
+    fs::write(path, contents).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(fs::FileTimes::new().set_modified(modified))
+        .unwrap();
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), modified);
 }
 
 #[test]
@@ -228,7 +297,14 @@ fn warm_ranked_limit_and_filters_before_excerpts() {
             paths.push(path.to_string());
             Ok(fs::read(root.join(path)).unwrap())
         });
-        assert_eq!(paths, [expected]);
+        let coarse = coarse_paths(root);
+        let mut expected_reads = coarse.clone();
+        if !expected_reads.contains(&expected) {
+            expected_reads.push(expected);
+            expected_reads.sort_unstable();
+        }
+        expected_reads.extend(coarse);
+        assert_eq!(paths, expected_reads);
         assert!(report.results[0].ambiguous);
     }
 }
