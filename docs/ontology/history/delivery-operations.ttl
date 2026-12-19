@@ -4078,7 +4078,9 @@ tx:history tx:includes tx:jointWorkerDeliveryQualificationChange .
 
 tx:jointWorkerDeliveryQualificationChange a tx:PullRequest ;
     rdfs:label "test(supervisor): qualify worker matching and scoped delivery together" ;
-    tx:number 578 ; tx:state "open" ;
+    tx:number 578 ; tx:state "merged" ;
+    tx:mergeCommit commit:892e876ff9f7e75b8c5eb093ef692f78bb6e5ecb ;
+    tx:mergedAt "2026-12-18T23:25:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/578> ;
     tx:workItem "finding-a366d92121fab70dcb854a7bf000455bddd80bc1fd8954943f71b9a2951013e9" ;
     tx:follows tx:supervisorSetupGuideChange ;
@@ -4159,3 +4161,18 @@ tx:supervisorSetupGuideChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/task_secret_authoring.py>,
         <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/test_assignment_telemetry.py>,
         <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/managed_secret_launch.py> .
+
+tx:history tx:includes tx:phaseRelease1450AfterHandoffAndStartupFixes .
+
+tx:phaseRelease1450AfterHandoffAndStartupFixes a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.45.0 with handoff and startup fixes" ;
+    tx:number 580 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/580> ;
+    tx:supersedes tx:phaseRelease1450 ;
+    tx:follows tx:nullDocumentReadinessChange, tx:supervisorSetupGuideChange, tx:launchdStartupLockIsolationChange, tx:jointWorkerDeliveryQualificationChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "PR 575 failed before tagging. Regenerate the v1.45.0 notes after PR 577 corrected signed handoff checks for null documents and PR 579 isolated the launchd lock fixture. Include the supervisor guide and joint delivery qualification, record the merge of PR 578 and link both candidates to the release contract." ;
+    tx:verification "The original release run 50401993024 had 16 successful, two failed and three skipped jobs. For the replacement, phase.validate returned v1.45.0 and PR 580. All nine entries match the first-parent commits since v1.44.0 through 892e876f." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50401993024>,
+        <https://github.com/Epiphytic/tixology/blob/6cc53642d91acc2c5a8a8b28e6b8bd72ff95ea11/releases/v1.45.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.44.0...892e876ff9f7e75b8c5eb093ef692f78bb6e5ecb> .
