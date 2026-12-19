@@ -4196,3 +4196,20 @@ tx:phaseRelease1450AfterHandoffAndStartupFixes a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50401993024>,
         <https://github.com/Epiphytic/tixology/blob/6cc53642d91acc2c5a8a8b28e6b8bd72ff95ea11/releases/v1.45.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.44.0...892e876ff9f7e75b8c5eb093ef692f78bb6e5ecb> .
+
+tx:history tx:includes tx:phaseRelease1450AfterEnrollmentRecovery .
+
+tx:phaseRelease1450AfterEnrollmentRecovery a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.45.0 with worktree enrollment recovery" ;
+    tx:number 583 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/583> ;
+    tx:supersedes tx:phaseRelease1450AfterHandoffAndStartupFixes ;
+    tx:follows tx:worktreeEnrollmentGenerationChange, tx:codeSearchCoarseChangeTimeChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Regenerate the v1.45.0 notes after two jobs failed in PR 580 release run 50417072398. PR 581 addressed the Linux ARM64 worktree identity failure. Include the independent code search correction, record the merge of PR 582 and link the new candidate to the release contract." ;
+    tx:verification "The Codex 0.178.0 marketplace refresh timed out in job 155558208363. Three local reruns passed. Full CI verification remains necessary. Preparation run 50423573665 succeeded and phase.validate returned v1.45.0 and PR 583. All 12 entries match first-parent commits since v1.44.0 through 203b7e8c." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50417072398/job/155558207991>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50417072398/job/155558208363>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50423573665>,
+        <https://github.com/Epiphytic/tixology/blob/235214b5dda8e183914262461375cc7d15c5367c/releases/v1.45.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.44.0...203b7e8ce5e0f5b2deade422d422ceb7c4c639b2> .
