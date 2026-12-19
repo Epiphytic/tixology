@@ -4166,7 +4166,9 @@ tx:history tx:includes tx:worktreeEnrollmentGenerationChange .
 
 tx:worktreeEnrollmentGenerationChange a tx:PullRequest ;
     rdfs:label "fix(cli): bind weak worktree enrollments to a generation" ;
-    tx:number 581 ; tx:state "open" ;
+    tx:number 581 ; tx:state "merged" ;
+    tx:mergeCommit commit:2bd0f36a5c4d33341122273c5f8c004a1f93d39e ;
+    tx:mergedAt "2026-12-19T01:06:12Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/581> ;
     tx:workItem "finding-16696698977e26d6ea87d9faff134d6ac28fb769334dac82b3001439fdbdc9a6" ;
     tx:follows tx:recreatedWorktreeDiagnostics, tx:phaseRelease1450AfterHandoffAndStartupFixes ;

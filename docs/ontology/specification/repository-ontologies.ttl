@@ -251,7 +251,7 @@ tx:repositoryCodeAtomicRefresh a tx:Capability ;
 
 tx:repositoryCodeSearch a tx:Capability ;
     rdfs:label "Search and rank local code symbols" ;
-    rdfs:comment "The CLI ranks all-term matches across labels, paths, bounded signatures and prose terms, and generation-time capability labels. Apply --lang, --path and --limit before reading excerpts. Text and JSON report verified LF lines and Unicode scalar columns. JSON reports partial coverage. Stale or unavailable yields no hits. Unchanged inputs rely on trusted filesystem metadata." ;
+    rdfs:comment "The CLI ranks all-term matches across labels, paths, bounded signatures and prose terms, and generation-time capability labels. Apply --lang, --path and --limit before reading excerpts. Text and JSON report verified LF lines and Unicode scalar columns. JSON reports partial coverage. Stale or unavailable yields no hits. Reuse a matching cached source stamp without reading bytes only for unrequested files with a known identity and a nonzero nanosecond component of the change time. For a whole-second change time or missing identity, read and verify the source digest and identity during capture and again before returning results. Include files that produce no hits. A detected rewrite returns stale with no results even when the modification time was restored." ;
     tx:partOf tx:repositoryCodeGraphModules ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search/rank.rs> ;
