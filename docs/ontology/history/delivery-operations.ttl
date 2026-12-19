@@ -4162,6 +4162,22 @@ tx:supervisorSetupGuideChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/test_assignment_telemetry.py>,
         <https://github.com/Epiphytic/tixology/blob/cda45256702ffe3acb016c15ab328856163c991e/qa/managed_secret_launch.py> .
 
+tx:history tx:includes tx:worktreeEnrollmentGenerationChange .
+
+tx:worktreeEnrollmentGenerationChange a tx:PullRequest ;
+    rdfs:label "fix(cli): bind weak worktree enrollments to a generation" ;
+    tx:number 581 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/581> ;
+    tx:workItem "finding-16696698977e26d6ea87d9faff134d6ac28fb769334dac82b3001439fdbdc9a6" ;
+    tx:follows tx:recreatedWorktreeDiagnostics, tx:phaseRelease1450AfterHandoffAndStartupFixes ;
+    tx:affects tx:gitScopedIdentities, tx:repositoryOntologies ;
+    rdfs:comment "Linux ARM64 job 155558207991 accepted a recreated worktree when the device and inode digest repeated. Add a generation marker during explicit enrollment where creation time is unavailable. Preserve creation-time registrations, keep lookup read-only and document revocation and re-enrollment. Record the binding contract and merge of PR 580." ;
+    tx:verification "Reproduced the workspace failure on Debian ARM64 using an ext2 temporary directory with 128-byte inodes. After the fix all 50 recreation runs passed in 4.433 seconds, along with 16 scoped_defaults, nine workflow_preferences and four scope_config tests. Focused tests, Clippy and formatting passed on macOS." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50417072398/job/155558207991>,
+        <https://github.com/Epiphytic/tixology/blob/5c3d1bd094c9495d6546aa476806ccccc37ac3b8/crates/cli/src/scope_config/worktree_generation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5c3d1bd094c9495d6546aa476806ccccc37ac3b8/crates/cli/src/scope_config/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5c3d1bd094c9495d6546aa476806ccccc37ac3b8/crates/cli/tests/scoped_defaults/recreated.rs> .
+
 tx:history tx:includes tx:phaseRelease1450AfterHandoffAndStartupFixes .
 
 tx:phaseRelease1450AfterHandoffAndStartupFixes a tx:PullRequest ;
