@@ -326,3 +326,65 @@ fn ranked(
     };
     request(root, q, Some(&opts), read)
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "profile warm search with fine and whole-second change times"]
+fn profile_warm_source_revalidation() {
+    use crate::code_graph::search::COARSE_CHANGE_TIME;
+
+    let inputs = (0..96)
+        .map(|n| {
+            (
+                format!("file_{n:03}.py"),
+                format!("def symbol_{n:03}(): pass\n# {}\n", "x".repeat(32 * 1024)),
+            )
+        })
+        .collect::<Vec<_>>();
+    let refs = inputs
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let temp = fixture(&refs);
+    let root = temp.path();
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "profile",
+        ],
+    );
+    run(root, Mode::Refresh, Path::new("unused")).unwrap();
+
+    for coarse in [false, true] {
+        COARSE_CHANGE_TIME.with(|flag| flag.set(coarse));
+        assert_eq!(query(root, "symbol_000").status, Status::Current);
+        let mut calls = 0;
+        let mut bytes = 0;
+        let start = std::time::Instant::now();
+        for _ in 0..12 {
+            let report = request(root, "symbol_000", None, |root, path| {
+                let data = fs::read(root.join(path)).unwrap();
+                calls += 1;
+                bytes += data.len();
+                Ok(data)
+            });
+            assert_eq!(report.status, Status::Current);
+            assert_eq!(report.results.len(), 1);
+            assert_eq!(report.coverage.unwrap().reparsed_modules, 0);
+        }
+        eprintln!(
+            "96 sources, 12 warm searches, forced coarse={coarse}: {calls} source reads, {bytes} bytes, {:?}",
+            start.elapsed()
+        );
+        if coarse {
+            assert_eq!(calls, 96 * 12 * 2);
+        }
+    }
+    COARSE_CHANGE_TIME.with(|flag| flag.set(false));
+}
