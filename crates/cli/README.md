@@ -278,12 +278,15 @@ On filesystems without directory creation times, the OS can reuse a
 deleted worktree’s inode. During explicit enrollment Tix stores a random
 registration marker in the linked worktree’s Git administrative directory.
 Removing and recreating the worktree removes that marker. Reading the
-workspace or looking up a signer never creates one.
+workspace or looking up a signer never creates one. This fallback
+requires hard links and, on Unix, private owner-only file permissions.
 
 Older worktrees enrolled on these filesystems need fresh enrollment.
 First stop the worker and reconcile its claims and pending deliveries.
 Use the original enrollment record to revoke the previous worker from
-the primary checkout. If the original identity or pending work is
+the primary checkout. Revoke first because fresh enrollment makes the
+old local record eligible for cleanup. Local cleanup does not revoke
+the server grant. If the original identity or pending work is
 uncertain, keep the worker stopped and preserve its records for recovery.
 Run `tix init --worktree --task ID` with the intended scope and verify
 `tix credentials workspace` before handing it back. Never copy a
