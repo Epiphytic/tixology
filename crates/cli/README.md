@@ -274,6 +274,25 @@ An explicit signer (`--profile` or `--identity-file`) with both `--origin` and
 `--project` skips Git discovery, including when checkout metadata is unavailable.
 An explicit signer with `--site` also skips discovery and uses that site’s deployment configuration.
 
+On filesystems without directory creation times, the OS can reuse a
+deleted worktree’s inode. During explicit enrollment Tix stores a random
+registration marker in the linked worktree’s Git administrative directory.
+Removing and recreating the worktree removes that marker. Reading the
+workspace or looking up a signer never creates one. This fallback
+requires hard links and, on Unix, private owner-only file permissions.
+
+Older worktrees enrolled on these filesystems need fresh enrollment.
+First stop the worker and reconcile its claims and pending deliveries.
+Use the original enrollment record to revoke the previous worker from
+the primary checkout. Revoke first because fresh enrollment makes the
+old local record eligible for cleanup. Local cleanup does not revoke
+the server grant. If the original identity or pending work is
+uncertain, keep the worker stopped and preserve its records for recovery.
+Run `tix init --worktree --task ID` with the intended scope and verify
+`tix credentials workspace` before handing it back. Never copy a
+registration marker between worktrees. Existing registrations based on
+directory creation time continue to work.
+
 Before deleting the linked worktree, revoke its public key with
 `tix subagent revoke WORKTREE_PUBKEY` from the primary checkout using the
 repository signer.
