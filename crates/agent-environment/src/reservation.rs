@@ -16,6 +16,7 @@ pub struct ReservedAssignment {
     lease: EnvironmentLease,
     request: EnvironmentReservation,
     isolation: Isolation,
+    slots: u32,
 }
 
 impl ReservedAssignment {
@@ -24,11 +25,18 @@ impl ReservedAssignment {
         request: &EnvironmentReservation,
         isolation: Isolation,
     ) -> tixology_agent_provider::Result<Self> {
+        // An environment ID is immutable. The reserve operation rechecks the
+        // same generation and compatibility under the ledger write fence.
+        let env = ledger
+            .environment(&request.environment)?
+            .filter(|env| env.generation == request.environment_generation)
+            .ok_or(tixology_agent_provider::Error::State)?;
         let lease = ledger.reserve_environment_for(request, usage(isolation))?;
         Ok(Self {
             lease,
             request: request.clone(),
             isolation,
+            slots: u32::from(env.slots),
         })
     }
 
@@ -122,6 +130,7 @@ impl ReservedAssignment {
             return None;
         };
         (guest.identity.id == *id
+            && guest.is_unexpired()
             && guest.boot_ready
             && !guest.drained
             && (self.isolation == Isolation::Container
@@ -146,7 +155,7 @@ impl ReservedAssignment {
         }
         self.active(ledger, || {
             self.guest(lima, lookup, deadline)?;
-            lima.start_workspace_container(lookup, &self.operation(), &image, deadline)
+            lima.start_workspace_container(lookup, &self.operation(), &image, self.slots, deadline)
         })
         .ok()
         .flatten()
