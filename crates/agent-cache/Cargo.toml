@@ -1,0 +1,12 @@
+[package]
+name = "tixology-agent-cache"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+sha2 = "0.10"
+tempfile = "3"
+rustix = { version = "1", features = ["fs", "process"] }
