@@ -1280,7 +1280,9 @@ tx:history tx:includes tx:downstreamPriorityChange .
 
 tx:downstreamPriorityChange a tx:PullRequest ;
     rdfs:label "feat(queue): rank eligible tix by downstream priority and reserve 255 for urgent work" ;
-    tx:number 584 ; tx:state "open" ;
+    tx:number 584 ; tx:state "merged" ;
+    tx:mergeCommit commit:bb1629db928a6873d8f02d47dd92f884f2cd8cee ;
+    tx:mergedAt "2026-12-20T23:35:07Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/584> ;
     tx:workItem "queue-priority" ;
     tx:follows tx:taskPriorityChange, tx:boundedPhaseSchedulingChange ;
@@ -1302,3 +1304,27 @@ tx:rankDistinctBlockedTasks a tx:Decision ;
     rdfs:comment "Give a prerequisite the combined weight of the work it blocks without lowering its assigned priority. Count each task ID once and sum its assigned priority so converging paths cannot multiply the same work. Restrict traversal to readable paths to prevent ranking from revealing hidden work. Reserve first place within a group for explicit priority 255. Keep lease resumption, aging, recovery, stage and started-phase rules ahead of priority." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/task-loop.md>,
         <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/workflow/phase-schedule.md> .
+
+tx:history tx:includes tx:assignmentIsolationPolicyChange .
+
+tx:assignmentIsolationPolicyChange a tx:PullRequest ;
+    rdfs:label "feat(agents): enforce minimum assignment isolation with trusted worker evidence" ;
+    tx:number 585 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/585> ;
+    tx:workItem "plan-cd0b75c30c033098758b45add8dd4f352a58ee73e6a48a2baeb801c28455073f" ;
+    tx:follows tx:attestedClaimEligibilityChange ;
+    tx:affects tx:assignmentIsolationPolicy, tx:projectEligibilityPolicy, tx:typedTicketFields, tx:attestedClaimEligibility, tx:repositoryOntologies ;
+    rdfs:comment "Add the version 1 template resolver and protect the task minimum during policy updates, task edits and claims. Update both graphs and record the merge of PR 584." ;
+    tx:verification "Fourteen core tests passed, including the stored preference check. Signed isolation eligibility checks passed on SQLite and local workerd. Both hosts rejected policy changes that excluded an open task minimum." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/crates/domain/src/eligibility_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/crates/domain/src/claim_eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/qa/eligibility_policy.py> .
+
+tx:requireMinimumIsolation a tx:Decision ;
+    rdfs:label "Require attested evidence for a minimum isolation level" ;
+    tx:recordedIn tx:assignmentIsolationPolicyChange ;
+    tx:affects tx:assignmentIsolationPolicy, tx:projectEligibilityPolicy, tx:attestedClaimEligibility ;
+    rdfs:comment "Treat the requested level as a minimum. A stronger environment can satisfy the requirement. A worker preference cannot lower the minimum or prove isolation. Require explicit consent for sequential checkout reuse and keep the resolver separate from allocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/environment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/docs/managed-services/pool.md> .

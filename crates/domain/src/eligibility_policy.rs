@@ -82,7 +82,7 @@ impl Operation<'_> {
         }
         let fields = serde_json::from_str(row["fields"].as_str().ok_or_else(unavailable_revision)?)
             .map_err(|_| unavailable_revision())?;
-        let policy = Policy::new(revision, fields).map_err(|_| unavailable_revision())?;
+        let policy = Policy::from_stored(revision, fields).map_err(|_| unavailable_revision())?;
         Ok(policy)
     }
 
@@ -148,6 +148,28 @@ impl Operation<'_> {
             return Err(failure);
         }
         let next = Policy::new(current + 1, input.fields).map_err(Failure::bad_request)?;
+        let isolation = tixology::execution_capabilities::environment::ISOLATION_KEY;
+        if !next.fields().contains_key(isolation)
+            && !self.query(
+                "SELECT 1 FROM nodes WHERE task_open = 1
+                 AND json_type(document, '$.execution_requirements.\"environment.isolation\"') IS NOT NULL LIMIT 1",
+                &[],
+            )?.is_empty()
+        {
+            return Err(Failure::new(409, "open tasks require the environment isolation policy"));
+        }
+        if let Some(allowed) = next.fields().get(isolation).and_then(|field| field.allowed_values.as_ref())
+            && !self.query(
+                "SELECT 1 FROM nodes
+                 CROSS JOIN json_each(nodes.document, '$.execution_requirements.\"environment.isolation\"') minimum
+                 WHERE task_open = 1 AND minimum.type = 'text'
+                 AND minimum.value IN ('process','worktree','container','vm')
+                 AND minimum.value NOT IN (SELECT value FROM json_each(?1)) LIMIT 1",
+                &[json!(json!(allowed).to_string())],
+            )?.is_empty()
+        {
+            return Err(Failure::new(409, "isolation vocabulary excludes an open task minimum"));
+        }
         let mandatory: Vec<_> = next
             .fields()
             .iter()

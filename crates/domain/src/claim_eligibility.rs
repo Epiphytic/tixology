@@ -290,7 +290,13 @@ impl Operation<'_> {
             return Ok(());
         }
         let policy = self.eligibility_policy()?;
-        if !policy.has_mandatory_fields() {
+        let isolation_key = tixology::execution_capabilities::environment::ISOLATION_KEY;
+        if !policy.has_mandatory_fields()
+            && before
+                .get(REQUIREMENTS_FIELD)
+                .and_then(|value| value.get(isolation_key))
+                .is_none()
+        {
             return Ok(());
         }
         let previous = requirements(before)?.unwrap_or_default();
