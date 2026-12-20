@@ -69,6 +69,7 @@ unit-tests:
 	cargo test --locked --manifest-path crates/agent-rollout/Cargo.toml
 	TIX_MS06_PYTHON_GUARD="$(CURDIR)/integrations/native-pool/scheduler_guard.py" cargo test --locked --manifest-path crates/agent-pool/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-provider/Cargo.toml
+	cargo test --locked --manifest-path crates/agent-cache/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-cloud/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-kubernetes/Cargo.toml
 	cargo test --locked --manifest-path crates/agent-localvm/Cargo.toml
@@ -110,6 +111,7 @@ lint:
 	cargo fmt --manifest-path crates/agent-rollout/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-pool/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-provider/Cargo.toml -- --check
+	cargo fmt --manifest-path crates/agent-cache/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-cloud/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-kubernetes/Cargo.toml -- --check
 	cargo fmt --manifest-path crates/agent-localvm/Cargo.toml -- --check
@@ -138,6 +140,7 @@ lint:
 	cargo clippy --locked --manifest-path crates/agent-rollout/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-pool/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-provider/Cargo.toml --all-targets -- -D warnings
+	cargo clippy --locked --manifest-path crates/agent-cache/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-cloud/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-kubernetes/Cargo.toml --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/agent-localvm/Cargo.toml --all-targets -- -D warnings

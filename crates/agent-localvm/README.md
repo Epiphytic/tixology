@@ -22,8 +22,8 @@ descriptors and fixed guest paths below `/mnt/tix`. It passes no ambient
 host environment, credential files, or home directory. Operators must
 keep private data out of the explicit export allowlist.
 
-Networking defaults to disconnected. The only other mode is an isolated
-guest-only segment. The hypervisor must enforce this configuration, use a
+Networking defaults to disconnected. An isolated segment allows guest traffic only.
+Use `TrustedNat` only for trusted guests that need network access. The hypervisor must enforce this configuration, use a
 fresh writable overlay scoped by the ledger's create token, and attest
 the exact isolation settings and boot readiness. The guest can be marked
 usable only after a separate, valid host enrollment signature. Hypervisor
@@ -49,4 +49,42 @@ terminal results for exact tokens and immutable guest identities.
 ```sh
 cargo test --locked --release --manifest-path crates/agent-localvm/Cargo.toml \
   profile_32_mib_images -- --ignored --nocapture
+```
+
+
+## Run an owned Lima guest
+
+Use `Lima::open` with an absolute path to a trusted `limactl` executable.
+Supply a short, private directory with mode 0700 and the local user name.
+Use a separate directory for each supervisor. Do not use the personal Lima
+directory. Do not change the instance with a second controller.
+
+The Apple Silicon VZ transport requires Lima 2.3 or later, a reviewed
+ARM64 image and explicit `TrustedNat`. It rejects mounts, disconnected
+networks and isolated segments. The guest has an outbound route. Host LAN
+services can be accessible. The configuration disables host loopback,
+proxy inheritance, SSH agent forwarding and automatic port forwarding.
+
+Prepare rootless Podman and the approved image in the guest. Supply the
+exact `sha256:` image ID to `start_container`. The container has no
+network or host mounts. Keep the operation token for recovery. Before
+removal, verify the guest, the operation and the container ID.
+
+If a start reply is lost, reopen the same directory. Use the original
+create token and owner to look up the guest. Verify the guest before
+you continue. Stop a guest before disposal. If creation started but
+there is no verified instance identity, preserve the guest directory
+and the records for review. Do not delete the guest by name alone.
+
+### Run the disposable qualification
+
+Use a verified Debian 13 cloud image on an Apple Silicon test host.
+The guest downloads Podman and BusyBox for this test. The fixture
+prints the state directory for recovery if a check fails.
+
+```sh
+TIX_TEST_LIMACTL="$(command -v limactl)" TIX_TEST_LIMA_IMAGE="$IMAGE" \
+  TIX_TEST_LIMA_PODMAN=1 cargo test --locked \
+  --manifest-path crates/agent-localvm/Cargo.toml --lib \
+  recovers_real_owned_guest -- --ignored --nocapture
 ```
