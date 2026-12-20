@@ -173,7 +173,11 @@ impl Ledger {
 
     pub(crate) fn mutate_environments<T>(
         &mut self,
-        action: impl FnOnce(&Policy, &mut crate::environment::Registry) -> Result<T>,
+        action: impl FnOnce(
+            &Policy,
+            &mut crate::environment::Registry,
+            &rusqlite::Transaction<'_>,
+        ) -> Result<T>,
     ) -> Result<T> {
         let tx = self
             .connection
@@ -183,11 +187,20 @@ impl Ledger {
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS environments (
                 id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL
-             ) STRICT;",
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS retired_environments (
+                id TEXT PRIMARY KEY, generation BLOB NOT NULL
+             ) STRICT, WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS released_environment_assignments (
+                assignment TEXT NOT NULL, generation BLOB NOT NULL,
+                PRIMARY KEY (assignment, generation)
+             ) STRICT, WITHOUT ROWID;",
         )
         .map_err(sql)?;
         let mut registry = environments(&tx)?;
-        let output = action(&self.policy, &mut registry)?;
+        registry.archive(&tx)?;
+        let output = action(&self.policy, &mut registry, &tx)?;
+        registry.archive(&tx)?;
         let body = serde_json::to_vec(&registry).map_err(|_| Error::Storage)?;
         if body.len() > MAX_BODY {
             return Err(Error::Capacity);
@@ -424,7 +437,7 @@ fn policy_hash(policy: &Policy) -> Result<[u8; 32]> {
     digest(b"tixology/agent-provider/policy/v1\0", policy)
 }
 
-fn sql(error: rusqlite::Error) -> Error {
+pub(crate) fn sql(error: rusqlite::Error) -> Error {
     match error.sqlite_error_code() {
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
             Error::Busy

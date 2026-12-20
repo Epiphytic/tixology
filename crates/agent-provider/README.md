@@ -101,7 +101,9 @@ lease. A stale or duplicate release has no effect. Retire only when all
 slots are empty. Retirement closes admission before physical removal.
 Clock expiry alone does not release a slot.
 
-The ledger allows 256 environment IDs, up to 64 slots per environment,
-and 8,192 reservation receipts, including retired IDs and released
-receipts. Capacity errors leave existing custody intact. Do not discard
-the ledger to clear a limit while work or resources remain under custody.
+The ledger allows 256 active environments, up to 64 slots per environment,
+and 8,192 active reservations. Retirement and release free active capacity
+in the same transaction that records a permanent replay guard. Those
+guards use indexed tables and grow with use. Include them in the provider
+database backup and monitor disk usage. Capacity and storage errors
+leave existing custody intact.

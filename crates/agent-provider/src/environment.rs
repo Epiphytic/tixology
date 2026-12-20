@@ -1,8 +1,9 @@
 //! Durable reusable environment reservations. Call from the trusted supervisor.
 
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Ledger, Result, model::id};
+use crate::{Error, Ledger, Result, model::id, store::sql};
 
 const MAX_ENVIRONMENTS: usize = 256;
 const MAX_SLOTS: u16 = 64;
@@ -67,10 +68,49 @@ pub(crate) struct Registry {
     environment_receipts: Vec<Receipt>,
 }
 
+impl Registry {
+    pub(crate) fn archive(&mut self, tx: &Transaction<'_>) -> Result<()> {
+        for env in self.environments.values().filter(|env| env.retired) {
+            tx.execute(
+                "INSERT INTO retired_environments VALUES (?1, ?2)",
+                params![env.id, env.generation.as_slice()],
+            )
+            .map_err(sql)?;
+        }
+        self.environments.retain(|_, env| !env.retired);
+        for receipt in self
+            .environment_receipts
+            .iter()
+            .filter(|receipt| receipt.released)
+        {
+            tx.execute(
+                "INSERT INTO released_environment_assignments VALUES (?1, ?2)",
+                params![
+                    receipt.lease.assignment,
+                    receipt.lease.assignment_generation.as_slice()
+                ],
+            )
+            .map_err(sql)?;
+        }
+        self.environment_receipts.retain(|entry| !entry.released);
+        Ok(())
+    }
+}
+
+fn retired_generation(tx: &Transaction<'_>, id: &str) -> Result<Option<Vec<u8>>> {
+    tx.query_row(
+        "SELECT generation FROM retired_environments WHERE id=?1",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(sql)
+}
+
 impl Ledger {
     /// Register a verified physical environment. IDs are never recycled.
     pub fn register_environment(&mut self, spec: EnvironmentSpec) -> Result<Environment> {
-        self.mutate_environments(|policy, data| {
+        self.mutate_environments(|policy, data, tx| {
             let key = &spec.compatibility;
             if !id(&spec.id)
                 || key.project != policy.project
@@ -92,6 +132,9 @@ impl Ledger {
                     Err(Error::State)
                 };
             }
+            if retired_generation(tx, &spec.id)?.is_some() {
+                return Err(Error::State);
+            }
             if data.environments.len() >= MAX_ENVIRONMENTS {
                 return Err(Error::Capacity);
             }
@@ -109,8 +152,13 @@ impl Ledger {
         })
     }
 
+    /// Read a registered environment while it is active.
     pub fn environment(&self, id: &str) -> Result<Option<Environment>> {
-        Ok(self.read_environments()?.environments.remove(id))
+        Ok(self
+            .read_environments()?
+            .environments
+            .remove(id)
+            .filter(|env| !env.retired))
     }
 
     pub fn reserve_environment(
@@ -120,7 +168,7 @@ impl Ledger {
         if !id(&request.assignment) || request.assignment_generation == [0; 32] {
             return Err(Error::Invalid);
         }
-        self.mutate_environments(|_, data| {
+        self.mutate_environments(|_, data, tx| {
             let env = data
                 .environments
                 .get(&request.environment)
@@ -131,25 +179,31 @@ impl Ledger {
             {
                 return Err(Error::State);
             }
+            let released: bool = tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM released_environment_assignments
+                 WHERE assignment=?1 AND generation=?2)",
+                    params![request.assignment, request.assignment_generation.as_slice()],
+                    |row| row.get(0),
+                )
+                .map_err(sql)?;
+            if released {
+                return Err(Error::Replay);
+            }
             let mut occupied = 0_u64;
             for receipt in &data.environment_receipts {
                 let lease = &receipt.lease;
                 if lease.assignment == request.assignment {
                     if lease.assignment_generation == request.assignment_generation {
-                        if receipt.released {
-                            return Err(Error::Replay);
-                        }
                         return if lease.environment == request.environment {
                             Ok(lease.clone())
                         } else {
                             Err(Error::State)
                         };
                     }
-                    if !receipt.released {
-                        return Err(Error::Capacity);
-                    }
+                    return Err(Error::Capacity);
                 }
-                if !receipt.released && lease.environment == env.id {
+                if lease.environment == env.id {
                     occupied |= 1_u64
                         .checked_shl(u32::from(lease.slot))
                         .ok_or(Error::Storage)?;
@@ -176,7 +230,7 @@ impl Ledger {
 
     /// The supervisor must first verify process exit and assignment cleanup.
     pub fn release_environment(&mut self, lease: &EnvironmentLease) -> Result<bool> {
-        self.mutate_environments(|_, data| {
+        self.mutate_environments(|_, data, _| {
             if let Some(receipt) = data
                 .environment_receipts
                 .iter_mut()
@@ -191,8 +245,14 @@ impl Ledger {
 
     /// Fence further reservations before physical removal. Retain the tombstone.
     pub fn retire_environment(&mut self, id: &str, generation: [u8; 32]) -> Result<()> {
-        self.mutate_environments(|_, data| {
-            let env = data.environments.get_mut(id).ok_or(Error::State)?;
+        self.mutate_environments(|_, data, tx| {
+            let Some(env) = data.environments.get_mut(id) else {
+                return if retired_generation(tx, id)?.as_deref() == Some(generation.as_slice()) {
+                    Ok(())
+                } else {
+                    Err(Error::State)
+                };
+            };
             if env.generation != generation {
                 return Err(Error::State);
             }

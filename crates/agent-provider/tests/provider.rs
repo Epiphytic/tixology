@@ -783,6 +783,16 @@ fn refuses_foreign_sidecar_and_policy_replacement() {
 
 #[test]
 fn environment_replays_and_releases_only_the_exact_assignment() {
+    exercise_environment_rotation(32);
+}
+
+#[test]
+#[ignore = "profiles more than 8,192 durable assignment rotations"]
+fn profile_environment_rotation_beyond_receipt_limit() {
+    exercise_environment_rotation(8_193);
+}
+
+fn exercise_environment_rotation(rotations: u32) {
     let (_temp, path) = fixture();
     let policy = policy();
     let mut ledger = Ledger::create(&path, &policy).unwrap();
@@ -863,7 +873,58 @@ fn environment_replays_and_releases_only_the_exact_assignment() {
     ));
     assert!(ledger.release_environment(&replacement).unwrap());
     ledger.retire_environment("env", env.generation).unwrap();
-    assert!(ledger.environment("env").unwrap().unwrap().retired);
+    for index in 0..257 {
+        let env = ledger
+            .register_environment(EnvironmentSpec {
+                id: format!("rotate-{index}"),
+                compatibility: request.compatibility.clone(),
+                slots: 1,
+            })
+            .unwrap();
+        if index == 256 {
+            for epoch in 1..=rotations {
+                let mut generation = [0; 32];
+                generation[..4].copy_from_slice(&epoch.to_le_bytes());
+                let lease = ledger
+                    .reserve_environment(&EnvironmentReservation {
+                        environment: env.id.clone(),
+                        environment_generation: env.generation,
+                        compatibility: env.compatibility.clone(),
+                        assignment: "rotation".into(),
+                        assignment_generation: generation,
+                    })
+                    .unwrap();
+                assert!(ledger.release_environment(&lease).unwrap());
+            }
+        }
+        if index == 256 {
+            drop(ledger);
+            ledger = Ledger::open(&path, &policy).unwrap();
+            let mut first_generation = [0; 32];
+            first_generation[0] = 1;
+            assert!(matches!(
+                ledger.reserve_environment(&EnvironmentReservation {
+                    environment: env.id.clone(),
+                    environment_generation: env.generation,
+                    compatibility: env.compatibility.clone(),
+                    assignment: "rotation".into(),
+                    assignment_generation: first_generation,
+                }),
+                Err(Error::Replay)
+            ));
+        }
+        ledger.retire_environment(&env.id, env.generation).unwrap();
+    }
+    ledger.retire_environment("env", env.generation).unwrap();
+    assert!(matches!(
+        ledger.register_environment(EnvironmentSpec {
+            id: "env".into(),
+            compatibility: request.compatibility.clone(),
+            slots: 1,
+        }),
+        Err(Error::State)
+    ));
+    assert!(ledger.environment("env").unwrap().is_none());
     assert!(matches!(
         ledger.reserve_environment(&next),
         Err(Error::State)
