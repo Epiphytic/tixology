@@ -117,7 +117,7 @@ pub(crate) fn identifier(value: &str) -> bool {
 }
 
 /// Immutable identity read from the hypervisor's authoritative guest record.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     pub host: String,
     pub owner: Fence,
@@ -127,7 +127,7 @@ pub struct Identity {
 }
 
 /// VM settings the hypervisor must both enforce and attest.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Isolation {
     pub image_sha256: [u8; 32],
     pub mounts: Vec<MountPin>,
@@ -138,7 +138,7 @@ pub struct Isolation {
     pub expires_at_ms: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MountPin {
     pub guest_path: String,
     pub sha256: [u8; 32],
