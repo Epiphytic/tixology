@@ -267,7 +267,10 @@ impl Policy {
             return Verdict::PolicyRevisionChanged;
         }
         if requirements.0.entries.contains_key(ISOLATION_KEY)
-            && policy.validate_requirements(requirements).is_err()
+            && !policy
+                .fields
+                .get(ISOLATION_KEY)
+                .is_some_and(|field| field.mode == Mode::Mandatory)
         {
             return Verdict::InvalidProtectedRequirement;
         }
@@ -358,6 +361,15 @@ mod tests {
         .unwrap();
         let requirement = ExecutionRequirements(labels(&[(ISOLATION_KEY, &["container"])]));
         assert!(policy.protects(&requirement));
+        let without_isolation = Policy::new(2, BTreeMap::new()).unwrap();
+        assert!(without_isolation.protects(&requirement));
+        assert_eq!(
+            Policy::evaluate(Some(&without_isolation), 2, &requirement, None),
+            Verdict::InvalidProtectedRequirement
+        );
+        assert!(
+            !without_isolation.preserves_mandatory(&requirement, &ExecutionRequirements::default())
+        );
         assert_eq!(
             Policy::evaluate(Some(&policy), 1, &requirement, None),
             Verdict::TrustedEvidenceRequired
