@@ -180,14 +180,63 @@ fn hooks_and_empty_directories_disqualify_reuse() {
     );
     let revision = git(repo.path(), &["rev-parse", "HEAD"]);
     let pool = WorkspacePool::open(state.path(), repo.path()).unwrap();
-    for name in [".git/hooks", "empty"] {
+    for name in [".git/hooks", "empty", ".git/logs/private"] {
         let workspace = pool.acquire(LocalWorkspace::Worktree, &revision).unwrap();
         let path = workspace.path().to_owned();
         std::fs::create_dir_all(path.join(name)).unwrap();
         if name == ".git/hooks" {
             std::fs::write(path.join(name).join("post-checkout"), "").unwrap();
         }
+        if name == ".git/logs/private" {
+            std::fs::write(path.join(name).join("data"), "retained").unwrap();
+        }
         assert!(workspace.finish().is_err());
         assert!(path.join(name).is_dir());
+    }
+}
+
+#[test]
+fn failed_initialization_does_not_block_process_reuse() {
+    let repo = tempfile::tempdir().unwrap();
+    let state = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    git(repo.path(), &["init"]);
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    let revision = git(repo.path(), &["rev-parse", "HEAD"]);
+    let pool = WorkspacePool::open(state.path(), repo.path()).unwrap();
+    assert!(
+        pool.acquire(LocalWorkspace::Process, &"0".repeat(40))
+            .is_err()
+    );
+    assert!(!state.path().join("process").exists());
+    pool.acquire(LocalWorkspace::Process, &revision)
+        .unwrap()
+        .finish()
+        .unwrap();
+    for level in [
+        tixology_agent_environment::Isolation::Container,
+        tixology_agent_environment::Isolation::Vm,
+    ] {
+        assert_eq!(
+            pool.acquire_resolved(level, &revision)
+                .err()
+                .unwrap()
+                .kind(),
+            std::io::ErrorKind::Unsupported
+        );
     }
 }

@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Error, ErrorKind},
@@ -23,7 +24,7 @@ pub struct WorkspacePool {
 pub struct AssignmentWorkspace {
     path: PathBuf,
     revision: String,
-    config: Vec<u8>,
+    metadata: [u8; 32],
     local: LocalWorkspace,
     _lock: Option<File>,
     custody: Option<PathBuf>,
@@ -105,8 +106,15 @@ impl WorkspacePool {
                 ),
             ));
         }
-        let config = if lock.is_none() || path.symlink_metadata().is_err() {
-            let dir = utf8(&path)?;
+        let metadata = if lock.is_none() || path.symlink_metadata().is_err() {
+            let staging = lock
+                .as_ref()
+                .map(|_| tempfile::tempdir_in(&self.root))
+                .transpose()?;
+            let checkout = staging
+                .as_ref()
+                .map_or(path.as_path(), tempfile::TempDir::path);
+            let dir = utf8(checkout)?;
             git(
                 &self.root,
                 &[
@@ -120,29 +128,32 @@ impl WorkspacePool {
                     dir,
                 ],
             )?;
-            git(&path, &["remote", "remove", "origin"])?;
-            git(&path, &["checkout", "--detach", &revision, "--"])?;
-            let config = read_config(&path)?;
-            if lock.is_some() {
+            git(checkout, &["remote", "remove", "origin"])?;
+            git(checkout, &["checkout", "--detach", &revision, "--"])?;
+            let metadata = git_metadata(checkout)?;
+            if staging.is_some() {
                 let staged = tempfile::NamedTempFile::new_in(&self.root)?;
-                fs::write(staged.path(), &config)?;
+                fs::write(staged.path(), metadata)?;
                 staged.as_file().sync_all()?;
-                staged.persist_noclobber(self.root.join("process-config"))?;
+                staged.persist(self.root.join("process-metadata"))?;
+                File::open(&self.root)?.sync_all()?;
+                fs::rename(checkout, &path)?;
                 File::open(&self.root)?.sync_all()?;
             }
-            config
+            metadata
         } else {
-            fs::read(self.root.join("process-config")).map_err(|error| {
+            let stored = fs::read(self.root.join("process-metadata")).map_err(|error| {
                 Error::new(
                     error.kind(),
                     format!("preserved process checkout at {}", path.display()),
                 )
-            })?
+            })?;
+            stored.try_into().map_err(|_| invalid())?
         };
         let workspace = AssignmentWorkspace {
             path,
             revision,
-            config,
+            metadata,
             local,
             _lock: lock,
             custody,
@@ -199,7 +210,7 @@ impl AssignmentWorkspace {
     fn verify(&self) -> io::Result<()> {
         if !self.path.symlink_metadata()?.is_dir()
             || has_empty_directory(&self.path, true)?
-            || read_config(&self.path)? != self.config
+            || git_metadata(&self.path)? != self.metadata
             || git(&self.path, &["ls-files", "-v", "-z"])?
                 .split(|b| *b == 0)
                 .any(|entry| !entry.is_empty() && !entry.starts_with(b"H "))
@@ -240,7 +251,7 @@ fn has_empty_directory(path: &Path, root: bool) -> io::Result<bool> {
     Ok(empty && !root)
 }
 
-fn read_config(path: &Path) -> io::Result<Vec<u8>> {
+fn git_metadata(path: &Path) -> io::Result<[u8; 32]> {
     let directory = path.join(".git");
     if !fs::symlink_metadata(&directory)?.is_dir() {
         return Err(invalid());
@@ -268,7 +279,33 @@ fn read_config(path: &Path) -> io::Result<Vec<u8>> {
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         _ => return Err(invalid()),
     }
-    fs::read(config)
+    let mut digest = Sha256::new();
+    hash_metadata_tree(&directory, &mut digest)?;
+    Ok(digest.finalize().into())
+}
+
+fn hash_metadata_tree(directory: &Path, digest: &mut Sha256) -> io::Result<()> {
+    let mut entries = fs::read_dir(directory)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_unstable_by_key(|entry| entry.file_name());
+    digest.update(entries.len().to_le_bytes());
+    for entry in entries {
+        let name = entry.file_name();
+        let name = name.as_encoded_bytes();
+        digest.update(name.len().to_le_bytes());
+        digest.update(name);
+        let metadata = entry.path().symlink_metadata()?;
+        digest.update(metadata.mode().to_le_bytes());
+        if metadata.is_dir() {
+            hash_metadata_tree(&entry.path(), digest)?;
+        } else if metadata.is_file() && metadata.nlink() == 1 {
+            let mut file_hash = Sha256::new();
+            io::copy(&mut File::open(entry.path())?, &mut file_hash)?;
+            digest.update(file_hash.finalize());
+        } else {
+            return Err(invalid());
+        }
+    }
+    Ok(())
 }
 
 fn utf8(path: &Path) -> io::Result<&str> {
