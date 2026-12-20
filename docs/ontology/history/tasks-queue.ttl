@@ -1307,22 +1307,24 @@ tx:rankDistinctBlockedTasks a tx:Decision ;
 
 tx:history tx:includes tx:assignmentIsolationPolicyChange .
 
-tx:assignmentIsolationPolicyChange a tx:Change ;
-    rdfs:label "Protect the minimum isolation level for an assignment" ;
+tx:assignmentIsolationPolicyChange a tx:PullRequest ;
+    rdfs:label "feat(agents): enforce minimum assignment isolation with trusted worker evidence" ;
+    tx:number 585 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/585> ;
     tx:workItem "plan-cd0b75c30c033098758b45add8dd4f352a58ee73e6a48a2baeb801c28455073f" ;
     tx:follows tx:attestedClaimEligibilityChange ;
     tx:affects tx:assignmentIsolationPolicy, tx:projectEligibilityPolicy, tx:typedTicketFields, tx:attestedClaimEligibility, tx:repositoryOntologies ;
     rdfs:comment "Add the version 1 template resolver and protect the task minimum during policy updates, task edits and claims. Update both graphs and record the merge of PR 584." ;
-    tx:verification "Thirteen unit tests passed. Signed isolation eligibility checks passed on SQLite and local workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/62f03a8eef59f6cb670cd73ef7f30b12079d8931/crates/domain/src/eligibility_policy.rs>,
-        <https://github.com/Epiphytic/tixology/blob/62f03a8eef59f6cb670cd73ef7f30b12079d8931/crates/domain/src/claim_eligibility.rs>,
-        <https://github.com/Epiphytic/tixology/blob/62f03a8eef59f6cb670cd73ef7f30b12079d8931/qa/eligibility_policy.py> .
+    tx:verification "Fourteen core tests passed, including the stored preference check. Signed isolation eligibility checks passed on SQLite and local workerd. Both hosts rejected policy changes that excluded an open task minimum." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/crates/domain/src/eligibility_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/crates/domain/src/claim_eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/qa/eligibility_policy.py> .
 
 tx:requireMinimumIsolation a tx:Decision ;
     rdfs:label "Require attested evidence for a minimum isolation level" ;
     tx:recordedIn tx:assignmentIsolationPolicyChange ;
     tx:affects tx:assignmentIsolationPolicy, tx:projectEligibilityPolicy, tx:attestedClaimEligibility ;
     rdfs:comment "Treat the requested level as a minimum. A stronger environment can satisfy the requirement. A worker preference cannot lower the minimum or prove isolation. Require explicit consent for sequential checkout reuse and keep the resolver separate from allocation." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/62f03a8eef59f6cb670cd73ef7f30b12079d8931/src/execution_capabilities/environment.rs>,
-        <https://github.com/Epiphytic/tixology/blob/62f03a8eef59f6cb670cd73ef7f30b12079d8931/src/execution_capabilities/eligibility.rs>,
-        <https://github.com/Epiphytic/tixology/blob/62f03a8eef59f6cb670cd73ef7f30b12079d8931/docs/managed-services/pool.md> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/environment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/eligibility.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/docs/managed-services/pool.md> .
