@@ -453,7 +453,16 @@ impl Operation<'_> {
             }
         }
         let ranges = eligible;
-        let graph = self.task_priority_graph()?;
+        // Keep grant processing on the indexed queue path when there are
+        // no dependency edges to score.
+        let graph = if self
+            .query("SELECT 1 FROM edges WHERE kind = 'depends_on' LIMIT 1", &[])?
+            .is_empty()
+        {
+            crate::task_priority::TaskPriorityGraph::default()
+        } else {
+            self.task_priority_graph()?
+        };
         let cursor_key = cursor_node
             .as_ref()
             .map(|row| {
