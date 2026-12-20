@@ -1080,3 +1080,39 @@ tx:launchdStartupLockIsolationChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50401993024/job/155507167782>,
         <https://github.com/Epiphytic/tixology/blob/d9e57109e377a7410f5d8265e10c3a07c67694e5/crates/agentd/src/daemon_cli.rs>,
         <https://github.com/Epiphytic/tixology/pull/579/files> .
+
+tx:history tx:includes tx:projectEnvironmentsChange .
+
+tx:projectEnvironmentsChange a tx:Change ;
+    rdfs:label "Manage project environments for trusted assignments" ;
+    tx:workItem "plan-ed44906a5b26c83a0064d19bb7b9ba59aba4c56f6a40cdcb0880b8c64d6a92e4",
+        "plan-2a1050b959c105c2563ecde9398ea6e25755caf11b07a0cfd07d2bd73013acea",
+        "plan-4ce41b3a721f5bafd9fd3122e02ce622116b4c61e188dd3fdd5194b311b095e4" ;
+    tx:follows tx:managedLocalVmWorkersChange, tx:assignmentIsolationPolicyChange, tx:managedAgentPoolChange ;
+    tx:affects tx:managedLimaTransport, tx:managedLocalVmWorkers, tx:managedCapacityProviders, tx:managedEnvironmentRegistry, tx:managedAgentPool, tx:managedPreparationCache, tx:repositoryOntologies ;
+    rdfs:comment "Add the Lima VZ transport, guest container controls, environment registry, pool assignment generation and verified preparation cache. Update both graphs and record the merge of PR 585." ;
+    tx:verification "The live Lima test recovered a guest after loss of the create response and a controller restart. Rootless Podman creation, inspection and removal passed. The test stopped and deleted the guest. Eight preparation cache tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-provider/src/environment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-pool/tests/durability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-cache/tests/reuse.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-localvm/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/afe7715dff247c65125a301544f1439c72b9fdaa/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/afe7715dff247c65125a301544f1439c72b9fdaa/crates/agent-localvm/src/model.rs> .
+
+tx:requireExplicitLimaNetwork a tx:Decision ;
+    rdfs:label "Require explicit trusted NAT for the Lima guest" ;
+    tx:recordedIn tx:projectEnvironmentsChange ;
+    tx:affects tx:managedLimaTransport, tx:managedLocalVmWorkers ;
+    rdfs:comment "Outbound guest access and LAN access remain possible. Refuse a stronger network requirement even when the container itself has no network." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/afe7715dff247c65125a301544f1439c72b9fdaa/crates/agent-localvm/src/lima.rs> .
+
+tx:separateEnvironmentAndAssignmentCustody a tx:Decision ;
+    rdfs:label "Keep reusable material and environment identity separate from claim authority" ;
+    tx:recordedIn tx:projectEnvironmentsChange ;
+    tx:affects tx:managedAgentPool, tx:managedEnvironmentRegistry, tx:managedPreparationCache ;
+    rdfs:comment "Permit reuse across compatible assignments without reviving old leases. Keep permanent replay records outside active capacity. Give the supervisor verified material to copy into each assignment and keep the shared store outside worker access." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-provider/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-pool/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-cache/src/lib.rs> .
