@@ -30,8 +30,9 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use sha2::{Digest, Sha256};
 use std::{
     io::{Read, Seek},
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
+    time::{Duration, Instant},
 };
 
 pub struct Cache {
@@ -70,6 +71,22 @@ impl Cache {
         material: &Material,
         fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
     ) -> io::Result<Prepared> {
+        self.prepare_until(
+            key,
+            material,
+            Instant::now() + Duration::from_secs(30),
+            fill,
+        )
+    }
+
+    /// Prepare material with an explicit lock acquisition deadline.
+    pub fn prepare_until(
+        &self,
+        key: &Key,
+        material: &Material,
+        deadline: Instant,
+        fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
+    ) -> io::Result<Prepared> {
         let directory = self.directory()?;
         let name = key.name(material)?;
         let lock = File::from(open(
@@ -78,33 +95,60 @@ impl Cache {
             Mode::RUSR | Mode::WUSR,
         )?);
         check_file(&lock)?;
-        flock(&lock, FlockOperation::LockExclusive)?;
+        acquire_lock(&lock, deadline)?;
         let target = self.root.join(format!("{name}.cache"));
         match read_verified(&target, material) {
             Ok(file) => return Ok(Prepared { file, hit: true }),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
-        let mut staging = tempfile::NamedTempFile::new_in(&self.root)?;
+        let mut staging = tempfile::Builder::new()
+            .prefix(".tix-cache-staging-")
+            .tempfile_in(&self.root)
+            .map_err(without_detail)?;
         let mut writer = BoundedWriter {
             file: staging.as_file_mut(),
             remaining: material.size,
             overflow: false,
         };
-        fill(&mut writer)?;
+        fill(&mut writer).map_err(without_detail)?;
         if writer.remaining != 0 || writer.overflow {
             return Err(io::ErrorKind::InvalidData.into());
         }
         verify(staging.as_file_mut(), material)?;
+        staging
+            .as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o400))?;
         staging.as_file().sync_all()?;
         staging
             .persist_noclobber(&target)
-            .map_err(|error| error.error)?;
+            .map_err(|error| without_detail(error.error))?;
         directory.sync_all()?;
         Ok(Prepared {
             file: read_verified(&target, material)?,
             hit: false,
         })
+    }
+}
+
+fn without_detail(error: io::Error) -> io::Error {
+    io::Error::from(error.kind())
+}
+
+fn acquire_lock(lock: &File, deadline: Instant) -> io::Result<()> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        match flock(lock, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            }
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
     }
 }
 

@@ -13,7 +13,8 @@ assignment data. Use a reviewed size and content digest for each object.
 Obtain those values before the fill.
 
 Call `Cache::prepare` with a trusted fill function. Give the source
-operation a deadline. Write only the reviewed object. The preparation
+operation a deadline. The default lock wait is 30 seconds. Use
+`prepare_until` to supply the lock wait deadline. Write only the reviewed object. The preparation
 store does not collect the host environment, configuration, checkout
 or credentials. Use a separate source operation for private credentials
 and keep them out of the resulting object.
@@ -22,7 +23,11 @@ The supervisor verifies size and digest before publication and on every
 read. Concurrent compatible preparations share one fill. A failed fill
 leaves no readable cache entry. A corrupted entry returns an error and
 requires supervisor review. The size limit is 16 GiB per object. Manage
-disk capacity and remove abandoned staging files when the store is idle.
+disk capacity. Stop all processes that use the store before removing
+abandoned `.tix-cache-staging-*` files or evicting entries. Keep each
+`.lock` file and its inode for the lifetime of the active store. To
+reclaim all lock files, retire the store and create a new one while the
+supervisor is offline.
 
 Use the returned file descriptor to copy the bytes into the assignment.
 Do not expose the cache directory itself. Install a mutable compiler

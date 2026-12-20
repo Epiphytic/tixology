@@ -80,6 +80,7 @@ fn failures_and_poison_are_never_reused() {
         .map(|e| e.unwrap().path())
         .find(|p| p.extension().is_some_and(|x| x == "cache"))
         .unwrap();
+    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     std::fs::write(path, b"oops").unwrap();
     assert!(
         cache
@@ -184,4 +185,139 @@ fn compatible_preparation_skips_a_dependency_download() {
         println!("1 MiB dependency, hit={hit}, {:?}", start.elapsed());
     }
     serving.join().unwrap();
+}
+
+#[test]
+fn callback_errors_hide_private_details_and_published_files_are_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::Builder::new()
+        .permissions(PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let cache = Cache::open(root.path()).unwrap();
+    let result = cache.prepare(&key(), &material(), |_| {
+        Err(io::Error::other("private download URL"))
+    });
+    let error = result.err().unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert!(!format!("{error:?}").contains("private download URL"));
+    let prepared = cache
+        .prepare(&key(), &material(), |out| out.write_all(b"deps"))
+        .unwrap();
+    assert_eq!(
+        prepared.file.metadata().unwrap().permissions().mode() & 0o777,
+        0o400
+    );
+}
+
+#[test]
+fn refuses_linked_entries() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = tempfile::Builder::new()
+        .permissions(PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let cache = Cache::open(root.path()).unwrap();
+    cache
+        .prepare(&key(), &material(), |out| out.write_all(b"deps"))
+        .unwrap();
+    let path = std::fs::read_dir(root.path())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "cache"))
+        .unwrap();
+    let moved = root.path().join("alias");
+    std::fs::hard_link(&path, &moved).unwrap();
+    assert!(
+        cache
+            .prepare(&key(), &material(), |_| panic!("hard link"))
+            .is_err()
+    );
+    std::fs::remove_file(&path).unwrap();
+    symlink(&moved, &path).unwrap();
+    assert!(
+        cache
+            .prepare(&key(), &material(), |_| panic!("symlink"))
+            .is_err()
+    );
+}
+
+#[test]
+fn lock_acquisition_obeys_deadline() {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::mpsc::channel,
+        time::{Duration, Instant},
+    };
+    let root = tempfile::Builder::new()
+        .permissions(PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let cache = Cache::open(root.path()).unwrap();
+    let (held, wait_held) = channel();
+    let (release, wait_release) = channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            cache
+                .prepare(&key(), &material(), move |out| {
+                    held.send(()).unwrap();
+                    wait_release.recv_timeout(Duration::from_secs(5)).unwrap();
+                    out.write_all(b"deps")
+                })
+                .unwrap()
+        });
+        wait_held.recv_timeout(Duration::from_secs(5)).unwrap();
+        let result = cache.prepare_until(
+            &key(),
+            &material(),
+            Instant::now() + Duration::from_millis(30),
+            |_| panic!("held lock"),
+        );
+        release.send(()).unwrap();
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::TimedOut);
+    });
+}
+
+#[test]
+fn isolates_every_preparation_key_dimension() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::Builder::new()
+        .permissions(PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let cache = Cache::open(root.path()).unwrap();
+    for key in [
+        key(),
+        Key {
+            trust_domain: "other",
+            ..key()
+        },
+        Key {
+            architecture: "amd64",
+            ..key()
+        },
+        Key {
+            toolchain: [3; 32],
+            ..key()
+        },
+        Key {
+            kind: Kind::Compiler,
+            ..key()
+        },
+        Key {
+            kind: Kind::GitObjects,
+            ..key()
+        },
+        Key {
+            kind: Kind::BuildArtifact,
+            ..key()
+        },
+    ] {
+        assert!(
+            !cache
+                .prepare(&key, &material(), |out| out.write_all(b"deps"))
+                .unwrap()
+                .hit
+        );
+    }
 }
