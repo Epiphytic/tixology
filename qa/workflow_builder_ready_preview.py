@@ -48,7 +48,7 @@ def unsigned_status(origin):
         return response.status
 
 
-def ready_row(task, revision, grant, generation, *, attempt=1, priority=100):
+def ready_row(task, revision, grant, generation, *, attempt=1, priority=10):
     return {
         "task_id": task, "path": f"{BRANCH}{task}/", "priority": priority,
         "workflow_digest": DIGEST, "expected_revision": revision,
