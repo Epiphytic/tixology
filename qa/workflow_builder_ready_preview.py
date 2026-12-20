@@ -417,7 +417,7 @@ def upgrade(host, old, new, signer):
                 return signed(origin, signer, *parts, **kwargs)
 
             assert send("POST", path + "/leases", request, actor=3) == receipt
-            next_row = ready_row(task, revision, grant, 1)
+            next_row = ready_row(task, revision, grant, 1, priority=100)
             assert wait_for_expired_ready(send, receipt["expires_at"]) == {
                 "tasks": [next_row], "next_cursor": None,
             }
