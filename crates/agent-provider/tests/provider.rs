@@ -780,3 +780,92 @@ fn refuses_foreign_sidecar_and_policy_replacement() {
     assert!(Ledger::open(&db, &foreign).is_err());
     assert!(Ledger::open(&db, &policy).is_ok());
 }
+
+#[test]
+fn environment_replays_and_releases_only_the_exact_assignment() {
+    let (_temp, path) = fixture();
+    let policy = policy();
+    let mut ledger = Ledger::create(&path, &policy).unwrap();
+    let key = EnvironmentCompatibility {
+        project: "test".into(),
+        trust_domain: "internal".into(),
+        image: [1; 32],
+        engine: "codex".into(),
+        platform: "linux-arm64".into(),
+        toolchain: [2; 32],
+        policy: [3; 32],
+        dependencies: [4; 32],
+    };
+    let env = ledger
+        .register_environment(EnvironmentSpec {
+            id: "env".into(),
+            compatibility: key.clone(),
+            slots: 1,
+        })
+        .unwrap();
+    let request = EnvironmentReservation {
+        environment: env.id.clone(),
+        environment_generation: env.generation,
+        compatibility: key,
+        assignment: "task1".into(),
+        assignment_generation: [5; 32],
+    };
+    drop(ledger);
+    let barrier = std::sync::Barrier::new(2);
+    let reserve = |index| {
+        let mut ledger = Ledger::open(&path, &policy).unwrap();
+        let mut competing = request.clone();
+        competing.assignment = format!("task{index}");
+        barrier.wait();
+        ledger.reserve_environment(&competing)
+    };
+    let result = std::thread::scope(|scope| {
+        let a = scope.spawn(|| reserve(1));
+        let b = scope.spawn(|| reserve(2));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(result.iter().filter(|r| r.is_ok()).count(), 1);
+    assert_eq!(
+        result
+            .iter()
+            .filter(|r| matches!(r, Err(Error::Capacity)))
+            .count(),
+        1
+    );
+    let lease = result.into_iter().find_map(Result::ok).unwrap();
+    let mut request = request;
+    request.assignment = lease.assignment.clone();
+    let mut ledger = Ledger::open(&path, &policy).unwrap();
+    assert_eq!(ledger.reserve_environment(&request).unwrap(), lease);
+    let mut incompatible = request.clone();
+    incompatible.compatibility.dependencies = [9; 32];
+    assert!(matches!(
+        ledger.reserve_environment(&incompatible),
+        Err(Error::State)
+    ));
+    let mut next = request.clone();
+    next.assignment_generation = [6; 32];
+    assert!(matches!(
+        ledger.reserve_environment(&next),
+        Err(Error::Capacity)
+    ));
+    assert!(ledger.release_environment(&lease).unwrap());
+    let replacement = ledger.reserve_environment(&next).unwrap();
+    assert_eq!(replacement.slot, lease.slot);
+    assert!(!ledger.release_environment(&lease).unwrap());
+    assert!(matches!(
+        ledger.reserve_environment(&request),
+        Err(Error::Replay)
+    ));
+    assert!(matches!(
+        ledger.retire_environment("env", env.generation),
+        Err(Error::Capacity)
+    ));
+    assert!(ledger.release_environment(&replacement).unwrap());
+    ledger.retire_environment("env", env.generation).unwrap();
+    assert!(ledger.environment("env").unwrap().unwrap().retired);
+    assert!(matches!(
+        ledger.reserve_environment(&next),
+        Err(Error::State)
+    ));
+}

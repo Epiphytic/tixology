@@ -151,6 +151,30 @@ pub struct Binding {
     pub claim: Option<ClaimPin>,
 }
 
+impl Binding {
+    /// Derive a durable environment assignment generation from accepted custody.
+    /// Renewal changes the deadline without changing the assignment's identity.
+    pub fn environment_generation(&self) -> Result<[u8; 32]> {
+        let claim = self.claim.as_ref().ok_or(Error::Held)?;
+        let fence = serde_json::to_vec(&(
+            &self.project,
+            &self.host,
+            self.host_generation,
+            self.slot,
+            &self.work_id,
+            self.admission,
+            &self.task,
+            &claim.id,
+            &claim.generation,
+        ))
+        .map_err(|_| Error::Invalid)?;
+        Ok(digest(
+            b"tixology/agent-pool/environment-assignment/v1\0",
+            &fence,
+        ))
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaimPin {

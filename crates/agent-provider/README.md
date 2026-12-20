@@ -79,3 +79,29 @@ cannot be tombstoned by a connector reply.
 
 See the [provider conformance matrix](../../docs/managed-services/provider-conformance.md)
 for per-provider recovery rules and reproducible checks.
+
+## Reserve a slot in a reusable environment
+
+Register a verified environment with `Ledger::register_environment`. Use
+its immutable physical identity as the ID. Include the project, trust
+domain, image digest, engine, platform, toolchain, policy and dependency
+digest in its compatibility record. The same registration can be
+replayed while the environment is active. Retirement is permanent.
+
+Use the accepted pool binding's work ID and
+`Binding::environment_generation` as the assignment identity for
+`reserve_environment`. Verify the live claim before granting access.
+Each reservation requires the environment's recorded generation and
+exact compatibility. A retry of a live reservation returns the same
+slot and lease. A completed reservation cannot be resumed or transferred.
+
+The environment and the assignment have separate lifetimes. Finish
+assignment cleanup before calling `release_environment` with its exact
+lease. A stale or duplicate release has no effect. Retire only when all
+slots are empty. Retirement closes admission before physical removal.
+Clock expiry alone does not release a slot.
+
+The ledger allows 256 environment IDs, up to 64 slots per environment,
+and 8,192 reservation receipts, including retired IDs and released
+receipts. Capacity errors leave existing custody intact. Do not discard
+the ledger to clear a limit while work or resources remain under custody.
