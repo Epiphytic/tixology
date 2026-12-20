@@ -10,7 +10,7 @@ use crate::{
     *,
 };
 
-const MAX_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const MAX_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct LocalVm<H> {
     definition: Definition,

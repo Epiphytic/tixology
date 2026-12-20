@@ -226,7 +226,9 @@ impl Lima {
                 let _ = child.wait();
                 return None;
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(
+                Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
+            );
         }
         use std::io::{Seek, SeekFrom};
         stdout.seek(SeekFrom::Start(0)).ok()?;
@@ -334,7 +336,19 @@ impl Lima {
                 isolation: owner.isolation,
                 boot_ready: status.as_deref() == Some("Running")
                     && self
-                        .run(&["shell", "--workdir", "/tmp", &id, "--", "true"], deadline)
+                        .run(
+                            &[
+                                "shell",
+                                "--workdir",
+                                "/tmp",
+                                &id,
+                                "--",
+                                "test",
+                                "-s",
+                                "/run/lima-boot-done",
+                            ],
+                            deadline,
+                        )
                         .is_some(),
                 drained: status.as_deref() == Some("Stopped"),
             })),
@@ -550,6 +564,49 @@ fn recovers_real_owned_guest_after_controller_restart() {
         token: [2; 32],
         host_key: "probe".into(),
     };
+    struct FixtureCleanup(Lima, String);
+    impl Drop for FixtureCleanup {
+        fn drop(&mut self) {
+            let (driver, id) = (&mut self.0, &self.1);
+            if !driver.root.exists() {
+                return;
+            }
+            let Some(owner) = driver.owner(id) else {
+                return;
+            };
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let lookup = Lookup {
+                host: owner.identity.host,
+                owner: owner.identity.owner,
+                key: Key::Guest(id.clone()),
+                operation: "failed-probe".into(),
+                query: Query::Settle,
+            };
+            let Some(Observation {
+                evidence: Evidence::Guest(guest),
+                ..
+            }) = driver.lookup(&lookup, deadline)
+            else {
+                return;
+            };
+            if !guest.drained
+                && (driver.instance_stamp(id)
+                    != fs::read_to_string(driver.record_dir(id).join("instance")).ok()
+                    || driver.run(&["stop", "-f", id], deadline).is_none())
+            {
+                return;
+            }
+            if let Some(Observation {
+                evidence: Evidence::Guest(stopped),
+                ..
+            }) = driver.lookup(&lookup, deadline)
+                && driver.dispose(&stopped, "failed-probe", deadline).is_some()
+            {
+                let _ = fs::remove_dir_all(&driver.root);
+            }
+        }
+    }
+    let _cleanup = FixtureCleanup(driver(), instance_name(&fence, "create").unwrap());
     let isolation = Isolation {
         image_sha256,
         mounts: vec![],
@@ -560,6 +617,7 @@ fn recovers_real_owned_guest_after_controller_restart() {
         expires_at_ms: 4_000_000_000_000,
     };
     let deadline = || Instant::now() + Duration::from_secs(180);
+    let call = || Instant::now() + crate::adapter::MAX_TIMEOUT;
     let start = Instant::now();
     // The coordinator deliberately drops the create response and transport.
     let _ = driver().create(
@@ -572,7 +630,7 @@ fn recovers_real_owned_guest_after_controller_restart() {
             image: &image,
             mounts: vec![],
         },
-        deadline(),
+        call(),
     );
     eprintln!("create elapsed {:?}", start.elapsed());
     let create = Lookup {
@@ -583,9 +641,23 @@ fn recovers_real_owned_guest_after_controller_restart() {
         query: Query::Settle,
     };
     let mut restarted = driver();
-    let Evidence::Guest(running) = restarted.lookup(&create, deadline()).unwrap().evidence else {
-        panic!("guest not recovered");
+    let settled = Instant::now() + Duration::from_secs(90);
+    let running = loop {
+        let observation = driver().lookup(&create, call());
+        if let Some(Observation {
+            evidence: Evidence::Guest(guest),
+            ..
+        }) = observation
+            && guest.boot_ready
+        {
+            break guest;
+        }
+        if Instant::now() >= settled {
+            panic!("guest not recovered within 90s");
+        }
+        thread::sleep(Duration::from_millis(250));
     };
+    eprintln!("create and reconcile elapsed {:?}", start.elapsed());
     let lookup = Lookup {
         key: Key::Guest(running.identity.id.clone()),
         ..create
