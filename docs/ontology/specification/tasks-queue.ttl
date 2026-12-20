@@ -361,7 +361,7 @@ tx:queue a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_priority.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/queue_priority.py> ;
     rdfs:seeAlso tx:operationalTaskDeferral, tx:dispatchEligibilityExplanation, tx:scopedAgentQueueGuidance ;
-    rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit, a conflicting scope, advisory worker selection or missing mandatory claim evidence. An eligible task farther down the queue can still receive a claim. Each ordinary scan examines up to 512 candidates across all priorities and granted path ranges. If another candidate needs examination, the request returns HTTP 413." ;
+    rdfs:comment "Ordinary ready and claim-next scans continue past tasks blocked by an adaptive build limit, a conflicting scope, advisory worker selection or missing mandatory claim evidence. An eligible task farther down the queue can still receive a claim. Merge scored prerequisites with the assigned priority index before adaptive eligibility checks. Each ordinary scan checks up to 512 distinct candidates in rank order across all priorities and granted path ranges. If another candidate needs examination, the request returns HTTP 413." ;
     rdfs:seeAlso tx:productivePhaseScaling ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs> ;
