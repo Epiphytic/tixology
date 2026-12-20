@@ -87,6 +87,7 @@ For sequential reuse of a checkout, the template must permit
 A higher minimum still applies. A worktree separates files in a checkout.
 It does not isolate processes or credentials.
 
-Without a template, a request or an isolation requirement, the resolver
-returns `None`. Keep the existing allocation procedure in this case.
+For trusted work, the resolver returns `None` if there is no template,
+request, or minimum from the operator, worker, secret or tix.
+Keep the existing allocation procedure in this case.
 Always issue a new assignment identity and a new engine session.
