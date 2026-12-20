@@ -251,6 +251,52 @@ fn task_batch(records: Value, policy: Option<&str>, sync: bool) -> Value {
 }
 
 #[test]
+fn beads_update_preserves_assigned_priority_in_a_mixed_queue() {
+    let p = Project::new();
+    p.bootstrap();
+    let post = |record, policy| {
+        p.check(
+            1,
+            "POST",
+            "/imports",
+            Some(task_batch(record, policy, false)),
+            200,
+        )
+    };
+    let original = issue("work", "Original", "2026-01-01T00:00:00Z");
+    assert_eq!(post(original, None)["created"], 1);
+    let id = imported_id(&p, "/task/import/", "board", "work");
+    let path = format!("/nodes/{id}");
+    let imported = p.check(1, "GET", &path, None, 200);
+    assert_eq!(imported["priority"], 10);
+    p.check(
+        1,
+        "PATCH",
+        &path,
+        Some(json!({"expected_version":imported["version"], "priority":100})),
+        200,
+    );
+    let changed = issue("work", "Updated", "2026-01-02T00:00:00Z");
+    assert_eq!(post(changed.clone(), Some("trust_import"))["updated"], 1);
+    assert_eq!(post(changed, Some("trust_import"))["skipped"], 1);
+    let imported = p.check(1, "GET", &path, None, 200);
+    assert_eq!(imported["title"], "Updated");
+    assert_eq!(imported["priority"], 100);
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({"id":"first-path","path":"/task/a/","title":"Default priority"})),
+        201,
+    );
+    let ready = p.check(1, "GET", "/tasks/ready", None, 200);
+    assert_eq!(ready[0]["id"], id);
+    assert_eq!(ready[0]["priority"], 100);
+    assert_eq!(ready[1]["id"], "first-path");
+    assert_eq!(ready[1]["priority"], 10);
+}
+
+#[test]
 fn conflict_modes_and_sync_clocks_apply_to_the_whole_batch() {
     let p = Project::new();
     p.bootstrap();
