@@ -9,7 +9,7 @@ use crate::{
     validate_id,
 };
 
-pub(super) const DEFAULT_TASK_PRIORITY: u8 = 100;
+pub(super) const DEFAULT_TASK_PRIORITY: u8 = 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

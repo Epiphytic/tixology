@@ -77,6 +77,7 @@ fn original_beads_release_is_an_idempotent_seven_issue_import() {
         let id = imported_id(&p, "/task/release/", "beads", external);
         let task = p.check(1, "GET", &format!("/nodes/{id}"), None, 200);
         assert_eq!(task["document"], issue);
+        assert_eq!(task["priority"], 10);
         edge_count += issue["dependencies"].as_array().map_or(0, Vec::len);
     }
     assert_eq!(edge_count, 6);

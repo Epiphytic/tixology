@@ -12,12 +12,13 @@ fn preview_rolls_back_and_commit_replays_forward_references() {
         "phase": {"id":"release","path":"/task/release/"},
         "tasks": [
             {"local_id":"ship","title":"Ship"},
-            {"local_id":"build","title":"Build"}
+            {"local_id":"build","title":"Build","priority":0}
         ],
         "relationships": [{"from":"ship","kind":"depends_on","to":{"local":"build"}}]
     });
     let preview = p.check(1, "POST", "/phases/plan/preview", Some(body.clone()), 200);
     let ship = preview["task_ids"]["ship"].as_str().unwrap();
+    let build = preview["task_ids"]["build"].as_str().unwrap();
     p.check(1, "GET", &format!("/nodes/{ship}"), None, 404);
     body["expected_digest"] = preview["digest"].clone();
     let committed = p.check(1, "POST", "/phases/plan", Some(body.clone()), 201);
@@ -26,9 +27,12 @@ fn preview_rolls_back_and_commit_replays_forward_references() {
         p.check(1, "POST", "/phases/plan", Some(body), 201),
         committed
     );
+    let ship = p.check(1, "GET", &format!("/nodes/{ship}"), None, 200);
+    assert_eq!(ship["title"], "Ship");
+    assert_eq!(ship["priority"], 10);
     assert_eq!(
-        p.check(1, "GET", &format!("/nodes/{ship}"), None, 200)["title"],
-        "Ship"
+        p.check(1, "GET", &format!("/nodes/{build}"), None, 200)["priority"],
+        0
     );
 }
 

@@ -13,7 +13,7 @@ use super::{Counts, Import, Outcome, conflict, decide, import_id, parse_time};
 use crate::{
     Failure, Operation,
     authority::READ,
-    forest::{StoredNode, not_found, tree},
+    forest::{DEFAULT_TASK_PRIORITY, StoredNode, not_found, tree},
 };
 
 const MAX_ISSUES: usize = 512;
@@ -558,7 +558,7 @@ impl Operation<'_> {
         }
         self.author_secret_references(&candidate.path, &mut document, previous.as_ref())?;
         let rows = self.query(
-            "INSERT INTO nodes (id, path, title, document, task_open) VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO nodes (id, path, title, document, task_open, priority) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET title = excluded.title, document = excluded.document,
                 task_open = excluded.task_open, version = nodes.version + 1
              WHERE nodes.version < 9007199254740991 RETURNING id",
@@ -568,6 +568,7 @@ impl Operation<'_> {
                 json!(issue.title),
                 json!(document.to_string()),
                 json!(u8::from(completion.is_none())),
+                json!(DEFAULT_TASK_PRIORITY),
             ],
         )?;
         if rows.is_empty() {

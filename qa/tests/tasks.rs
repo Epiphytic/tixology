@@ -70,7 +70,8 @@ fn three_agents_assign_subtasks_and_revoke_active_leases() {
     p.check(1, "GET", "/nodes/quoting", None, 404);
     nested["grants"][1]["branch"] = json!("/spec/formats/csv/");
     nested["grants"][1]["actions"] = json!(["read"]);
-    p.check(2, "POST", "/tasks/handoff", Some(nested), 201);
+    let assigned = p.check(2, "POST", "/tasks/handoff", Some(nested), 201);
+    assert_eq!(assigned["task"]["priority"], 10);
     p.check(3, "GET", "/nodes/csv-spec", None, 200);
     let lease = p.check(
         3,
@@ -253,7 +254,7 @@ fn task_priority_is_numeric_versioned_metadata() {
     let mut task = node("default", "/task/default/");
     task["document"] = json!({"priority": 4});
     let created = p.check(1, "POST", "/nodes", Some(task), 201);
-    assert_eq!(created["priority"], 100);
+    assert_eq!(created["priority"], 10);
     assert_eq!(created["document"]["priority"], 4);
 
     for value in [json!(-1), json!(256), json!(1.5), json!("100"), Value::Null] {

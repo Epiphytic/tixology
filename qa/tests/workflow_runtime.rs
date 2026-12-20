@@ -211,7 +211,7 @@ fn priority_ranks_the_legacy_queue_without_admitting_pinned_work() {
     assert_eq!(ready[0]["id"], "legacy");
     assert_eq!(ready[0]["priority"], 200);
     assert_eq!(ready[1]["id"], "earlier");
-    assert_eq!(ready[1]["priority"], 100);
+    assert_eq!(ready[1]["priority"], 10);
     post(
         &p,
         1,
