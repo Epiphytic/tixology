@@ -703,14 +703,6 @@ fn recovers_real_owned_guest_after_controller_restart() {
                 .unwrap(),
             container
         );
-        restarted
-            .remove_container(&lookup, "fixture", &container, deadline())
-            .expect("remove exact container");
-        assert!(
-            driver()
-                .inspect_container(&lookup, "fixture", deadline())
-                .is_none()
-        );
         let second = restarted
             .start_workspace_container(&lookup, "second", image.trim(), 2, deadline())
             .unwrap();
@@ -724,6 +716,42 @@ fn recovers_real_owned_guest_after_controller_restart() {
                 deadline(),
             )
             .expect("fresh workspace");
+        assert!(
+            driver()
+                .inspect_container(&lookup, "fixture", deadline())
+                .unwrap()
+                .running
+        );
+        assert!(
+            driver()
+                .start_workspace_container(&lookup, "fixture", image.trim(), 1, deadline())
+                .is_none()
+        );
+
+        // Expire the test guest without waiting for the fixture's long deadline.
+        let record = restarted.record_dir(name).join("owner.json");
+        let mut expired = restarted.owner(name).unwrap();
+        expired.isolation.expires_at_ms = 1;
+        fs::write(record, serde_json::to_vec(&expired).unwrap()).unwrap();
+        assert!(
+            restarted
+                .exec_workspace(
+                    &lookup,
+                    "second",
+                    &second,
+                    &["/bin/busybox", "true"],
+                    deadline()
+                )
+                .is_none()
+        );
+        restarted
+            .remove_container(&lookup, "fixture", &container, deadline())
+            .expect("remove exact container");
+        assert!(
+            driver()
+                .inspect_container(&lookup, "fixture", deadline())
+                .is_none()
+        );
         restarted
             .remove_container(&lookup, "second", &second, deadline())
             .unwrap();
@@ -779,7 +807,10 @@ impl WorkspaceLimits {
 
     fn mount_matches(self, actual: &str) -> bool {
         let size = format!("size={}m", self.tmpfs_mib);
-        let mut options = actual.split(',').collect::<Vec<_>>();
+        let mut options = actual
+            .split(',')
+            .filter(|option| !matches!(*option, "rprivate" | "tmpcopyup"))
+            .collect::<Vec<_>>();
         options.sort_unstable();
         options == ["nodev", "nosuid", "rw", size.as_str()]
     }
@@ -1131,6 +1162,8 @@ fn validates_exact_workspace_options_and_divides_limits() {
     );
     assert!(WorkspaceLimits::new(2048, 4, 0).is_none());
     assert!(limits.mount_matches("rw,nosuid,nodev,size=192m"));
+    assert!(limits.mount_matches("rw,nosuid,nodev,size=192m,rprivate,tmpcopyup"));
+    assert!(!limits.mount_matches("rw,nosuid,nodev,size=192m,rshared"));
     assert!(!limits.mount_matches("rw,nosuid,nodev,size=192mbad"));
     assert!(!limits.mount_matches("rw,nosuid,size=192m"));
     assert!(!limits.mount_matches("rw,nosuid,nodev,size=192m,size=1000m"));
