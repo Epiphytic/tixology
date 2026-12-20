@@ -15,6 +15,8 @@ pub enum Network {
     Disconnected,
     /// An isolated guest-only segment. No host route or external uplink.
     Isolated { segment: String },
+    /// A trusted guest with outbound NAT. The host loopback remains blocked.
+    TrustedNat,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -70,7 +72,7 @@ impl Definition {
                     && targets.insert(&mount.target)
                     && mount.sha256 != [0; 32]
             })
-            || !matches!(&self.network, Network::Disconnected)
+            || !matches!(&self.network, Network::Disconnected | Network::TrustedNat)
                 && !matches!(&self.network, Network::Isolated { segment } if identifier(segment))
             || !(128..=1_048_576).contains(&self.disk_mib)
             || !(128..=1_048_576).contains(&self.memory_mib)

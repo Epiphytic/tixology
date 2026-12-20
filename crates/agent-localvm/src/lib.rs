@@ -2,9 +2,11 @@
 
 mod adapter;
 mod files;
+mod lima;
 mod model;
 
 pub use adapter::LocalVm;
+pub use lima::lima_vz_config;
 pub use model::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
