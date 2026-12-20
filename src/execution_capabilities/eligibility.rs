@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{ExecutionRequirements, Labels, MAX_KEYS, WorkerCapabilities, valid_label};
 
+use super::environment::ISOLATION_KEY;
+
 pub const VERSION: u8 = 1;
 pub const MAX_ALLOWED_VALUES: usize = 16;
 pub const STANDARD_KEYS: &[&str] = &[
@@ -88,6 +90,18 @@ impl Policy {
             if !valid_label(key) {
                 return Err("invalid eligibility field key");
             }
+            if key == ISOLATION_KEY && definition.mode != Mode::Mandatory {
+                return Err("environment isolation must use mandatory eligibility");
+            }
+            if key == ISOLATION_KEY
+                && definition.allowed_values.as_ref().is_some_and(|values| {
+                    values.iter().any(|value| {
+                        super::environment::parse_isolation(std::slice::from_ref(value)).is_none()
+                    })
+                })
+            {
+                return Err("invalid environment isolation vocabulary");
+            }
             match &mut definition.allowed_values {
                 Some(values) => {
                     if !(1..=MAX_ALLOWED_VALUES).contains(&values.len())
@@ -125,9 +139,11 @@ impl Policy {
 
     pub fn protects(&self, requirements: &ExecutionRequirements) -> bool {
         requirements.0.entries.keys().any(|key| {
-            self.fields
-                .get(key)
-                .is_some_and(|field| field.mode == Mode::Mandatory)
+            key == ISOLATION_KEY
+                || self
+                    .fields
+                    .get(key)
+                    .is_some_and(|field| field.mode == Mode::Mandatory)
         })
     }
 
@@ -137,6 +153,14 @@ impl Policy {
         after: &ExecutionRequirements,
     ) -> bool {
         before.0.entries.iter().all(|(key, required)| {
+            if key == ISOLATION_KEY {
+                return before
+                    .minimum_isolation()
+                    .ok()
+                    .flatten()
+                    .zip(after.minimum_isolation().ok().flatten())
+                    .is_some_and(|(before, after)| after >= before);
+            }
             !self
                 .fields
                 .get(key)
@@ -154,6 +178,17 @@ impl Policy {
         &self,
         requirements: &ExecutionRequirements,
     ) -> Result<(), &'static str> {
+        if requirements
+            .minimum_isolation()
+            .map_err(|_| "invalid minimum environment isolation")?
+            .is_some()
+            && !self
+                .fields
+                .get(ISOLATION_KEY)
+                .is_some_and(|field| field.mode == Mode::Mandatory)
+        {
+            return Err("configure mandatory environment isolation before requiring it");
+        }
         self.validate_labels(&requirements.0)
     }
 
@@ -231,6 +266,11 @@ impl Policy {
         if expected_revision != policy.revision {
             return Verdict::PolicyRevisionChanged;
         }
+        if requirements.0.entries.contains_key(ISOLATION_KEY)
+            && policy.validate_requirements(requirements).is_err()
+        {
+            return Verdict::InvalidProtectedRequirement;
+        }
         for (key, values) in &requirements.0.entries {
             let Some(field) = policy
                 .fields
@@ -245,6 +285,19 @@ impl Policy {
             let Some(trusted) = trusted_capabilities else {
                 return Verdict::TrustedEvidenceRequired;
             };
+            if key == ISOLATION_KEY {
+                let Ok(Some(minimum)) = requirements.minimum_isolation() else {
+                    return Verdict::InvalidProtectedRequirement;
+                };
+                if !trusted.0.entries.get(key).is_some_and(|actual| {
+                    field.allows(actual.as_slice())
+                        && super::environment::parse_isolation(actual.as_slice())
+                            .is_some_and(|isolation| isolation >= minimum)
+                }) {
+                    return Verdict::ProtectedMismatch;
+                }
+                continue;
+            }
             if !trusted.0.entries.get(key).is_some_and(|actual| {
                 field.allows(actual.as_slice())
                     && actual
@@ -285,6 +338,40 @@ mod tests {
                     )
                 })
                 .collect(),
+        }
+    }
+
+    #[test]
+    fn environment_minimum_requires_attested_equal_or_stronger_isolation() {
+        let policy = Policy::new(
+            1,
+            BTreeMap::from([(
+                ISOLATION_KEY.into(),
+                Field {
+                    value_type: ValueType::Label,
+                    matching: Matching::Any,
+                    mode: Mode::Mandatory,
+                    allowed_values: Some(vec!["worktree".into(), "container".into(), "vm".into()]),
+                },
+            )]),
+        )
+        .unwrap();
+        let requirement = ExecutionRequirements(labels(&[(ISOLATION_KEY, &["container"])]));
+        assert!(policy.protects(&requirement));
+        assert_eq!(
+            Policy::evaluate(Some(&policy), 1, &requirement, None),
+            Verdict::TrustedEvidenceRequired
+        );
+        for (actual, verdict) in [
+            ("worktree", Verdict::ProtectedMismatch),
+            ("container", Verdict::Eligible),
+            ("vm", Verdict::Eligible),
+        ] {
+            let worker = WorkerCapabilities(labels(&[(ISOLATION_KEY, &[actual])]));
+            assert_eq!(
+                Policy::evaluate(Some(&policy), 1, &requirement, Some(&worker)),
+                verdict
+            );
         }
     }
 

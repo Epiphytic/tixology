@@ -148,6 +148,16 @@ impl Operation<'_> {
             return Err(failure);
         }
         let next = Policy::new(current + 1, input.fields).map_err(Failure::bad_request)?;
+        let isolation = tixology::execution_capabilities::environment::ISOLATION_KEY;
+        if !next.fields().contains_key(isolation)
+            && !self.query(
+                "SELECT 1 FROM nodes WHERE task_open = 1
+                 AND json_type(document, '$.execution_requirements.\"environment.isolation\"') IS NOT NULL LIMIT 1",
+                &[],
+            )?.is_empty()
+        {
+            return Err(Failure::new(409, "open tasks require the environment isolation policy"));
+        }
         let mandatory: Vec<_> = next
             .fields()
             .iter()

@@ -114,6 +114,45 @@ def exercise(origin, signer, cli, directory):
     print(f"20 RDF reads of 32 definitions with 416 allowed values in {1000 * (perf_counter() - start):.1f} ms")
 
 
+def environment_isolation(origin, signer):
+    from manifest_registry import public
+
+    def send(method, route, body=None, *, expect=200, actor=1):
+        return signed(origin, signer, method, "/projects/env-isolation" + route, body,
+                      expect=expect, actor=actor)
+
+    def task(id, minimum, expect):
+        send("POST", "/nodes", {"id": id, "title": id, "path": f"/task/{id}/",
+             "document": {"execution_requirements": {"environment.isolation": minimum}}}, expect=expect)
+
+    send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    task("missing-policy", "worktree", 400)
+    policy = {"version": 1, "expected_revision": 0, "fields": {"environment.isolation": {
+        "type": "label", "matching": "any", "mode": "mandatory",
+        "allowed_values": ["process", "worktree", "container", "vm"],
+    }}}
+    send("PUT", "/eligibility-policy", policy)
+    task("alternatives", ["process", "vm"], 400)
+    task("unknown", "bare-metal", 400)
+    task("protected", "container", 201)
+    send("POST", "/tasks/protected/claim", {"lease_seconds": 60, "worker_selection": {
+        "version": 1, "ignore_preferences": True, "capabilities": {"environment.isolation": "vm"},
+    }}, expect=409)
+
+    for actor in (2, 3, 4):
+        send("POST", "/grants", {"id": f"actor-{actor}", "parent_id": "root-task",
+             "recipient": public(signer, actor), "branch": "/task/",
+             "actions": ["read", "claim"]}, expect=201)
+    for actor, level in ((3, "worktree"), (4, "vm")):
+        send("PUT", "/eligibility-policy/sessions/" + public(signer, actor), {
+            "worker": public(signer, 2), "branch": "/task/protected/", "policy_revision": 1,
+            "capabilities": {"environment.isolation": level}, "ttl_seconds": 60,
+        })
+    send("POST", "/tasks/protected/claim", {"lease_seconds": 30}, actor=3, expect=409)
+    send("POST", "/tasks/protected/claim", {"lease_seconds": 30}, actor=4)
+    send("PUT", "/eligibility-policy", policy | {"expected_revision": 1, "fields": {}}, expect=409)
+
+
 def main():
     from run import native, suite_worker
 
@@ -129,6 +168,7 @@ def main():
     with TemporaryDirectory(prefix="eligibility-policy-") as state:
         with host(state, **options) as origin:
             exercise(origin, signer, args.cli.resolve() if args.cli else None, Path(state))
+            environment_isolation(origin, signer)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 //! Public labels that a task requires and that a worker can supply.
 
 pub mod eligibility;
+pub mod environment;
 
 use std::{collections::BTreeMap, fmt};
 
