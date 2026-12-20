@@ -26,6 +26,7 @@ pub struct AssignmentWorkspace {
     config: Vec<u8>,
     local: LocalWorkspace,
     _lock: Option<File>,
+    custody: Option<PathBuf>,
 }
 
 fn invalid() -> Error {
@@ -69,6 +70,8 @@ impl WorkspacePool {
         if !matches!(revision.len(), 40 | 64) || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(invalid());
         }
+        let revision = revision.to_ascii_lowercase();
+        let mut temporary = None;
         let (path, lock) = match local {
             LocalWorkspace::Process => {
                 let lock = OpenOptions::new()
@@ -81,15 +84,28 @@ impl WorkspacePool {
                 lock.try_lock().map_err(|_| ErrorKind::WouldBlock)?;
                 (self.root.join("process"), Some(lock))
             }
-            LocalWorkspace::Worktree => (
-                tempfile::Builder::new()
+            LocalWorkspace::Worktree => {
+                let directory = tempfile::Builder::new()
                     .prefix("assignment-")
-                    .tempdir_in(&self.root)?
-                    .keep(),
-                None,
-            ),
+                    .tempdir_in(&self.root)?;
+                let path = directory.path().to_owned();
+                temporary = Some(directory);
+                (path, None)
+            }
         };
-        let config = if !path.join(".git").exists() {
+        let custody = lock.as_ref().map(|_| self.root.join("process-active"));
+        if let Some(marker) = &custody
+            && marker.symlink_metadata().is_ok()
+        {
+            return Err(Error::new(
+                ErrorKind::WouldBlock,
+                format!(
+                    "process checkout needs custody review at {}",
+                    path.display()
+                ),
+            ));
+        }
+        let config = if lock.is_none() || path.symlink_metadata().is_err() {
             let dir = utf8(&path)?;
             git(
                 &self.root,
@@ -105,23 +121,54 @@ impl WorkspacePool {
                 ],
             )?;
             git(&path, &["remote", "remove", "origin"])?;
-            git(&path, &["checkout", "--detach", revision, "--"])?;
+            git(&path, &["checkout", "--detach", &revision, "--"])?;
             let config = read_config(&path)?;
             if lock.is_some() {
-                fs::write(self.root.join("process-config"), &config)?;
+                let staged = tempfile::NamedTempFile::new_in(&self.root)?;
+                fs::write(staged.path(), &config)?;
+                staged.as_file().sync_all()?;
+                staged.persist_noclobber(self.root.join("process-config"))?;
+                File::open(&self.root)?.sync_all()?;
             }
             config
         } else {
-            fs::read(self.root.join("process-config"))?
+            fs::read(self.root.join("process-config")).map_err(|error| {
+                Error::new(
+                    error.kind(),
+                    format!("preserved process checkout at {}", path.display()),
+                )
+            })?
         };
         let workspace = AssignmentWorkspace {
             path,
-            revision: revision.into(),
+            revision,
             config,
             local,
             _lock: lock,
+            custody,
         };
-        workspace.verify()?;
+        workspace.verify().map_err(|error| {
+            if workspace._lock.is_some() {
+                Error::new(
+                    error.kind(),
+                    format!("preserved process checkout at {}", workspace.path.display()),
+                )
+            } else {
+                error
+            }
+        })?;
+        if let Some(marker) = &workspace.custody {
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(marker)?
+                .sync_all()?;
+            File::open(&self.root)?.sync_all()?;
+        }
+        if let Some(directory) = temporary {
+            let _ = directory.keep();
+        }
         Ok(workspace)
     }
 }
@@ -133,7 +180,16 @@ impl AssignmentWorkspace {
 
     /// Call after every assignment process has exited. Preserve changed checkouts.
     pub fn finish(self) -> io::Result<()> {
-        self.verify()?;
+        self.verify().map_err(|error| {
+            Error::new(
+                error.kind(),
+                format!("preserved checkout at {}", self.path.display()),
+            )
+        })?;
+        if let Some(marker) = &self.custody {
+            fs::remove_file(marker)?;
+            File::open(marker.parent().ok_or_else(invalid)?)?.sync_all()?;
+        }
         if matches!(self.local, LocalWorkspace::Worktree) {
             fs::remove_dir_all(self.path)?;
         }
@@ -141,7 +197,9 @@ impl AssignmentWorkspace {
     }
 
     fn verify(&self) -> io::Result<()> {
-        if read_config(&self.path)? != self.config
+        if !self.path.symlink_metadata()?.is_dir()
+            || has_empty_directory(&self.path, true)?
+            || read_config(&self.path)? != self.config
             || git(&self.path, &["ls-files", "-v", "-z"])?
                 .split(|b| *b == 0)
                 .any(|entry| !entry.is_empty() && !entry.starts_with(b"H "))
@@ -167,6 +225,21 @@ impl AssignmentWorkspace {
     }
 }
 
+fn has_empty_directory(path: &Path, root: bool) -> io::Result<bool> {
+    let mut empty = true;
+    for child in fs::read_dir(path)? {
+        let child = child?;
+        empty = false;
+        if !(root && child.file_name() == ".git")
+            && child.file_type()?.is_dir()
+            && has_empty_directory(&child.path(), false)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(empty && !root)
+}
+
 fn read_config(path: &Path) -> io::Result<Vec<u8>> {
     let directory = path.join(".git");
     if !fs::symlink_metadata(&directory)?.is_dir() {
@@ -189,6 +262,12 @@ fn read_config(path: &Path) -> io::Result<Vec<u8>> {
             return Err(invalid());
         }
     }
+    let hooks = directory.join("hooks");
+    match hooks.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() && fs::read_dir(hooks)?.next().is_none() => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        _ => return Err(invalid()),
+    }
     fs::read(config)
 }
 
@@ -205,6 +284,7 @@ fn git(path: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .current_dir(path)
         .args([
             "-c",

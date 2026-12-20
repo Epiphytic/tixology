@@ -38,7 +38,9 @@ fn process_reuse_requires_clean_exclusive_checkout() {
     assert!(pool.acquire(LocalWorkspace::Process, &rev).is_err());
     let location = first.path().to_owned();
     first.finish().unwrap();
-    let second = pool.acquire(LocalWorkspace::Process, &rev).unwrap();
+    let second = pool
+        .acquire(LocalWorkspace::Process, &rev.to_uppercase())
+        .unwrap();
     assert_eq!(second.path(), location);
     std::fs::write(location.join("pending"), "work").unwrap();
     assert!(second.finish().is_err());
@@ -121,4 +123,71 @@ fn hidden_changes_disqualify_reuse() {
     assert!(workspace.finish().is_err());
     assert!(pool.acquire(LocalWorkspace::Process, &rev).is_err());
     assert_eq!(std::fs::read_to_string(tracked).unwrap(), "pending change");
+}
+
+#[test]
+fn abandoned_checkout_is_quarantined() {
+    let repo = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        state.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    git(repo.path(), &["init"]);
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    let revision = git(repo.path(), &["rev-parse", "HEAD"]);
+    let pool = WorkspacePool::open(state.path(), repo.path()).unwrap();
+    let workspace = pool.acquire(LocalWorkspace::Process, &revision).unwrap();
+    drop(workspace);
+    assert!(pool.acquire(LocalWorkspace::Process, &revision).is_err());
+}
+
+#[test]
+fn hooks_and_empty_directories_disqualify_reuse() {
+    let repo = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+        state.path(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    git(repo.path(), &["init"]);
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "--allow-empty",
+            "-m",
+            "fixture",
+        ],
+    );
+    let revision = git(repo.path(), &["rev-parse", "HEAD"]);
+    let pool = WorkspacePool::open(state.path(), repo.path()).unwrap();
+    for name in [".git/hooks", "empty"] {
+        let workspace = pool.acquire(LocalWorkspace::Worktree, &revision).unwrap();
+        let path = workspace.path().to_owned();
+        std::fs::create_dir_all(path.join(name)).unwrap();
+        if name == ".git/hooks" {
+            std::fs::write(path.join(name).join("post-checkout"), "").unwrap();
+        }
+        assert!(workspace.finish().is_err());
+        assert!(path.join(name).is_dir());
+    }
 }
