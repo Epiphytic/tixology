@@ -56,16 +56,34 @@ pub struct EnvironmentLease {
     pub slot: u16,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentUse {
+    #[default]
+    Legacy,
+    Process,
+    Worktree,
+    Container,
+    Vm,
+}
+
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Receipt {
     lease: EnvironmentLease,
     released: bool,
+    #[serde(default)]
+    mode: EnvironmentUse,
 }
 
 #[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Registry {
     environments: std::collections::BTreeMap<String, Environment>,
     environment_receipts: Vec<Receipt>,
+    // Legacy environments have no proof of zero prior use.
+    #[serde(default)]
+    unused: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    consumed_vms: std::collections::BTreeSet<String>,
 }
 
 impl Registry {
@@ -78,6 +96,9 @@ impl Registry {
             .map_err(sql)?;
         }
         self.environments.retain(|_, env| !env.retired);
+        self.unused.retain(|id| self.environments.contains_key(id));
+        self.consumed_vms
+            .retain(|id| self.environments.contains_key(id));
         for receipt in self
             .environment_receipts
             .iter()
@@ -147,6 +168,7 @@ impl Ledger {
                 slots: spec.slots,
                 retired: false,
             };
+            data.unused.insert(result.id.clone());
             data.environments.insert(result.id.clone(), result.clone());
             Ok(result)
         })
@@ -164,6 +186,14 @@ impl Ledger {
     pub fn reserve_environment(
         &mut self,
         request: &EnvironmentReservation,
+    ) -> Result<EnvironmentLease> {
+        self.reserve_environment_for(request, EnvironmentUse::Legacy)
+    }
+
+    pub fn reserve_environment_for(
+        &mut self,
+        request: &EnvironmentReservation,
+        mode: EnvironmentUse,
     ) -> Result<EnvironmentLease> {
         if !id(&request.assignment) || request.assignment_generation == [0; 32] {
             return Err(Error::Invalid);
@@ -195,7 +225,7 @@ impl Ledger {
                 let lease = &receipt.lease;
                 if lease.assignment == request.assignment {
                     if lease.assignment_generation == request.assignment_generation {
-                        return if lease.environment == request.environment {
+                        return if lease.environment == request.environment && receipt.mode == mode {
                             Ok(lease.clone())
                         } else {
                             Err(Error::State)
@@ -209,6 +239,14 @@ impl Ledger {
                         .ok_or(Error::Storage)?;
                 }
             }
+            if data.consumed_vms.contains(&env.id)
+                || (mode == EnvironmentUse::Vm && !data.unused.contains(&env.id))
+            {
+                return Err(Error::State);
+            }
+            if matches!(mode, EnvironmentUse::Vm | EnvironmentUse::Process) && env.slots != 1 {
+                return Err(Error::Invalid);
+            }
             let slot = (!occupied).trailing_zeros() as u16;
             if slot >= env.slots || data.environment_receipts.len() >= MAX_RECEIPTS {
                 return Err(Error::Capacity);
@@ -220,11 +258,36 @@ impl Ledger {
                 assignment_generation: request.assignment_generation,
                 slot,
             };
+            data.unused.remove(&env.id);
+            if mode == EnvironmentUse::Vm {
+                data.consumed_vms.insert(env.id.clone());
+            }
             data.environment_receipts.push(Receipt {
                 lease: lease.clone(),
                 released: false,
+                mode,
             });
             Ok(lease)
+        })
+    }
+
+    /// Serialize an effect against release of the exact lease.
+    /// The bounded effect must not call the ledger recursively.
+    pub fn with_active_environment<T>(
+        &mut self,
+        lease: &EnvironmentLease,
+        mode: EnvironmentUse,
+        effect: impl FnOnce() -> T,
+    ) -> Result<T> {
+        self.inspect_environments(|registry| {
+            if !registry
+                .environment_receipts
+                .iter()
+                .any(|receipt| !receipt.released && receipt.lease == *lease && receipt.mode == mode)
+            {
+                return Err(Error::State);
+            }
+            Ok(effect())
         })
     }
 

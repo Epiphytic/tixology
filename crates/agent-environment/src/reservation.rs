@@ -6,7 +6,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tixology_agent_cache::{Cache, Key as CacheKey, Material, Prepared};
 use tixology_agent_localvm::{Container, Evidence, Guest, Hypervisor, Key, Lima, Lookup};
-use tixology_agent_provider::{EnvironmentLease, EnvironmentReservation, Ledger};
+use tixology_agent_provider::{EnvironmentLease, EnvironmentReservation, EnvironmentUse, Ledger};
 
 use crate::{AssignmentWorkspace, Isolation, WorkspacePool};
 
@@ -24,14 +24,7 @@ impl ReservedAssignment {
         request: &EnvironmentReservation,
         isolation: Isolation,
     ) -> tixology_agent_provider::Result<Self> {
-        if matches!(isolation, Isolation::Process | Isolation::Vm)
-            && ledger
-                .environment(&request.environment)?
-                .is_none_or(|env| env.slots != 1)
-        {
-            return Err(tixology_agent_provider::Error::Invalid);
-        }
-        let lease = ledger.reserve_environment(request)?;
+        let lease = ledger.reserve_environment_for(request, usage(isolation))?;
         Ok(Self {
             lease,
             request: request.clone(),
@@ -45,10 +38,7 @@ impl ReservedAssignment {
 
     /// Recheck the original reservation after a supervisor restart.
     pub fn revalidate(&self, ledger: &mut Ledger) -> tixology_agent_provider::Result<()> {
-        if ledger.reserve_environment(&self.request)? != self.lease {
-            return Err(tixology_agent_provider::Error::State);
-        }
-        Ok(())
+        ledger.with_active_environment(&self.lease, usage(self.isolation), || ())
     }
 
     fn operation(&self) -> String {
@@ -60,12 +50,19 @@ impl ReservedAssignment {
         format!("assignment-{:x}", hash.finalize())
     }
 
-    pub fn local(&self, pool: &WorkspacePool, revision: &str) -> io::Result<AssignmentWorkspace> {
-        pool.acquire_resolved(self.isolation, revision)
+    pub fn local(
+        &self,
+        ledger: &mut Ledger,
+        pool: &WorkspacePool,
+        revision: &str,
+    ) -> io::Result<AssignmentWorkspace> {
+        self.active(ledger, || pool.acquire_resolved(self.isolation, revision))
+            .map_err(io::Error::other)?
     }
 
     pub fn prepare(
         &self,
+        ledger: &mut Ledger,
         cache: &Cache,
         key: &CacheKey<'_>,
         material: &Material,
@@ -80,16 +77,35 @@ impl ReservedAssignment {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
-        cache.prepare_until(key, material, deadline, fill)
+        self.active(ledger, || {
+            cache.prepare_until(key, material, deadline, fill)
+        })
+        .map_err(io::Error::other)?
     }
 
     /// Inspect the exact already-provisioned guest. The allocation lookup must
     /// come from the trusted provider ledger.
-    pub fn vm(&self, lima: &mut Lima, lookup: &Lookup, deadline: Instant) -> Option<Box<Guest>> {
+    pub fn vm(
+        &self,
+        ledger: &mut Ledger,
+        lima: &mut Lima,
+        lookup: &Lookup,
+        deadline: Instant,
+    ) -> Option<Box<Guest>> {
         if self.isolation != Isolation::Vm {
             return None;
         }
-        self.guest(lima, lookup, deadline)
+        self.active(ledger, || self.guest(lima, lookup, deadline))
+            .ok()
+            .flatten()
+    }
+
+    fn active<T>(
+        &self,
+        ledger: &mut Ledger,
+        operation: impl FnOnce() -> T,
+    ) -> tixology_agent_provider::Result<T> {
+        ledger.with_active_environment(&self.lease, usage(self.isolation), operation)
     }
 
     fn guest(&self, lima: &mut Lima, lookup: &Lookup, deadline: Instant) -> Option<Box<Guest>> {
@@ -115,6 +131,7 @@ impl ReservedAssignment {
 
     pub fn container(
         &self,
+        ledger: &mut Ledger,
         lima: &mut Lima,
         lookup: &Lookup,
         deadline: Instant,
@@ -122,17 +139,22 @@ impl ReservedAssignment {
         if self.isolation != Isolation::Container {
             return None;
         }
-        self.guest(lima, lookup, deadline)?;
         let mut image = String::from("sha256:");
         use std::fmt::Write as _;
         for byte in self.request.compatibility.image {
             write!(image, "{byte:02x}").ok()?;
         }
-        lima.start_workspace_container(lookup, &self.operation(), &image, deadline)
+        self.active(ledger, || {
+            self.guest(lima, lookup, deadline)?;
+            lima.start_workspace_container(lookup, &self.operation(), &image, deadline)
+        })
+        .ok()
+        .flatten()
     }
 
     pub fn exec_container(
         &self,
+        ledger: &mut Ledger,
         lima: &Lima,
         lookup: &Lookup,
         expected: &Container,
@@ -142,7 +164,11 @@ impl ReservedAssignment {
         if !self.container_lookup(lookup) {
             return None;
         }
-        lima.exec_workspace(lookup, &self.operation(), expected, command, deadline)
+        self.active(ledger, || {
+            lima.exec_workspace(lookup, &self.operation(), expected, command, deadline)
+        })
+        .ok()
+        .flatten()
     }
 
     fn container_lookup(&self, lookup: &Lookup) -> bool {
@@ -153,6 +179,7 @@ impl ReservedAssignment {
 
     pub fn remove_container(
         &self,
+        ledger: &mut Ledger,
         lima: &Lima,
         lookup: &Lookup,
         expected: &Container,
@@ -161,6 +188,19 @@ impl ReservedAssignment {
         if !self.container_lookup(lookup) {
             return None;
         }
-        lima.remove_container(lookup, &self.operation(), expected, deadline)
+        self.active(ledger, || {
+            lima.remove_container(lookup, &self.operation(), expected, deadline)
+        })
+        .ok()
+        .flatten()
+    }
+}
+
+fn usage(isolation: Isolation) -> EnvironmentUse {
+    match isolation {
+        Isolation::Process => EnvironmentUse::Process,
+        Isolation::Worktree => EnvironmentUse::Worktree,
+        Isolation::Container => EnvironmentUse::Container,
+        Isolation::Vm => EnvironmentUse::Vm,
     }
 }

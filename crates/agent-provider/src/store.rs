@@ -171,6 +171,20 @@ impl Ledger {
         environments(&self.connection)
     }
 
+    pub(crate) fn inspect_environments<T>(
+        &mut self,
+        action: impl FnOnce(&crate::environment::Registry) -> Result<T>,
+    ) -> Result<T> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        load(&tx, &self.policy)?;
+        let output = action(&environments(&tx)?)?;
+        tx.commit().map_err(sql)?;
+        Ok(output)
+    }
+
     pub(crate) fn mutate_environments<T>(
         &mut self,
         action: impl FnOnce(
