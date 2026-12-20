@@ -472,9 +472,10 @@ impl Operation<'_> {
             .transpose()?;
         let mut scan = AdaptiveBuildScan::new(self.lifecycle_configured()?);
         let prerequisites: Vec<_> = graph.prerequisites().collect();
-        let mut ranked = std::collections::BTreeMap::new();
+        let mut ranked = Vec::new();
+        let mut boosted = std::collections::BTreeSet::new();
         if !prerequisites.is_empty() && !ranges.is_empty() {
-            for row in self.query(
+            for mut row in self.query(
                 READY_PREREQUISITES,
                 &[
                     json!(self.req.now),
@@ -484,18 +485,59 @@ impl Operation<'_> {
                     json!(self.now_micros),
                 ],
             )? {
-                if !self.queue_row_eligible(&row, &mut scan, Some(filter))? {
-                    continue;
-                }
                 let (id, priority) = priority_fields(&row)?;
                 let score = graph.score(id, priority)?;
-                ranked.insert(id.to_owned(), (score, row));
+                let key = score.order_key(priority);
+                let path = row["path"].as_str().ok_or_else(Failure::internal)?;
+                boosted.insert(id.to_owned());
+                if cursor_key.map_or(path > after, |cursor| {
+                    key < cursor || (key == cursor && path > after)
+                }) {
+                    row["effective_priority"] = json!(score.effective_priority);
+                    row["downstream_count"] = json!(score.downstream_count);
+                    ranked.push((key, row));
+                }
             }
+            // Pop the highest priority and first path from the end.
+            ranked.sort_unstable_by(|(a, left), (b, right)| {
+                a.cmp(b)
+                    .then_with(|| right["path"].as_str().cmp(&left["path"].as_str()))
+            });
         }
         let limit = usize::from(limit);
-        // The indexed scan can also return prerequisites already ranked above.
-        // Read past those duplicates to get a full page of other candidates.
-        let scan_limit = limit + ranked.len();
+        // Merge the indexed assigned-priority stream with the scored rows.
+        // Evaluate adaptive eligibility in final rank order, once per candidate.
+        let mut merge =
+            |mut row: Value, scan: &mut AdaptiveBuildScan, page: &mut Vec<Value>, remaining| {
+                let (id, priority) = priority_fields(&row)?;
+                let seen_in_ranked = boosted.contains(id);
+                let key = (
+                    priority == u8::MAX,
+                    if priority == u8::MAX {
+                        0
+                    } else {
+                        u64::from(priority)
+                    },
+                );
+                while ranked.last().is_some_and(|(rank, candidate)| {
+                    *rank > key
+                        || (*rank == key && candidate["path"].as_str() <= row["path"].as_str())
+                }) {
+                    let (_, candidate) = ranked.pop().ok_or_else(Failure::internal)?;
+                    if self.queue_row_eligible(&candidate, scan, Some(filter))? {
+                        page.push(candidate);
+                        if page.len() == remaining {
+                            return Ok(());
+                        }
+                    }
+                }
+                if !seen_in_ranked && self.queue_row_eligible(&row, scan, Some(filter))? {
+                    row["effective_priority"] = json!(priority);
+                    row["downstream_count"] = json!(0);
+                    page.push(row);
+                }
+                Ok(())
+            };
         let after_priority =
             cursor_key.map(|(urgent, score)| if urgent { 255 } else { score as i64 });
         let mut below = match after_priority {
@@ -506,7 +548,7 @@ impl Operation<'_> {
         let mut tasks = Vec::new();
         // Only visit occupied priority levels. The same index then seeks directly
         // to the granted path range at each level.
-        'scan: loop {
+        loop {
             let row = self
                 .query(
                     "SELECT max(priority) AS priority FROM nodes
@@ -526,13 +568,14 @@ impl Operation<'_> {
             };
             let mut remaining = &ranges[ranges.partition_point(|(_, upper)| *upper <= cursor)..];
             while let Some(((lower, upper), rest)) = remaining.split_first() {
-                let page = self.ready_range(
+                let page = self.scan_ready_range(
                     lower,
                     upper,
                     cursor,
                     priority,
-                    scan_limit - tasks.len(),
-                    (&mut scan, Some(filter)),
+                    limit - tasks.len(),
+                    &mut scan,
+                    &mut merge,
                 )?;
                 remaining = rest;
                 if page.is_empty() && !remaining.is_empty() {
@@ -553,40 +596,21 @@ impl Operation<'_> {
                         &remaining[remaining.partition_point(|(_, upper)| *upper <= path)..];
                 }
                 tasks.extend(page);
-                if tasks.len() == scan_limit {
-                    break 'scan;
+                if tasks.len() == limit {
+                    return Ok(tasks);
                 }
             }
             below = priority;
         }
-        for row in tasks {
-            let (id, priority) = priority_fields(&row)?;
-            if !ranked.contains_key(id) {
-                ranked.insert(id.to_owned(), (graph.score(id, priority)?, row));
+        while let Some((_, candidate)) = ranked.pop() {
+            if self.queue_row_eligible(&candidate, &mut scan, Some(filter))? {
+                tasks.push(candidate);
+                if tasks.len() == limit {
+                    break;
+                }
             }
         }
-        let mut matches = Vec::new();
-        for (score, mut row) in ranked.into_values() {
-            let (_, priority) = priority_fields(&row)?;
-            let key = score.order_key(priority);
-            let path = row["path"].as_str().ok_or_else(Failure::internal)?;
-            if cursor_key.map_or(path > after, |cursor| {
-                key < cursor || (key == cursor && path > after)
-            }) {
-                row["effective_priority"] = json!(score.effective_priority);
-                row["downstream_count"] = json!(score.downstream_count);
-                matches.push((key, row));
-            }
-        }
-        matches.sort_unstable_by(|(a, left), (b, right)| {
-            b.cmp(a)
-                .then_with(|| left["path"].as_str().cmp(&right["path"].as_str()))
-        });
-        Ok(matches
-            .into_iter()
-            .take(limit)
-            .map(|(_, row)| row)
-            .collect())
+        Ok(tasks)
     }
 
     pub(super) fn exact_ready_task(&self, node: &StoredNode) -> Result<bool, Failure> {
@@ -624,6 +648,38 @@ impl Operation<'_> {
         scan_and_filter: (&mut AdaptiveBuildScan, Option<&Filter>),
     ) -> Result<Vec<Value>, Failure> {
         let (scan, filter) = scan_and_filter;
+        self.scan_ready_range(
+            lower,
+            upper,
+            cursor,
+            priority,
+            limit,
+            scan,
+            &mut |row, scan, ready, _| {
+                if self.queue_row_eligible(&row, scan, filter)? {
+                    ready.push(row);
+                }
+                Ok(())
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scan_ready_range(
+        &self,
+        lower: &str,
+        upper: &str,
+        cursor: &str,
+        priority: i64,
+        limit: usize,
+        scan: &mut AdaptiveBuildScan,
+        consider: &mut impl FnMut(
+            Value,
+            &mut AdaptiveBuildScan,
+            &mut Vec<Value>,
+            usize,
+        ) -> Result<(), Failure>,
+    ) -> Result<Vec<Value>, Failure> {
         let mut ready = Vec::new();
         let mut after = cursor.to_owned();
         let mut batch = limit;
@@ -650,11 +706,9 @@ impl Operation<'_> {
                     .to_owned();
             }
             for row in page {
-                if self.queue_row_eligible(&row, scan, filter)? {
-                    ready.push(row);
-                    if ready.len() == limit {
-                        return Ok(ready);
-                    }
+                consider(row, scan, &mut ready, limit)?;
+                if ready.len() == limit {
+                    return Ok(ready);
                 }
             }
             if !filled {
@@ -1782,6 +1836,41 @@ mod tests {
         let steps = db.steps.get();
         eprintln!("claim queue candidate: {steps} VM steps");
         steps
+    }
+
+    #[test]
+    fn ready_queue_checks_only_ranked_contenders_against_adaptive_bound() {
+        let db = queue_fixture();
+        db.conn.execute_batch(
+            "UPDATE nodes SET priority = 200 WHERE id = 'target';
+             WITH RECURSIVE numbers(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 520)
+             INSERT INTO nodes (id, path, title, priority, accepted_at)
+             SELECT printf('root-%04d', i), printf('/task/scope/root-%04d/', i), 'Root', 10, 1 FROM numbers;
+             INSERT INTO edges (from_id,to_id,kind)
+             SELECT 'target', id, 'depends_on' FROM nodes WHERE id LIKE 'root-%';
+             INSERT INTO nodes(id,path,title,priority,accepted_at)
+             VALUES ('urgent','/task/scope/z-urgent/','Urgent',255,1);",
+        ).unwrap();
+        let request = Request {
+            method: "GET".into(),
+            route: "/tasks/ready".into(),
+            body: vec![],
+            principal: "caller".into(),
+            event_id: String::new(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &request, "", 10_000_000);
+        let filter = Filter::new(&op, None).unwrap();
+        let first = op.ready_queue("", 2, &filter).unwrap();
+        assert_eq!(first[0]["id"], "urgent");
+        assert_eq!(first[1]["id"], "root-0001");
+        let second = op
+            .ready_queue("/task/scope/root-0001/", 2, &filter)
+            .unwrap();
+        assert_eq!(second[0]["id"], "root-0002");
+        assert_eq!(second[1]["id"], "root-0003");
     }
 
     fn seed_tasks(db: &mut MeasuredDb, prefix: &str, size: u32, open: bool) {
