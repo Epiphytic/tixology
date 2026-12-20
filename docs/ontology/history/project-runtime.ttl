@@ -1083,21 +1083,23 @@ tx:launchdStartupLockIsolationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:projectEnvironmentsChange .
 
-tx:projectEnvironmentsChange a tx:Change ;
-    rdfs:label "Manage project environments for trusted assignments" ;
+tx:projectEnvironmentsChange a tx:PullRequest ;
+    rdfs:label "feat(agents): reserve reusable environments and prepare isolated Lima workers" ;
+    tx:number 586 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/586> ;
     tx:workItem "plan-ed44906a5b26c83a0064d19bb7b9ba59aba4c56f6a40cdcb0880b8c64d6a92e4",
         "plan-2a1050b959c105c2563ecde9398ea6e25755caf11b07a0cfd07d2bd73013acea",
         "plan-4ce41b3a721f5bafd9fd3122e02ce622116b4c61e188dd3fdd5194b311b095e4" ;
     tx:follows tx:managedLocalVmWorkersChange, tx:assignmentIsolationPolicyChange, tx:managedAgentPoolChange ;
     tx:affects tx:managedLimaTransport, tx:managedLocalVmWorkers, tx:managedCapacityProviders, tx:managedEnvironmentRegistry, tx:managedAgentPool, tx:managedPreparationCache, tx:repositoryOntologies ;
     rdfs:comment "Add the Lima VZ transport, guest container controls, environment registry, pool assignment generation and verified preparation cache. Update both graphs and record the merge of PR 585." ;
-    tx:verification "The live Lima test recovered a guest after loss of the create response and a controller restart. Rootless Podman creation, inspection and removal passed. The test stopped and deleted the guest. Eight preparation cache tests passed." ;
+    tx:verification "The live Lima test discarded the create response and restarted the controller. Repeated lookups confirmed the guest boot marker with a five-second budget per call. Rootless Podman creation, inspection and removal passed. The test stopped and deleted the guest. Eight preparation cache tests passed. The registry profile rotated 257 environments and completed 8,193 reservation and release cycles. After reopening the ledger, the test confirmed rejection of the oldest assignment replay." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-provider/src/environment.rs>,
         <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-provider/tests/provider.rs>,
         <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-pool/tests/durability.rs>,
         <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-cache/tests/reuse.rs>,
         <https://github.com/Epiphytic/tixology/blob/2344f4a1381bc5417a514ccf247f68f9ffbc656c/crates/agent-localvm/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/afe7715dff247c65125a301544f1439c72b9fdaa/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a2c0c0d0611dc37ddb4d82097b1129af5964c3b5/crates/agent-localvm/src/lima.rs>,
         <https://github.com/Epiphytic/tixology/blob/afe7715dff247c65125a301544f1439c72b9fdaa/crates/agent-localvm/src/model.rs> .
 
 tx:requireExplicitLimaNetwork a tx:Decision ;
@@ -1105,7 +1107,7 @@ tx:requireExplicitLimaNetwork a tx:Decision ;
     tx:recordedIn tx:projectEnvironmentsChange ;
     tx:affects tx:managedLimaTransport, tx:managedLocalVmWorkers ;
     rdfs:comment "Outbound guest access and LAN access remain possible. Refuse a stronger network requirement even when the container itself has no network." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/afe7715dff247c65125a301544f1439c72b9fdaa/crates/agent-localvm/src/lima.rs> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a2c0c0d0611dc37ddb4d82097b1129af5964c3b5/crates/agent-localvm/src/lima.rs> .
 
 tx:separateEnvironmentAndAssignmentCustody a tx:Decision ;
     rdfs:label "Keep reusable material and environment identity separate from claim authority" ;
