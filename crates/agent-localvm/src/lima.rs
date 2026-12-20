@@ -7,6 +7,7 @@ use crate::{Error, Isolation, Network, Result};
 /// Build a Lima 2.3 VZ instance description for an Apple Silicon host.
 /// The caller supplies a private, verified image snapshot. Do not use this
 /// profile for a job that requires disconnected or mutually isolated guests.
+/// Host LAN services and outbound network destinations remain reachable.
 pub fn lima_vz_config(image: &Path, isolation: &Isolation) -> Result<Value> {
     let image = image
         .to_str()
@@ -120,6 +121,10 @@ use crate::{
 
 /// One trusted supervisor-owned instance namespace. Direct limactl mutations
 /// in this namespace bypass the transport's operation lock and are unsupported.
+/// An interrupted operation with a create intent and no instance stamp needs
+/// operator reconciliation. Preserve the record and VM directory. Confirm
+/// that the original create process has exited and match the owner, operation,
+/// and Lima machine identity before stopping or removing an ambiguous VM.
 pub struct Lima {
     binary: PathBuf,
     root: PathBuf,
@@ -232,6 +237,34 @@ impl Lima {
 
     fn record_dir(&self, id: &str) -> PathBuf {
         self.root.join("records").join(id)
+    }
+
+    /// Recover only local staging files written before limactl could start.
+    fn clear_staging(&self, id: &str, deadline: Instant) -> Option<()> {
+        let record = self.record_dir(id);
+        if !fs::symlink_metadata(&record).ok()?.is_dir()
+            || fs::symlink_metadata(self.root.join("vm").join(id)).is_ok()
+            || self.status(id, deadline)?.is_some()
+        {
+            return None;
+        }
+        let template = format!("{id}.yaml");
+        let mut staged = Vec::new();
+        for entry in fs::read_dir(&record).ok()? {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file()
+                || !matches!(entry.file_name().to_str()?, "base.qcow2" | "owner.json")
+                    && entry.file_name() != template.as_str()
+            {
+                return None;
+            }
+            staged.push(entry.path());
+        }
+        for path in staged {
+            fs::remove_file(path).ok()?;
+        }
+        fs::remove_dir(&record).ok()?;
+        File::open(record.parent()?).ok()?.sync_all().ok()
     }
 
     fn owner(&self, id: &str) -> Option<Owner> {
@@ -399,7 +432,10 @@ impl Hypervisor for Lima {
         };
         let record = self.record_dir(&id);
         if record.exists() {
-            return self.observe(&lookup, deadline);
+            if let Some(found) = self.observe(&lookup, deadline) {
+                return Some(found);
+            }
+            self.clear_staging(&id, deadline)?;
         }
         if self.status(&id, deadline)?.is_some() || self.root.join("vm").join(&id).exists() {
             return None;
@@ -425,6 +461,10 @@ impl Hypervisor for Lima {
         )?;
         let template = record.join(format!("{id}.yaml"));
         write_new(&template, &serde_json::to_vec(&config).ok()?)?;
+        // Once this intent is durable, a missing or unmarked instance can
+        // reflect a limactl process that is still running after a crash.
+        // Preserve both record and instance for an operator to reconcile.
+        write_new(&record.join("creating"), request.token.as_bytes())?;
         self.run(
             &["create", "--tty=false", "--name", &id, template.to_str()?],
             deadline,
@@ -799,4 +839,42 @@ impl Lima {
         self.podman(&guest.identity.id, &["rm", &current.id], deadline)?;
         Some(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn retries_pre_create_staging_and_preserves_ambiguous_state() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let host = Lima::open(
+        "/usr/bin/true".into(),
+        temp.path().canonicalize().unwrap(),
+        "tester".into(),
+    )
+    .unwrap();
+    let id = "tix-123";
+    let record = host.record_dir(id);
+    fs::create_dir(&record).unwrap();
+    fs::write(record.join("base.qcow2"), "incomplete").unwrap();
+    assert_eq!(
+        host.clear_staging(id, Instant::now() + Duration::from_secs(1)),
+        Some(())
+    );
+    assert!(!record.exists());
+
+    fs::create_dir(&record).unwrap();
+    fs::write(record.join("creating"), "").unwrap();
+    assert_eq!(
+        host.clear_staging(id, Instant::now() + Duration::from_secs(1)),
+        None
+    );
+    assert!(record.join("creating").is_file());
+    fs::remove_file(record.join("creating")).unwrap();
+    fs::create_dir(host.root.join("vm").join(id)).unwrap();
+    assert_eq!(
+        host.clear_staging(id, Instant::now() + Duration::from_secs(1)),
+        None
+    );
+    assert!(host.root.join("vm").join(id).is_dir());
 }
