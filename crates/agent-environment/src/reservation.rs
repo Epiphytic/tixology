@@ -43,6 +43,14 @@ impl ReservedAssignment {
         &self.lease
     }
 
+    /// Recheck the original reservation after a supervisor restart.
+    pub fn revalidate(&self, ledger: &mut Ledger) -> tixology_agent_provider::Result<()> {
+        if ledger.reserve_environment(&self.request)? != self.lease {
+            return Err(tixology_agent_provider::Error::State);
+        }
+        Ok(())
+    }
+
     fn operation(&self) -> String {
         let mut hash = Sha256::new();
         hash.update(b"tixology/environment/assignment/v1\0");
@@ -123,6 +131,26 @@ impl ReservedAssignment {
         lima.start_workspace_container(lookup, &self.operation(), &image, deadline)
     }
 
+    pub fn exec_container(
+        &self,
+        lima: &Lima,
+        lookup: &Lookup,
+        expected: &Container,
+        command: &[&str],
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
+        if !self.container_lookup(lookup) {
+            return None;
+        }
+        lima.exec_workspace(lookup, &self.operation(), expected, command, deadline)
+    }
+
+    fn container_lookup(&self, lookup: &Lookup) -> bool {
+        self.isolation == Isolation::Container
+            && matches!(&lookup.key, Key::Guest(id) if *id == self.lease.environment)
+            && lookup.owner.project == self.request.compatibility.project
+    }
+
     pub fn remove_container(
         &self,
         lima: &Lima,
@@ -130,9 +158,7 @@ impl ReservedAssignment {
         expected: &Container,
         deadline: Instant,
     ) -> Option<()> {
-        if self.isolation != Isolation::Container
-            || !matches!(&lookup.key, Key::Guest(id) if *id == self.lease.environment)
-        {
+        if !self.container_lookup(lookup) {
             return None;
         }
         lima.remove_container(lookup, &self.operation(), expected, deadline)
