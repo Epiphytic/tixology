@@ -65,10 +65,8 @@ mod secrets;
 mod task_claim_review;
 mod task_detached_review;
 mod task_handoffs;
-mod task_progress;
-// Consumed by queue ranking in the following phase tickets.
-#[allow(dead_code)]
 mod task_priority;
+mod task_progress;
 mod task_resolution;
 mod task_revisions;
 mod ticket_duplicates;
