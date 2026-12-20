@@ -603,7 +603,23 @@ tx:managedKubernetesWorkers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-kubernetes/tests/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedAssignmentWorkspaces a tx:Capability ;
+    rdfs:label "Prepare an isolated workspace for a reserved assignment" ;
+    tx:partOf tx:managedEnvironmentRegistry ;
+    rdfs:seeAlso tx:assignmentIsolationPolicy, tx:managedPreparationCache, tx:managedLimaTransport,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/README.md> ;
+    rdfs:comment "Reserve the exact environment and assignment generations for the resolved isolation level. Require a single slot for process or VM isolation. The supervisor must revalidate the lease after restart and retain it until process exit and verified cleanup. Match the project, trust domain, toolchain and dependency digest before cache preparation." ;
+    rdfs:comment "Use independent Git clones at the pinned revision for worktree isolation. Lock the process checkout for exclusive reuse. An active custody marker blocks reuse after interruption. Verify the revision, configuration, index and working files on acquisition and finish. Reject submodules, hidden changes, ignored files and empty directories. Preserve changed checkouts for review. Remove a clean assignment clone or clear the process marker after verification." ;
+    rdfs:comment "Use the exact guest ID and project for a ready guest. Check the VM image against the reservation for VM isolation. For container isolation use the reserved image and an operation derived from the assignment and environment generations. Check the exact container before command execution or removal." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/tests/workspace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/tests/reservation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
+
 tx:managedEnvironmentRegistry a tx:Capability ;
+    rdfs:seeAlso tx:managedAssignmentWorkspaces ;
     rdfs:label "Reserve compatible environment slots across assignments" ;
     tx:partOf tx:managedCapacityProviders ;
     rdfs:seeAlso tx:managedAgentPool, tx:assignmentIsolationPolicy,
@@ -630,7 +646,7 @@ tx:managedLimaTransport a tx:Capability ;
     tx:partOf tx:managedLocalVmWorkers ;
     rdfs:comment "Use Lima 2.3 VZ on Apple Silicon with a pinned guest image, explicit trusted NAT and no host mounts. Disable host loopback, SSH agent forwarding, proxy propagation and automatic port forwarding. The guest can reach the LAN and external network. Reject this transport for disconnected or isolated network requests." ;
     rdfs:comment "Use the owner and create token to recover a guest after a lost response. Check the stored owner and instance identity before control operations. Report readiness only for a running guest when a shell probe confirms that /run/lima-boot-done is nonempty. Repeat lookups with the original token if boot exceeds the five-second provider call budget. Confirm a stopped guest before deletion. Preserve ambiguous state for reconciliation." ;
-    rdfs:comment "Check for rootless Podman before starting a container in an unexpired guest. Use a preloaded image ID, a read-only root filesystem, no network and no mounts. Check the operation label and container ID before removal." ;
+    rdfs:comment "Check for rootless Podman before starting a container in an unexpired guest. Use a preloaded image ID, a read-only root filesystem, no network and no host mounts. A workspace container adds a writable 256 MiB tmpfs at /workspace. Require an absolute program path for commands in this directory. Check the operation label and container ID before execution or removal." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/model.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
