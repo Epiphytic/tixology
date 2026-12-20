@@ -4201,7 +4201,9 @@ tx:history tx:includes tx:phaseRelease1450AfterEnrollmentRecovery .
 
 tx:phaseRelease1450AfterEnrollmentRecovery a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.45.0 with worktree enrollment recovery" ;
-    tx:number 583 ; tx:state "open" ;
+    tx:number 583 ; tx:state "merged" ;
+    tx:mergeCommit commit:7dc4499730c5031331e68bc21787f805f77dbfad ;
+    tx:mergedAt "2026-12-19T02:09:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/583> ;
     tx:supersedes tx:phaseRelease1450AfterHandoffAndStartupFixes ;
     tx:follows tx:worktreeEnrollmentGenerationChange, tx:codeSearchCoarseChangeTimeChange ;

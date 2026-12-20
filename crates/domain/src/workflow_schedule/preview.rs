@@ -28,6 +28,17 @@ struct Listener {
     seconds: i64,
 }
 
+type CandidateRank<'a> = (
+    bool,
+    i64,
+    bool,
+    Reverse<u8>,
+    bool,
+    Reverse<(bool, u64)>,
+    i64,
+    &'a str,
+);
+
 struct Candidate {
     row: Value,
     queued_at: i64,
@@ -35,6 +46,7 @@ struct Candidate {
     started: bool,
     recovery: bool,
     stage: ScheduleStage,
+    priority: (bool, u64),
     path: String,
 }
 
@@ -61,7 +73,7 @@ impl ScheduleStage {
 }
 
 impl Candidate {
-    fn rank(&self, now: i64, aging: i64) -> (bool, i64, bool, Reverse<u8>, bool, i64, &str) {
+    fn rank(&self, now: i64, aging: i64) -> CandidateRank<'_> {
         let aged = now.saturating_sub(self.queued_at) >= aging;
         if aged {
             (
@@ -70,6 +82,7 @@ impl Candidate {
                 false,
                 Reverse(0),
                 false,
+                Reverse((false, 0)),
                 self.accepted_at,
                 &self.path,
             )
@@ -80,6 +93,7 @@ impl Candidate {
                 !self.recovery,
                 Reverse(self.stage.downstream()),
                 !self.started,
+                Reverse(self.priority),
                 self.accepted_at,
                 &self.path,
             )
@@ -269,6 +283,7 @@ impl Operation<'_> {
         let mut candidates = Vec::new();
         let mut alerts = Vec::new();
         let rows = self.schedule_candidate_rows(phase, task_filter, worker_filter.is_some())?;
+        let priorities = self.task_priority_graph()?;
         for row in rows {
             let task = row["id"].as_str().ok_or_else(Failure::internal)?;
             let path = row["path"].as_str().ok_or_else(Failure::internal)?;
@@ -300,6 +315,7 @@ impl Operation<'_> {
                 continue;
             }
             let projection = self.read_workflow(task)?;
+            let mut priority = None;
             for step in projection["steps"].as_array().into_iter().flatten() {
                 let Some(stage) = ScheduleStage::from_step(step) else {
                     continue;
@@ -322,9 +338,17 @@ impl Operation<'_> {
                 let accepted_at = row["accepted_at"].as_i64().ok_or_else(Failure::internal)?;
                 let started = !row["started_at"].is_null();
                 let recovery = self.schedule_recovery(task, role, step, &projection)?;
+                let assigned = serde_json::from_value::<u8>(row["priority"].clone())
+                    .map_err(|_| Failure::internal())?;
+                if priority.is_none() {
+                    priority = Some(priorities.score(task, assigned)?);
+                }
+                let score = priority.as_ref().ok_or_else(Failure::internal)?;
                 candidates.push(Candidate {
                     row: json!({"task_id": task, "stage": stage.name(), "queued_at": queued_at,
                         "accepted_at": accepted_at, "phase_started": started,
+                        "assigned_priority": assigned, "effective_priority": score.effective_priority,
+                        "downstream_count": score.downstream_count,
                         "workflow_digest": projection["workflow"]["digest"],
                         "work_revision": projection["work_revision"], "step": step,
                         "claim_role": role, "expected_state": projection["workflow"]["state"]}),
@@ -333,6 +357,7 @@ impl Operation<'_> {
                     started,
                     recovery,
                     stage,
+                    priority: score.order_key(assigned),
                     path: path.to_owned(),
                 });
             }
@@ -354,7 +379,7 @@ impl Operation<'_> {
         include_scope: bool,
     ) -> Result<Vec<Value>, Failure> {
         let rows = self.query(
-            "SELECT node.id, node.path, node.accepted_at, pin.state,
+            "SELECT node.id, node.path, node.accepted_at, node.priority, pin.state,
                     CASE WHEN ?4 THEN node.document ELSE 'null' END AS document,
                     coalesce((SELECT max(recorded_at) FROM workflow_working_role_events WHERE task_id = node.id),
                              (SELECT max(recorded_at) FROM workflow_transition_receipts WHERE task_id = node.id),
@@ -388,6 +413,7 @@ impl Operation<'_> {
             .ok_or_else(Failure::internal)?
             * MICROS;
         let mut candidates = Vec::new();
+        let priorities = self.task_priority_graph()?;
         for row in self.schedule_candidate_rows(phase, None, true)? {
             let task = row["id"].as_str().ok_or_else(Failure::internal)?;
             let path = row["path"].as_str().ok_or_else(Failure::internal)?;
@@ -405,6 +431,9 @@ impl Operation<'_> {
             }
             let queued_at = row["queued_at"].as_i64().ok_or_else(Failure::internal)?;
             let accepted_at = row["accepted_at"].as_i64().ok_or_else(Failure::internal)?;
+            let assigned = serde_json::from_value::<u8>(row["priority"].clone())
+                .map_err(|_| Failure::internal())?;
+            let score = priorities.score(task, assigned)?;
             candidates.push(Candidate {
                 row: json!({"id": task, "scope": super::adaptive::task_scope(&row["document"])?}),
                 queued_at,
@@ -412,6 +441,7 @@ impl Operation<'_> {
                 started: !row["started_at"].is_null(),
                 recovery,
                 stage: ScheduleStage::Build,
+                priority: score.order_key(assigned),
                 path: path.to_owned(),
             });
         }
@@ -518,6 +548,7 @@ mod tests {
             started,
             recovery: false,
             stage,
+            priority: (false, 10),
             path: path.into(),
         }
     }
@@ -556,5 +587,25 @@ mod tests {
         let later = candidate("/task/0", ScheduleStage::Build, true, 4, 6);
         assert!(first.rank(9, aging) < second.rank(9, aging));
         assert!(second.rank(9, aging) < later.rank(9, aging));
+    }
+    #[test]
+    fn priority_ranks_within_existing_schedule_cohorts() {
+        let mut first = candidate("/task/first/", ScheduleStage::Build, false, 1, 95);
+        let mut second = candidate("/task/second/", ScheduleStage::Build, false, 2, 95);
+        first.priority = (false, 340);
+        second.priority = (true, 0);
+        assert!(second.rank(100, 10) < first.rank(100, 10));
+        first.started = true;
+        assert!(first.rank(100, 10) < second.rank(100, 10));
+        first.started = false;
+        first.recovery = true;
+        assert!(first.rank(100, 10) < second.rank(100, 10));
+        first.recovery = false;
+        first.stage = ScheduleStage::Review;
+        assert!(first.rank(100, 10) < second.rank(100, 10));
+        first.stage = ScheduleStage::Build;
+        first.queued_at = 90;
+        assert!(first.rank(100, 10) < second.rank(100, 10));
+        assert!(first.rank(105, 10) < second.rank(105, 10));
     }
 }

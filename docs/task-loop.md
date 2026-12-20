@@ -51,7 +51,7 @@ JSON
 
 Tix creation, assignment, and all requested grants commit together. A retry can reuse the same idempotency key and request bytes with a fresh signature. Change the idempotency key for a different operation. The child can use its own grants as parents to assign work under `/task/parser/csv/` and pass on the relevant spec context.
 
-Task priority is an integer from 0 to 255. New and existing tix default to 100. Set `priority` on task creation or on the nested task in a handoff. To reprioritize a tix, send a priority-only update with its current node version. This leaves any live lease and work revision in place. A pending work revision must be acknowledged or withdrawn first.
+Task priority is an integer from 0 to 255. The default priority for a new tix is 10. An upgrade preserves all stored priorities. A finding that inherits its parent priority keeps that value. A new imported tix gets the default. An import update preserves the stored priority. A proposal without a priority gets the default at approval. Set `priority` on task creation or on the nested task in a handoff. To reprioritize a tix, send a priority-only update with its current node version. This leaves any live lease and work revision in place. A pending work revision must be acknowledged or withdrawn first.
 
 ```sh
 tix request PATCH /nodes/csv --json - <<'JSON'
@@ -75,7 +75,17 @@ tixology complete csv
 unset TIXOLOGY_LEASE_TOKEN
 ```
 
-`claim-next` combines selection and checkout. The server first resumes the signer's oldest eligible live claim. For new work, it selects eligible tix by descending priority and breaks ties by ascending canonical path. Dependencies, phase prerequisites, assignment, and branch permissions still govern eligibility. `ready` lists work in the same order. To continue after a page of 100, pass its last tix path to `ready --after`. The cursor uses that tix's current priority, so reprioritization between requests can move entries across the page boundary. For a path that is missing or outside the caller's queue scope, the server lists eligible results after that path in priority order. Renew before the deadline. Expiry and reassignment invalidate the token. A later claim returns a fresh one. Revoking a grant or key, or recovering the project roots, releases affected leases immediately when the owner loses claim access. Another live claim grant covering the tix keeps the lease active.
+`claim-next` combines selection and checkout. The server first resumes the signer's oldest eligible live claim. For new work, the server checks eligibility before it selects a tix.
+
+1. Tix with an assigned priority of 255 come first. A calculated priority cannot give a tix this position.
+2. For each other tix, the server adds the assigned priorities of all distinct unfinished tix that depend on it. It follows direct and indirect unsatisfied `depends_on` edges through readable tix only. It counts each dependent once per candidate. The effective priority is the larger of this sum and the assigned priority.
+3. The server selects the highest effective priority in the second group. It uses ascending canonical path for ties in each group.
+
+For example, a tix blocks two tix with priorities 60 and 70. Both block the same tix with priority 100. The sum is 230. An independent tix at 240 comes first. An assigned priority of 255 also takes precedence over a sum of 1,200. A prerequisite of a 255 tix gets its numeric contribution only.
+
+Use `tix ready --explain` to see `assigned_priority`, `effective_priority` and `downstream_count`. The calculation does not change the assigned priority. Each graph snapshot permits 10,000 visible open dependency edges and 200,000 edge visits. If a calculation exceeds a limit, the request returns HTTP 503. The server does not use a partial sum.
+
+Dependencies, phase prerequisites, assignment, and branch permissions still govern eligibility. `ready` lists work in the same order. To continue after a page of 100, pass its last tix path to `ready --after`. The cursor uses the current rank of that tix. A change to a priority or a dependency between requests can move tix across the page boundary. Restart from the first page if you need the new order. For a path that is missing or outside the caller's queue scope, the server lists eligible results after that path in priority order. Renew before the deadline. Expiry and reassignment invalidate the token. A later claim returns a fresh one. Revoking a grant or key, or recovering the project roots, releases affected leases immediately when the owner loses claim access. Another live claim grant covering the tix keeps the lease active.
 
 When editing a specification or appending history on behalf of a tix, include `task_id` and `lease_token` in the mutation. The server checks the tix lease and the permission on the destination branch in the same transaction.
 

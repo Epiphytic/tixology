@@ -706,7 +706,7 @@ def check_workflow_and_priority_upgrades(config, state, database, signer):
         check(port, "POST", "/projects/demo/phases", 201,
               {"id": "upgrade-phase", "path": "/task/upgrade/"}, signer=signer)
         check(port, "POST", "/projects/demo/nodes", 201,
-              {"id": "upgrade-pin", "path": "/task/upgrade/pin/", "title": "Stored pin"}, signer=signer)
+              {"id": "upgrade-pin", "path": "/task/upgrade/pin/", "title": "Stored pin", "priority": 100}, signer=signer)
         pin = "/projects/demo/tasks/upgrade-pin"
         digest = "a23e82757619c128e391360eac49c0105d5c7f0a9de81d1e2aafba3b420bba4c"
         check(port, "POST", f"{pin}/accept", 409, {"workflow_digest": digest}, signer=signer)

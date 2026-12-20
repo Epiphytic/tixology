@@ -57,13 +57,8 @@ macro_rules! task_dependency_gate {
 }
 pub(super) use task_dependency_gate;
 
-const READY_TASKS: &str = concat!(
-    "
-SELECT n.id, n.path, n.title, n.document, n.version, n.priority, s.assignee
-FROM nodes n INDEXED BY open_task_priorities
-LEFT JOIN task_state s ON s.task_id = n.id
-WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
-  AND n.priority = ?7 AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
+macro_rules! ready_gates {
+    ($now_micros:literal) => { concat!("
   AND (s.assignee IS NULL OR s.assignee = ?2 OR EXISTS (
        SELECT 1 FROM claim_eligibility_sessions session
        WHERE session.session = ?2 AND session.worker = s.assignee AND session.revoked_event IS NULL
@@ -86,14 +81,48 @@ WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
       SELECT 1 FROM workflow_phase_members member
       JOIN workflow_phase_schedule_policy policy USING (phase_id)
       JOIN workflow_schedule_phase_leases lease USING (phase_id)
-      WHERE member.task_id = n.id AND lease.expires_at > ?8
+      WHERE member.task_id = n.id AND lease.expires_at > ", $now_micros, "
       GROUP BY policy.phase_id
       HAVING count(*) >= policy.parallelism OR sum(lease.stage = 'build') >= policy.build_limit
   )
   AND ",
     task_dependency_gate!(),
+    "") };
+}
+
+const READY_TASKS: &str = concat!(
+    "
+SELECT n.id, n.path, n.title, n.document, n.version, n.priority, s.assignee
+FROM nodes n INDEXED BY open_task_priorities
+LEFT JOIN task_state s ON s.task_id = n.id
+WHERE n.task_open = 1 AND substr(n.path, 1, 6) = '/task/'
+  AND n.priority = ?7 AND n.path >= ?3 AND n.path < ?4 AND n.path != ?5
+",
+    ready_gates!("?8"),
     " ORDER BY n.path LIMIT ?6"
 );
+
+const READY_PREREQUISITES: &str = concat!(
+    "SELECT n.id, n.path, n.title, n.document, n.version, n.priority, s.assignee
+     FROM json_each(?3) ids CROSS JOIN nodes n ON n.id = ids.value
+     LEFT JOIN task_state s ON s.task_id = n.id
+     WHERE n.task_open = 1 AND EXISTS (
+         SELECT 1 FROM json_each(?4) bounds
+         WHERE n.path >= json_extract(bounds.value, '$[0]')
+           AND n.path < json_extract(bounds.value, '$[1]')
+     ) ",
+    ready_gates!("?5"),
+    " ORDER BY n.path",
+);
+
+fn priority_fields(row: &Value) -> Result<(&str, u8), Failure> {
+    let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+    let priority = row["priority"]
+        .as_u64()
+        .and_then(|n| u8::try_from(n).ok())
+        .ok_or_else(Failure::internal)?;
+    Ok((id, priority))
+}
 
 #[derive(Deserialize)]
 struct QueueGrant {
@@ -376,14 +405,12 @@ impl Operation<'_> {
             return Ok(Vec::new());
         }
 
-        let after_priority = if branches.iter().any(|branch| after.starts_with(branch)) {
+        let cursor_node = if branches.iter().any(|branch| after.starts_with(branch)) {
             self.query(
-                "SELECT priority FROM nodes WHERE path = ?1",
+                "SELECT id, priority FROM nodes WHERE path = ?1",
                 &[json!(after)],
             )?
             .pop()
-            .map(|row| row["priority"].as_i64().ok_or_else(Failure::internal))
-            .transpose()?
         } else {
             None
         };
@@ -426,9 +453,99 @@ impl Operation<'_> {
             }
         }
         let ranges = eligible;
-        let mut below = after_priority.unwrap_or(i64::from(u8::MAX)) + 1;
-        let mut tasks = Vec::new();
+        // Keep grant processing on the indexed queue path when there are
+        // no dependency edges to score.
+        let graph = if self
+            .query("SELECT 1 FROM edges WHERE kind = 'depends_on' LIMIT 1", &[])?
+            .is_empty()
+        {
+            crate::task_priority::TaskPriorityGraph::default()
+        } else {
+            self.task_priority_graph()?
+        };
+        let cursor_key = cursor_node
+            .as_ref()
+            .map(|row| {
+                let (id, priority) = priority_fields(row)?;
+                Ok::<_, Failure>(graph.score(id, priority)?.order_key(priority))
+            })
+            .transpose()?;
         let mut scan = AdaptiveBuildScan::new(self.lifecycle_configured()?);
+        let prerequisites: Vec<_> = graph.prerequisites().collect();
+        let mut ranked = Vec::new();
+        let mut boosted = std::collections::BTreeSet::new();
+        if !prerequisites.is_empty() && !ranges.is_empty() {
+            for mut row in self.query(
+                READY_PREREQUISITES,
+                &[
+                    json!(self.req.now),
+                    json!(self.req.principal),
+                    json!(json!(prerequisites).to_string()),
+                    json!(json!(ranges).to_string()),
+                    json!(self.now_micros),
+                ],
+            )? {
+                let (id, priority) = priority_fields(&row)?;
+                let score = graph.score(id, priority)?;
+                let key = score.order_key(priority);
+                let path = row["path"].as_str().ok_or_else(Failure::internal)?;
+                boosted.insert(id.to_owned());
+                if cursor_key.map_or(path > after, |cursor| {
+                    key < cursor || (key == cursor && path > after)
+                }) {
+                    row["effective_priority"] = json!(score.effective_priority);
+                    row["downstream_count"] = json!(score.downstream_count);
+                    ranked.push((key, row));
+                }
+            }
+            // Pop the highest priority and first path from the end.
+            ranked.sort_unstable_by(|(a, left), (b, right)| {
+                a.cmp(b)
+                    .then_with(|| right["path"].as_str().cmp(&left["path"].as_str()))
+            });
+        }
+        let limit = usize::from(limit);
+        // Merge the indexed assigned-priority stream with the scored rows.
+        // Evaluate adaptive eligibility in final rank order, once per candidate.
+        let mut merge =
+            |mut row: Value, scan: &mut AdaptiveBuildScan, page: &mut Vec<Value>, remaining| {
+                let (id, priority) = priority_fields(&row)?;
+                let seen_in_ranked = boosted.contains(id);
+                let key = (
+                    priority == u8::MAX,
+                    if priority == u8::MAX {
+                        0
+                    } else {
+                        u64::from(priority)
+                    },
+                );
+                while ranked.last().is_some_and(|(rank, candidate)| {
+                    *rank > key
+                        || (*rank == key && candidate["path"].as_str() <= row["path"].as_str())
+                }) {
+                    let (_, candidate) = ranked.pop().ok_or_else(Failure::internal)?;
+                    if self.queue_row_eligible(&candidate, scan, Some(filter))? {
+                        page.push(candidate);
+                        if page.len() == remaining {
+                            return Ok(());
+                        }
+                    }
+                }
+                if !seen_in_ranked && self.queue_row_eligible(&row, scan, Some(filter))? {
+                    row["effective_priority"] = json!(priority);
+                    row["downstream_count"] = json!(0);
+                    page.push(row);
+                }
+                Ok(())
+            };
+        let after_priority =
+            cursor_key.map(|(urgent, score)| if urgent { 255 } else { score as i64 });
+        let mut below = match after_priority {
+            Some(priority) if cursor_key.is_some_and(|key| key.0) => priority + 1,
+            Some(priority) => priority.min(254) + 1,
+            None => 256,
+        };
+        let mut tasks = Vec::new();
         // Only visit occupied priority levels. The same index then seeks directly
         // to the granted path range at each level.
         loop {
@@ -451,13 +568,14 @@ impl Operation<'_> {
             };
             let mut remaining = &ranges[ranges.partition_point(|(_, upper)| *upper <= cursor)..];
             while let Some(((lower, upper), rest)) = remaining.split_first() {
-                let page = self.ready_range(
+                let page = self.scan_ready_range(
                     lower,
                     upper,
                     cursor,
                     priority,
-                    usize::from(limit) - tasks.len(),
-                    (&mut scan, Some(filter)),
+                    limit - tasks.len(),
+                    &mut scan,
+                    &mut merge,
                 )?;
                 remaining = rest;
                 if page.is_empty() && !remaining.is_empty() {
@@ -478,11 +596,19 @@ impl Operation<'_> {
                         &remaining[remaining.partition_point(|(_, upper)| *upper <= path)..];
                 }
                 tasks.extend(page);
-                if tasks.len() == usize::from(limit) {
+                if tasks.len() == limit {
                     return Ok(tasks);
                 }
             }
             below = priority;
+        }
+        while let Some((_, candidate)) = ranked.pop() {
+            if self.queue_row_eligible(&candidate, &mut scan, Some(filter))? {
+                tasks.push(candidate);
+                if tasks.len() == limit {
+                    break;
+                }
+            }
         }
         Ok(tasks)
     }
@@ -522,6 +648,38 @@ impl Operation<'_> {
         scan_and_filter: (&mut AdaptiveBuildScan, Option<&Filter>),
     ) -> Result<Vec<Value>, Failure> {
         let (scan, filter) = scan_and_filter;
+        self.scan_ready_range(
+            lower,
+            upper,
+            cursor,
+            priority,
+            limit,
+            scan,
+            &mut |row, scan, ready, _| {
+                if self.queue_row_eligible(&row, scan, filter)? {
+                    ready.push(row);
+                }
+                Ok(())
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn scan_ready_range(
+        &self,
+        lower: &str,
+        upper: &str,
+        cursor: &str,
+        priority: i64,
+        limit: usize,
+        scan: &mut AdaptiveBuildScan,
+        consider: &mut impl FnMut(
+            Value,
+            &mut AdaptiveBuildScan,
+            &mut Vec<Value>,
+            usize,
+        ) -> Result<(), Failure>,
+    ) -> Result<Vec<Value>, Failure> {
         let mut ready = Vec::new();
         let mut after = cursor.to_owned();
         let mut batch = limit;
@@ -548,30 +706,9 @@ impl Operation<'_> {
                     .to_owned();
             }
             for row in page {
-                let task = row["id"].as_str().ok_or_else(Failure::internal)?;
-                if scan.can_build(self, task)?
-                    && row["path"]
-                        .as_str()
-                        .zip(row["document"].as_str())
-                        .is_some_and(|(path, document)| {
-                            self.caller_claim_eligibility(path, document)
-                                .is_ok_and(|trust| {
-                                    trust.is_some()
-                                        || row["assignee"].is_null()
-                                        || row["assignee"] == self.req.principal
-                                })
-                        })
-                    && filter.is_none_or(|filter| {
-                        row["document"]
-                            .as_str()
-                            .is_some_and(|document| filter.reason(self, document).is_none())
-                    })
-                    && (!scan.lifecycle_configured || self.lifecycle_claim_eligible(task)?)
-                {
-                    ready.push(row);
-                    if ready.len() == limit {
-                        return Ok(ready);
-                    }
+                consider(row, scan, &mut ready, limit)?;
+                if ready.len() == limit {
+                    return Ok(ready);
                 }
             }
             if !filled {
@@ -584,33 +721,56 @@ impl Operation<'_> {
         Ok(ready)
     }
 
+    fn queue_row_eligible(
+        &self,
+        row: &Value,
+        scan: &mut AdaptiveBuildScan,
+        filter: Option<&Filter>,
+    ) -> Result<bool, Failure> {
+        let task = row["id"].as_str().ok_or_else(Failure::internal)?;
+        Ok(scan.can_build(self, task)?
+            && row["path"]
+                .as_str()
+                .zip(row["document"].as_str())
+                .is_some_and(|(path, document)| {
+                    self.caller_claim_eligibility(path, document)
+                        .is_ok_and(|trust| {
+                            trust.is_some()
+                                || row["assignee"].is_null()
+                                || row["assignee"] == self.req.principal
+                        })
+                })
+            && filter.is_none_or(|filter| {
+                row["document"]
+                    .as_str()
+                    .is_some_and(|document| filter.reason(self, document).is_none())
+            })
+            && (!scan.lifecycle_configured || self.lifecycle_claim_eligible(task)?))
+    }
+
     pub(super) fn ready_tasks(&self) -> Result<Value, Failure> {
         let (after, explain, selection) =
             crate::dispatch_explanation::queue_arguments(&self.req.route, true)?;
         let filter = Filter::new(self, selection)?;
-        let tasks = self
-            .ready_queue(after, READY_PAGE_SIZE, &filter)?
-            .into_iter()
-            .map(|row| {
-                let assignee = row["assignee"].clone();
-                let node: StoredNode =
-                    serde_json::from_value(row).map_err(|_| Failure::internal())?;
-                Ok(with_state(
-                    self.visible_task_node(&node)?,
-                    assignee,
-                    "ready",
-                ))
-            })
-            .collect::<Result<Vec<_>, Failure>>()?;
-        if explain {
-            let mut explained = Vec::with_capacity(tasks.len());
-            for task in tasks {
-                let id = task["id"].as_str().ok_or_else(Failure::internal)?;
-                explained.push(
-                    json!({"task":task,"explanation":self.explain_ordinary_filtered(id, &filter)?}),
-                );
+        let mut tasks = Vec::new();
+        for row in self.ready_queue(after, READY_PAGE_SIZE, &filter)? {
+            let assignee = row["assignee"].clone();
+            let effective = row["effective_priority"].clone();
+            let downstream = row["downstream_count"].clone();
+            let node: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+            let task = with_state(self.visible_task_node(&node)?, assignee, "ready");
+            if explain {
+                let mut why = self.explain_ordinary_filtered(&node.id, &filter)?;
+                why["assigned_priority"] = json!(node.priority);
+                why["effective_priority"] = effective;
+                why["downstream_count"] = downstream;
+                tasks.push(json!({"task":task,"explanation":why}));
+            } else {
+                tasks.push(task);
             }
-            return Ok(json!({"tasks":explained}));
+        }
+        if explain {
+            return Ok(json!({"tasks":tasks}));
         }
         Ok(json!(tasks))
     }
@@ -1676,6 +1836,41 @@ mod tests {
         let steps = db.steps.get();
         eprintln!("claim queue candidate: {steps} VM steps");
         steps
+    }
+
+    #[test]
+    fn ready_queue_checks_only_ranked_contenders_against_adaptive_bound() {
+        let db = queue_fixture();
+        db.conn.execute_batch(
+            "UPDATE nodes SET priority = 200 WHERE id = 'target';
+             WITH RECURSIVE numbers(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 520)
+             INSERT INTO nodes (id, path, title, priority, accepted_at)
+             SELECT printf('root-%04d', i), printf('/task/scope/root-%04d/', i), 'Root', 10, 1 FROM numbers;
+             INSERT INTO edges (from_id,to_id,kind)
+             SELECT 'target', id, 'depends_on' FROM nodes WHERE id LIKE 'root-%';
+             INSERT INTO nodes(id,path,title,priority,accepted_at)
+             VALUES ('urgent','/task/scope/z-urgent/','Urgent',255,1);",
+        ).unwrap();
+        let request = Request {
+            method: "GET".into(),
+            route: "/tasks/ready".into(),
+            body: vec![],
+            principal: "caller".into(),
+            event_id: String::new(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &request, "", 10_000_000);
+        let filter = Filter::new(&op, None).unwrap();
+        let first = op.ready_queue("", 2, &filter).unwrap();
+        assert_eq!(first[0]["id"], "urgent");
+        assert_eq!(first[1]["id"], "root-0001");
+        let second = op
+            .ready_queue("/task/scope/root-0001/", 2, &filter)
+            .unwrap();
+        assert_eq!(second[0]["id"], "root-0002");
+        assert_eq!(second[1]["id"], "root-0003");
     }
 
     fn seed_tasks(db: &mut MeasuredDb, prefix: &str, size: u32, open: bool) {

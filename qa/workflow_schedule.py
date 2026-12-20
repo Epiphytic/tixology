@@ -201,6 +201,40 @@ def cross_stage(host, options, state, signer, package):
     return json.loads(receipt)["to_state"]
 
 
+def downstream_priority(host, options, state, signer, package):
+    with host(state, **options) as origin:
+        send = request(origin, signer)
+        seed(send, package)
+        policy(send)
+        for task in ("ordinary", "prerequisite", "urgent"):
+            enroll(send, task, package=package)
+        for task, priority in (("ordinary", 200), ("urgent", 255)):
+            send("PATCH", PROJECT + f"/nodes/{task}", {
+                "expected_version": send("GET", PROJECT + f"/nodes/{task}")["version"], "priority": priority,
+            })
+        for task in ("dependent-a", "dependent-b"):
+            send("POST", PROJECT + "/nodes", {
+                "id": task, "path": BRANCH + task + "/", "title": task, "priority": 170,
+            }, status=201)
+            send("POST", PROJECT + "/edges", {
+                "from_id": task, "to_id": "prerequisite", "kind": "depends_on",
+            }, status=201)
+        expected = ["urgent", "prerequisite", "ordinary"]
+        ready = send("GET", RELEASE, actor=3)["ready"]
+        assert [row["task_id"] for row in ready] == expected, ready
+        assert (ready[1]["assigned_priority"], ready[1]["effective_priority"],
+                ready[1]["downstream_count"]) == (10, 340, 2), ready
+        queue = PROJECT + "/workflow/dispatch?phase=release&stage=build"
+        dispatched = send("GET", queue, actor=3)["tasks"]
+        assert [row["task_id"] for row in dispatched] == expected, dispatched
+        claim = send("POST", PROJECT + "/workflow/dispatch/claim", {
+            "phase": "release", "stage": "build", "lease_seconds": 60,
+            "operation_key": "priority-claim",
+        }, actor=3)
+        assert claim["task_id"] == "urgent", claim
+        return expected
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-bin", required=True, type=Path)
@@ -222,6 +256,7 @@ def main():
                 started = monotonic()
                 host_results = []
                 scenarios = (
+                    (downstream_priority, PACKAGE),
                     (nested_limits, PACKAGE),
                     (nested_limits, MERGE_RECOVERY_PACKAGE),
                     (cross_stage, PACKAGE),
@@ -232,7 +267,7 @@ def main():
                     host_results.append(scenario(host, options, state, signer, package))
                     check_schema(state, latest_schema_version())
                 results.append(host_results)
-                print(f"{host.__name__}: four signed scenarios across three staged profiles passed "
+                print(f"{host.__name__}: five signed scenarios across three staged profiles passed "
                       f"in {monotonic() - started:.2f}s", flush=True)
     assert all(result == results[0] for result in results)
 

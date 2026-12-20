@@ -70,7 +70,8 @@ fn three_agents_assign_subtasks_and_revoke_active_leases() {
     p.check(1, "GET", "/nodes/quoting", None, 404);
     nested["grants"][1]["branch"] = json!("/spec/formats/csv/");
     nested["grants"][1]["actions"] = json!(["read"]);
-    p.check(2, "POST", "/tasks/handoff", Some(nested), 201);
+    let assigned = p.check(2, "POST", "/tasks/handoff", Some(nested), 201);
+    assert_eq!(assigned["task"]["priority"], 10);
     p.check(3, "GET", "/nodes/csv-spec", None, 200);
     let lease = p.check(
         3,
@@ -253,7 +254,7 @@ fn task_priority_is_numeric_versioned_metadata() {
     let mut task = node("default", "/task/default/");
     task["document"] = json!({"priority": 4});
     let created = p.check(1, "POST", "/nodes", Some(task), 201);
-    assert_eq!(created["priority"], 100);
+    assert_eq!(created["priority"], 10);
     assert_eq!(created["document"]["priority"], 4);
 
     for value in [json!(-1), json!(256), json!(1.5), json!("100"), Value::Null] {
@@ -329,6 +330,13 @@ fn task_priority_ranks_only_eligible_tasks_and_preserves_resume() {
         Some(json!({"from_id": "blocked", "to_id": "default", "kind": "depends_on"})),
         201,
     );
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({"from_id":"unreadable","to_id":"highest","kind":"depends_on"})),
+        201,
+    );
     let ready = p.check(2, "GET", "/tasks/ready", None, 200);
     let ids: Vec<_> = ready
         .as_array()
@@ -336,38 +344,62 @@ fn task_priority_ranks_only_eligible_tasks_and_preserves_resume() {
         .iter()
         .map(|task| task["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["highest", "tie-first", "tie-last", "default"]);
+    assert_eq!(ids, ["default", "highest", "tie-first", "tie-last"]);
     let after = p.check(2, "GET", "/tasks/ready?after=/task/a/tie/", None, 200);
-    assert_eq!(after.as_array().unwrap().len(), 2);
+    assert_eq!(after.as_array().unwrap().len(), 1);
     assert_eq!(after[0]["id"], "tie-last");
-    assert_eq!(after[1]["id"], "default");
 
     let seek = p.check(2, "GET", "/tasks/ready?after=/task/a/absent/", None, 200);
     assert_eq!(seek, ready);
 
+    let explained = p.check(2, "GET", "/tasks/ready?explain=1", None, 200);
+    let rank = &explained["tasks"][0]["explanation"];
+    assert_eq!(rank["assigned_priority"], 100);
+    assert_eq!(rank["effective_priority"], 254);
+    assert_eq!(rank["downstream_count"], 1);
+
+    p.check(
+        1,
+        "PATCH",
+        "/nodes/blocked",
+        Some(json!({"expected_version":1,"priority":10})),
+        200,
+    );
+    assert_eq!(
+        p.check(2, "GET", "/tasks/ready", None, 200)[0]["id"],
+        "highest"
+    );
+    p.check(
+        1,
+        "PATCH",
+        "/nodes/blocked",
+        Some(json!({"expected_version":2,"priority":254})),
+        200,
+    );
+
     let body = json!({"lease_seconds":30});
     let lease = p.check(2, "POST", "/tasks/claim-next", Some(body.clone()), 200);
-    assert_eq!(lease["task"]["id"], "highest");
-    assert_eq!(lease["task"]["priority"], 253);
+    assert_eq!(lease["task"]["id"], "default");
+    assert_eq!(lease["task"]["priority"], 100);
     let mut newer = node("new-high", "/task/a/new-high/");
     newer["priority"] = json!(255);
     p.check(1, "POST", "/nodes", Some(newer), 201);
     p.check(
         2,
         "PATCH",
-        "/nodes/highest",
+        "/nodes/default",
         Some(json!({"expected_version": 1, "priority": 0})),
         403,
     );
     p.check(
         1,
         "PATCH",
-        "/nodes/highest",
+        "/nodes/default",
         Some(json!({"expected_version": 1, "priority": 0})),
         200,
     );
     let resumed = p.check(2, "POST", "/tasks/claim-next", Some(body), 200);
-    assert_eq!(resumed["task"]["id"], "highest");
+    assert_eq!(resumed["task"]["id"], "default");
     assert_eq!(resumed["task"]["priority"], 0);
     assert_eq!(resumed["revision"], lease["revision"]);
     assert_eq!(resumed["token"], lease["token"]);

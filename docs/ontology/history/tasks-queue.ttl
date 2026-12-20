@@ -1275,3 +1275,30 @@ tx:requireIndependentClaimEvidence a tx:Decision ;
     tx:affects tx:attestedClaimEligibility, tx:projectEligibilityPolicy, tx:scopedWorkflowDispatch ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/31e79a73c36203ca06daad1b7ffe05361ac686d4/src/execution_capabilities/eligibility.rs> .
+
+tx:history tx:includes tx:downstreamPriorityChange .
+
+tx:downstreamPriorityChange a tx:PullRequest ;
+    rdfs:label "feat(queue): rank eligible tix by downstream priority and reserve 255 for urgent work" ;
+    tx:number 584 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/584> ;
+    tx:workItem "queue-priority" ;
+    tx:follows tx:taskPriorityChange, tx:boundedPhaseSchedulingChange ;
+    tx:affects tx:tasks, tx:queue, tx:taskPriority, tx:dispatchEligibilityExplanation, tx:boundedPhaseScheduling, tx:repositoryOntologies ;
+    rdfs:comment "Use one scoped score for ordinary ready pages, automatic claims and staged ranking. Explain the assigned value, effective value and dependent count. Default new tasks to 10 and preserve existing assignments. Update both graphs and record the merge of PR 583." ;
+    tx:verification "Signed default and ordinary priority checks passed on native SQLite and local workerd. The legacy migration retained existing priorities. All ten SQLite queue checks passed, including the 520-contender and 2,000-grant fixtures. Three scheduler tests passed. Each host passed five signed schedule scenarios and exercised 122 eligible tix with no edges, 120-edge chains and fans, and 160-edge diamonds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/crates/domain/src/task_priority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/crates/domain/src/workflow_schedule/preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/qa/tests/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/qa/queue_priority.py>,
+        <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/qa/workflow_schedule.py> .
+
+tx:rankDistinctBlockedTasks a tx:Decision ;
+    rdfs:label "Count each readable dependent once and preserve explicit urgency" ;
+    tx:supersedes tx:rankEligibleTixByNumericPriority ;
+    tx:recordedIn tx:downstreamPriorityChange ;
+    tx:affects tx:taskPriority, tx:queue, tx:boundedPhaseScheduling ;
+    rdfs:comment "Give a prerequisite the combined weight of the work it blocks without lowering its assigned priority. Count each task ID once and sum its assigned priority so converging paths cannot multiply the same work. Restrict traversal to readable paths to prevent ranking from revealing hidden work. Reserve first place within a group for explicit priority 255. Keep lease resumption, aging, recovery, stage and started-phase rules ahead of priority." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/workflow/phase-schedule.md> .

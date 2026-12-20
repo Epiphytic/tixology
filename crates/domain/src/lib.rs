@@ -65,6 +65,7 @@ mod secrets;
 mod task_claim_review;
 mod task_detached_review;
 mod task_handoffs;
+mod task_priority;
 mod task_progress;
 mod task_resolution;
 mod task_revisions;
