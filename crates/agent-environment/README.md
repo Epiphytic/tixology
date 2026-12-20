@@ -21,3 +21,24 @@ Guest provisioning and receipt handling belong to the provider.
 Use `prepare` to obtain a verified material descriptor. The supervisor
 derives the cache key from the reserved compatibility record and approved
 host architecture. Keep the cache directory outside the workspace.
+
+## Choose the boundary
+
+| Mode | What the next assignment can reuse | What the supervisor must do |
+| --- | --- | --- |
+| Process | The same verified checkout at the same revision | Use a single slot. Verify process exit and call `finish` before release. |
+| Worktree | The trusted source and prepared material | Use a new independent clone for each assignment. Finish each clone separately. |
+| Container | The guest and the approved image | Start a new container with an empty workspace. Verify removal by ID and operation. |
+| VM | The approved base image | Provision a new guest with a unique ID. Stop and dispose of the guest through the provider. |
+
+Use process and worktree modes only for trusted code. The local checkout
+does not isolate processes that run under the same user. A process checkout
+requires an unchanged Git metadata digest. Even a benign rewrite can prevent
+reuse. Preserve the checkout for inspection if the digest changes, the
+checkout is dirty or the active marker remains after an interruption.
+
+Pass the ledger to each reservation operation. The ledger serializes the
+operation with lease release. Keep callbacks short. Do not acquire a second
+write transaction inside a callback. Do not run an interactive session inside
+a callback. An existing registration without proof of zero prior use cannot
+serve a VM assignment. Retire it and provision a fresh guest.
