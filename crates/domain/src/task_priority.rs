@@ -23,6 +23,18 @@ struct Dependent {
     priority: u8,
 }
 
+impl TaskPriorityScore {
+    /// Descending key. Explicit maximum priority takes precedence, with
+    /// its tie broken by the caller's regular ordering rule.
+    pub(super) fn order_key(&self, assigned_priority: u8) -> (bool, u64) {
+        if assigned_priority == u8::MAX {
+            (true, 0)
+        } else {
+            (false, self.effective_priority)
+        }
+    }
+}
+
 /// Request-local snapshot. Each endpoint must be readable before we load an edge.
 #[derive(Default)]
 pub(super) struct TaskPriorityGraph {
@@ -244,5 +256,20 @@ mod tests {
         assert_eq!(graph.score("a", 10).unwrap().effective_priority, 20);
         assert_eq!(graph.score("a", 10).unwrap_err().status, 503);
         assert_eq!(graph.score("b", 20).unwrap().effective_priority, 20);
+    }
+    #[test]
+    fn assigned_max_has_precedence_over_any_derived_score() {
+        let key = |assigned, effective_priority| {
+            TaskPriorityScore {
+                downstream_count: 100,
+                effective_priority,
+            }
+            .order_key(assigned)
+        };
+
+        assert!(key(255, 255) > key(254, 1200));
+        assert_eq!(key(255, 255), key(255, 1200));
+        assert!(key(254, 1200) > key(254, 255));
+        assert!(key(254, 255) > key(254, 254));
     }
 }
