@@ -166,6 +166,55 @@ impl Ledger {
         Ok(output)
     }
 
+    pub(crate) fn read_environments(&self) -> Result<crate::environment::Registry> {
+        load(&self.connection, &self.policy)?;
+        environments(&self.connection)
+    }
+
+    pub(crate) fn mutate_environments<T>(
+        &mut self,
+        action: impl FnOnce(
+            &Policy,
+            &mut crate::environment::Registry,
+            &rusqlite::Transaction<'_>,
+        ) -> Result<T>,
+    ) -> Result<T> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        load(&tx, &self.policy)?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS environments (
+                id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS retired_environments (
+                id TEXT PRIMARY KEY, generation BLOB NOT NULL
+             ) STRICT, WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS released_environment_assignments (
+                assignment TEXT NOT NULL, generation BLOB NOT NULL,
+                PRIMARY KEY (assignment, generation)
+             ) STRICT, WITHOUT ROWID;",
+        )
+        .map_err(sql)?;
+        let mut registry = environments(&tx)?;
+        registry.archive(&tx)?;
+        let output = action(&self.policy, &mut registry, &tx)?;
+        registry.archive(&tx)?;
+        let body = serde_json::to_vec(&registry).map_err(|_| Error::Storage)?;
+        if body.len() > MAX_BODY {
+            return Err(Error::Capacity);
+        }
+        tx.execute(
+            "INSERT INTO environments VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET body=excluded.body",
+            [body],
+        )
+        .map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(output)
+    }
+
     /// Called only by the trusted supervisor from authoritative revocation data.
     pub fn revoke(&mut self, grant_digest: [u8; 32]) -> Result<()> {
         self.mutate(|_, data| {
@@ -356,6 +405,26 @@ fn load(connection: &Connection, policy: &Policy) -> Result<Data> {
     serde_json::from_slice(&body).map_err(|_| Error::Storage)
 }
 
+fn environments(connection: &Connection) -> Result<crate::environment::Registry> {
+    use rusqlite::OptionalExtension;
+    let present: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='environments' AND type='table')",
+        [], |row| row.get(0),
+    ).map_err(sql)?;
+    if !present {
+        return Ok(crate::environment::Registry::default());
+    }
+    let body: Option<Vec<u8>> = connection.query_row(
+        "SELECT CASE WHEN length(body)<=?1 THEN body ELSE NULL END FROM environments WHERE id=1",
+        [MAX_BODY as i64], |row| row.get::<_, Option<Vec<u8>>>(0),
+    ).optional().map_err(sql)?
+        .map(|body| body.ok_or(Error::Storage)).transpose()?;
+    body.map_or_else(
+        || Ok(crate::environment::Registry::default()),
+        |body| serde_json::from_slice(&body).map_err(|_| Error::Storage),
+    )
+}
+
 fn encode(data: &Data) -> Result<Vec<u8>> {
     let value = serde_json::to_vec(data).map_err(|_| Error::Storage)?;
     if value.len() > MAX_BODY {
@@ -368,7 +437,7 @@ fn policy_hash(policy: &Policy) -> Result<[u8; 32]> {
     digest(b"tixology/agent-provider/policy/v1\0", policy)
 }
 
-fn sql(error: rusqlite::Error) -> Error {
+pub(crate) fn sql(error: rusqlite::Error) -> Error {
     match error.sqlite_error_code() {
         Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
             Error::Busy

@@ -15,6 +15,8 @@ pub enum Network {
     Disconnected,
     /// An isolated guest-only segment. No host route or external uplink.
     Isolated { segment: String },
+    /// A trusted guest with outbound NAT. The host loopback remains blocked.
+    TrustedNat,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -70,7 +72,7 @@ impl Definition {
                     && targets.insert(&mount.target)
                     && mount.sha256 != [0; 32]
             })
-            || !matches!(&self.network, Network::Disconnected)
+            || !matches!(&self.network, Network::Disconnected | Network::TrustedNat)
                 && !matches!(&self.network, Network::Isolated { segment } if identifier(segment))
             || !(128..=1_048_576).contains(&self.disk_mib)
             || !(128..=1_048_576).contains(&self.memory_mib)
@@ -115,7 +117,7 @@ pub(crate) fn identifier(value: &str) -> bool {
 }
 
 /// Immutable identity read from the hypervisor's authoritative guest record.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     pub host: String,
     pub owner: Fence,
@@ -125,7 +127,7 @@ pub struct Identity {
 }
 
 /// VM settings the hypervisor must both enforce and attest.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Isolation {
     pub image_sha256: [u8; 32],
     pub mounts: Vec<MountPin>,
@@ -136,7 +138,7 @@ pub struct Isolation {
     pub expires_at_ms: u64,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MountPin {
     pub guest_path: String,
     pub sha256: [u8; 32],

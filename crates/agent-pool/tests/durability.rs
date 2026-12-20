@@ -86,6 +86,14 @@ fn independent_anchor_refuses_a_rolled_back_pool_snapshot() {
     drop(pool);
     let mut current = fixture.open(NOW + 1).unwrap();
     assert_eq!(current.status(NOW + 1).unwrap().held, 1);
+    let restored = current.custody(ticket.operation_id()).unwrap();
+    let fence = pickup.binding.environment_generation().unwrap();
+    assert_eq!(restored.environment_generation().unwrap(), fence);
+    let mut renewed = restored.clone();
+    renewed.claim.as_mut().unwrap().expires_ms += 1;
+    assert_eq!(renewed.environment_generation().unwrap(), fence);
+    renewed.claim.as_mut().unwrap().generation.push('a');
+    assert_ne!(renewed.environment_generation().unwrap(), fence);
     assert_eq!(
         current.custody(ticket.operation_id()).unwrap().claim,
         pickup.binding.claim

@@ -1309,7 +1309,9 @@ tx:history tx:includes tx:assignmentIsolationPolicyChange .
 
 tx:assignmentIsolationPolicyChange a tx:PullRequest ;
     rdfs:label "feat(agents): enforce minimum assignment isolation with trusted worker evidence" ;
-    tx:number 585 ; tx:state "open" ;
+    tx:number 585 ; tx:state "merged" ;
+    tx:mergeCommit commit:5116b5698623214283945276ff832da08d24677d ;
+    tx:mergedAt "2026-12-20T23:41:35Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/585> ;
     tx:workItem "plan-cd0b75c30c033098758b45add8dd4f352a58ee73e6a48a2baeb801c28455073f" ;
     tx:follows tx:attestedClaimEligibilityChange ;

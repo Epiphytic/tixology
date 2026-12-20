@@ -1,0 +1,952 @@
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use crate::{Error, Isolation, Network, Result};
+
+/// Build a Lima 2.3 VZ instance description for an Apple Silicon host.
+/// The caller supplies a private, verified image snapshot. Do not use this
+/// profile for a job that requires disconnected or mutually isolated guests.
+/// Host LAN services and outbound network destinations remain reachable.
+pub fn lima_vz_config(image: &Path, isolation: &Isolation) -> Result<Value> {
+    let image = image
+        .to_str()
+        .filter(|_| image.is_absolute())
+        .ok_or(Error::Material)?;
+    if isolation.network != Network::TrustedNat
+        || !isolation.mounts.is_empty()
+        || isolation.image_sha256 == [0; 32]
+        || !(128..=1_048_576).contains(&isolation.disk_mib)
+        || !(128..=1_048_576).contains(&isolation.memory_mib)
+        || !(1..=128).contains(&isolation.vcpus)
+    {
+        return Err(Error::Definition);
+    }
+
+    let digest = isolation
+        .image_sha256
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(json!({
+        "minimumLimaVersion": "2.3.0",
+        "vmType": "vz",
+        "arch": "aarch64",
+        "images": [{"location": image, "arch": "aarch64", "digest": format!("sha256:{digest}")}],
+        "cpus": isolation.vcpus,
+        "memory": format!("{}MiB", isolation.memory_mib),
+        "disk": format!("{}MiB", isolation.disk_mib),
+        "mounts": [],
+        "containerd": {"system": false, "user": false},
+        "ssh": {"loadDotSSHPubKeys": false, "forwardAgent": false, "overVsock": true},
+        "hostResolver": {"enabled": false},
+        "networkOpts": {"hostLoopback": false},
+        "propagateProxyEnv": false,
+        "portForwards": [{"guestPortRange": [1, 65535], "ignore": true}],
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MountPin;
+
+    #[test]
+    fn lima_requires_explicit_trusted_network() {
+        let mut isolation = Isolation {
+            image_sha256: [7; 32],
+            mounts: vec![],
+            network: Network::Disconnected,
+            disk_mib: 8192,
+            memory_mib: 1024,
+            vcpus: 2,
+            expires_at_ms: 99,
+        };
+        let image = Path::new("/private/vm/base.qcow2");
+        assert!(lima_vz_config(image, &isolation).is_err());
+        isolation.network = Network::TrustedNat;
+        let config = lima_vz_config(image, &isolation).unwrap();
+        assert_eq!(config["mounts"], serde_json::json!([]));
+        assert_eq!(config["networkOpts"]["hostLoopback"], false);
+        assert_eq!(config["ssh"]["forwardAgent"], false);
+        assert_eq!(config["propagateProxyEnv"], false);
+        assert_eq!(config["disk"], "8192MiB");
+        assert_eq!(
+            config["images"][0]["digest"],
+            format!("sha256:{}", "07".repeat(32))
+        );
+        isolation.mounts.push(MountPin {
+            guest_path: "/mnt/tix/secret".to_owned(),
+            sha256: [8; 32],
+        });
+        assert!(lima_vz_config(image, &isolation).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exact_operation_has_a_stable_instance_name() {
+    let fence = Fence {
+        project: "p".into(),
+        provider: "test".into(),
+        generation: 1,
+        shortage: "s".into(),
+        token: [9; 32],
+        definition: [3; 32],
+        host_key: "h".into(),
+    };
+    let name = instance_name(&fence, "operation").unwrap();
+    assert_eq!(name, instance_name(&fence.clone(), "operation").unwrap());
+    assert_ne!(name, instance_name(&fence, "different").unwrap());
+    assert_eq!(name.len(), 28);
+}
+
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
+    path::PathBuf,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tixology_agent_provider::Fence;
+
+use crate::{
+    Boot, Evidence, Guest, Hypervisor, Identity, Key, Lookup, Observation, Query, model::identifier,
+};
+
+/// One trusted supervisor-owned instance namespace. Direct limactl mutations
+/// in this namespace bypass the transport's operation lock and are unsupported.
+/// An interrupted operation with a create intent and no instance stamp needs
+/// operator reconciliation. Preserve the record and VM directory. Confirm
+/// that the original create process has exited and match the owner, operation,
+/// and Lima machine identity before stopping or removing an ambiguous VM.
+pub struct Lima {
+    binary: PathBuf,
+    root: PathBuf,
+    username: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Owner {
+    identity: Identity,
+    isolation: Isolation,
+}
+
+fn instance_name(fence: &Fence, token: &str) -> Option<String> {
+    let bytes = serde_json::to_vec(&(fence, token)).ok()?;
+    let digest = Sha256::digest(bytes);
+    Some(format!(
+        "tix-{}",
+        digest[..12]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    ))
+}
+
+impl Lima {
+    /// The root must exist and be private to the current account.
+    pub fn open(binary: PathBuf, root: PathBuf, username: String) -> Result<Self> {
+        if !binary.is_absolute()
+            || !binary.is_file()
+            || !identifier(&username)
+            || root.canonicalize().ok().as_ref() != Some(&root)
+        {
+            return Err(Error::Definition);
+        }
+        let details = fs::metadata(&root).map_err(|_| Error::Material)?;
+        if !details.is_dir()
+            || details.mode() & 0o077 != 0
+            || details.uid() != nix::unistd::Uid::current().as_raw()
+        {
+            return Err(Error::Definition);
+        }
+        for name in ["vm", "home", "records"] {
+            match fs::DirBuilder::new().create(root.join(name)) {
+                Ok(()) => (),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(_) => return Err(Error::Material),
+            }
+            let m = fs::symlink_metadata(root.join(name)).map_err(|_| Error::Material)?;
+            if !m.is_dir() || m.uid() != details.uid() {
+                return Err(Error::Definition);
+            }
+        }
+        Ok(Self {
+            binary,
+            root,
+            username,
+        })
+    }
+
+    fn lock(&self) -> Option<File> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(self.root.join("lock"))
+            .ok()?;
+        lock.try_lock().ok()?;
+        Some(lock)
+    }
+
+    fn run(&self, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let mut stdout = tempfile::tempfile_in(&self.root).ok()?;
+        let mut child = Command::new(&self.binary)
+            .env_clear()
+            .env("HOME", self.root.join("home"))
+            .env("LIMA_HOME", self.root.join("vm"))
+            .env("USER", &self.username)
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(stdout.try_clone().ok()?)
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        loop {
+            if let Ok(Some(status)) = child.try_wait() {
+                if !status.success() {
+                    return None;
+                }
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            thread::sleep(
+                Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+        use std::io::{Seek, SeekFrom};
+        stdout.seek(SeekFrom::Start(0)).ok()?;
+        let mut bytes = Vec::new();
+        stdout.take(1_048_577).read_to_end(&mut bytes).ok()?;
+        (bytes.len() <= 1_048_576).then_some(bytes)
+    }
+
+    fn record_dir(&self, id: &str) -> PathBuf {
+        self.root.join("records").join(id)
+    }
+
+    /// Recover only local staging files written before limactl could start.
+    fn clear_staging(&self, id: &str, deadline: Instant) -> Option<()> {
+        let record = self.record_dir(id);
+        if !fs::symlink_metadata(&record).ok()?.is_dir()
+            || fs::symlink_metadata(self.root.join("vm").join(id)).is_ok()
+            || self.status(id, deadline)?.is_some()
+        {
+            return None;
+        }
+        let template = format!("{id}.yaml");
+        let mut staged = Vec::new();
+        for entry in fs::read_dir(&record).ok()? {
+            let entry = entry.ok()?;
+            if !entry.file_type().ok()?.is_file()
+                || !matches!(entry.file_name().to_str()?, "base.qcow2" | "owner.json")
+                    && entry.file_name() != template.as_str()
+            {
+                return None;
+            }
+            staged.push(entry.path());
+        }
+        for path in staged {
+            fs::remove_file(path).ok()?;
+        }
+        fs::remove_dir(&record).ok()?;
+        File::open(record.parent()?).ok()?.sync_all().ok()
+    }
+
+    fn owner(&self, id: &str) -> Option<Owner> {
+        let file = File::open(self.record_dir(id).join("owner.json")).ok()?;
+        let owner: Owner = serde_json::from_reader(file.take(65_536)).ok()?;
+        (owner.identity.id == id
+            && instance_name(&owner.identity.owner, &owner.identity.create_token)? == id)
+            .then_some(owner)
+    }
+
+    fn status(&self, id: &str, deadline: Instant) -> Option<Option<String>> {
+        let bytes = self.run(&["list", "--format", "json"], deadline)?;
+        for line in std::str::from_utf8(&bytes).ok()?.lines() {
+            let value: Value = serde_json::from_str(line).ok()?;
+            if value["name"].as_str()? != id {
+                continue;
+            }
+            let expected = self.root.join("vm").join(id);
+            if Path::new(value["dir"].as_str()?) != expected {
+                return None;
+            }
+            return Some(Some(value["status"].as_str()?.to_owned()));
+        }
+        Some(None)
+    }
+
+    fn instance_stamp(&self, id: &str) -> Option<String> {
+        let dir = self.root.join("vm").join(id);
+        let details = fs::symlink_metadata(&dir).ok()?;
+        if !details.is_dir() {
+            return None;
+        }
+        let config = fs::read(dir.join("lima.yaml")).ok()?;
+        let machine = fs::read(dir.join("vz-identifier")).ok()?;
+        let mut stamp = Sha256::new();
+        stamp.update((config.len() as u64).to_be_bytes());
+        stamp.update(config);
+        stamp.update(machine);
+        let digest = stamp.finalize();
+        let hex = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Some(format!("{}:{}:{hex}", details.dev(), details.ino()))
+    }
+
+    fn observe(&self, lookup: &Lookup, deadline: Instant) -> Option<Observation> {
+        let id = match &lookup.key {
+            Key::CreateToken(token) => instance_name(&lookup.owner, token)?,
+            Key::Guest(id) if identifier(id) => id.clone(),
+            _ => return None,
+        };
+        let record = self.record_dir(&id);
+        let owner = self.owner(&id)?;
+        if owner.identity.host != lookup.host || owner.identity.owner != lookup.owner {
+            return None;
+        }
+        let status = self.status(&id, deadline)?;
+        if status.is_some()
+            && fs::read_to_string(record.join("instance")).ok()? != self.instance_stamp(&id)?
+        {
+            return None;
+        }
+        let evidence = match status.as_deref() {
+            Some("Running" | "Stopped") => Evidence::Guest(Box::new(Guest {
+                identity: owner.identity,
+                isolation: owner.isolation,
+                boot_ready: status.as_deref() == Some("Running")
+                    && self
+                        .run(
+                            &[
+                                "shell",
+                                "--workdir",
+                                "/tmp",
+                                &id,
+                                "--",
+                                "test",
+                                "-s",
+                                "/run/lima-boot-done",
+                            ],
+                            deadline,
+                        )
+                        .is_some(),
+                drained: status.as_deref() == Some("Stopped"),
+            })),
+            None if record.join("disposing").is_file()
+                && !self.root.join("vm").join(&id).exists() =>
+            {
+                let image = record.join("base.qcow2");
+                match fs::remove_file(image) {
+                    Ok(()) => File::open(&record).ok()?.sync_all().ok()?,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(_) => return None,
+                }
+                Evidence::Disposed
+            }
+            _ => return None,
+        };
+        Some(Observation {
+            lookup: lookup.clone(),
+            evidence,
+        })
+    }
+
+    /// Stop the exact owned instance, then verify that it is drained.
+    pub fn stop(&self, lookup: &Lookup, deadline: Instant) -> Option<Observation> {
+        let _lock = self.lock()?;
+        let previous = self.observe(lookup, deadline)?;
+        let Evidence::Guest(guest) = previous.evidence else {
+            return None;
+        };
+        if !guest.drained {
+            self.run(&["stop", &guest.identity.id], deadline)?;
+        }
+        let stopped = self.observe(lookup, deadline)?;
+        matches!(&stopped.evidence, Evidence::Guest(guest) if guest.drained).then_some(stopped)
+    }
+}
+
+fn unexpired(expires_at_ms: u64) -> bool {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .is_ok_and(|now| now.as_millis() < u128::from(expires_at_ms))
+}
+
+fn write_new(path: &Path, bytes: &[u8]) -> Option<()> {
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .ok()?;
+    output.write_all(bytes).ok()?;
+    output.sync_all().ok()?;
+    File::open(path.parent()?).ok()?.sync_all().ok()
+}
+
+fn copy_image(source: &File, path: &Path, deadline: Instant) -> Option<()> {
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o400)
+        .open(path)
+        .ok()?;
+    let mut start = 0;
+    let mut block = vec![0; 1024 * 1024];
+    loop {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let count = source.read_at(&mut block, start).ok()?;
+        if count == 0 {
+            break;
+        }
+        output.write_all(&block[..count]).ok()?;
+        start += count as u64;
+    }
+    output.sync_all().ok()
+}
+
+impl Hypervisor for Lima {
+    fn create(&mut self, request: &Boot<'_>, deadline: Instant) -> Option<Observation> {
+        let _lock = self.lock()?;
+        if !request.mounts.is_empty()
+            || !identifier(request.token)
+            || !unexpired(request.isolation.expires_at_ms)
+        {
+            return None;
+        }
+        let id = instance_name(request.owner, request.token)?;
+        let lookup = Lookup {
+            host: request.host.to_owned(),
+            owner: request.owner.clone(),
+            key: Key::CreateToken(request.token.to_owned()),
+            operation: request.token.to_owned(),
+            query: Query::Settle,
+        };
+        let record = self.record_dir(&id);
+        if record.exists() {
+            if let Some(found) = self.observe(&lookup, deadline) {
+                return Some(found);
+            }
+            self.clear_staging(&id, deadline)?;
+        }
+        if self.status(&id, deadline)?.is_some() || self.root.join("vm").join(&id).exists() {
+            return None;
+        }
+        let image = record.join("base.qcow2");
+        let config = lima_vz_config(&image, &request.isolation).ok()?;
+        fs::create_dir(&record).ok()?;
+        File::open(record.parent()?).ok()?.sync_all().ok()?;
+        copy_image(request.image, &image, deadline)?;
+        let owner = Owner {
+            identity: Identity {
+                host: request.host.to_owned(),
+                owner: request.owner.clone(),
+                id: id.clone(),
+                create_token: request.token.to_owned(),
+                overlay: request.overlay.clone(),
+            },
+            isolation: request.isolation.clone(),
+        };
+        write_new(
+            &record.join("owner.json"),
+            &serde_json::to_vec(&owner).ok()?,
+        )?;
+        let template = record.join(format!("{id}.yaml"));
+        write_new(&template, &serde_json::to_vec(&config).ok()?)?;
+        // Once this intent is durable, a missing or unmarked instance can
+        // reflect a limactl process that is still running after a crash.
+        // Preserve both record and instance for an operator to reconcile.
+        write_new(&record.join("creating"), request.token.as_bytes())?;
+        self.run(
+            &["create", "--tty=false", "--name", &id, template.to_str()?],
+            deadline,
+        )?;
+        write_new(
+            &record.join("instance"),
+            self.instance_stamp(&id)?.as_bytes(),
+        )?;
+        // Record ownership before starting. If start loses its response,
+        // observe can still reconcile the running guest by its exact stamp.
+        self.run(&["start", "--tty=false", &id], deadline)?;
+        self.observe(&lookup, deadline)
+    }
+
+    fn lookup(&mut self, request: &Lookup, deadline: Instant) -> Option<Observation> {
+        let _lock = self.lock()?;
+        self.observe(request, deadline)
+    }
+
+    fn dispose(
+        &mut self,
+        expected: &Guest,
+        operation: &str,
+        deadline: Instant,
+    ) -> Option<Observation> {
+        let _lock = self.lock()?;
+        let id = &expected.identity.id;
+        let lookup = Lookup {
+            host: expected.identity.host.clone(),
+            owner: expected.identity.owner.clone(),
+            key: Key::Guest(id.clone()),
+            operation: operation.to_owned(),
+            query: Query::Settle,
+        };
+        let current = self.observe(&lookup, deadline)?;
+        if matches!(current.evidence, Evidence::Disposed) {
+            return Some(current);
+        }
+        let Evidence::Guest(guest) = current.evidence else {
+            return None;
+        };
+        if !guest.drained || guest.as_ref() != expected || !identifier(operation) {
+            return None;
+        }
+        let record = self.record_dir(id);
+        let intent_path = record.join("disposing");
+        if !intent_path.is_file() {
+            write_new(&intent_path, operation.as_bytes())?;
+        } else if fs::read_to_string(&intent_path).ok()? != operation {
+            return None;
+        }
+        self.run(&["delete", "--tty=false", id], deadline)?;
+        self.observe(&lookup, deadline)
+    }
+}
+
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "requires Lima 2.3 and a reviewed native Debian cloud image"]
+fn recovers_real_owned_guest_after_controller_restart() {
+    use std::os::unix::fs::PermissionsExt;
+    let binary = PathBuf::from(std::env::var_os("TIX_TEST_LIMACTL").unwrap());
+    let image = File::open(std::env::var_os("TIX_TEST_LIMA_IMAGE").unwrap()).unwrap();
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut &image, &mut hasher).unwrap();
+    let image_sha256 = hasher.finalize().into();
+    let dir = tempfile::Builder::new()
+        .prefix("tv")
+        .tempdir_in("/private/tmp")
+        .unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    // Keep state for scoped recovery if the fixture fails after launch.
+    let root = dir.keep();
+    eprintln!("Lima test state {}", root.display());
+    let driver =
+        || Lima::open(binary.clone(), root.clone(), std::env::var("USER").unwrap()).unwrap();
+    let fence = Fence {
+        project: "probe".into(),
+        provider: "lima".into(),
+        generation: 1,
+        shortage: "probe".into(),
+        definition: [1; 32],
+        token: [2; 32],
+        host_key: "probe".into(),
+    };
+    struct FixtureCleanup(Lima, String);
+    impl Drop for FixtureCleanup {
+        fn drop(&mut self) {
+            let (driver, id) = (&mut self.0, &self.1);
+            if !driver.root.exists() {
+                return;
+            }
+            let Some(owner) = driver.owner(id) else {
+                return;
+            };
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let lookup = Lookup {
+                host: owner.identity.host,
+                owner: owner.identity.owner,
+                key: Key::Guest(id.clone()),
+                operation: "failed-probe".into(),
+                query: Query::Settle,
+            };
+            let Some(Observation {
+                evidence: Evidence::Guest(guest),
+                ..
+            }) = driver.lookup(&lookup, deadline)
+            else {
+                return;
+            };
+            if !guest.drained
+                && (driver.instance_stamp(id)
+                    != fs::read_to_string(driver.record_dir(id).join("instance")).ok()
+                    || driver.run(&["stop", "-f", id], deadline).is_none())
+            {
+                return;
+            }
+            if let Some(Observation {
+                evidence: Evidence::Guest(stopped),
+                ..
+            }) = driver.lookup(&lookup, deadline)
+                && driver.dispose(&stopped, "failed-probe", deadline).is_some()
+            {
+                let _ = fs::remove_dir_all(&driver.root);
+            }
+        }
+    }
+    let _cleanup = FixtureCleanup(driver(), instance_name(&fence, "create").unwrap());
+    let isolation = Isolation {
+        image_sha256,
+        mounts: vec![],
+        network: Network::TrustedNat,
+        disk_mib: 8192,
+        memory_mib: 1024,
+        vcpus: 2,
+        expires_at_ms: 4_000_000_000_000,
+    };
+    let deadline = || Instant::now() + Duration::from_secs(180);
+    let call = || Instant::now() + crate::adapter::MAX_TIMEOUT;
+    let start = Instant::now();
+    // The coordinator deliberately drops the create response and transport.
+    let _ = driver().create(
+        &Boot {
+            host: "probe",
+            owner: &fence,
+            token: "create",
+            overlay: "tix-overlay-create".into(),
+            isolation: isolation.clone(),
+            image: &image,
+            mounts: vec![],
+        },
+        call(),
+    );
+    eprintln!("create elapsed {:?}", start.elapsed());
+    let create = Lookup {
+        host: "probe".into(),
+        owner: fence,
+        key: Key::CreateToken("create".into()),
+        operation: "create".into(),
+        query: Query::Settle,
+    };
+    let mut restarted = driver();
+    let settled = Instant::now() + Duration::from_secs(90);
+    let running = loop {
+        let observation = driver().lookup(&create, call());
+        if let Some(Observation {
+            evidence: Evidence::Guest(guest),
+            ..
+        }) = observation
+            && guest.boot_ready
+        {
+            break guest;
+        }
+        if Instant::now() >= settled {
+            panic!("guest not recovered within 90s");
+        }
+        thread::sleep(Duration::from_millis(250));
+    };
+    eprintln!("create and reconcile elapsed {:?}", start.elapsed());
+    let lookup = Lookup {
+        key: Key::Guest(running.identity.id.clone()),
+        ..create
+    };
+    if std::env::var_os("TIX_TEST_LIMA_PODMAN").is_some() {
+        let name = &running.identity.id;
+        // Provision tools in this disposable qualification guest.
+        restarted
+            .run(
+                &[
+                    "shell",
+                    "--workdir",
+                    "/tmp",
+                    name,
+                    "--",
+                    "sh",
+                    "-ec",
+                    "sudo apt-get update >&2 && sudo apt-get install -y podman busybox-static >&2",
+                ],
+                deadline(),
+            )
+            .expect("install Podman and BusyBox");
+        let image = restarted.run(&["shell", "--workdir", "/tmp", name, "--", "sh", "-ec",
+            "mkdir -p /tmp/tix-rootfs/bin; cp /usr/bin/busybox /tmp/tix-rootfs/bin/; tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD [\"/bin/busybox\",\"sleep\",\"600\"]' - tix-probe"
+        ], deadline()).expect("import pinned local fixture image");
+        let image = String::from_utf8(image).unwrap();
+        let container = restarted
+            .start_container(&lookup, "fixture", image.trim(), deadline())
+            .expect("rootless container starts");
+        assert!(container.running);
+        assert_eq!(
+            driver()
+                .inspect_container(&lookup, "fixture", deadline())
+                .unwrap(),
+            container
+        );
+        restarted
+            .remove_container(&lookup, "fixture", &container, deadline())
+            .expect("remove exact container");
+        assert!(
+            driver()
+                .inspect_container(&lookup, "fixture", deadline())
+                .is_none()
+        );
+    }
+    let start = Instant::now();
+    let Evidence::Guest(stopped) = restarted.stop(&lookup, deadline()).unwrap().evidence else {
+        panic!("guest not stopped");
+    };
+    assert!(stopped.drained);
+    let mut foreign = stopped.as_ref().clone();
+    foreign.identity.owner.generation += 1;
+    assert!(restarted.dispose(&foreign, "wrong", deadline()).is_none());
+
+    assert!(matches!(
+        restarted
+            .dispose(&stopped, "destroy", deadline())
+            .unwrap()
+            .evidence,
+        Evidence::Disposed
+    ));
+    assert!(matches!(
+        driver().lookup(&lookup, deadline()).unwrap().evidence,
+        Evidence::Disposed
+    ));
+    eprintln!("stop and delete elapsed {:?}", start.elapsed());
+    assert!(running.boot_ready);
+    fs::remove_dir_all(root).unwrap();
+}
+
+/// Immutable identity of a rootless container in an owned guest.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Container {
+    pub id: String,
+    pub running: bool,
+}
+
+impl Lima {
+    fn podman(&self, id: &str, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
+        let mut shell = vec!["shell", "--workdir", "/tmp", id, "--", "podman"];
+        shell.extend(args);
+        self.run(&shell, deadline)
+    }
+
+    fn running_guest(&self, guest: &Lookup, deadline: Instant) -> Option<Guest> {
+        let Evidence::Guest(found) = self.observe(guest, deadline)?.evidence else {
+            return None;
+        };
+        found.boot_ready.then_some(*found)
+    }
+
+    fn inspect_owned_container(
+        &self,
+        guest: &Guest,
+        token: &str,
+        deadline: Instant,
+    ) -> Option<Container> {
+        let name = instance_name(&guest.identity.owner, token)?;
+        let bytes = self.podman(
+            &guest.identity.id,
+            &["inspect", "--type", "container", &name],
+            deadline,
+        )?;
+        let response: Value = serde_json::from_slice(&bytes).ok()?;
+        let info = response.as_array()?.first()?;
+        let id = info["Id"].as_str()?;
+        if info["Config"]["Labels"]["org.tixology.operation"].as_str()? != name
+            || id.len() != 64
+            || !id.bytes().all(|b| b.is_ascii_hexdigit())
+            || info["HostConfig"]["NetworkMode"].as_str()? != "none"
+            || info["HostConfig"]["Privileged"].as_bool()?
+            || !info["Mounts"].as_array()?.is_empty()
+        {
+            return None;
+        }
+        Some(Container {
+            id: id.to_owned(),
+            running: info["State"]["Running"].as_bool()?,
+        })
+    }
+
+    /// Start a rootless, networkless container from a preloaded exact image ID.
+    /// The image entrypoint runs with a read-only root filesystem and no mounts.
+    pub fn start_container(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        image: &str,
+        deadline: Instant,
+    ) -> Option<Container> {
+        let _lock = self.lock()?;
+        let hash = image.strip_prefix("sha256:")?;
+        if hash.len() != 64
+            || !hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !identifier(token)
+        {
+            return None;
+        }
+        let guest = self.running_guest(guest, deadline)?;
+        if !unexpired(guest.isolation.expires_at_ms) {
+            return None;
+        }
+        let id = &guest.identity.id;
+        let mode = self.podman(
+            id,
+            &["info", "--format", "{{.Host.Security.Rootless}}"],
+            deadline,
+        )?;
+        if std::str::from_utf8(&mode).ok()?.trim() != "true" {
+            return None;
+        }
+        let name = instance_name(&guest.identity.owner, token)?;
+        let label = format!("org.tixology.operation={name}");
+        let cpu = guest.isolation.vcpus.to_string();
+        let memory = format!("{}m", guest.isolation.memory_mib);
+        let _ = self.podman(
+            id,
+            &[
+                "create",
+                "--name",
+                &name,
+                "--label",
+                &label,
+                "--pull=never",
+                "--network=none",
+                "--security-opt=no-new-privileges",
+                "--cap-drop=ALL",
+                "--read-only",
+                "--image-volume=ignore",
+                "--http-proxy=false",
+                "--pids-limit=256",
+                "--memory",
+                &memory,
+                "--cpus",
+                &cpu,
+                image,
+            ],
+            deadline,
+        );
+        let container = self.inspect_owned_container(&guest, token, deadline)?;
+        let reported = self.podman(
+            id,
+            &[
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.Image}}",
+                &container.id,
+            ],
+            deadline,
+        )?;
+        let reported = std::str::from_utf8(&reported).ok()?.trim();
+        if reported.strip_prefix("sha256:").unwrap_or(reported) != hash {
+            return None;
+        }
+        if !container.running {
+            let state = self.podman(
+                id,
+                &[
+                    "inspect",
+                    "--type",
+                    "container",
+                    "--format",
+                    "{{.State.Status}}",
+                    &container.id,
+                ],
+                deadline,
+            )?;
+            if matches!(
+                std::str::from_utf8(&state).ok()?.trim(),
+                "created" | "configured"
+            ) {
+                self.podman(id, &["start", &container.id], deadline)?;
+            }
+        }
+        self.inspect_owned_container(&guest, token, deadline)
+    }
+
+    pub fn inspect_container(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        deadline: Instant,
+    ) -> Option<Container> {
+        let _lock = self.lock()?;
+        self.inspect_owned_container(&self.running_guest(guest, deadline)?, token, deadline)
+    }
+
+    /// Stop and remove only the exact container currently owned by the operation.
+    pub fn remove_container(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        expected: &Container,
+        deadline: Instant,
+    ) -> Option<()> {
+        let _lock = self.lock()?;
+        let guest = self.running_guest(guest, deadline)?;
+        let current = self.inspect_owned_container(&guest, token, deadline)?;
+        if current.id != expected.id {
+            return None;
+        }
+        if current.running {
+            self.podman(
+                &guest.identity.id,
+                &["stop", "--time", "5", &current.id],
+                deadline,
+            )?;
+        }
+        self.podman(&guest.identity.id, &["rm", &current.id], deadline)?;
+        Some(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn retries_pre_create_staging_and_preserves_ambiguous_state() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let host = Lima::open(
+        "/usr/bin/true".into(),
+        temp.path().canonicalize().unwrap(),
+        "tester".into(),
+    )
+    .unwrap();
+    let id = "tix-123";
+    let record = host.record_dir(id);
+    fs::create_dir(&record).unwrap();
+    fs::write(record.join("base.qcow2"), "incomplete").unwrap();
+    assert_eq!(
+        host.clear_staging(id, Instant::now() + Duration::from_secs(1)),
+        Some(())
+    );
+    assert!(!record.exists());
+
+    fs::create_dir(&record).unwrap();
+    fs::write(record.join("creating"), "").unwrap();
+    assert_eq!(
+        host.clear_staging(id, Instant::now() + Duration::from_secs(1)),
+        None
+    );
+    assert!(record.join("creating").is_file());
+    fs::remove_file(record.join("creating")).unwrap();
+    fs::create_dir(host.root.join("vm").join(id)).unwrap();
+    assert_eq!(
+        host.clear_staging(id, Instant::now() + Duration::from_secs(1)),
+        None
+    );
+    assert!(host.root.join("vm").join(id).is_dir());
+}
