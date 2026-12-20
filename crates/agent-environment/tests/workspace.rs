@@ -86,3 +86,39 @@ fn workspaces_have_separate_git_configuration_and_preserve_changes() {
     second.finish().unwrap();
     assert!(!second_path.exists());
 }
+
+#[test]
+fn hidden_changes_disqualify_reuse() {
+    let repo = tempfile::tempdir().unwrap();
+    let state = tempfile::Builder::new()
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    git(repo.path(), &["init"]);
+    std::fs::write(repo.path().join("tracked"), "original").unwrap();
+    git(repo.path(), &["add", "tracked"]);
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=t@example.test",
+            "commit",
+            "-m",
+            "fixture",
+        ],
+    );
+    let rev = git(repo.path(), &["rev-parse", "HEAD"]);
+    let pool = WorkspacePool::open(state.path(), repo.path()).unwrap();
+    let workspace = pool.acquire(LocalWorkspace::Process, &rev).unwrap();
+    let tracked = workspace.path().join("tracked");
+    git(
+        workspace.path(),
+        &["update-index", "--assume-unchanged", "tracked"],
+    );
+    std::fs::write(&tracked, "pending change").unwrap();
+    assert!(workspace.finish().is_err());
+    assert!(pool.acquire(LocalWorkspace::Process, &rev).is_err());
+    assert_eq!(std::fs::read_to_string(tracked).unwrap(), "pending change");
+}

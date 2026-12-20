@@ -6,6 +6,8 @@ use std::{
     process::Command,
 };
 pub use tixology::execution_capabilities::environment::Isolation;
+mod reservation;
+pub use reservation::ReservedAssignment;
 
 #[derive(Clone, Copy, Debug)]
 pub enum LocalWorkspace {
@@ -140,6 +142,12 @@ impl AssignmentWorkspace {
 
     fn verify(&self) -> io::Result<()> {
         if read_config(&self.path)? != self.config
+            || git(&self.path, &["ls-files", "-v", "-z"])?
+                .split(|b| *b == 0)
+                .any(|entry| !entry.is_empty() && !entry.starts_with(b"H "))
+            || git(&self.path, &["ls-files", "--stage", "-z"])?
+                .split(|b| *b == 0)
+                .any(|entry| entry.starts_with(b"160000 "))
             || git(&self.path, &["rev-parse", "HEAD"])? != format!("{}\n", self.revision).as_bytes()
             || !git(
                 &self.path,
@@ -174,6 +182,8 @@ fn read_config(path: &Path) -> io::Result<Vec<u8>> {
         "objects/info/alternates",
         "info/attributes",
         "info/sparse-checkout",
+        "refs/replace",
+        "info/grafts",
     ] {
         if fs::symlink_metadata(directory.join(name)).is_ok() {
             return Err(invalid());
@@ -194,6 +204,7 @@ fn git(path: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_ATTR_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
         .current_dir(path)
         .args([
             "-c",

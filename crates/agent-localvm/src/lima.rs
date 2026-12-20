@@ -685,9 +685,18 @@ fn recovers_real_owned_guest_after_controller_restart() {
         ], deadline()).expect("import pinned local fixture image");
         let image = String::from_utf8(image).unwrap();
         let container = restarted
-            .start_container(&lookup, "fixture", image.trim(), deadline())
+            .start_workspace_container(&lookup, "fixture", image.trim(), deadline())
             .expect("rootless container starts");
         assert!(container.running);
+        restarted
+            .exec_workspace(
+                &lookup,
+                "fixture",
+                &container,
+                &["/bin/busybox", "touch", "/workspace/first"],
+                deadline(),
+            )
+            .expect("writable workspace");
         assert_eq!(
             driver()
                 .inspect_container(&lookup, "fixture", deadline())
@@ -702,6 +711,22 @@ fn recovers_real_owned_guest_after_controller_restart() {
                 .inspect_container(&lookup, "fixture", deadline())
                 .is_none()
         );
+        let second = restarted
+            .start_workspace_container(&lookup, "second", image.trim(), deadline())
+            .unwrap();
+        assert_ne!(container.id, second.id);
+        restarted
+            .exec_workspace(
+                &lookup,
+                "second",
+                &second,
+                &["/bin/busybox", "test", "!", "-e", "/workspace/first"],
+                deadline(),
+            )
+            .expect("fresh workspace");
+        restarted
+            .remove_container(&lookup, "second", &second, deadline())
+            .unwrap();
     }
     let start = Instant::now();
     let Evidence::Guest(stopped) = restarted.stop(&lookup, deadline()).unwrap().evidence else {
@@ -769,7 +794,10 @@ impl Lima {
             || !id.bytes().all(|b| b.is_ascii_hexdigit())
             || info["HostConfig"]["NetworkMode"].as_str()? != "none"
             || info["HostConfig"]["Privileged"].as_bool()?
-            || !info["Mounts"].as_array()?.is_empty()
+            || info["Mounts"]
+                .as_array()?
+                .iter()
+                .any(|mount| mount["Type"] != "tmpfs" || mount["Destination"] != "/workspace")
         {
             return None;
         }
@@ -787,6 +815,28 @@ impl Lima {
         token: &str,
         image: &str,
         deadline: Instant,
+    ) -> Option<Container> {
+        self.start_container_inner(guest, token, image, deadline, false)
+    }
+
+    /// Start a container with a fresh writable, bounded workspace in memory.
+    pub fn start_workspace_container(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        image: &str,
+        deadline: Instant,
+    ) -> Option<Container> {
+        self.start_container_inner(guest, token, image, deadline, true)
+    }
+
+    fn start_container_inner(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        image: &str,
+        deadline: Instant,
+        workspace: bool,
     ) -> Option<Container> {
         let _lock = self.lock()?;
         let hash = image.strip_prefix("sha256:")?;
@@ -813,30 +863,31 @@ impl Lima {
         let label = format!("org.tixology.operation={name}");
         let cpu = guest.isolation.vcpus.to_string();
         let memory = format!("{}m", guest.isolation.memory_mib);
-        let _ = self.podman(
-            id,
-            &[
-                "create",
-                "--name",
-                &name,
-                "--label",
-                &label,
-                "--pull=never",
-                "--network=none",
-                "--security-opt=no-new-privileges",
-                "--cap-drop=ALL",
-                "--read-only",
-                "--image-volume=ignore",
-                "--http-proxy=false",
-                "--pids-limit=256",
-                "--memory",
-                &memory,
-                "--cpus",
-                &cpu,
-                image,
-            ],
-            deadline,
-        );
+        const WORKSPACE: &str = "/workspace:rw,nosuid,nodev,size=256m";
+        let mut arguments = vec![
+            "create",
+            "--name",
+            &name,
+            "--label",
+            &label,
+            "--pull=never",
+            "--network=none",
+            "--security-opt=no-new-privileges",
+            "--cap-drop=ALL",
+            "--read-only",
+            "--image-volume=ignore",
+            "--http-proxy=false",
+            "--pids-limit=256",
+            "--memory",
+            &memory,
+            "--cpus",
+            &cpu,
+        ];
+        if workspace {
+            arguments.extend(["--tmpfs", WORKSPACE]);
+        }
+        arguments.push(image);
+        let _ = self.podman(id, &arguments, deadline);
         let container = self.inspect_owned_container(&guest, token, deadline)?;
         let reported = self.podman(
             id,
@@ -853,6 +904,24 @@ impl Lima {
         let reported = std::str::from_utf8(&reported).ok()?.trim();
         if reported.strip_prefix("sha256:").unwrap_or(reported) != hash {
             return None;
+        }
+        if workspace {
+            let mode = self.podman(
+                id,
+                &[
+                    "inspect",
+                    "--type",
+                    "container",
+                    "--format",
+                    "{{json .HostConfig.Tmpfs}}",
+                    &container.id,
+                ],
+                deadline,
+            )?;
+            let mounts: Value = serde_json::from_slice(&mode).ok()?;
+            if !mounts["/workspace"].as_str()?.contains("size=256m") {
+                return None;
+            }
         }
         if !container.running {
             let state = self.podman(
@@ -875,6 +944,33 @@ impl Lima {
             }
         }
         self.inspect_owned_container(&guest, token, deadline)
+    }
+
+    /// Run a bounded trusted command in an exact workspace container.
+    /// The guest receives only the command arguments and the container workspace.
+    pub fn exec_workspace(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        expected: &Container,
+        command: &[&str],
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
+        if command
+            .first()
+            .is_none_or(|program| !program.starts_with('/'))
+        {
+            return None;
+        }
+        let _lock = self.lock()?;
+        let guest = self.running_guest(guest, deadline)?;
+        let current = self.inspect_owned_container(&guest, token, deadline)?;
+        if !current.running || current.id != expected.id {
+            return None;
+        }
+        let mut args = vec!["exec", "--workdir", "/workspace", &current.id];
+        args.extend_from_slice(command);
+        self.podman(&guest.identity.id, &args, deadline)
     }
 
     pub fn inspect_container(
