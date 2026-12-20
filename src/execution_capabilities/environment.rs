@@ -125,6 +125,15 @@ mod tests {
             requirements: &requirements,
         };
         assert_eq!(input.resolve(), Ok(None));
+        input.requested = Some(Process);
+        assert_eq!(input.resolve(), Ok(Some(Worktree)));
+        input.template = Some(EnvironmentTemplate {
+            version: 2,
+            minimum: None,
+            allow_sequential_checkout: true,
+        });
+        assert_eq!(input.resolve(), Err(PolicyError::InvalidVersion));
+        input.requested = None;
         input.template = Some(EnvironmentTemplate {
             version: 1,
             minimum: None,

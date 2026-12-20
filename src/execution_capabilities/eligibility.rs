@@ -68,6 +68,26 @@ pub enum Verdict {
 
 impl Policy {
     pub fn new(revision: u64, overrides: BTreeMap<String, Field>) -> Result<Self, &'static str> {
+        if let Some(field) = overrides.get(ISOLATION_KEY) {
+            if field.mode != Mode::Mandatory {
+                return Err("environment isolation must use mandatory eligibility");
+            }
+            if field.allowed_values.as_ref().is_some_and(|values| {
+                values.iter().any(|value| {
+                    super::environment::parse_isolation(std::slice::from_ref(value)).is_none()
+                })
+            }) {
+                return Err("invalid environment isolation vocabulary");
+            }
+        }
+        Self::from_stored(revision, overrides)
+    }
+
+    /// Read policies written before the isolation field became reserved.
+    pub fn from_stored(
+        revision: u64,
+        overrides: BTreeMap<String, Field>,
+    ) -> Result<Self, &'static str> {
         let mut fields: BTreeMap<_, _> = STANDARD_KEYS
             .iter()
             .map(|key| {
@@ -89,18 +109,6 @@ impl Policy {
         for (key, definition) in &mut fields {
             if !valid_label(key) {
                 return Err("invalid eligibility field key");
-            }
-            if key == ISOLATION_KEY && definition.mode != Mode::Mandatory {
-                return Err("environment isolation must use mandatory eligibility");
-            }
-            if key == ISOLATION_KEY
-                && definition.allowed_values.as_ref().is_some_and(|values| {
-                    values.iter().any(|value| {
-                        super::environment::parse_isolation(std::slice::from_ref(value)).is_none()
-                    })
-                })
-            {
-                return Err("invalid environment isolation vocabulary");
             }
             match &mut definition.allowed_values {
                 Some(values) => {
@@ -345,6 +353,31 @@ mod tests {
     }
 
     #[test]
+    fn stored_legacy_isolation_preference_loads_but_never_authorizes_a_claim() {
+        let fields = BTreeMap::from([(
+            ISOLATION_KEY.into(),
+            Field {
+                value_type: ValueType::Label,
+                matching: Matching::Any,
+                mode: Mode::Preference,
+                allowed_values: Some(vec!["old-label".into()]),
+            },
+        )]);
+        assert!(Policy::new(1, fields.clone()).is_err());
+        let stored = Policy::from_stored(1, fields).unwrap();
+        let requirement = ExecutionRequirements(labels(&[(ISOLATION_KEY, &["old-label"])]));
+        assert!(stored.protects(&requirement));
+        assert_eq!(
+            Policy::evaluate(Some(&stored), 1, &requirement, None),
+            Verdict::InvalidProtectedRequirement
+        );
+        assert_eq!(
+            Policy::evaluate(Some(&stored), 1, &ExecutionRequirements::default(), None),
+            Verdict::Eligible
+        );
+    }
+
+    #[test]
     fn environment_minimum_requires_attested_equal_or_stronger_isolation() {
         let policy = Policy::new(
             1,
@@ -374,6 +407,13 @@ mod tests {
             Policy::evaluate(Some(&policy), 1, &requirement, None),
             Verdict::TrustedEvidenceRequired
         );
+        for malformed in [&["vm", "container"][..], &["unknown"][..]] {
+            let worker = WorkerCapabilities(labels(&[(ISOLATION_KEY, malformed)]));
+            assert_eq!(
+                Policy::evaluate(Some(&policy), 1, &requirement, Some(&worker)),
+                Verdict::ProtectedMismatch
+            );
+        }
         for (actual, verdict) in [
             ("worktree", Verdict::ProtectedMismatch),
             ("container", Verdict::Eligible),

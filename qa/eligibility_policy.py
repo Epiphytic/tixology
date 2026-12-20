@@ -150,6 +150,10 @@ def environment_isolation(origin, signer):
         })
     send("POST", "/tasks/protected/claim", {"lease_seconds": 30}, actor=3, expect=409)
     send("POST", "/tasks/protected/claim", {"lease_seconds": 30}, actor=4)
+    field = policy["fields"]["environment.isolation"]
+    send("PUT", "/eligibility-policy", policy | {"expected_revision": 1, "fields": {
+        "environment.isolation": field | {"allowed_values": ["vm"]},
+    }}, expect=409)
     send("PUT", "/eligibility-policy", policy | {"expected_revision": 1, "fields": {}}, expect=409)
 
 
