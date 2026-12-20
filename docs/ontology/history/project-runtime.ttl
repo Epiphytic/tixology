@@ -1123,23 +1123,28 @@ tx:separateEnvironmentAndAssignmentCustody a tx:Decision ;
 
 tx:history tx:includes tx:assignmentWorkspacesChange .
 
-tx:assignmentWorkspacesChange a tx:Change ;
-    rdfs:label "Prepare isolated workspaces for reserved assignments" ;
+tx:assignmentWorkspacesChange a tx:PullRequest ;
+    rdfs:label "feat(agents): enforce isolation and custody for assignment workspaces" ;
+    tx:number 587 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/587> ;
     tx:workItem "plan-f8fe07ad603fabdb7ea234d5af1abd07c181d60c03eba4f40c873849e92874b3" ;
     tx:follows tx:projectEnvironmentsChange, tx:assignmentIsolationPolicyChange ;
     tx:affects tx:managedAssignmentWorkspaces, tx:managedEnvironmentRegistry, tx:managedLimaTransport, tx:repositoryOntologies ;
-    rdfs:comment "Bind workspace preparation to an environment reservation. Add independent local clones, exclusive checkout reuse, scoped material checks and bounded container workspaces. Add the assignment crate to repository checks. Update both graphs and record the merge of PR 586." ;
-    tx:verification "Tests and Clippy passed for agent-environment and agent-localvm. The 76.82 second live Lima test used two distinct rootless containers in one guest. The second workspace did not contain the marker written in the first." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-environment/tests/workspace.rs>,
-        <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-environment/tests/reservation.rs>,
-        <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-localvm/src/lima.rs>,
-        <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/Makefile> .
+    rdfs:comment "Bind workspace preparation to an environment reservation. Add independent local clones, exclusive checkout reuse, scoped material checks and bounded container workspaces. Serialize effects with lease release and require a fresh VM for each VM assignment. Add the assignment crate to repository checks. Update both graphs and record the merge of PR 586." ;
+    tx:verification "At b191ee93, 28 tests across agent-environment, agent-provider and agent-localvm passed. Clippy and eight ontology tests passed. Only the initial implementation completed the 76.82 second live Lima test. Two distinct rootless containers shared one guest. The second workspace did not contain the marker written in the first. This run predates the new Podman inspection checks. Hardware verification of those checks remains pending." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-provider/src/environment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-environment/tests/workspace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-environment/tests/reservation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/Makefile> .
 
 tx:retainUnverifiedAssignmentWorkspaces a tx:Decision ;
     rdfs:label "Retain custody until workspace verification succeeds" ;
     tx:recordedIn tx:assignmentWorkspacesChange ;
     tx:affects tx:managedAssignmentWorkspaces, tx:managedEnvironmentRegistry ;
     rdfs:comment "A released file lock alone cannot prove that an assignment ended cleanly. Keep a persistent marker during sequential use. Preserve unexpected files and configuration changes for review instead of resetting the checkout." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-environment/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-environment/src/reservation.rs>,
-        <https://github.com/Epiphytic/tixology/blob/fc67c36777805eea047f3bf9eea2318df3bd19c9/crates/agent-environment/README.md> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-environment/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-environment/src/reservation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b191ee939e63f683e2bc7ab0a1e1224d9b4d665c/crates/agent-environment/README.md> .
