@@ -245,6 +245,7 @@ impl Operation<'_> {
         validate_document(&document)?;
         if tree(&node.path) == "task" {
             crate::ticket_fields::human_work::validate(&document, None)?;
+            crate::ticket_fields::planning::validate(&document, None)?;
             self.validate_task_eligibility(&document)?;
         }
         self.author_secret_references(&node.path, &mut document, None)?;
@@ -336,6 +337,7 @@ impl Operation<'_> {
                     if let Some(mut document) = input.document {
                         let previous = &content["document"];
                         crate::ticket_fields::human_work::validate(&document, Some(previous))?;
+                        self.validate_planning_change(id, previous, &document)?;
                         if document.get("externalReferences")
                             != content["document"].get("externalReferences")
                         {
@@ -408,6 +410,8 @@ impl Operation<'_> {
             }
             if tree(&node.path) == "task" {
                 crate::ticket_fields::human_work::validate(&document, Some(&previous))?;
+                self.validate_planning_change(id, &previous, &document)?;
+                self.notify_planning_promotion(id, &previous, &document)?;
                 self.preserve_claim_requirements(id, &previous, &document)?;
             }
 

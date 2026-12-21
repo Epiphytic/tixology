@@ -311,7 +311,7 @@ impl Operation<'_> {
         let issues = decode_issues(&input.content)?;
         let mut batch = BTreeMap::new();
         let mut candidates = Vec::with_capacity(issues.len());
-        for issue in issues {
+        for mut issue in issues {
             if issue.document.get(crate::secret_authoring::FIELD).is_some() {
                 return Err(Failure::bad_request(
                     "Beads documents cannot set Tix secret references",
@@ -322,26 +322,29 @@ impl Operation<'_> {
             let path = format!("{}{id}/", input.destination);
             self.require_mutation(&path)?;
             let field = tixology::execution_capabilities::REQUIREMENTS_FIELD;
-            let requirements = issue.document.get(field);
-            if requirements.is_some()
-                || issue
-                    .document
-                    .get(crate::ticket_fields::human_work::FIELD)
-                    .is_some()
-            {
-                let previous = current
-                    .as_ref()
-                    .map(|task| {
-                        serde_json::from_str::<Value>(&task.document)
-                            .map_err(|_| Failure::internal())
-                    })
-                    .transpose()?;
-                crate::ticket_fields::human_work::validate(&issue.document, previous.as_ref())?;
-                if requirements.is_some()
-                    && previous.as_ref().and_then(|document| document.get(field)) != requirements
+            let previous = current
+                .as_ref()
+                .map(|task| {
+                    serde_json::from_str::<Value>(&task.document).map_err(|_| Failure::internal())
+                })
+                .transpose()?;
+            crate::ticket_fields::human_work::validate(&issue.document, previous.as_ref())?;
+            let planning = crate::ticket_fields::planning::FIELD;
+            if let Some(old) = &previous {
+                // Source refreshes without planning metadata retain the native decision.
+                if issue.document.get(planning).is_none()
+                    && let Some(plan) = old.get(planning)
                 {
-                    self.validate_task_eligibility(&issue.document)?;
+                    issue.document[planning] = plan.clone();
                 }
+                self.validate_planning_change(&id, old, &issue.document)?;
+            } else {
+                crate::ticket_fields::planning::validate(&issue.document, None)?;
+            }
+            if let Some(requirements) = issue.document.get(field)
+                && previous.as_ref().and_then(|document| document.get(field)) != Some(requirements)
+            {
+                self.validate_task_eligibility(&issue.document)?;
             }
             tixology::Node {
                 id: id.clone(),
@@ -563,6 +566,7 @@ impl Operation<'_> {
         let mut document = issue.document.clone();
         if let Some(previous) = &previous {
             self.preserve_claim_requirements(&candidate.id, previous, &document)?;
+            self.notify_planning_promotion(&candidate.id, previous, &document)?;
         }
         self.author_secret_references(&candidate.path, &mut document, previous.as_ref())?;
         let rows = self.query(

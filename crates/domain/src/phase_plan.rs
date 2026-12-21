@@ -349,6 +349,9 @@ impl Operation<'_> {
         }
         for task in &plan.tasks {
             lint(task)?;
+            crate::ticket_fields::planning::validate(&task.document, None).map_err(|_| {
+                Failure::new(422, format!("{} has invalid planning", task.local_id))
+            })?;
             crate::ticket_fields::human_work::validate(&task.document, None).map_err(|_| {
                 Failure::new(422, format!("{} has invalid human_work", task.local_id))
             })?;

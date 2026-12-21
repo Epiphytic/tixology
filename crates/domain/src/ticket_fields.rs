@@ -8,6 +8,7 @@ use tixology::execution_capabilities::{ExecutionRequirements, REQUIREMENTS_FIELD
 use crate::{Failure, external_references::validate_references};
 
 pub mod human_work;
+pub mod planning;
 
 const VERSION_KEY: &str = "ticket_schema_version";
 const EXTERNAL_REFERENCES: &str = "externalReferences";
@@ -35,6 +36,7 @@ pub enum TicketKind {
 #[derive(Debug, PartialEq)]
 pub enum Field<'a> {
     HumanWork(Box<human_work::HumanWork>),
+    Planning(planning::Planning),
     Missing,
     Malformed(&'a Value),
     Kind(TicketKind),
@@ -94,6 +96,7 @@ fn decode<'a>(name: &str, value: Option<&'a Value>) -> Option<Field<'a>> {
         | "supersedes" | "superseded_by" | "resolution" => |value| value.as_str().map(Field::Text),
         "required_skills" | "files" => |value| strings(value).map(Field::Items),
         "defer_until" | "due_date" => date,
+        planning::FIELD => |v| planning::Planning::parse(v).map(Field::Planning),
         human_work::FIELD => |v| {
             human_work::HumanWork::parse(v)
                 .map(Box::new)

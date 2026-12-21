@@ -59,6 +59,8 @@ impl Operation<'_> {
         self.query(
             concat!(
                 "SELECT n.task_open AS open, n.accepted_at IS NOT NULL AS accepted, (",
+                crate::ticket_fields::planning::executable!("n.document"),
+                ") AS executable, (",
                 accepted_phase_gate!(),
                 ") AS accepted_phase, (",
                 legacy_workflow_gate!(),
@@ -145,6 +147,9 @@ impl Operation<'_> {
                 "inspect_task",
             ));
         } else {
+            if gates["executable"] != 1 {
+                blockers.push(blocker("planning_required", "scope_task"));
+            }
             if let Some(reason) = self.dispatch_deferral_blocker(id)? {
                 blockers.push(reason);
             }
@@ -178,7 +183,7 @@ impl Operation<'_> {
             }
             if gates["accepted"] != 1 {
                 blockers.push(blocker("acceptance_required", "request_task_acceptance"));
-            } else if gates["accepted_phase"] != 1 {
+            } else if gates["executable"] == 1 && gates["accepted_phase"] != 1 {
                 blockers.push(blocker("phase_prerequisite", "inspect_phase_prerequisites"));
             }
             if gates["dependencies"] != 1 {
@@ -209,7 +214,8 @@ impl Operation<'_> {
                 lease = json!({"expires_at":current["expires_at"],"held_by_caller":held_by_caller});
                 // Claim-next resumes an existing ordinary lease independently of
                 // whether a new lease would fit the current phase schedule.
-                resumable = held_by_caller
+                resumable = gates["executable"] == 1
+                    && held_by_caller
                     && claimable
                     && trust.is_ok()
                     && assigned_here

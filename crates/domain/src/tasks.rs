@@ -811,6 +811,8 @@ impl Operation<'_> {
                 detached_review_gate!(),
                 " AND ",
                 task_dependency_gate!(),
+                " AND ",
+                crate::ticket_fields::planning::executable!("n.document"),
                 " ORDER BY l.claimed_at, l.task_id"
             ),
             &[json!(self.req.principal), json!(self.req.now)],
