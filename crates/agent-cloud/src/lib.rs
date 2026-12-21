@@ -1,5 +1,6 @@
 //! Direct instance API operations for the managed capacity ledger.
 
+pub mod budget;
 mod evidence;
 
 use std::{

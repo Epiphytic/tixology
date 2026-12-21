@@ -1,0 +1,520 @@
+//! Durable simulator-only admission and independent expiry reconciliation.
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tixology_agent_provider::Fence;
+
+use crate::{Create, Definition, Placement, identifier};
+
+mod sweep;
+pub use sweep::SweepReport;
+
+const DAY_MS: u64 = 86_400_000;
+const MAX_ROWS: usize = 16_384;
+const MAX_BODY: usize = 16 * 1024 * 1024;
+const MARKER: i32 = 0x5449_4342;
+
+#[derive(Debug, thiserror::Error)]
+pub enum BudgetError {
+    #[error("invalid simulator budget policy or request")]
+    Invalid,
+    #[error("budget ledger identity or storage failed")]
+    Storage,
+    #[error("budget ledger busy")]
+    Busy,
+    #[error("budget request conflicts with an existing operation")]
+    Conflict,
+    #[error("simulator launch disabled")]
+    Killed,
+    #[error("simulator infrastructure budget exceeded")]
+    Infra,
+    #[error("simulator model budget exceeded")]
+    Model,
+    #[error("simulator concurrent capacity exceeded")]
+    Capacity,
+}
+
+type Result<T> = std::result::Result<T, BudgetError>;
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetPolicy {
+    pub project: String,
+    /// Pinned simulator provisioning principal. No live credential is accepted.
+    pub owner: String,
+    pub definition: Definition,
+    pub daily_infra_micros: u64,
+    pub daily_model_micros: u64,
+    pub max_model_per_launch_micros: u64,
+    pub max_concurrent: u32,
+    pub max_lifetime_ms: u64,
+    pub idle_ms: u64,
+}
+
+impl BudgetPolicy {
+    pub fn digest(&self) -> Result<[u8; 32]> {
+        if self.definition.provider != "simulator"
+            || self.definition.account != "dev-simulator"
+            || self.definition.resize
+            || !self.definition.capabilities.contains("egress-none")
+            || !identifier(&self.project)
+            || !identifier(&self.owner)
+            || self.daily_infra_micros == 0
+            || self.daily_model_micros == 0
+            || self.max_model_per_launch_micros == 0
+            || self.max_model_per_launch_micros > self.daily_model_micros
+            || self.max_concurrent == 0
+            || self.max_concurrent > self.definition.max_concurrency
+            || !(1..=crate::MAX_LIFETIME_MS).contains(&self.max_lifetime_ms)
+            || self.idle_ms == 0
+            || self.idle_ms > self.max_lifetime_ms
+            || self.definition.digest().is_err()
+        {
+            return Err(BudgetError::Invalid);
+        }
+        Ok(Sha256::new()
+            .chain_update(b"tixology/elastic/simulator-budget/v1\0")
+            .chain_update(serde_json::to_vec(self).map_err(|_| BudgetError::Invalid)?)
+            .finalize()
+            .into())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BudgetRequest {
+    pub token: String,
+    pub owner: Fence,
+    pub units: u32,
+    pub model_micros: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CostUpdate {
+    pub infra_micros: Option<u64>,
+    pub model_micros: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct BudgetStatus {
+    pub active: u32,
+    pub cleanup_pending: u32,
+    pub killed: bool,
+    /// Today's charged amount plus unresolved estimates from earlier days.
+    pub infra_micros: u64,
+    pub model_micros: u64,
+    pub unknown_infra: u32,
+    pub unknown_model: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    request: BudgetRequest,
+    admitted: u64,
+    expires: u64,
+    last_use: u64,
+    estimate_infra: u64,
+    actual: CostUpdate,
+    sweeping: bool,
+    dispatched: bool,
+    instance_id: Option<String>,
+    terminal: bool,
+}
+
+impl Entry {
+    fn expired(&self, policy: &BudgetPolicy, now: u64) -> bool {
+        now >= self.expires || now - self.last_use >= policy.idle_ms
+    }
+
+    fn create(&self, policy: &BudgetPolicy) -> Result<Create> {
+        let request = &self.request;
+        let definition = &policy.definition;
+        Ok(Create {
+            owner: request.owner.clone(),
+            token: request.token.clone(),
+            placement: Placement {
+                account: definition.account.clone(),
+                image: definition.image.clone(),
+                region: definition.region.clone(),
+                machine: definition
+                    .machines
+                    .get(&request.units)
+                    .ok_or(BudgetError::Storage)?
+                    .clone(),
+                units: request.units,
+                expires_at_ms: self.expires,
+            },
+        })
+    }
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct State {
+    clock: u64,
+    killed: bool,
+    entries: BTreeMap<String, Entry>,
+}
+
+impl State {
+    fn status(&self, now: u64) -> Result<BudgetStatus> {
+        if now == 0 || now < self.clock {
+            return Err(BudgetError::Invalid);
+        }
+        let mut status = BudgetStatus {
+            killed: self.killed,
+            ..BudgetStatus::default()
+        };
+        for entry in self.entries.values() {
+            status.active += u32::from(!entry.terminal);
+            status.cleanup_pending += u32::from(entry.sweeping && !entry.terminal);
+            status.unknown_infra += u32::from(entry.actual.infra_micros.is_none());
+            status.unknown_model += u32::from(entry.actual.model_micros.is_none());
+            let today = entry.admitted / DAY_MS == now / DAY_MS;
+            if today || entry.actual.infra_micros.is_none() {
+                status.infra_micros = status
+                    .infra_micros
+                    .checked_add(entry.actual.infra_micros.unwrap_or(entry.estimate_infra))
+                    .ok_or(BudgetError::Infra)?;
+            }
+            if today || entry.actual.model_micros.is_none() {
+                status.model_micros = status
+                    .model_micros
+                    .checked_add(
+                        entry
+                            .actual
+                            .model_micros
+                            .unwrap_or(entry.request.model_micros),
+                    )
+                    .ok_or(BudgetError::Model)?;
+            }
+        }
+        Ok(status)
+    }
+}
+
+pub struct BudgetLedger {
+    connection: Connection,
+    path: PathBuf,
+    policy: BudgetPolicy,
+}
+
+fn storage(error: rusqlite::Error) -> BudgetError {
+    match error.sqlite_error_code() {
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+            BudgetError::Busy
+        }
+        _ => BudgetError::Storage,
+    }
+}
+
+fn check_path(path: &Path) -> Result<()> {
+    let parent = path.parent().ok_or(BudgetError::Storage)?;
+    let details = parent.metadata().map_err(|_| BudgetError::Storage)?;
+    if !path.is_absolute()
+        || parent.canonicalize().ok().as_deref() != Some(parent)
+        || !details.is_dir()
+        || details.mode() & 0o077 != 0
+        || details.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(BudgetError::Storage);
+    }
+    Ok(())
+}
+
+fn check_file(details: &fs::Metadata) -> Result<()> {
+    if !details.is_file()
+        || details.nlink() != 1
+        || details.mode() & 0o077 != 0
+        || details.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(BudgetError::Storage);
+    }
+    Ok(())
+}
+
+fn read(connection: &Connection, policy: &BudgetPolicy) -> Result<State> {
+    let (digest, body): (Vec<u8>,Option<Vec<u8>>) = connection.query_row(
+        "SELECT policy, CASE WHEN length(state)<=?1 THEN state ELSE NULL END FROM budget WHERE id=1",
+        [MAX_BODY as i64], |row|Ok((row.get(0)?,row.get(1)?)),
+    ).map_err(storage)?;
+    if digest != policy.digest()? {
+        return Err(BudgetError::Storage);
+    }
+    serde_json::from_slice(&body.ok_or(BudgetError::Storage)?).map_err(|_| BudgetError::Storage)
+}
+
+impl BudgetLedger {
+    fn connect(path: &Path, policy: &BudgetPolicy) -> Result<Self> {
+        policy.digest()?;
+        check_path(path)?;
+        check_file(&path.symlink_metadata().map_err(|_| BudgetError::Storage)?)?;
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(storage)?;
+        connection
+            .busy_timeout(Duration::from_millis(250))
+            .map_err(storage)?;
+        connection
+            .execute_batch(
+                "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA trusted_schema=OFF;",
+            )
+            .map_err(storage)?;
+        Ok(Self {
+            connection,
+            path: path.to_owned(),
+            policy: policy.clone(),
+        })
+    }
+
+    pub fn create(path: &Path, policy: &BudgetPolicy) -> Result<Self> {
+        let digest = policy.digest()?;
+        check_path(path)?;
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|_| BudgetError::Storage)?;
+        let mut ledger = Self::connect(path, policy)?;
+        ledger
+            .connection
+            .pragma_update(None, "journal_mode", "WAL")
+            .map_err(storage)?;
+        let tx = ledger
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage)?;
+        tx.pragma_update(None, "application_id", MARKER)
+            .map_err(storage)?;
+        tx.execute_batch("CREATE TABLE budget(id INTEGER PRIMARY KEY CHECK(id=1),policy BLOB NOT NULL,state BLOB NOT NULL) STRICT;").map_err(storage)?;
+        tx.execute(
+            "INSERT INTO budget VALUES (1,?1,?2)",
+            params![
+                digest.as_slice(),
+                serde_json::to_vec(&State::default()).map_err(|_| BudgetError::Storage)?
+            ],
+        )
+        .map_err(storage)?;
+        tx.commit().map_err(storage)?;
+        Ok(ledger)
+    }
+
+    pub fn open(path: &Path, policy: &BudgetPolicy) -> Result<Self> {
+        let ledger = Self::connect(path, policy)?;
+        let marker: i32 = ledger
+            .connection
+            .pragma_query_value(None, "application_id", |row| row.get(0))
+            .map_err(storage)?;
+        let mode: String = ledger
+            .connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .map_err(storage)?;
+        if marker != MARKER || mode != "wal" {
+            return Err(BudgetError::Storage);
+        }
+        read(&ledger.connection, policy)?;
+        Ok(ledger)
+    }
+
+    fn mutate<T>(
+        &mut self,
+        now: u64,
+        action: impl FnOnce(&mut State, &BudgetPolicy) -> Result<T>,
+    ) -> Result<T> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(storage)?;
+        let mut state = read(&tx, &self.policy)?;
+        if now == 0 || now < state.clock {
+            return Err(BudgetError::Invalid);
+        }
+        let result = action(&mut state, &self.policy)?;
+        state.clock = now;
+        let body = serde_json::to_vec(&state).map_err(|_| BudgetError::Storage)?;
+        if body.len() > MAX_BODY {
+            return Err(BudgetError::Capacity);
+        }
+        tx.execute("UPDATE budget SET state=?1 WHERE id=1", [body])
+            .map_err(storage)?;
+        tx.commit().map_err(storage)?;
+        Ok(result)
+    }
+
+    pub fn status(&self, now: u64) -> Result<BudgetStatus> {
+        read(&self.connection, &self.policy)?.status(now)
+    }
+
+    /// Reserve capacity and both spend estimates before any create effect.
+    /// The returned command has reviewed placement and exact immutable tags.
+    pub fn reserve(&mut self, request: &BudgetRequest, now: u64) -> Result<Create> {
+        self.mutate(now, |state, policy| {
+            if state.killed {
+                return Err(BudgetError::Killed);
+            }
+            let definition = &policy.definition;
+            if !identifier(&request.token)
+                || request.owner.project != policy.project
+                || request.owner.provider != definition.provider
+                || request.owner.host_key != policy.owner
+                || request.owner.definition
+                    != definition.digest().map_err(|_| BudgetError::Invalid)?
+                || !identifier(&request.owner.shortage)
+                || request.owner.generation == 0
+                || request.owner.token == [0; 32]
+                || !definition.machines.contains_key(&request.units)
+                || request.model_micros > policy.max_model_per_launch_micros
+                || now >= definition.provision_until_ms
+            {
+                return Err(BudgetError::Invalid);
+            }
+            if let Some(entry) = state.entries.get(&request.token) {
+                return if !entry.terminal
+                    && !entry.sweeping
+                    && !entry.expired(policy, now)
+                    && entry.request == *request
+                {
+                    entry.create(policy)
+                } else {
+                    Err(BudgetError::Conflict)
+                };
+            }
+            if state
+                .entries
+                .values()
+                .any(|entry| entry.request.owner == request.owner)
+            {
+                return Err(BudgetError::Conflict);
+            }
+            let current = state.status(now)?;
+            if current.active >= policy.max_concurrent || state.entries.len() >= MAX_ROWS {
+                return Err(BudgetError::Capacity);
+            }
+            let infra = definition
+                .unit_cost
+                .checked_mul(request.units.into())
+                .ok_or(BudgetError::Invalid)?;
+            let active_infra = state
+                .entries
+                .values()
+                .filter(|entry| !entry.terminal)
+                .try_fold(infra, |used, entry| used.checked_add(entry.estimate_infra))
+                .ok_or(BudgetError::Capacity)?;
+            if active_infra > definition.max_total_cost {
+                return Err(BudgetError::Capacity);
+            }
+            if current
+                .infra_micros
+                .checked_add(infra)
+                .is_none_or(|next| next > policy.daily_infra_micros)
+            {
+                return Err(BudgetError::Infra);
+            }
+            if current
+                .model_micros
+                .checked_add(request.model_micros)
+                .is_none_or(|next| next > policy.daily_model_micros)
+            {
+                return Err(BudgetError::Model);
+            }
+            let expires = now
+                .checked_add(policy.max_lifetime_ms)
+                .ok_or(BudgetError::Invalid)?
+                .min(definition.instance_expiry_ms);
+            let entry = Entry {
+                request: request.clone(),
+                admitted: now,
+                expires,
+                last_use: now,
+                estimate_infra: infra,
+                actual: CostUpdate::default(),
+                sweeping: false,
+                dispatched: false,
+                instance_id: None,
+                terminal: false,
+            };
+            let create = entry.create(policy)?;
+            state.entries.insert(request.token.clone(), entry);
+            Ok(create)
+        })
+    }
+
+    /// Each terminal accounting dimension is immutable and may be reconciled
+    /// separately. An actual charge above its hold remains chargeable.
+    pub fn record_costs(&mut self, token: &str, update: CostUpdate, now: u64) -> Result<()> {
+        self.mutate(now, |state, _| {
+            let entry = state.entries.get_mut(token).ok_or(BudgetError::Conflict)?;
+            if !entry.dispatched && !entry.terminal {
+                return Err(BudgetError::Conflict);
+            }
+            for (actual, new) in [
+                (&mut entry.actual.infra_micros, update.infra_micros),
+                (&mut entry.actual.model_micros, update.model_micros),
+            ] {
+                if let Some(new) = new {
+                    if actual.is_some_and(|old| old != new) {
+                        return Err(BudgetError::Conflict);
+                    }
+                    *actual = Some(new);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    pub fn touch(&mut self, token: &str, now: u64) -> Result<()> {
+        self.mutate(now, |state, policy| {
+            let entry = state.entries.get_mut(token).ok_or(BudgetError::Conflict)?;
+            if state.killed || entry.sweeping || entry.terminal || entry.expired(policy, now) {
+                return Err(BudgetError::Conflict);
+            }
+            entry.last_use = now;
+            Ok(())
+        })
+    }
+
+    pub fn set_kill_switch(&mut self, enabled: bool, now: u64) -> Result<()> {
+        let _guard = self.sweep_guard()?;
+        self.mutate(now, |state, _| {
+            state.killed = enabled;
+            Ok(())
+        })
+    }
+
+    fn sweep_guard(&self) -> Result<File> {
+        let mut name = self
+            .path
+            .file_name()
+            .ok_or(BudgetError::Storage)?
+            .to_owned();
+        name.push(".sweep.lock");
+        let path = self.path.with_file_name(name);
+        let file = OpenOptions::new()
+            .write(true)
+            .read(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|_| BudgetError::Storage)?;
+        check_file(&file.metadata().map_err(|_| BudgetError::Storage)?)?;
+        file.try_lock().map_err(|_| BudgetError::Busy)?;
+        Ok(file)
+    }
+}
