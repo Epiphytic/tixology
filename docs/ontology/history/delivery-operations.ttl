@@ -4453,12 +4453,14 @@ tx:phaseRelease1470AfterConformanceRepair a tx:PullRequest ;
 
 tx:history tx:includes tx:workerProfileCleanupDiagnosticChange .
 
-tx:workerProfileCleanupDiagnosticChange a tx:Change ;
-    rdfs:label "Recognize the matching worker profile in credential cleanup diagnostics" ;
+tx:workerProfileCleanupDiagnosticChange a tx:PullRequest ;
+    rdfs:label "fix(cli): recognize scoped worker credential cleanup errors" ;
+    tx:number 620 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/620> ;
     tx:workItem "ux-keychain-profile-diagnostics" ;
     tx:follows tx:workerCleanupReasonCompatibilityChange, tx:phaseRelease1470AfterConformanceRepair ;
     tx:affects tx:workerCredentialLifecycle, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Share the signing profile error prefix between key storage and cleanup. For prefixed errors, require an exact worker match during removal before classifying the reason. Preserve generic diagnostics for mismatches and avoid exposing worker names in summaries. Record the merge of PR 619 and publication of v1.47.0 in both graphs." ;
-    tx:verification "The regression cleanup_classifies_only_matching_worker_removal_profile_errors and Clippy passed. The test covers Keychain denial, unavailable Secret Service, other profiles, extra private text, inspection and lease removal." ;
+    tx:verification "The CLI run passed 336 tests with 21 ignored. Clippy passed. The regression cleanup_classifies_only_matching_worker_removal_profile_errors covers Keychain denial, unavailable Secret Service, other profiles, extra private text, inspection and lease removal." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4b0dcc69a51c9751dea8c1c031cdf5e93ffc2db0/crates/cli/src/keystore.rs>,
         <https://github.com/Epiphytic/tixology/blob/4b0dcc69a51c9751dea8c1c031cdf5e93ffc2db0/crates/cli/src/lifecycle/cleanup.rs> .
