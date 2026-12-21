@@ -71,10 +71,18 @@ where these guarantees are unavailable.
 
 For rollback, disable new offers, automation and claim dispatch first.
 Stop relays, revoke delegated sessions and reconcile outstanding operations
-with the original controller. Retain unknown reservations and replay keys.
+with the original controller. Require `ledger.pendingAwards().length === 0`
+before downgrading that controller. If access has expired, have an authorized
+operator reconcile and fence outstanding claims before restoring lookup
+access. Never send a request under a revoked grant. Keep unknown reservations
+and replay keys.
 Surrender held leases or allow them to expire. Withdrawal blocks work and
 leaves a gate in place. Never route gated work to a writer that ignores
-those gates. Keep the upgraded service while rolling back clients. If a
+those gates. While writes are isolated, check every destination database
+with `SELECT COUNT(*) FROM human_condition_gates`. A nonzero count, an
+unreadable database or an uncertain result rules out an in-place downgrade.
+Do not delete policies to pass this check. Keep the upgraded service while
+rolling back clients. If a
 server downgrade is unavoidable, isolate writes and restore a compatible
 pre-upgrade snapshot only after reconciling subsequent effects and fencing
 old credentials and receipts. Otherwise fix forward. A database restore
