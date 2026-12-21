@@ -13,6 +13,7 @@ import tempfile
 import attempt_telemetry
 import assignment
 import managed_secrets
+import pool_rollout
 import stop_supervisor
 
 from activity import begin_host
@@ -114,6 +115,7 @@ def launch_host(binary, runner, command, env, activity_host, binding, *,
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             attempt_telemetry.record(env, activation, "finished", outcome="start_failed")
             raise
+    rolling = runner == "--supervised-loop" and env is not None and pool_rollout.GENERATION in env
     child = None
     cancelled = None
     reference = (env or {}).get(REFERENCE)
@@ -155,6 +157,7 @@ def launch_host(binary, runner, command, env, activity_host, binding, *,
         child = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), runner, *command],
             env=env, pass_fds=fds, stdout=subprocess.PIPE if capture_stdout else None,
+            **({"process_group": 0} if rolling else {}),
         )
         if reference:
             release_registry().bind(codex_home(env), reference, child.pid)
@@ -203,7 +206,10 @@ def launch_host(binary, runner, command, env, activity_host, binding, *,
         if activity is not None:
             activity.start()
         if heartbeat is None:
-            status = child.wait()
+            if rolling:
+                status = pool_rollout.watch(child, Path(env["TIXOLOGY_POOL_LOOP"]))
+            else:
+                status = child.wait()
         else:
             status = heartbeat.wait(child, read_fd)
     except BaseException:
@@ -304,6 +310,8 @@ def main(arguments):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--loop", type=Path, metavar="PRIVATE_STATE_DIRECTORY")
     parser.add_argument("--max-tickets", type=int)
+    parser.add_argument("--managed-pool", action="store_true",
+                        help="enable update drains for a custom --loop directory")
     parser.add_argument("--secret-consumer-policy", type=Path, metavar="PRIVATE_POLICY_JSON")
     parser.add_argument("--secret-controller-fd", type=int, metavar="INHERITED_FD")
     parser.add_argument("--require-compaction", action="store_true",
@@ -333,6 +341,8 @@ def main(arguments):
         request_from_environment(os.environ)
         if options.require_compaction and native_args.follow_up is None:
             parser.error("required native compaction needs an explicit --follow-up prompt")
+    if options.managed_pool and not options.loop:
+        parser.error("--managed-pool requires --loop")
     if options.max_tickets is not None and (not options.loop or options.max_tickets < 1):
         parser.error("--max-tickets requires --loop and a positive count")
     if (options.resume_stop_once or options.reconcile_stop) and (not options.loop or options.recover_review_handoff):
@@ -437,6 +447,13 @@ def main(arguments):
         finally:
             discard_pending()
     if options.loop:
+        if (options.managed_pool or pool_rollout.managed(options.loop)) and not (
+                options.reconcile_stop or options.recover_review_handoff or
+                os.environ.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")):
+            def restart(env):
+                env["TIXOLOGY_POOL_LOOP"] = str(options.loop)
+                return launch(binary, "--supervised-loop", arguments, env=env, secret_config=secret_config)
+            return pool_rollout.supervise(options.loop, binary, restart, options.max_tickets)
         return launch(binary, "--supervised-loop", arguments, secret_config=secret_config)
     selected = os.environ.get("TIXOLOGY_TURN_BINDING")
     if selected and host_name in HOSTS:

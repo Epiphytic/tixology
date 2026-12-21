@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 import assignment
+import pool_rollout
 import stop_supervisor
 from opencode_adapter import EXIT_UNCONFIRMED
 
@@ -380,10 +381,17 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
                 CONTEXT, HOST, RESUME, DIGEST, "TIXOLOGY_TURN_HOOK", "TIXOLOGY_TRACE_REVISION", ENABLED,
                 RECOVERY_ATTEMPT):
         os.environ.pop(key, None)
+    gate = None
+    if os.environ.get("TIXOLOGY_POOL_LOOP") == str(directory) and pool_rollout.GENERATION in os.environ:
+        gate = pool_rollout.Gate(directory, binary)
+        if max_tickets is not None:
+            max_tickets = min(max_tickets, int(os.environ["TIXOLOGY_POOL_REMAINING"]))
     if protocols is None:
         protocols = claim_protocols(binary)
     if recovery:
         return recover_review(binary, directory, recovery, preflight, launch, hook, protocols)
+    if gate and not gate.ready(launched):
+        return pool_rollout.RESTART
     for retained in sorted(directory.glob("claim-*/binding.json")):
         if reconcile:
             break
@@ -430,6 +438,8 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
     else:
         intake_option = ["--linked-intake"] if supports_linked_intake(binary) else []
     while max_tickets is None or launched < max_tickets:
+        if gate and not gate.ready(launched):
+            return pool_rollout.RESTART
         preflight()
         if resume_stop:
             stop_supervisor.checkout(workspace)
@@ -438,11 +448,17 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
         context = state / "context.json"
         preserve_updates = False
         try:
-            claim = read_result(
-                [binary, "claim-next", "--wait", "--lease-seconds", "900", "--turn-binding", binding,
-                 *intake_option],
-                timeout=None,
-            )
+            def acquire():
+                wait = [] if gate else ["--wait"]
+                return read_result(
+                    [binary, "claim-next", *wait, "--lease-seconds", "900", "--turn-binding", binding,
+                     *intake_option], timeout=None,
+                )
+
+            claim = gate.claim(acquire, launched) if gate else acquire()
+            if gate and claim is None:
+                state.rmdir()
+                return pool_rollout.RESTART
             if claim is None:
                 raise ValueError("claim-next --wait returned without claiming a ticket")
             bound = read_binding(binding, activity=True)

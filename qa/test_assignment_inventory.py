@@ -302,7 +302,7 @@ class AssignmentInventory(unittest.TestCase):
     def test_launcher_entry_points_are_mapped(self):
         inventory = INVENTORY.read_text()
         for entry in (
-            "Direct host startup", "agent-launch.py", "worker_loop.py",
+            "Direct host startup", "agent-launch.py", "worker_loop.py", "pool_rollout.py",
             "phased-worker.sh", "role_standby.py", "attended-recovery.py",
         ):
             with self.subTest(entry=entry):

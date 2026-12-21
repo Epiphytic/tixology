@@ -631,7 +631,7 @@ class AgentTurn(unittest.TestCase):
             "                          generation=generation, revision=revision, pending_revision=pending)))\n"
             "    sys.exit(0)\n"
             "if sys.argv[1] == 'claim-next':\n"
-            "    assert '--wait' in sys.argv\n"
+            "    assert ('--wait' in sys.argv) == ('TEST_POOL' not in os.environ)\n"
             "    path = Path(sys.argv[sys.argv.index('--turn-binding') + 1])\n"
             "    with calls.open('a') as log: print(path, file=log)\n"
             "    count = len(calls.read_text().splitlines())\n"
@@ -1430,6 +1430,23 @@ if os.environ.get("TEST_ACTIONS_COMPLETE"):
     subprocess.run(["git", "status", "--porcelain"], capture_output=True, check=True)
 context = json.loads(raw)
 ticket = context["task"]["id"]
+if target := os.environ.get("TEST_POOL"):
+    with Path(target).open("a") as f:
+        print(ticket, os.getppid(), file=f)
+    if ticket == "ticket-1":
+        if os.environ.get("TEST_INTERRUPT"):
+            loop = Path(os.environ["TIXOLOGY_TURN_BINDING"]).parent.parent
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            subprocess.run([sys.executable, Path(hook).with_name("pool_rollout.py"),
+                            "immediate", loop], check=True)
+            import time
+            time.sleep(5)
+            Path(target).with_name("survivor").touch()
+        binary = Path(target).with_name("tix")
+        candidate = binary.with_suffix(".new")
+        candidate.write_text(binary.read_text() + "# updated fixture")
+        candidate.chmod(0o700)
+        candidate.replace(binary)
 if os.environ.get("TEST_RESUME_FIRST") and ticket == "ticket-3":
     binding = json.loads(Path(os.environ["TIXOLOGY_TURN_BINDING"]).read_text())
     assert binding["ticket"] == ticket and binding["generation"] == "d" * 64
@@ -1642,6 +1659,30 @@ if death == "after-stop":
             self.assertEqual(command["type"], "git_command")
             self.assertEqual(command["payload"]["operation"], "status")
         self.assertEqual(list(state.iterdir()), [])
+
+    def test_immediate_stops_resistant_host_and_retains_binding_at_limit(self):
+        events = self.directory / "worker-pids"
+        self.env.update(TEST_POOL=str(events), TEST_INTERRUPT="1")
+        state = self.directory / "build-pool/slot-1/loop"
+        state.mkdir(parents=True, mode=0o700)
+        result, _ = self.worker_loop(complete=True, state_dir=state, max_tickets=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.directory / "survivor").exists())
+        self.assertEqual(len(list(state.glob("claim-*/binding.json"))), 1)
+        self.assertEqual(self.deliveries(), [])
+
+    def test_pool_update_between_claim_and_stop_restarts_after_delivery(self):
+        events = self.directory / "worker-pids"
+        self.env["TEST_POOL"] = str(events)
+        state = self.directory / "native-pool/slot-1/loop"
+        state.mkdir(parents=True, mode=0o700)
+        result, _ = self.worker_loop(complete=True, state_dir=state)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        first, second = [line.split() for line in events.read_text().splitlines()]
+        self.assertEqual([first[0], second[0]], ["ticket-1", "ticket-2"])
+        self.assertNotEqual(first[1], second[1])
+        self.assertFalse(list(state.glob("claim-*")))
+        self.assertEqual(len(self.deliveries()), 2)
 
     def test_worker_loop_opens_credentials_once_before_claim_and_all_hooks(self):
         self.env["TEST_REQUIRE_SESSION"] = "1"
