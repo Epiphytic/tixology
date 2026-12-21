@@ -540,3 +540,24 @@ fn opencode_starts_fresh_sessions_and_holds_input_when_claim_expires() {
         );
     }
 }
+
+#[test]
+fn warm_authority_fails_closed_on_protected_stale_and_modified_brief() {
+    let mut fixture = Fixture::new();
+    fixture.config.binding.claude_loopback = Some("127.0.0.1:1234".parse().unwrap());
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    let brief = fixture.signed_brief();
+    let mut authority = fixture.new_authority();
+    fixture.put("readiness", json!({"status":"not_required"}));
+    for gate in [Gate::Startup, Gate::Bootstrap, Gate::Turn] {
+        assert!(authority.authorize_warm(&brief, gate).is_ok());
+    }
+    let mut tampered = brief.clone();
+    tampered.brief.role_prompt.push_str(" changed");
+    assert!(authority.authorize_warm(&tampered, Gate::Startup).is_err());
+    fixture.put("readiness", json!({"status":"required"}));
+    assert!(authority.authorize_warm(&brief, Gate::Startup).is_err());
+    fixture.put("readiness", json!({"status":"not_required"}));
+    fixture.put("status", json!({"id":"ticket","status":"open"}));
+    assert!(authority.authorize_warm(&brief, Gate::Turn).is_err());
+}

@@ -213,3 +213,6 @@ fn usage(isolation: Isolation) -> EnvironmentUse {
         Isolation::Vm => EnvironmentUse::Vm,
     }
 }
+
+mod warm;
+pub use warm::{WarmCompletion, WarmHandoff, WarmStartup, WarmTurn};

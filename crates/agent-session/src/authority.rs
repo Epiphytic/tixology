@@ -268,6 +268,59 @@ impl TixAuthority {
         serde_json::from_slice(&self.call(&["request", "GET", route])?).map_err(|_| AuthorityDenied)
     }
 
+    fn require_unprotected(&self) -> std::result::Result<(), AuthorityDenied> {
+        let binding = self.binding();
+        let readiness = self.call(&[
+            "secrets",
+            "claim-readiness",
+            &binding.task,
+            "--generation",
+            &binding.lease_generation,
+            "--revision",
+            &binding.revision.to_string(),
+        ])?;
+        if serde_json::from_slice::<Value>(&readiness).map_err(|_| AuthorityDenied)?
+            != json!({"status":"not_required"})
+        {
+            return Err(AuthorityDenied);
+        }
+        Ok(())
+    }
+
+    /// Verify an operator-signed brief and live unprotected custody without
+    /// passing the broker or its capability to the assignment runner.
+    pub fn authorize_warm(
+        &mut self,
+        brief: &tixology_agent_adapters::SignedBrief,
+        gate: Gate,
+    ) -> std::result::Result<(), AuthorityDenied> {
+        let assignment = brief.brief.assignment.clone();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthorityDenied)?;
+        if now.as_millis() >= u128::from(brief.brief.expires_at_ms)
+            || brief.authorization.request != brief.brief.request().map_err(|_| AuthorityDenied)?
+            || brief.authorization.verify().is_err()
+            || !assignment.launch.plugins.is_empty()
+            || !matches!(assignment.launch.engine, Engine::Codex | Engine::OpenCode)
+            || match assignment.launch.engine {
+                Engine::Codex => self.binding().claude_loopback.is_none(),
+                Engine::OpenCode => self.binding().opencode_loopback.is_none(),
+                _ => true,
+            }
+        {
+            return Err(AuthorityDenied);
+        }
+        self.binding()
+            .check_brief(&brief.brief.tix_brief)
+            .map_err(|_| AuthorityDenied)?;
+        self.authorize(&assignment, gate)?;
+        if assignment.launch.engine != Engine::OpenCode {
+            self.require_unprotected()?;
+        }
+        Ok(())
+    }
+
     fn check_enrollment(&self, enrollment: &Value) -> std::result::Result<(), AuthorityDenied> {
         let pin = self.binding();
         let grant = &enrollment["grant"];
@@ -337,20 +390,7 @@ impl Authority for TixAuthority {
             return Err(AuthorityDenied);
         }
         if assignment.launch.engine == Engine::OpenCode {
-            let readiness = self.call(&[
-                "secrets",
-                "claim-readiness",
-                &binding.task,
-                "--generation",
-                &binding.lease_generation,
-                "--revision",
-                &binding.revision.to_string(),
-            ])?;
-            if serde_json::from_slice::<Value>(&readiness).map_err(|_| AuthorityDenied)?
-                != json!({"status":"not_required"})
-            {
-                return Err(AuthorityDenied);
-            }
+            self.require_unprotected()?;
         }
         if matches!(gate, Gate::Bootstrap) {
             let brief = self.get(&format!("{base}/execution-brief"))?;

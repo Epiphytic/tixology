@@ -111,6 +111,29 @@ impl Lima {
         input: &[u8],
         deadline: Instant,
     ) -> Option<Vec<u8>> {
+        self.exec_warm_assignment_checked(
+            lookup,
+            container_token,
+            expected,
+            assignment,
+            input,
+            deadline,
+            |_| true,
+        )
+    }
+
+    /// Keep the pending receipt if the supervisor cannot verify and settle output.
+    #[allow(clippy::too_many_arguments)]
+    pub fn exec_warm_assignment_checked(
+        &self,
+        lookup: &Lookup,
+        container_token: &str,
+        expected: &Container,
+        assignment: WarmAssignment<'_>,
+        input: &[u8],
+        deadline: Instant,
+        verify: impl FnOnce(&[u8]) -> bool,
+    ) -> Option<Vec<u8>> {
         if assignment.digest.len() != 64
             || !assignment
                 .digest
@@ -130,7 +153,9 @@ impl Lima {
         let guest_id = &guest.identity.id;
         let dir = self.record_dir(guest_id);
         let _container = self.container_exec_lock(guest_id, &current.id)?;
-        let path = dir.join(format!("warm-{}.json", current.id));
+        // Keep the slot's generation floor if its container is replaced.
+        let slot = instance_name(&guest.identity.owner, container_token)?;
+        let path = dir.join(format!("warm-slot-{slot}.json"));
         let previous = match File::open(&path) {
             Ok(record) => Some(serde_json::from_reader::<_, WarmReceipt>(record.take(4096)).ok()?),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -175,7 +200,10 @@ impl Lima {
             deadline,
         )?;
         self.idle_container(guest_id, &current.id, deadline)?;
-        if !guest.is_unexpired() {
+        if !guest.is_unexpired() || Instant::now() >= deadline || !verify(&output) {
+            return None;
+        }
+        if Instant::now() >= deadline || !guest.is_unexpired() {
             return None;
         }
         self.podman(

@@ -2,6 +2,7 @@
 
 use std::{
     env, fs,
+    io::Read,
     net::{Ipv4Addr, SocketAddrV4},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -43,6 +44,15 @@ fn parse(args: &[String]) -> Option<Probe<'_>> {
 
 fn execute(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let probe = parse(args).ok_or("expected ENGINE PORT MARKER")?;
+    let (pid, _, completed) = run(&probe)?;
+    Ok(serde_json::json!({
+        "engine": probe.name, "pid": pid, "session": completed.session_id, "turn": completed.turn_id,
+    }))
+}
+
+fn run(
+    probe: &Probe<'_>,
+) -> Result<(u32, String, tixology_agent_transport::Completed), Box<dyn std::error::Error>> {
     let parent = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?).canonicalize()?;
     let home = tempfile::Builder::new()
         .prefix("tix-warm-probe-")
@@ -63,19 +73,72 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Err
     };
     let mut session = Session::start(&launch)?;
     let pid = session.process_identity()?.leader_pid();
+    let startup = session.startup().session_id.clone();
     let accepted = session.submit(probe.marker)?;
     let completed = session.wait(&accepted)?;
-    if completed.outcome != TurnOutcome::Succeeded {
+    if completed.outcome != TurnOutcome::Succeeded
+        || completed.session_id != startup
+        || accepted.session_id != startup
+        || completed.turn_id != accepted.turn_id
+    {
         return Err("native turn failed".into());
     }
     session.stop()?;
+    Ok((pid, startup, completed))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssignmentInput {
+    generation: u64,
+    digest: String,
+    engine: String,
+    model: String,
+    prompt: String,
+}
+
+fn execute_assignment(port: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let mut wire = Vec::new();
+    std::io::stdin().take(65_537).read_to_end(&mut wire)?;
+    if wire.len() > 65_536 {
+        return Err("assignment input too large".into());
+    }
+    let input: AssignmentInput = serde_json::from_slice(&wire)?;
+    let args = [input.engine, port.to_owned(), input.prompt];
+    let probe = parse(&args).ok_or("invalid assignment launch")?;
+    if input.generation == 0
+        || input.model != probe.model
+        || input.digest.len() != 64
+        || !input
+            .digest
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    {
+        return Err("invalid assignment pins".into());
+    }
+    let worktree = env::current_dir()?;
+    if worktree.read_dir()?.next().is_some() {
+        return Err("workspace is occupied".into());
+    }
+    let (pid, startup, completed) = run(&probe)?;
+    if worktree.read_dir()?.next().is_some() {
+        return Err("workspace has unsettled changes".into());
+    }
     Ok(serde_json::json!({
-        "engine": probe.name, "pid": pid, "session": completed.session_id, "turn": completed.turn_id,
+        "generation": input.generation, "digest": input.digest, "engine": probe.name,
+        "model": probe.model, "pid": pid, "startup":{"session":startup},
+        "completion":{"session":completed.session_id,"turn":completed.turn_id},
+        "handoff":{"session":completed.session_id,"turn":completed.turn_id,"status":"completed"}
     }))
 }
 
 fn main() -> ExitCode {
-    match execute(&env::args().skip(1).collect::<Vec<_>>()) {
+    let args = env::args().skip(1).collect::<Vec<_>>();
+    let result = match args.as_slice() {
+        [mode, port] if mode == "--assignment" => execute_assignment(port),
+        _ => execute(&args),
+    };
+    match result {
         Ok(receipt) => {
             println!("{receipt}");
             ExitCode::SUCCESS
