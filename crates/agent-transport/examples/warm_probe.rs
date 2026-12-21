@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use tixology_agent_transport::{Engine, Launch, Session, TurnOutcome};
+use tixology_agent_transport::{Engine, Error, Launch, Session, TurnOutcome};
 
 struct Probe<'a> {
     engine: Engine,
@@ -42,8 +42,41 @@ fn parse(args: &[String]) -> Option<Probe<'_>> {
     })
 }
 
-fn execute(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let probe = parse(args).ok_or("expected ENGINE PORT MARKER")?;
+#[derive(Debug)]
+struct Diagnostic(&'static str, &'static str);
+
+fn native(stage: &'static str, error: Error) -> Diagnostic {
+    Diagnostic(
+        stage,
+        match error {
+            Error::InvalidLaunch => "invalid_launch",
+            Error::Unsupported => "unsupported",
+            Error::IdentityMismatch => "identity_mismatch",
+            Error::Timeout => "timeout",
+            Error::Protocol => "protocol",
+            Error::Io => "io",
+            Error::Outstanding => "outstanding",
+            Error::Uncertain => "uncertain",
+        },
+    )
+}
+
+fn io(stage: &'static str, error: std::io::Error) -> Diagnostic {
+    use std::io::ErrorKind;
+    Diagnostic(
+        stage,
+        match error.kind() {
+            ErrorKind::NotFound => "not_found",
+            ErrorKind::PermissionDenied => "permission_denied",
+            ErrorKind::ReadOnlyFilesystem => "read_only_filesystem",
+            ErrorKind::InvalidInput => "invalid_input",
+            _ => "io",
+        },
+    )
+}
+
+fn execute(args: &[String]) -> Result<serde_json::Value, Diagnostic> {
+    let probe = parse(args).ok_or(Diagnostic("arguments", "invalid_input"))?;
     let (pid, _, completed) = run(&probe)?;
     Ok(serde_json::json!({
         "engine": probe.name, "pid": pid, "session": completed.session_id, "turn": completed.turn_id,
@@ -52,38 +85,54 @@ fn execute(args: &[String]) -> Result<serde_json::Value, Box<dyn std::error::Err
 
 fn run(
     probe: &Probe<'_>,
-) -> Result<(u32, String, tixology_agent_transport::Completed), Box<dyn std::error::Error>> {
-    let parent = PathBuf::from(env::var_os("HOME").ok_or("missing HOME")?).canonicalize()?;
+) -> Result<(u32, String, tixology_agent_transport::Completed), Diagnostic> {
+    let parent = PathBuf::from(env::var_os("HOME").ok_or(Diagnostic("home", "missing"))?)
+        .canonicalize()
+        .map_err(|error| io("home", error))?;
     let home = tempfile::Builder::new()
         .prefix("tix-warm-probe-")
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in(parent)?;
+        .tempdir_in(parent)
+        .map_err(|error| io("home_create", error))?;
     let launch = Launch {
         engine: probe.engine,
         executable: Path::new("/usr/local/bin")
             .join(probe.name)
-            .canonicalize()?,
-        worktree: env::current_dir()?.canonicalize()?,
-        home: home.path().canonicalize()?,
+            .canonicalize()
+            .map_err(|error| io("executable", error))?,
+        worktree: env::current_dir()
+            .and_then(|path| path.canonicalize())
+            .map_err(|error| io("worktree", error))?,
+        home: home
+            .path()
+            .canonicalize()
+            .map_err(|error| io("home", error))?,
         model: probe.model.to_owned(),
         plugins: vec![],
         loopback: Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, probe.port)),
         startup_timeout: Duration::from_secs(30),
         turn_timeout: Duration::from_secs(30),
     };
-    let mut session = Session::start(&launch)?;
-    let pid = session.process_identity()?.leader_pid();
+    let mut session = Session::start(&launch).map_err(|error| native("startup", error))?;
+    let pid = session
+        .process_identity()
+        .map_err(|error| native("process_identity", error))?
+        .leader_pid();
     let startup = session.startup().session_id.clone();
-    let accepted = session.submit(probe.marker)?;
-    let completed = session.wait(&accepted)?;
+    let accepted = session
+        .submit(probe.marker)
+        .map_err(|error| native("submit", error))?;
+    let completed = session
+        .wait(&accepted)
+        .map_err(|error| native("completion", error))?;
     if completed.outcome != TurnOutcome::Succeeded
         || completed.session_id != startup
         || accepted.session_id != startup
         || completed.turn_id != accepted.turn_id
     {
-        return Err("native turn failed".into());
+        return Err(Diagnostic("completion", "invalid_receipt"));
     }
-    session.stop()?;
+    session.stop().map_err(|error| native("stop", error))?;
     Ok((pid, startup, completed))
 }
 
@@ -97,15 +146,19 @@ struct AssignmentInput {
     prompt: String,
 }
 
-fn execute_assignment(port: &str) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+fn execute_assignment(port: &str) -> Result<serde_json::Value, Diagnostic> {
     let mut wire = Vec::new();
-    std::io::stdin().take(65_537).read_to_end(&mut wire)?;
+    std::io::stdin()
+        .take(65_537)
+        .read_to_end(&mut wire)
+        .map_err(|error| io("assignment_input", error))?;
     if wire.len() > 65_536 {
-        return Err("assignment input too large".into());
+        return Err(Diagnostic("assignment_input", "too_large"));
     }
-    let input: AssignmentInput = serde_json::from_slice(&wire)?;
+    let input: AssignmentInput = serde_json::from_slice(&wire)
+        .map_err(|_| Diagnostic("assignment_input", "invalid_json"))?;
     let args = [input.engine, port.to_owned(), input.prompt];
-    let probe = parse(&args).ok_or("invalid assignment launch")?;
+    let probe = parse(&args).ok_or(Diagnostic("assignment_input", "invalid_launch"))?;
     if input.generation == 0
         || input.model != probe.model
         || input.digest.len() != 64
@@ -114,15 +167,25 @@ fn execute_assignment(port: &str) -> Result<serde_json::Value, Box<dyn std::erro
             .bytes()
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     {
-        return Err("invalid assignment pins".into());
+        return Err(Diagnostic("assignment_input", "invalid_pins"));
     }
-    let worktree = env::current_dir()?;
-    if worktree.read_dir()?.next().is_some() {
-        return Err("workspace is occupied".into());
+    let worktree = env::current_dir().map_err(|error| io("worktree", error))?;
+    if worktree
+        .read_dir()
+        .map_err(|error| io("worktree", error))?
+        .next()
+        .is_some()
+    {
+        return Err(Diagnostic("worktree", "occupied"));
     }
     let (pid, startup, completed) = run(&probe)?;
-    if worktree.read_dir()?.next().is_some() {
-        return Err("workspace has unsettled changes".into());
+    if worktree
+        .read_dir()
+        .map_err(|error| io("worktree", error))?
+        .next()
+        .is_some()
+    {
+        return Err(Diagnostic("worktree", "unsettled"));
     }
     Ok(serde_json::json!({
         "generation": input.generation, "digest": input.digest, "engine": probe.name,
@@ -143,8 +206,8 @@ fn main() -> ExitCode {
             println!("{receipt}");
             ExitCode::SUCCESS
         }
-        Err(_) => {
-            eprintln!("warm_probe failed");
+        Err(Diagnostic(stage, code)) => {
+            eprintln!("warm_probe failed stage={stage} code={code}");
             ExitCode::FAILURE
         }
     }
