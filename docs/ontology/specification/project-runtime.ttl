@@ -551,7 +551,26 @@ tx:managedSessionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
 
+tx:managedWarmAssignments a tx:Capability ;
+    rdfs:label "Run a fresh signed assignment on a trusted warm slot" ;
+    tx:partOf tx:managedModelSessions ;
+    rdfs:seeAlso tx:managedLimaTransport, tx:managedAssignmentWorkspaces, tx:managedEnvironmentRegistry ;
+    rdfs:comment "Use a trusted process or worktree reservation with the exact guest, project, assignment, engine and signed envelope digest. Use Codex or OpenCode with an explicit loopback provider, no plugins and no required secrets. Check the signed brief and live authority at startup, bootstrap and settlement. Keep the broker outside the container. Pass up to 64 KiB of assignment input to the fixed runner on standard input." ;
+    rdfs:comment "Serialize use of each warm container. Require a strictly increasing positive generation for the slot even after container replacement. Save a pending receipt before execution. Require only PID 1 in the idle container. Start with an empty workspace and give the runner a fresh home, temporary directory and working directory." ;
+    rdfs:comment "Check the generation, digest, engine, model and nonzero process ID. Match the startup session to the completed turn and its handoff. Require supervisor settlement, workspace cleanup and an idle container before recording a clean receipt. A pending receipt blocks another assignment." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/warm.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/authority.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_warm_fixture.py> .
+
 tx:managedModelSessions a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmAssignments ;
+    rdfs:comment "For OpenCode require a pinned IPv4 loopback endpoint with a nonzero port. Reject plugins, a second provider endpoint and claims that require secrets. Start a fresh OpenCode ACP process with an isolated home. Verify the protocol, session and model before sending the prompt." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/opencode.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/opencode.rs> ;
     rdfs:seeAlso tx:managedSessionRollout ;
     rdfs:seeAlso tx:managedSessionCapture ;
     rdfs:seeAlso tx:managedSessionRecovery ;
@@ -643,6 +662,8 @@ tx:managedPreparationCache a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cache/tests/reuse.rs> .
 
 tx:managedLimaTransport a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmAssignments ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/warm.rs> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/README.md> ;
     rdfs:label "Operate owned Lima guests and rootless Podman containers" ;
     tx:partOf tx:managedLocalVmWorkers ;
