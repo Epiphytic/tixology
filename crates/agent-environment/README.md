@@ -65,3 +65,33 @@ Lima permits concurrent workspace commands. Container start, inspection
 and removal need exclusive access. These operations can return no result
 while any command is running. Wait for commands to settle and check the
 exact guest and container again. An absent result does not prove removal.
+
+## Run one unprotected assignment in a warm container
+
+Use `ReservedAssignment::execute_warm` only for trusted process or
+worktree assignments. Pin the container image, the engine and the guest.
+Use the signed brief's assignment ID for the reservation. Use the signed
+request envelope digest for the assignment generation. Increase the signed
+numeric generation for every use of the slot.
+
+Issue a separate claim, grant and broker capability for each assignment.
+Keep them in the supervisor. The supervisor verifies live custody and
+requires secret readiness to report `not_required`. This implementation
+supports disposable loopback providers only. Use `127.0.0.1` and sign
+the exact provider port. Leave the plugin list empty.
+
+The image must reap exited children. Its fixed assignment program receives
+the public digest and isolation mode as arguments. Standard input carries
+at most 65,536 bytes of JSON with the generation, digest, engine, model,
+provider port and approved prompt. Start the client in a fresh home.
+Return a successful handoff only after output is safe and the working
+directory is clean. The example runner accepts only an empty workspace.
+
+Persist the matching receipt in the settlement callback before returning
+success. A receipt with `cleanup_pending` set means settlement succeeded
+but cleanup still needs verification. Preserve the lease and reconcile the
+original operation. Never resend a settled turn. An absent receipt also
+requires investigation. Check for live children and unsettled output.
+Release the lease only after independent cleanup confirmation.
+
+See the [qualification procedure](../../docs/managed-services/adapters.md).
