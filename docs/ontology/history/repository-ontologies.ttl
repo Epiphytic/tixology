@@ -710,3 +710,24 @@ tx:codeSearchCoarseChangeTimeChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/582/files>,
         <https://github.com/Epiphytic/tixology/blob/c6e442e196682f585a58395fe1f635f290a1c8ee/crates/cli/src/code_graph/search.rs>,
         <https://github.com/Epiphytic/tixology/blob/c6e442e196682f585a58395fe1f635f290a1c8ee/crates/cli/src/code_graph/search/tests.rs> .
+
+tx:history tx:includes tx:repositoryDevPublicationBatchChange .
+
+tx:repositoryDevPublicationBatchChange a tx:Change ;
+    rdfs:label "Batch Dev imports at reviewed phase boundaries" ;
+    tx:workItem "cf-cost-batch" ;
+    tx:follows tx:repositoryOntologyChecksumPublicationChange ;
+    tx:affects tx:repositoryDevPublicationBatch, tx:repositoryOntologyChecksumPublication, tx:repositoryHistorySnapshots, tx:repositoryOntologies ;
+    rdfs:comment "Add a coordinator for Dev publication, replace per-merge import instructions with merge and hourly checks, and run coordinator tests in phase CI. Keep reviewed graph changes in Git. Reconcile PR 599 and update both graphs." ;
+    tx:verification "Six coordinator tests passed. The eight-merge fixture invoked the publisher once. The signed initial Dev tick at e22f80c1 verified all three existing sources without importing any graph." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dfa2fa8dfab2763628ea21e459f426641cd54716/deploy/cloudflare/tests/test_ontology_batch.py>,
+        <https://github.com/Epiphytic/tixology/blob/dfa2fa8dfab2763628ea21e459f426641cd54716/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/dfa2fa8dfab2763628ea21e459f426641cd54716/AGENTS.md> .
+
+tx:retainReviewedGraphsBetweenDevImports a tx:Decision ;
+    rdfs:label "Preserve each reviewed change in Git while reducing repeated Dev writes" ;
+    tx:recordedIn tx:repositoryDevPublicationBatchChange ;
+    tx:affects tx:repositoryDevPublicationBatch, tx:repositoryHistorySnapshots ;
+    rdfs:comment "For eight equal full imports at an estimated 295000 row writes each, one publication reduces estimated writes from 2360000 to 295000 before readback, backfill or incremental reuse. Keep intermediate revisions recoverable through history backfill and require signed readback before reporting success." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dfa2fa8dfab2763628ea21e459f426641cd54716/deploy/cloudflare/ontology_batch.py>,
+        <https://github.com/Epiphytic/tixology/blob/dfa2fa8dfab2763628ea21e459f426641cd54716/docs/ontology/README.md#batch-dev-publication> .

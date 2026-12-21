@@ -42,6 +42,7 @@ tx:repositoryHistorySnapshots a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/repository_history_publication.py> .
 
 tx:repositoryOntologyChecksumPublication a tx:Capability ;
+    rdfs:seeAlso tx:repositoryDevPublicationBatch ;
     rdfs:comment "Publisher --check measures the candidate commit’s complete vocabulary and specification import closures against signed capacity limits without writing. Inspect fits for each graph. History remains separately sharded." ;
     rdfs:comment "Rust QA and Python publisher tests count distinct statements separately in the assembled specification and vocabulary. Each mutable graph may contain up to 10,240 statements. Check the packed manifest against the signed limits of the destination before publication. The statement count alone cannot establish the encoded byte size or number of parts. Immutable v1 history retains its original packing limits.\n\nPull request smoke checks run the publisher capacity test when ontology files change. Adjacent plain comments on the same specification subject can share one literal, with two newline characters between the original paragraphs." ;
     rdfs:label "Verify repository ontology publication with signed checksums" ;
@@ -291,3 +292,14 @@ tx:repositoryCodeSearchGuidance
 
 tx:repositoryCodePerformance tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_plan_status.py> .
 tx:repositoryCodeStagedCheck tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_plan_status.py> .
+
+tx:repositoryDevPublicationBatch a tx:Capability ;
+    rdfs:label "Batch reviewed repository graphs for Dev publication" ;
+    tx:partOf tx:repositoryOntologyChecksumPublication ;
+    rdfs:seeAlso tx:repositoryHistorySnapshots, <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md#batch-dev-publication> ;
+    rdfs:comment "Run one trusted coordinator on a full official clone for the tixology Dev project. Serialize linked worktrees with a writer lock in the Git common directory. Require local origin/main to match advertised main. Track first-parent Turtle changes from the last verified revision. An initial tick verifies or publishes main. Later ticks retry interrupted attempts and publish pending changes at a release notes boundary or when the oldest reaches the selected age of 1 to 86400 seconds, default 86400. Flush forces verification. Invoke ticks after merges and at least hourly while pending. Scheduling is external." ;
+    rdfs:comment "Persist an attempt before calling the signed publisher. Mark the revision active only after history, vocabulary and specification each return a digest and a successful result at the same revision and main remains unchanged. Interrupted publication leaves active null. Status reports local receipts and Git changes without reading or writing Dev. Intermediate history remains available for explicit backfill." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/ontology_batch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/publish_ontology.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_ontology_batch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml> .
