@@ -29,6 +29,7 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// The operation ID is project-global. Use a unique, unpredictable ID for every idea.
     pub fn new(operation_id: &str, title: &str) -> Result<Self, Error> {
         if operation_id.trim().is_empty()
             || operation_id.len() > 128
@@ -75,14 +76,15 @@ impl Capture {
                 "capture":{"version":1,"role":"scope","outcome_id":self.outcome}
             }
         });
-        ensure_node(&parent, &mut send)?;
-        ensure_node(&child, &mut send)?;
+        let initial_parent = ensure_node(&parent, true, &mut send)?;
+        let initial_child = ensure_node(&child, initial_parent, &mut send)?;
         if !self.has_edge(&mut send)? {
+            if !initial_parent || !initial_child {
+                return Err(Error::Conflict);
+            }
             let edge = json!({"from_id":self.outcome,"kind":"depends_on","to_id":self.scope});
             let (status, _) = send("POST", "/edges", Some(edge))?;
-            if !matches!(status, 201 | 409) {
-                return Err(Error::Http(status));
-            }
+            check_write(status)?;
             if !self.has_edge(&mut send)? {
                 return Err(Error::Conflict);
             }
@@ -140,17 +142,29 @@ impl Capture {
     }
 }
 
+fn check_write(status: u16) -> Result<(), Error> {
+    match status {
+        201 | 409 => Ok(()), // Always require signed readback.
+        408 | 500..=599 => Err(Error::Offline),
+        _ => Err(Error::Http(status)),
+    }
+}
+
+// A valid, advanced plan may confirm a completed operation but must never
+// authorize a late repair that changes the current dependency graph.
 fn ensure_node(
     expected: &Value,
+    allow_create: bool,
     send: &mut impl FnMut(&str, &str, Option<Value>) -> Response,
-) -> Result<(), Error> {
+) -> Result<bool, Error> {
     let route = format!("/nodes/{}", expected["id"].as_str().ok_or(Error::Invalid)?);
     let mut response = send("GET", &route, None)?;
     if response.0 == 404 {
-        let (status, _) = send("POST", "/nodes", Some(expected.clone()))?;
-        if !matches!(status, 201 | 409) {
-            return Err(Error::Http(status));
+        if !allow_create {
+            return Err(Error::Conflict);
         }
+        let (status, _) = send("POST", "/nodes", Some(expected.clone()))?;
+        check_write(status)?;
         // Read back even a successful create. Write-only authority is insufficient.
         response = send("GET", &route, None)?;
     }
@@ -161,11 +175,24 @@ fn ensure_node(
     if ["id", "title", "path"]
         .iter()
         .any(|k| node[*k] != expected[*k])
-        || ["ticket_schema_version", "planning_maturity", "capture"]
+        || node["document"]["ticket_schema_version"] != 1
+        || ["version", "role", "scope_id", "outcome_id"]
             .iter()
-            .any(|k| node["document"][*k] != expected["document"][*k])
+            .any(|k| node["document"]["capture"].get(*k) != expected["document"]["capture"].get(*k))
     {
         return Err(Error::Conflict);
     }
-    Ok(())
+    let plan = &node["document"]["planning_maturity"];
+    if plan.as_object().is_none_or(|p| p.len() != 3)
+        || plan["version"] != 1
+        || !matches!(plan["kind"].as_str(), Some("outcome" | "action"))
+        || !match plan["maturity"].as_str() {
+            Some("captured" | "unscoped" | "scoping" | "scoped") => true,
+            Some("executable") => plan["kind"] == "action",
+            _ => false,
+        }
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(plan == &expected["document"]["planning_maturity"])
 }

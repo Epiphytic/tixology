@@ -19,6 +19,9 @@ to the original project and signer on retries. Capture needs task read
 and write scope. It does not grant permissions, change acceptance, or
 claim work. Read-only users cannot create records.
 
+Operation IDs are project-global. A different writer using the same ID and
+title in the project can recover the same capture subject to normal access
+checks. Keep IDs unpredictable and never derive them from titles.
 The operation ID determines the outcome and scope IDs. Capture creates a
 task under `/task/` with the supplied title, an unscoped outcome in
 `document.planning_maturity`, and `document.capture.scope_id`. The child
@@ -35,13 +38,16 @@ excludes the outcome from execution. Deploy maturity support to every
 dispatch host before enabling capture. A child can become visible before
 the parent edge is recorded.
 
-After a lost request, lost reply or crash, recreate the capture from the
+A write returning HTTP 408 or 5xx may have committed. The client reports
+`Error::Offline` for those outcomes. After a timeout, lost reply or crash, recreate the capture from the
 saved input and call `apply` again. It reads the nodes, creates missing
 ones and verifies the dependency through the signed graph view. Existing
 estimates, priority and unrelated document fields are never rewritten.
 Clear the outbox entry only after a receipt containing both IDs arrives.
 
-On a mismatch in title, identity, path, lineage or planning metadata,
+An intact graph and valid planning metadata allow replay even when maturity
+has advanced. Repair requires both nodes to remain in their initial states.
+On a mismatch in title, identity, path, lineage or invalid planning metadata,
 inspect the existing tasks. An intervening edit may have advanced the
 work. Capture will not roll it back. A truncated graph without positive
 edge evidence also requires inspection. These checks support retries

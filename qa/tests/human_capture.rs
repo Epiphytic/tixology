@@ -7,6 +7,10 @@ use human_capture::{Capture, Error};
 use serde_json::{Value, json};
 use std::{sync::Barrier, thread};
 
+// Keep unrelated project migrations from exhausting the fixture's ten-second
+// HTTP budget. The concurrent capture test still races three independent clients.
+static FIXTURE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn send(
     project: &Project,
     actor: u8,
@@ -68,6 +72,7 @@ fn verify(project: &Project, op: &Capture, title: &str) {
 
 #[test]
 fn concurrent_capture_creates_one_action_and_one_edge() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|e| e.into_inner());
     let project = Project::new();
     project.bootstrap();
     let barrier = Barrier::new(3);
@@ -89,6 +94,7 @@ fn concurrent_capture_creates_one_action_and_one_edge() {
 
 #[test]
 fn interrupted_writes_are_repaired_without_losing_estimates() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|e| e.into_inner());
     for lose in 1..=3 {
         let project = Project::new();
         project.bootstrap();
@@ -147,6 +153,7 @@ fn interrupted_writes_are_repaired_without_losing_estimates() {
 
 #[test]
 fn failures_never_overwrite_other_work_or_elevate_permissions() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|e| e.into_inner());
     let project = Project::new();
     project.bootstrap();
     let op = Capture::new("op", "Plan").unwrap();
@@ -184,4 +191,83 @@ fn failures_never_overwrite_other_work_or_elevate_permissions() {
     verify(&project, &op, "Plan");
     assert!(Capture::new("", "Plan").is_err());
     assert!(Capture::new("op", "  ").is_err());
+}
+
+#[test]
+fn progressed_capture_is_replayable_only_with_evidence() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|e| e.into_inner());
+    for complete in [true, false] {
+        let project = Project::new();
+        project.bootstrap();
+        let op = Capture::new("late", "Plan").unwrap();
+        let result = op.apply(|m, p, b| {
+            if !complete && p == "/edges" {
+                return Err(Error::Offline);
+            }
+            send(&project, 1, m, p, b)
+        });
+        assert_eq!(result.is_ok(), complete);
+        let path = format!("/nodes/{}", op.outcome_id());
+        let mut outcome = project.check(1, "GET", &path, None, 200);
+        outcome["document"]["planning_maturity"]["maturity"] = json!("scoping");
+        project.check(
+            1,
+            "PATCH",
+            &path,
+            Some(json!({"expected_version":outcome["version"],"document":outcome["document"]})),
+            200,
+        );
+        let retry = op.apply(|m, p, b| {
+            assert!(m == "GET" || p == "/graph/dependencies");
+            send(&project, 1, m, p, b)
+        });
+        if complete {
+            assert_eq!(retry.unwrap(), result.unwrap());
+            project.check(
+                1,
+                "POST",
+                &format!("/tasks/{}/claim", op.scope_id()),
+                Some(json!({"lease_seconds":60})),
+                200,
+            );
+            project.check(
+                1,
+                "POST",
+                &format!("/tasks/{}/claim", op.outcome_id()),
+                Some(json!({"lease_seconds":60})),
+                409,
+            );
+        } else {
+            assert_eq!(retry, Err(Error::Conflict));
+        }
+        let missing = op.apply(|m, p, b| {
+            let (status, mut value) = send(&project, 1, m, p, b)?;
+            value["document"]
+                .as_object_mut()
+                .unwrap()
+                .remove("planning_maturity");
+            Ok((status, value))
+        });
+        assert_eq!(missing, Err(Error::Conflict));
+    }
+}
+
+#[test]
+fn uncertain_status_after_node_or_edge_creation_can_be_recovered() {
+    let _fixture = FIXTURE.lock().unwrap_or_else(|e| e.into_inner());
+    for (route, status) in [("/nodes", 408), ("/edges", 502)] {
+        let project = Project::new();
+        project.bootstrap();
+        let op = Capture::new("timeout", "Plan").unwrap();
+        let failure = op.apply(|m, p, b| {
+            let reply = send(&project, 1, m, p, b)?;
+            if p == route {
+                return Ok((status, Value::Null));
+            }
+            Ok(reply)
+        });
+        assert_eq!(failure, Err(Error::Offline));
+        op.apply(|m, p, b| send(&project, 1, m, p, b)).unwrap();
+        verify(&project, &op, "Plan");
+    }
 }
