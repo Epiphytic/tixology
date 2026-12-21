@@ -1275,7 +1275,9 @@ tx:history tx:includes tx:elasticGuestControlsChange .
 
 tx:elasticGuestControlsChange a tx:PullRequest ;
     rdfs:label "feat(agents): verify disposable worker images and limit simulated spend" ;
-    tx:number 593 ; tx:state "open" ;
+    tx:number 593 ; tx:state "merged" ;
+    tx:mergeCommit commit:8bb1fc943c8bbd7dffd12596d33e183c72bc72f8 ;
+    tx:mergedAt "2026-12-21T01:53:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/593> ;
     tx:workItem "plan-04b99fa9edb70e26d70125f2eec5c8f442196b0c8f836cf1251a69316c2bdc0f", "plan-49e800b9a1b43b0d67b15ae1065f75f539d544a05f3e81508e4143a6cdd237c0" ;
     tx:follows tx:phaseRelease1460 ;
@@ -1311,3 +1313,25 @@ tx:reserveSimulatorSettlementSpace a tx:Decision ;
     tx:affects tx:managedSimulatorBudget ;
     rdfs:comment "A reservation can grow when the instance identifier and final costs arrive. Check the largest remaining serialized state at admission so an accepted launch can still settle at the storage limit." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/addb52c468316a31c50394741e76a2d51173ffda/crates/agent-cloud/src/budget.rs> .
+
+tx:history tx:includes tx:instanceSimulatorChange .
+
+tx:instanceSimulatorChange a tx:PullRequest ;
+    rdfs:label "feat(agents): exercise signed instance operations on an isolated simulator" ;
+    tx:number 594 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/594> ;
+    tx:workItem "plan-e7b581e463333c594771ddefc074a9b56e9ef04649b5a5a8c7d060302e50e3ee" ;
+    tx:follows tx:elasticGuestControlsChange ;
+    tx:verification "The 26 agent-cloud tests, provider tests and Clippy passed. The release profile profile_32_signed_simulator_lifecycles completed 32 signed offline lifecycles in 7.710 seconds." ;
+    tx:affects tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:managedCloudInstances, tx:managedCapacityProviders, tx:repositoryOntologies ;
+    rdfs:comment "Add a private SQLite transport for offline cloud instance operations. Check the committed provider operation and budget before dispatch. Add delayed creation, cancellation and lost reply scenarios. Document local setup, dispatch, reconciliation and the limits of offline testing. Update both graphs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-cloud/tests/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bcfcbb50ac370e7d264472bfb8add77dfc376d59/crates/agent-cloud/README.md#run-the-isolated-instance-api> .
+
+tx:distinguishSimulatorDispatchAndSettlement a tx:Decision ;
+    rdfs:label "Reconcile previously accepted operations after admission stops" ;
+    tx:recordedIn tx:instanceSimulatorChange ;
+    tx:affects tx:managedInstanceSimulator, tx:managedSimulatorBudget ;
+    rdfs:comment "Stopping dispatch cannot establish whether a previously queued request ran. Preserve the accepted token and distinguish durable cancellation from an instance that arrived late. Keep the latter visible for drain and exact cleanup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-cloud/src/simulator.rs> .

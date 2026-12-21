@@ -86,3 +86,24 @@ No recurring sweeper is installed by these tests. Deploying a live adapter
 requires a separate reviewed development identity, provider-enforced expiry,
 spending policy, egress rules and independently scheduled monitoring. The
 example ceilings grant no permission to spend.
+
+## Run the isolated instance API
+
+Run `cargo test --locked --manifest-path crates/agent-cloud/Cargo.toml --test simulator`
+from the repository root. [The fixture](tests/simulator.rs) creates private
+SQLite stores and uses a manual clock. It never contacts a cloud service.
+
+1. Initialize the provider and budget ledgers. Pass their paths and policies
+   and a private 32-byte access key to `Simulator::create_store`. Reopen with
+   `Simulator::open` using the same key and ledgers. Use `advance_to` to move
+   the clock forward.
+2. Reserve a generation with a signed demand. Use the signed create
+   authorization's `operation_key()` as the budget request token and the
+   reservation fence as owner. Dispatch through the provider ledger.
+3. Reconcile lost replies by token. A timeout can leave an instance pending.
+   Test late delivery with `Fault::DelayCreate` and `deliver_delayed`. Keep
+   the hold until cancellation or deletion is confirmed. Only use
+   `enrolled_instance` after signed enrollment.
+4. Drain before deleting. After a lost delete reply, reopen and look up the
+   exact operation before settling costs. The simulator cannot establish
+   real provider identity, egress restrictions or billing behavior.

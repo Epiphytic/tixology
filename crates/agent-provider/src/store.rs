@@ -121,6 +121,48 @@ impl Ledger {
         Ok(self.read()?.rows.remove(shortage))
     }
 
+    /// Opaque identity of this initialized provider ledger.
+    pub fn incarnation(&self) -> Result<[u8; 32]> {
+        Ok(self.read()?.incarnation)
+    }
+
+    /// Read the exact signed operation already committed before adapter dispatch.
+    pub fn pending_effect(&self, fence: &Fence) -> Result<Option<(String, Effect)>> {
+        let data = self.read()?;
+        if data.blocked {
+            return Err(Error::Authority);
+        }
+        Ok(data
+            .rows
+            .get(&fence.shortage)
+            .filter(|row| row.fence == *fence && row.reused_host.is_none())
+            .and_then(|row| row.pending.clone()))
+    }
+
+    /// Check enrolled and verified use against the exact native resource and fence.
+    pub fn authorizes_enrolled_use(
+        &self,
+        fence: &Fence,
+        resource_id: &str,
+        now: u64,
+    ) -> Result<bool> {
+        let data = self.read()?;
+        if data.blocked || now == 0 || now < data.clock {
+            return Err(Error::Authority);
+        }
+        Ok(data.rows.get(&fence.shortage).is_some_and(|row| {
+            row.fence == *fence
+                && row.phase == Phase::InUse
+                && !row.cancelled
+                && row.reused_host.is_none()
+                && row.enrollment_expires.is_some_and(|until| now < until)
+                && row
+                    .resource
+                    .as_ref()
+                    .is_some_and(|resource| resource.id == resource_id)
+        }))
+    }
+
     pub fn plan(&self, demand: &Demand, now: u64) -> Result<Vec<String>> {
         validate_demand(demand)?;
         let data = self.read()?;
