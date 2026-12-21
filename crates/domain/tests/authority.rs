@@ -70,6 +70,8 @@ impl Host {
         host
     }
 
+    // Claim-dependent intake and import tests supply their own target task.
+    // The migrated fixture retains priority 100 and would win against default 10.
     fn new_without_legacy_task() -> Self {
         let host = Self::version_three_with_legacy_task(false);
         host.migrate_from_three();
@@ -2286,6 +2288,45 @@ fn imported_dependency_metadata_and_count_follow_current_read_grants() {
     assert_eq!(filtered["document"]["dependencies"], json!([]));
     assert_eq!(filtered["document"]["dependency_count"], 0);
     assert!(!filtered.to_string().contains("secret"));
+}
+
+#[test]
+fn migrated_priority_precedes_an_earlier_task_with_the_new_default() {
+    let mut host = Host::new();
+    host.bootstrap();
+    host.invoke(
+        ROOT,
+        "POST",
+        "/nodes",
+        json!({"id":"aaa-priority","path":"/task/aaa-priority/","title":"New task"}),
+        201,
+    );
+    let mut query = host
+        .conn
+        .prepare(
+            "SELECT id, priority FROM nodes WHERE id IN ('aaa-priority', 'legacy') ORDER BY path",
+        )
+        .unwrap();
+    let priorities = query
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, u8>(1)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        priorities,
+        vec![("aaa-priority".into(), 10), ("legacy".into(), 100)]
+    );
+    drop(query);
+    let claim = host.invoke(
+        ROOT,
+        "POST",
+        "/tasks/claim-next",
+        json!({"lease_seconds":10}),
+        200,
+    );
+    assert_eq!(claim["task"]["id"], "legacy");
 }
 
 #[test]
