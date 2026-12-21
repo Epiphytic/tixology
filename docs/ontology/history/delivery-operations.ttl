@@ -4435,14 +4435,30 @@ tx:history tx:includes tx:phaseRelease1470AfterConformanceRepair .
 
 tx:phaseRelease1470AfterConformanceRepair a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.47.0" ;
-    tx:number 619 ; tx:state "open" ;
+    tx:number 619 ; tx:state "merged" ;
+    tx:mergeCommit commit:3e0c4835487e17dc1320684f02e191b490f6be35 ;
+    tx:mergedAt "2026-12-21T09:50:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/619> ;
     tx:supersedes tx:phaseRelease1470 ;
     tx:follows tx:phase147GateConformanceChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "The first v1.47.0 release run failed before tagging. Refresh the comparison and notes to include the first candidate and the schema replay and human gate conformance repair. Reconcile PR 618 and link the replacement candidate to the release contract." ;
-    tx:verification "Prepare phase release run 50773365171 succeeded at dceb4437. At 1b1f0cd5 phase.validate returned v1.47.0 and PR 619. The notes match all 19 first-parent commits since v1.46.0 through dceb4437." ;
+    tx:verification "Prepare phase release run 50773365171 succeeded at dceb4437. At 1b1f0cd5 phase.validate returned v1.47.0 and PR 619. The notes match all 19 first-parent commits since v1.46.0 through dceb4437. Release CLI run 50774038737 succeeded at 3e0c4835. GitHub published v1.47.0 at 2026-12-21T11:55:42Z. The tag points to that merge. Release assets include four platform binaries, the agent-turn package and the macOS Developer ID archive." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50761098955>,
         <https://github.com/Epiphytic/tixology/actions/runs/50773365171>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50774038737>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.47.0>,
         <https://github.com/Epiphytic/tixology/blob/1b1f0cd51eaf89015677a5f626cea0e8df54127e/releases/v1.47.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.46.0...dceb4437b1454047513272a1b1f68d66ed074cbd> .
+
+tx:history tx:includes tx:workerProfileCleanupDiagnosticChange .
+
+tx:workerProfileCleanupDiagnosticChange a tx:Change ;
+    rdfs:label "Recognize the matching worker profile in credential cleanup diagnostics" ;
+    tx:workItem "ux-keychain-profile-diagnostics" ;
+    tx:follows tx:workerCleanupReasonCompatibilityChange, tx:phaseRelease1470AfterConformanceRepair ;
+    tx:affects tx:workerCredentialLifecycle, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Share the signing profile error prefix between key storage and cleanup. For prefixed errors, require an exact worker match during removal before classifying the reason. Preserve generic diagnostics for mismatches and avoid exposing worker names in summaries. Record the merge of PR 619 and publication of v1.47.0 in both graphs." ;
+    tx:verification "The regression cleanup_classifies_only_matching_worker_removal_profile_errors and Clippy passed. The test covers Keychain denial, unavailable Secret Service, other profiles, extra private text, inspection and lease removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4b0dcc69a51c9751dea8c1c031cdf5e93ffc2db0/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4b0dcc69a51c9751dea8c1c031cdf5e93ffc2db0/crates/cli/src/lifecycle/cleanup.rs> .
