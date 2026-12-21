@@ -401,7 +401,10 @@ authority outside a signing session with `tix authority status --origin "$origin
 
 Run `tix credentials cleanup-status` from an operator shell outside
 `tix session run` to inspect local cleanup failures. Resolve the reported
-cause before using `tix credentials gc`. Do not delete a replacement
+cause before using `tix credentials gc`. Inside a signing session, GC
+returns success for compatibility with existing hooks. Check `.skipped`
+and follow `.next_action` before counting a cleanup as performed.
+Do not delete a replacement
 identity or a retained worker's key by hand.
 
 `tix credentials workspace` reports the origin, project, profile and public
