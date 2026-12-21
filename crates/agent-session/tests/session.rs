@@ -81,6 +81,7 @@ impl Fixture {
             brief_sha256,
             plugin_sources: Default::default(),
             claude_loopback: None,
+            opencode_loopback: None,
             recovery_from: None,
         };
         let assignment = Assignment {
@@ -433,3 +434,109 @@ mod recovery;
 
 #[path = "session/capture.rs"]
 mod capture;
+
+#[test]
+fn opencode_requires_signed_loopback_and_unprotected_live_claim_at_each_gate() {
+    let mut fixture = Fixture::new();
+    fixture.assignment.launch.engine = Engine::OpenCode;
+    assert!(TixAuthority::new(fixture.authority_config(), &fixture.assignment).is_err());
+    fixture.config.binding.opencode_loopback = Some("192.0.2.1:4000".parse().unwrap());
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    assert!(TixAuthority::new(fixture.authority_config(), &fixture.assignment).is_err());
+    fixture.config.binding.opencode_loopback = Some("127.0.0.1:4000".parse().unwrap());
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    fixture
+        .assignment
+        .launch
+        .plugins
+        .insert("fixture@local".into());
+    fixture
+        .config
+        .binding
+        .plugin_sources
+        .insert("fixture@local".into(), None);
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    assert!(TixAuthority::new(fixture.authority_config(), &fixture.assignment).is_err());
+    fixture.assignment.launch.plugins.clear();
+    fixture.config.binding.plugin_sources.clear();
+    fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+    let mut authority = fixture.new_authority();
+    for gate in [Gate::Startup, Gate::Bootstrap, Gate::Turn] {
+        fixture.put("readiness", json!({"status":"required"}));
+        assert!(authority.authorize(&fixture.assignment, gate).is_err());
+        fixture.put("readiness", json!({"status":"not_required"}));
+        assert_eq!(
+            authority.authorize(&fixture.assignment, gate).unwrap(),
+            fixture.assignment.signer
+        );
+    }
+    fixture.put("status", json!({"id":"ticket","status":"open"}));
+    assert!(
+        authority
+            .authorize(&fixture.assignment, Gate::Turn)
+            .is_err()
+    );
+}
+
+#[test]
+fn opencode_starts_fresh_sessions_and_holds_input_when_claim_expires() {
+    use tixology_agent_session::ManagedSession;
+    let mut ids = std::collections::BTreeSet::new();
+    for generation in ["a", "c"] {
+        let mut fixture = Fixture::new();
+        fixture.config.binding.lease_generation = generation.repeat(64);
+        for file in ["enrollment", "status", "brief"] {
+            let path = fixture.config.binding.worktree.join(file);
+            let mut value: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            if file == "brief" {
+                value["payload"]["generation"] = json!(fixture.config.binding.lease_generation);
+                fixture.config.binding.brief_sha256 = format!(
+                    "{:x}",
+                    Sha256::digest(serde_json::to_vec(&value["payload"]).unwrap())
+                );
+                value["sha256"] = json!(fixture.config.binding.brief_sha256);
+            } else {
+                value["generation"] = json!(fixture.config.binding.lease_generation);
+            }
+            fixture.put(file, value);
+        }
+        let binding_path = &fixture.config.turn_binding_file;
+        let mut pin: Value = serde_json::from_slice(&fs::read(binding_path).unwrap()).unwrap();
+        pin["generation"] = json!(fixture.config.binding.lease_generation);
+        write(binding_path, &serde_json::to_vec(&pin).unwrap(), 0o600);
+        write(
+            &fixture.config.binding.worktree.join("generation"),
+            fixture.config.binding.lease_generation.as_bytes(),
+            0o600,
+        );
+        fixture.config.binding.opencode_loopback = Some("127.0.0.1:4000".parse().unwrap());
+        fixture.assignment.launch.engine = Engine::OpenCode;
+        fixture.assignment.launch.model = "synthetic".into();
+        fixture.assignment.authority_digest = fixture.config.binding.digest().unwrap();
+        fixture.put("readiness", json!({"status":"not_required"}));
+        let mut managed = ManagedSession::create(
+            &fixture._dir.path().canonicalize().unwrap().join("queue"),
+            &fixture.assignment,
+            fixture.authority_config(),
+        )
+        .unwrap();
+        let startup = managed.start(&fixture.signed_brief()).unwrap();
+        assert_eq!(startup.engine, Engine::OpenCode);
+        assert_eq!(startup.home, fixture.assignment.launch.home);
+        assert!(ids.insert(startup.session_id.clone()));
+        managed.enqueue("first", "fixture input").unwrap();
+        let delivery = managed.drive_next().unwrap().unwrap();
+        assert_eq!(delivery.completed.turn_id, delivery.accepted.turn_id);
+        assert_eq!(delivery.completed.session_id, startup.session_id);
+        fixture.put("status", json!({"id":"ticket","status":"open"}));
+        managed.enqueue("later", "must stay queued").unwrap();
+        assert!(managed.drive_next().is_err());
+        assert_eq!(
+            fs::read_to_string(fixture.config.binding.worktree.join("prompts.jsonl"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+    }
+}
