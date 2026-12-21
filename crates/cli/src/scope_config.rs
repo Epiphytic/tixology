@@ -544,16 +544,22 @@ fn binding_report(
     checkout: Option<&Checkout>,
     worktree: Option<&Binding>,
     repository: Option<&Binding>,
+    configuration_available: bool,
 ) -> serde_json::Value {
     let linked = checkout.is_some_and(Checkout::is_linked);
     let binding = worktree.or(if linked { None } else { repository });
     let (state, next_action) = if binding.is_some() {
         ("configured", None)
+    } else if checkout.is_some() && !configuration_available {
+        (
+            "configuration_directory_unavailable",
+            Some("Set an absolute XDG_CONFIG_HOME or HOME to inspect the checkout binding."),
+        )
     } else if linked {
         (
             "unconfigured_linked_worktree",
             Some(
-                "Run tix init --worktree from this checkout or explicitly select a scoped identity and target.",
+                "Run tix init --worktree from this checkout in an operator shell outside the signing session, or explicitly select a scoped identity and target.",
             ),
         )
     } else if checkout.is_some() {
@@ -592,7 +598,8 @@ fn public_reference(binding: &Binding) -> serde_json::Value {
 
 pub(crate) fn print_binding_diagnostic(options: &Options) -> Result<()> {
     let checkout = Checkout::discover(&env::current_dir().map_err(failure)?)?;
-    let (worktree, repository) = match checkout.as_ref().filter(|_| scope_dir().is_some()) {
+    let configuration_available = scope_dir().is_some();
+    let (worktree, repository) = match checkout.as_ref().filter(|_| configuration_available) {
         Some(checkout) => {
             let worktree = checkout.read_worktree_binding()?;
             let repository = if worktree.is_none() {
@@ -604,7 +611,12 @@ pub(crate) fn print_binding_diagnostic(options: &Options) -> Result<()> {
         }
         None => (None, None),
     };
-    let mut report = binding_report(checkout.as_ref(), worktree.as_ref(), repository.as_ref());
+    let mut report = binding_report(
+        checkout.as_ref(),
+        worktree.as_ref(),
+        repository.as_ref(),
+        configuration_available,
+    );
     let binding = worktree.as_ref().or(repository.as_ref());
     report["selection"] = serde_json::json!({
         "explicit_identity_file": options.identity_file.is_some(),

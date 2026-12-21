@@ -91,12 +91,28 @@ fn linked_binding_displays_repository_target_without_inheriting_signer() {
         public_key: "unused-test-key".into(),
         checkout_root: None,
     };
-    let result = binding_report(Some(&checkout), None, Some(&repo));
+    let result = binding_report(Some(&checkout), None, Some(&repo), true);
     assert_eq!(result["state"], "unconfigured_linked_worktree");
+    assert!(
+        result["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("outside the signing session")
+    );
+    let unavailable = binding_report(Some(&checkout), None, None, false);
+    assert_eq!(unavailable["state"], "configuration_directory_unavailable");
+    assert_eq!(unavailable["checkout"]["kind"], "linked");
+    assert!(
+        unavailable["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("XDG_CONFIG_HOME")
+    );
+
     assert_eq!(result["checkout"]["root"], "/fixtures/linked");
     assert_eq!(result["repository_target"]["project"], "fixture");
     assert!(result["binding"].is_null());
     assert!(!result.to_string().contains("never-inherit"));
-    let result = binding_report(Some(&checkout), Some(&repo), None);
+    let result = binding_report(Some(&checkout), Some(&repo), None, true);
     assert_eq!(result["binding"]["profile"], "never-inherit");
 }
