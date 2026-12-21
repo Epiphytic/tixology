@@ -48,3 +48,14 @@ It requires the repository's local Worker build tools and Wrangler.
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 qa/human_gates.py
 ```
+
+## Older writers
+
+Before enabling gates, drain all old service processes. Never lower the
+schema version. A cold pre-migration native service at 3d7de687 refused
+the upgraded database as an unsupported schema. The harness replays old
+ordinary claim, renewal, ownership replacement and completion SQL against
+the migrated SQLite files from both hosts. Triggers reject those writes
+while a gate is closed. Shortening and surrender remain possible. The
+triggers do not cover arbitrary workflow role effects from a stale process.
+Keep the [rollback checks](acceptance.md) in force.
