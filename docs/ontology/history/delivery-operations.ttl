@@ -4344,3 +4344,27 @@ tx:humanPlannerBrowserChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/c4689164c1d37f0edaa092f061591ac8faa3e9ba/qa/human_views.mjs>,
         <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/clients/human/demo.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/docs/human-workflows/web.md> .
+
+tx:history tx:includes tx:queueAndSignerGuidanceChange .
+
+tx:queueAndSignerGuidanceChange a tx:Change ;
+    rdfs:label "Limit ready output and clarify phase and signer operations" ;
+    tx:workItem "finding-be175784b3042f8fbd209033d7109ee1f5e8ec0ba59d50eb5016df7688e7fd76" ;
+    tx:follows tx:queueEditingUsabilityChange ;
+    tx:affects tx:cli, tx:cliQueueEditing, tx:cliHttpRecovery, tx:gitScopedIdentities, tx:workerCredentialLifecycle, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Limit ready rows after dispatch and show examples for pagination, explanation fields and phase discovery. Explain unavailable stage routes. Inspect public authority and linked signer registrations, distinguish revocation scopes and give actionable cleanup reports. Preserve hook success for deferred collection. Update both graphs." ;
+    tx:verification "Before the final hook adjustment, 674 CLI tests passed with 27 ignored and Clippy was clean. Signed Dev ready and ready --explain preserved the first two of four entries in order. Phase list --json returned 88 IDs. Public workspace lookup matched the original live registration. Session GC reported skipped true and reason signing_session." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/docs/task-loop.md> .
+
+tx:inspectRegisteredSignerBeforeRevocation a tx:Decision ;
+    rdfs:label "Separate public worktree inspection from revocation" ;
+    tx:recordedIn tx:queueAndSignerGuidanceChange ;
+    tx:affects tx:gitScopedIdentities, tx:workerCredentialLifecycle ;
+    rdfs:comment "A registration lookup cannot atomically check retained or active workers and revoke grants that can release leases. Keep lookup read-only. Verify identity and reconcile outstanding work before the issuer revokes project grants." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/README.md> .
