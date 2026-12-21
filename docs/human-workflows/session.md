@@ -34,6 +34,12 @@ measured plans per size, each plan selected three slots.
 
 | Tasks | Median ms | Max ms |
 | ---: | ---: | ---: |
-| 100 | 0.28 | 0.53 |
-| 1,000 | 1.52 | 2.50 |
-| 10,000 | 15.03 | 18.73 |
+| 100 | 0.29 | 0.56 |
+| 1,000 | 1.55 | 2.47 |
+| 10,000 | 15.09 | 19.94 |
+
+For a live suggestion with an uncertain claim call `reconcile(choice,
+controller)` against the same trusted controller. Its lookup must return
+an authoritative result for that operation and task. An unresolved
+lookup leaves the slot intact. A cleanup response means a refusal was
+confirmed and only the local cancellation needs retrying.

@@ -107,3 +107,12 @@ test('urgent work wins across equally weighted projects, without bypassing budge
     ['urgent', 'regular'],
   )
 })
+
+test('unknown interruptibility and malformed stress cannot bypass checks', () => {
+  assert.throws(() => rank([task('x')], { ...capacity, stress: 'x' }, policy))
+  assert.equal(
+    rank([task('x')], { ...capacity, interruptions: true }, policy).selected
+      .length,
+    0,
+  )
+})

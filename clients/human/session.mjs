@@ -121,21 +121,49 @@ export async function respond(choice, action, controller) {
   if (!auto)
     return (record.response = Object.freeze({ state: 'committed', id }))
   record.response = Object.freeze({ state: 'unknown', id })
+  record.controller = controller
+  let outcome
   try {
-    const outcome = await controller.claim({
+    outcome = await controller.claim({
       project: task.project,
       id: task.id,
       expected_version: task.version,
       operation_id: id,
     })
-    if (outcome === 'claimed')
-      record.response = Object.freeze({ state: 'claimed', id })
-    if (outcome === 'refused') {
-      controller.ledger.cancel(id)
-      record.response = Object.freeze({ state: 'replan', id })
-    }
   } catch {
-    /* Preserve the commitment until an authoritative lookup resolves it. */
+    return record.response
+  }
+  return settle(record, outcome)
+}
+
+function settle(record, outcome) {
+  const { id, controller } = record
+  if (record.response.state === 'unknown' && outcome === 'claimed')
+    record.response = Object.freeze({ state: 'claimed', id })
+  if (record.response.state === 'unknown' && outcome === 'refused')
+    record.response = Object.freeze({ state: 'cleanup', id })
+  if (record.response.state === 'cleanup') {
+    try {
+      if (controller.ledger.cancel(id).state === 'cancelled')
+        record.response = Object.freeze({ state: 'replan', id })
+    } catch {
+      /* Return cleanup explicitly and keep the local receipt. */
+    }
   }
   return record.response
+}
+
+export async function reconcile(choice, controller) {
+  const record = issued.get(choice)
+  if (!record || record.controller !== controller)
+    throw Error('Original controller required')
+  if (record.response.state === 'unknown') {
+    const outcome = await controller.lookup(
+      record.id,
+      record.task.project,
+      record.task.id,
+    )
+    return settle(record, outcome)
+  }
+  return settle(record)
 }

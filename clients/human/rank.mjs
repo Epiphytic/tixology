@@ -22,7 +22,7 @@ function filter(t, c, p) {
     !p.remaining
   )
     return 'time'
-  if (c.interruptions && t.interruptible === false) return 'interruptions'
+  if (c.interruptions && t.interruptible !== true) return 'interruptions'
   for (const field of ['focus', 'physical', 'social']) {
     if (
       t[field] !== undefined &&
@@ -54,6 +54,8 @@ function reachable(root, edges) {
 }
 
 export function rank(tasks, capacity, policy, now = 0) {
+  if (!valid(capacity.stress ?? 0) || (capacity.stress ?? 0) > 10)
+    throw Error('Invalid ranking inputs')
   const selected = [],
     deferred = [],
     edges = new Map(),

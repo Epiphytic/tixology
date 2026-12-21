@@ -161,3 +161,31 @@ test('declining ends a suggestion before an automatic claim can race it', async 
   await respond(p, 'decline', controller)
   assert.equal((await respond(p, 'auto', controller)).state, 'decline')
 })
+
+test('a confirmed refusal can retry failed local cleanup without resubmitting', async () => {
+  const { reconcile } = await import('./session.mjs')
+  const [choice] = plan(tasks, context, policy, start)
+  let attempts = 0,
+    sent = 0
+  const controller = {
+    authorized: () => true,
+    now: () => start - min,
+    read: async () => tasks[0],
+    ledger: {
+      commit: () => ({ state: 'committed' }),
+      cancel: () => {
+        if (!attempts++) throw Error('disk')
+        return { state: 'cancelled' }
+      },
+    },
+    claim: async () => {
+      sent++
+      return 'refused'
+    },
+    lookup: async () => 'refused',
+  }
+  assert.equal((await respond(choice, 'auto', controller)).state, 'cleanup')
+  assert.equal((await reconcile(choice, controller)).state, 'replan')
+  assert.equal(sent, 1)
+  assert.equal(attempts, 2)
+})
