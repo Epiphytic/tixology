@@ -5,7 +5,9 @@ Use the command-line interface (CLI) to claim a tix and read the project informa
 ## Plan and prioritize work
 
 Run `tix credentials binding` from the checkout before starting a signing
-session. An unconfigured linked checkout has no enrolled signer. Compare its project, origin, profile and public key with the intended
+session. An unconfigured linked checkout has no enrolled signer. If the
+report says `configuration_directory_unavailable`, check that XDG_CONFIG_HOME
+or HOME points to an absolute directory before trying to enroll. Compare its project, origin, profile and public key with the intended
 binding. Within a session, `tix context` reports the effective principal and
 project. A readable queue alone does not establish workflow approval authority.
 
@@ -48,7 +50,9 @@ tix actions list "$id"
 Use `--include-completed` to inspect historical dependencies. Depth one
 shows direct prerequisites. Run `tix graph compare FIRST SECOND` to see each
 task's direct prerequisite IDs and their intersection in `.shared`. Results
-are limited to readable relationships. For the full dependency view, use
+are limited to readable relationships. The two reads can observe different
+snapshots during concurrent edits. The command refuses incomplete results,
+including views exceeding 512 rows per task with advisory relationships. For the full dependency view, use
 `tix graph dependencies`. Check `truncated` and follow
 `next_cursor` with `--cursor` before treating the result as complete.
 

@@ -216,7 +216,7 @@ tx:secretDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
 
 tx:signingSession a tx:Capability ;
-    rdfs:comment "Use credentials binding to inspect public checkout configuration. Show the repository target separately when a linked worktree has no enrolled signer. Outside the session, credentials cleanup-status groups pending work by kind and stage with recovery actions and omits credential references." ;
+    rdfs:comment "Use credentials binding to inspect public checkout configuration. Distinguish an unavailable configuration directory from a linked worktree with no enrolled signer. Show the repository target separately for the latter. Outside the session, credentials cleanup-status groups pending work by kind and stage with recovery actions and omits credential references." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config/tests.rs>,
@@ -974,7 +974,7 @@ tx:supervisorSetupGuide a tx:Capability ;
 tx:cliQueueEditing a tx:Capability ;
     rdfs:label "Discover phases, create and accept tasks and edit priorities" ;
     tx:partOf tx:cli ;
-    rdfs:seeAlso tx:taskPriority, tx:phaseStatusSnapshot, tx:signingSession, tx:cliHttpRecovery,
+    rdfs:seeAlso tx:taskPriority, tx:phaseStatusSnapshot, tx:scopedGraphDependencies, tx:signingSession, tx:cliHttpRecovery,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#plan-and-prioritize-work> ;
     rdfs:comment "Use phase list with --after to discover readable registrations. Create a single task with create or append it to an existing phase with phase append. Store --description and --criterion in the task document as description and acceptance criteria. Keep ordinary accept separate from workflow digest approval. For priority, read all current versions for up to 100 IDs before writing in input order. Preserve explicit zero and 255. Stop on the first error and keep earlier successful edits." ;
     rdfs:comment "Use review closeout --landed with an operator-selected Git ref. Check the signed review revision and require local ancestry or equal trees for a squash. Reuse the operation ID on retry with the same resolved commit." ;
