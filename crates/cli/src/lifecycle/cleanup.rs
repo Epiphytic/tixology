@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, fs, io::Read, os::unix::fs::OpenOptionsExt, pat
 use serde::{Deserialize, Serialize};
 
 use super::{ErrorKind, Inventory, Result, failure};
-use crate::CliError;
+use crate::{CliError, keystore};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,8 +47,8 @@ impl Reason {
         *self == Self::Other
     }
 
-    fn classify(error: &CliError) -> Self {
-        match error.1.to_string().as_str() {
+    fn classify(message: &str) -> Self {
+        match message {
             "macOS Keychain locked or access denied"
             | "Secret Service collection locked or access denied" => Self::LockedOrDenied,
             "refusing to remove a replaced signing identity" => Self::ReplacedIdentity,
@@ -115,7 +115,15 @@ impl Pending {
     }
 
     pub(super) fn with_error(mut self, error: &CliError) -> Self {
-        self.reason = Reason::classify(error);
+        let message = error.1.to_string();
+        let reason = if self.kind == Kind::Worker && self.stage == Stage::WorkerRemoval {
+            message
+                .strip_prefix(&keystore::profile_error_prefix(&self.reference))
+                .unwrap_or(&message)
+        } else {
+            &message
+        };
+        self.reason = Reason::classify(reason);
         self
     }
 }
@@ -280,4 +288,45 @@ fn future_cleanup_reason_uses_generic_diagnostics_without_retaining_raw_text() {
     let output = warning(&records).unwrap();
     assert!(output.contains("worker removal: 2"));
     assert!(!output.contains("private"));
+}
+
+#[test]
+fn cleanup_classifies_only_matching_worker_removal_profile_errors() {
+    let worker = "private-worker";
+    let denied = "macOS Keychain locked or access denied";
+    let unavailable = "could not connect to Secret Service. For headless use, omit --profile and set TIXOLOGY_SECRET_KEY";
+    use keystore::profile_error;
+    let removal =
+        |error: &CliError| Pending::worker(worker, Stage::WorkerRemoval).with_error(error);
+    let denied_error = profile_error(worker, denied);
+    let recognized = removal(&denied_error);
+    assert_eq!(recognized.reason, Reason::LockedOrDenied);
+    assert_eq!(
+        removal(&profile_error(worker, unavailable)).reason,
+        Reason::StoreUnavailable
+    );
+    for error in [
+        profile_error("private-worker-other", denied),
+        profile_error(worker, &format!("{denied}: /private/path")),
+        profile_error(worker, "arbitrary private error"),
+    ] {
+        assert_eq!(removal(&error).reason, Reason::Other);
+    }
+    assert_eq!(
+        Pending::worker(worker, Stage::WorkerInspection)
+            .with_error(&denied_error)
+            .reason,
+        Reason::Other
+    );
+    assert_eq!(
+        Pending::lease(worker).with_error(&denied_error).reason,
+        Reason::Other
+    );
+    let records = [recognized];
+    assert!(
+        !serde_json::to_string(&groups(&records))
+            .unwrap()
+            .contains(worker)
+    );
+    assert!(!warning(&records).unwrap().contains(worker));
 }
