@@ -4220,7 +4220,9 @@ tx:history tx:includes tx:phaseRelease1460 .
 
 tx:phaseRelease1460 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.46.0" ;
-    tx:number 592 ; tx:state "open" ;
+    tx:number 592 ; tx:state "merged" ;
+    tx:mergeCommit commit:601b6b0c2344aa5562e22ca18f0db64c86206ffc ;
+    tx:mergedAt "2026-12-21T01:07:31Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/592> ;
     tx:follows tx:phaseRelease1450AfterEnrollmentRecovery, tx:downstreamPriorityChange, tx:managedIsolationBenchmarkChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -4228,3 +4230,24 @@ tx:phaseRelease1460 a tx:PullRequest ;
     tx:verification "phase.validate returned v1.46.0 and eight commits. All eight entries match the merged changes from PRs 584 through 591 since v1.45.0 through e8b57ba8." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/a031174b3ef4918bb038936c133a6d9f314fcba1/releases/v1.46.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.45.0...e8b57ba8888e310520f9f1303fa72ad7ac6e23da> .
+
+tx:history tx:includes tx:queueEditingUsabilityChange .
+
+tx:queueEditingUsabilityChange a tx:Change ;
+    rdfs:label "Simplify phase discovery, queue editing and signing diagnostics" ;
+    tx:workItem "finding-d44678337c70094d987f85b681593d72c10172e7dd33b651d30a70d6c8cd70b6" ;
+    tx:follows tx:phaseRelease1460 ;
+    tx:affects tx:cliQueueEditing, tx:cli, tx:phaseStatusSnapshot, tx:taskPriority, tx:signingSession, tx:cliHttpRecovery, tx:repositoryOntologies ;
+    rdfs:comment "List readable registered phases before selecting a destination. Add task creation, ordinary acceptance and bulk priority commands. Verify detached review landing against a local Git ref. Expose public signing bindings, grouped cleanup status and command-specific recovery hints. Document JSON results and queue operations. Update both graphs and reconcile PR 592." ;
+    tx:verification "Signed queue editing and phase scoping passed on SQLite and workerd. With 202 phase registrations and 101 visible, the first 100 visible items took three queries and 3,261 SQLite VM steps." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/domain/tests/authority/phase_directory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/qa/queue_usability.py>,
+        <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/cli/src/detached_review_cli.rs> .
+
+tx:preflightPriorityVersions a tx:Decision ;
+    rdfs:label "Check every selected task before writing priorities" ;
+    tx:recordedIn tx:queueEditingUsabilityChange ;
+    tx:affects tx:cliQueueEditing, tx:taskPriority ;
+    rdfs:comment "A failed read prevents all writes. A later version conflict stops the remaining requests. Keep successful changes visible so the operator can inspect the queue and retry only the outstanding IDs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/cli/src/task_commands.rs> .
