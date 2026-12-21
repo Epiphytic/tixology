@@ -328,14 +328,16 @@ tx:humanConditionGate a tx:Capability ;
     tx:partOf tx:opaqueHumanCondition ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/gates.md> ;
-    rdfs:comment "Consume a matching proof and release its prerequisite atomically under the current destination policy. Other readiness checks still apply. Exact retries recover the historical receipt even after withdrawal. A newer withdrawal blocks claims, renewal and completion while preserving surrender. Read current state separately and require a fresh challenge to reopen. For waiting or withdrawn gates, migration 0134 blocks older ordinary SQL for lease acquisition, extension, replacement and task completion. Shortening and surrender remain available. Drain stale writers because arbitrary workflow role effects fall outside these triggers. Any gate or unknown gate count blocks in-place service downgrade." ;
+    rdfs:comment "Consume a matching proof and release its prerequisite atomically under the current destination policy. Other readiness checks still apply. Exact retries recover the historical receipt even after withdrawal. A newer withdrawal blocks claims, renewal and completion while preserving surrender. Withdrawal returns HTTP 409 for a new detached closeout before completion evidence is stored. The review remains accepted. An authorized exact replay of a completed closeout still returns its historical result. Read current state separately and require a fresh challenge to reopen. For waiting or withdrawn gates, migration 0134 blocks older ordinary SQL for lease acquisition, extension, replacement and task completion. Shortening and surrender remain available. Drain stale writers because arbitrary workflow role effects fall outside these triggers. Any gate or unknown gate count blocks in-place service downgrade." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/human_condition_gate.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dispatch_explanation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_deferrals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0134_human_condition_gates.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_gates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/human_gates.py> .
 
 tx:privateHouseholdOffers a tx:Capability ;
