@@ -37,15 +37,20 @@ fn valid_span(start: u32, count: u32) -> bool {
 #[test]
 fn benchmark_runner_shell_syntax_is_valid() {
     let source = tempfile::NamedTempFile::new().unwrap();
-    fs::write(source.path(), runner()).unwrap();
-    assert!(
-        Command::new("/bin/sh")
-            .arg("-n")
-            .arg(source.path())
-            .status()
-            .unwrap()
-            .success()
-    );
+    for script in [runner(), PREPARE.as_bytes().to_vec()] {
+        fs::write(source.path(), script).unwrap();
+        assert!(
+            Command::new("/bin/sh")
+                .arg("-n")
+                .arg(source.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    assert!(PREPARE.contains(r#"CMD ["/bin/tix-init","-P"]"#));
+    assert!(PREPARE.contains("STOPSIGNAL SIGINT"));
+    assert!(!PREPARE.contains(r#""/bin/busybox","sleep""#));
 }
 
 #[test]
@@ -410,14 +415,20 @@ fn vm_sample(host: &Host, index: u32) {
 const PREPARE: &str = r#"
 set -eu
 umask 077
+stage=preflight
+trap 'code=$?; if [ "$code" -ne 0 ]; then printf "benchmark preparation failed: %s\n" "$stage" >&2; fi' EXIT
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+stage=apt-index
 sudo apt-get -qq update </dev/null >&2
+stage=apt-download
 sudo apt-get -qq -y --no-install-recommends --download-only install podman busybox-static git dbus-user-session fuse-overlayfs uidmap catatonit </dev/null >&2
 find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -type f -printf '%s\n' |
     awk '{sum+=$1} END {printf "%.0f\n",sum}'
+stage=apt-install
 sudo apt-get -qq -y --no-install-recommends --no-download install podman busybox-static git dbus-user-session fuse-overlayfs uidmap catatonit </dev/null >&2
 podman --version
 git --version
+stage=runner-rootfs
 dir=$(mktemp -d /tmp/tix-bench-image.XXXXXXXX)
 root="$dir/root"
 mkdir -p "$root/bin" "$root/usr/local/libexec"
@@ -426,11 +437,15 @@ for app in sh find mkdir rmdir rm env cp cat sha256sum df awk ls; do ln -s busyb
 cat >"$root/usr/local/libexec/tix-assignment"
 chmod 755 "$root/usr/local/libexec/tix-assignment"
 init=$(dpkg-query -L catatonit | awk '/\/catatonit$/ && $0 !~ /share/ {print; exit}')
+stage=init-capability
 [ -x "$init" ]
+help=$("$init" -h 2>&1 </dev/null)
+case "$help" in *-P*) ;; *) exit 75 ;; esac
 cp "$init" "$root/bin/tix-init"
 cp --parents /usr/bin/git "$root"
 { ldd /usr/bin/git; ldd "$init" || :; } | awk '$2=="=>" && $3~/^\// {print $3} $1~/^\// {print $1}' |
     while read -r library; do cp -L --parents "$library" "$root"; done
+stage=git-fixture
 git init -q --bare --initial-branch=main "$root/fixture.git"
 git init -q --initial-branch=main "$dir/seed"
 printf fixture\\n >"$dir/seed/fixture"
@@ -438,7 +453,11 @@ git -C "$dir/seed" add fixture
 git -C "$dir/seed" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
 git -C "$dir/seed" push -q "$root/fixture.git" HEAD:refs/heads/main
 git -C "$dir/seed" rev-parse HEAD >"$root/fixture-revision"
-tar -C "$root" -cf - . | podman import --change 'CMD ["/bin/tix-init","--","/bin/busybox","sleep","1800"]' - tix-benchmark
+stage=archive
+tar -C "$root" -cf "$dir/rootfs.tar" .
+stage=import
+podman import --change 'CMD ["/bin/tix-init","-P"]' --change 'STOPSIGNAL SIGINT' "$dir/rootfs.tar" tix-benchmark </dev/null
+stage=setup-cleanup
 rm -r -- "$dir"
 "#;
 
@@ -482,9 +501,9 @@ fn prepare(
     lima_version: &str,
 ) -> Prepared {
     let started = Instant::now();
-    let output = guest
-        .shell(PREPARE, &[], Some(&runner()))
-        .expect("prepare pinned synthetic Podman fixture");
+    let output = guest.shell(PREPARE, &[], Some(&runner())).expect(
+        "prepare pinned synthetic Podman fixture (TIX_TEST_WARM_DEBUG=1 shows the failing stage)",
+    );
     let mut parts = std::str::from_utf8(&output).unwrap().lines();
     let downloads_bytes: u64 = parts.next().expect("APT downloads").parse().unwrap();
     let podman_version = parts.next().expect("Podman version");
