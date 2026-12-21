@@ -197,6 +197,17 @@ impl Lima {
         Some(lock)
     }
 
+    fn exec_lock(&self) -> Option<File> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(self.root.join("lock"))
+            .ok()?;
+        lock.try_lock_shared().ok()?;
+        Some(lock)
+    }
+
     fn run(&self, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
         if Instant::now() >= deadline {
             return None;
@@ -314,6 +325,15 @@ impl Lima {
     }
 
     fn observe(&self, lookup: &Lookup, deadline: Instant) -> Option<Observation> {
+        self.observe_inner(lookup, deadline, true)
+    }
+
+    fn observe_inner(
+        &self,
+        lookup: &Lookup,
+        deadline: Instant,
+        allow_cleanup: bool,
+    ) -> Option<Observation> {
         let id = match &lookup.key {
             Key::CreateToken(token) => instance_name(&lookup.owner, token)?,
             Key::Guest(id) if identifier(id) => id.clone(),
@@ -352,7 +372,8 @@ impl Lima {
                         .is_some(),
                 drained: status.as_deref() == Some("Stopped"),
             })),
-            None if record.join("disposing").is_file()
+            None if allow_cleanup
+                && record.join("disposing").is_file()
                 && !self.root.join("vm").join(&id).exists() =>
             {
                 let image = record.join("base.qcow2");
@@ -728,6 +749,26 @@ fn recovers_real_owned_guest_after_controller_restart() {
                 .is_none()
         );
 
+        let barrier = std::sync::Barrier::new(2);
+        thread::scope(|scope| {
+            let execute = |token: &str, handle: &Container| {
+                barrier.wait();
+                driver()
+                    .exec_workspace(
+                        &lookup,
+                        token,
+                        handle,
+                        &["/bin/busybox", "sleep", "1"],
+                        deadline(),
+                    )
+                    .expect("Independent workspace commands can overlap");
+            };
+            let first_handle = &container;
+            let first = scope.spawn(move || execute("fixture", first_handle));
+            execute("second", &second);
+            first.join().unwrap();
+        });
+
         // Expire the test guest without waiting for the fixture's long deadline.
         let record = restarted.record_dir(name).join("owner.json");
         let mut expired = restarted.owner(name).unwrap();
@@ -852,7 +893,7 @@ impl Lima {
     }
 
     fn running_guest(&self, guest: &Lookup, deadline: Instant) -> Option<Guest> {
-        let Evidence::Guest(found) = self.observe(guest, deadline)?.evidence else {
+        let Evidence::Guest(found) = self.observe_inner(guest, deadline, false)?.evidence else {
             return None;
         };
         found.boot_ready.then_some(*found)
@@ -1061,7 +1102,7 @@ impl Lima {
         {
             return None;
         }
-        let _lock = self.lock()?;
+        let _lock = self.exec_lock()?;
         let guest = self.running_guest(guest, deadline)?;
         if !guest.is_unexpired() {
             return None;
@@ -1167,4 +1208,24 @@ fn validates_exact_workspace_options_and_divides_limits() {
     assert!(!limits.mount_matches("rw,nosuid,nodev,size=192mbad"));
     assert!(!limits.mount_matches("rw,nosuid,size=192m"));
     assert!(!limits.mount_matches("rw,nosuid,nodev,size=192m,size=1000m"));
+}
+
+#[test]
+fn independent_exec_locks_compose_and_exclude_teardown() {
+    let temp = tempfile::tempdir().unwrap();
+    let driver = Lima {
+        binary: "/usr/bin/true".into(),
+        root: temp.path().to_owned(),
+        username: "probe".into(),
+    };
+    drop(driver.lock().unwrap());
+    let one = driver.exec_lock().unwrap();
+    let two = driver.exec_lock().unwrap();
+    assert!(driver.lock().is_none());
+    drop(one);
+    assert!(driver.lock().is_none());
+    drop(two);
+    let write = driver.lock().unwrap();
+    assert!(driver.exec_lock().is_none());
+    drop(write);
 }
