@@ -6,9 +6,15 @@ use serde::{Deserialize, Serialize};
 
 use super::object_store::{Bucket, Keys, OVERHEAD, random};
 
+#[path = "scheduler.rs"]
+mod scheduler;
+
+pub use scheduler::Policy;
+
 pub const MAX_PAYLOAD: usize = 1024 * 1024;
 const MAX_ROWS: usize = 4096;
-pub const MIN_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+pub const MIN_AGE_MS: u64 = 8 * 60 * 60 * 1000;
+pub const ACCESS_WINDOW_MS: u64 = 60_000;
 pub const NOW_MS: u64 = 2 * MIN_AGE_MS;
 pub const APPROVAL_TTL_MS: u64 = 60_000;
 const MANIFEST_LIMIT: usize = 4 * 1024 * 1024;
@@ -111,7 +117,7 @@ pub enum Reason {
 }
 
 impl Header {
-    fn exclude(&self, now: u64) -> Option<Reason> {
+    fn exclude(&self, now: u64, inactivity_ms: u64, access_until: Option<u64>) -> Option<Reason> {
         let Some(exclusions) = self.exclusions else {
             return Some(Reason::Unknown);
         };
@@ -129,18 +135,23 @@ impl Header {
             Some(Reason::PinnedPayload)
         } else if matches!(self.kind, Kind::OpenTicket | Kind::CurrentRevision) {
             Some(Reason::OpenOrCurrent)
-        } else if self
-            .closed_at_ms
-            .is_none_or(|closed| closed == 0 || closed > now)
-        {
-            Some(Reason::Unknown)
-        } else if self
-            .closed_at_ms
-            .is_some_and(|closed| now - closed < MIN_AGE_MS)
-        {
-            Some(Reason::WithinGrace)
         } else {
-            None
+            let Some(closed) = self
+                .closed_at_ms
+                .filter(|closed| *closed > 0 && *closed <= now)
+            else {
+                return Some(Reason::Unknown);
+            };
+            let Some(access) =
+                access_until.filter(|access| *access <= now.saturating_add(ACCESS_WINDOW_MS))
+            else {
+                return Some(Reason::Unknown);
+            };
+            if now.saturating_sub(closed.max(access)) <= inactivity_ms {
+                Some(Reason::WithinGrace)
+            } else {
+                None
+            }
         }
     }
 }
@@ -218,13 +229,14 @@ struct Stored {
     body: Option<Vec<u8>>,
     object: Option<String>,
     object_digest: Option<[u8; 32]>,
+    access_until: Option<u64>,
 }
 
 pub struct Fixture {
+    pub bucket: Bucket,
+    pub db: Connection,
     directory: Arc<tempfile::TempDir>,
     id: [u8; 16],
-    pub db: Connection,
-    pub bucket: Bucket,
 }
 
 fn sha(bytes: &[u8]) -> [u8; 32] {
@@ -264,9 +276,9 @@ fn object_digest(id: &str, revision: u64, plaintext: &[u8; 32]) -> Result<[u8; 3
 }
 
 fn row(db: &Connection, id: &str) -> Result<Stored, Error> {
-    let (header, body, object, object_digest) = db
+    let (header, body, object, object_digest, access_until) = db
         .query_row(
-            "SELECT header, body, object, object_digest FROM items WHERE id = ?1",
+            "SELECT header, body, object, object_digest, access_until FROM items WHERE id = ?1",
             [id],
             |row| {
                 Ok((
@@ -274,6 +286,7 @@ fn row(db: &Connection, id: &str) -> Result<Stored, Error> {
                     row.get(1)?,
                     row.get(2)?,
                     row.get::<_, Option<Vec<u8>>>(3)?,
+                    row.get::<_, Option<i64>>(4)?,
                 ))
             },
         )
@@ -288,6 +301,7 @@ fn row(db: &Connection, id: &str) -> Result<Stored, Error> {
         body,
         object,
         object_digest,
+        access_until: access_until.and_then(|end| end.try_into().ok()),
     })
 }
 
@@ -297,16 +311,28 @@ impl Fixture {
     }
 
     pub fn create(keys: &Keys) -> Result<Self, Error> {
+        Self::create_with_bucket(keys, Bucket::new)
+    }
+
+    pub fn create_r2(keys: &Keys) -> Result<Self, Error> {
+        Self::create_with_bucket(keys, Bucket::r2)
+    }
+
+    fn create_with_bucket(
+        keys: &Keys,
+        connect: fn(&std::path::Path, &Keys) -> Result<Bucket, Error>,
+    ) -> Result<Self, Error> {
         let directory = Arc::new(
             tempfile::Builder::new()
                 .permissions(std::fs::Permissions::from_mode(0o700))
                 .tempdir()?,
         );
-        let bucket = Bucket::new(&directory.path().join("bucket"), keys)?;
+        let bucket = connect(&directory.path().join("bucket"), keys)?;
         let db = Connection::open(directory.path().join("hot.db"))?;
         db.execute_batch(
             "CREATE TABLE items(
             id TEXT PRIMARY KEY, header BLOB NOT NULL, body BLOB, object TEXT, object_digest BLOB,
+            access_until INTEGER CHECK (access_until >= 0),
             CHECK ((body IS NULL) <> (object IS NULL)),
             CHECK ((object IS NULL) = (object_digest IS NULL)),
             CHECK (object_digest IS NULL OR length(object_digest) = 32)
@@ -316,6 +342,7 @@ impl Fixture {
         CREATE TABLE approvals(nonce BLOB PRIMARY KEY, plan BLOB NOT NULL,
             expires INTEGER NOT NULL, epoch INTEGER NOT NULL, used INTEGER NOT NULL CHECK (used IN (0, 1))) STRICT;",
         )?;
+        db.execute_batch(scheduler::SCHEMA)?;
         let id: [u8; 16] = random()?;
         db.execute(
             "INSERT INTO metadata VALUES (?1, ?2, 0)",
@@ -334,7 +361,19 @@ impl Fixture {
     }
 
     pub fn open(directory: Arc<tempfile::TempDir>, keys: &Keys) -> Result<Self, Error> {
-        let bucket = Bucket::open(&directory.path().join("bucket"), keys)?;
+        Self::open_with_bucket(directory, keys, Bucket::open)
+    }
+
+    pub fn open_r2(directory: Arc<tempfile::TempDir>, keys: &Keys) -> Result<Self, Error> {
+        Self::open_with_bucket(directory, keys, Bucket::r2)
+    }
+
+    fn open_with_bucket(
+        directory: Arc<tempfile::TempDir>,
+        keys: &Keys,
+        connect: fn(&std::path::Path, &Keys) -> Result<Bucket, Error>,
+    ) -> Result<Self, Error> {
+        let bucket = connect(&directory.path().join("bucket"), keys)?;
         let db = Connection::open_with_flags(
             directory.path().join("hot.db"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -379,7 +418,7 @@ impl Fixture {
             return Err(Error::Invalid);
         }
         self.db.execute(
-            "INSERT INTO items VALUES (?1, ?2, ?3, NULL, NULL)",
+            "INSERT INTO items VALUES (?1, ?2, ?3, NULL, NULL, 0)",
             params![id, header, body],
         )?;
         Ok(())
@@ -395,16 +434,36 @@ impl Fixture {
         if ids.len() > MAX_ROWS {
             return Err(Error::Invalid);
         }
-        let now = Self::now(&db)?;
+        self.plan_rows(&db, &ids, tariff, MIN_AGE_MS, false)
+    }
+
+    fn plan_rows(
+        &self,
+        db: &Connection,
+        ids: &[String],
+        tariff: Tariff,
+        inactivity_ms: u64,
+        completed_only: bool,
+    ) -> Result<Plan, Error> {
+        let now = Self::now(db)?;
         let mut items = Vec::new();
         let mut excluded = BTreeMap::new();
         let mut encrypted_bytes = 0;
-        for id in &ids {
-            let stored = row(&db, id)?;
-            let reason = stored
-                .header
-                .exclude(now)
-                .or(stored.object.as_ref().map(|_| Reason::AlreadyArchived));
+        for id in ids {
+            let stored = row(db, id)?;
+            let reason = if completed_only && stored.header.kind != Kind::CompletedTicket {
+                Some(Reason::OpenOrCurrent)
+            } else {
+                stored
+                    .object
+                    .as_ref()
+                    .map(|_| Reason::AlreadyArchived)
+                    .or_else(|| {
+                        stored
+                            .header
+                            .exclude(now, inactivity_ms, stored.access_until)
+                    })
+            };
             if let Some(reason) = reason {
                 *excluded.entry(reason).or_insert(0) += 1;
                 continue;
@@ -425,6 +484,17 @@ impl Fixture {
                 )?),
             });
         }
+        self.make_plan(items, ids.len(), excluded, encrypted_bytes, tariff)
+    }
+
+    fn make_plan(
+        &self,
+        items: Vec<Item>,
+        scanned: usize,
+        excluded: BTreeMap<Reason, usize>,
+        encrypted_bytes: u64,
+        tariff: Tariff,
+    ) -> Result<Plan, Error> {
         let count = items.len() as u64;
         let estimate = Estimate {
             puts: count,
@@ -448,38 +518,35 @@ impl Fixture {
                 * u128::from(tariff.storage_micros_per_gb_month))
             .div_ceil(1_000_000_000),
         };
-        let digest = sha(&encode(&(
-            self.id,
-            &items,
-            ids.len(),
-            &excluded,
-            &estimate,
-        ))?);
+        let digest = sha(&encode(&(self.id, &items, scanned, &excluded, &estimate))?);
         Ok(Plan {
             fixture: self.id,
             items,
             digest,
-            scanned: ids.len(),
+            scanned,
             exclusions: excluded,
             estimate,
         })
     }
 
-    fn save_plan(&self, plan: &Plan) -> Result<(), Error> {
+    fn save_plan(&self, db: &Connection, plan: &Plan) -> Result<(), Error> {
         let manifest = encode(plan)?;
         let tag = self.bucket.seal_manifest(&manifest);
-        self.db.execute(
+        db.execute(
             "INSERT OR IGNORE INTO manifests VALUES (?1, ?2, ?3)",
             params![plan.digest, manifest, tag.as_ref()],
         )?;
-        self.load_plan(Role::Operator, plan.digest)?;
+        self.load_plan_from(db, plan.digest)?;
         Ok(())
     }
 
     pub fn load_plan(&self, role: Role, id: [u8; 32]) -> Result<Plan, Error> {
         verify_role(role, Role::Operator)?;
-        let (manifest, tag): (Vec<u8>, Vec<u8>) = self
-            .db
+        self.load_plan_from(&self.db, id)
+    }
+
+    fn load_plan_from(&self, db: &Connection, id: [u8; 32]) -> Result<Plan, Error> {
+        let (manifest, tag): (Vec<u8>, Vec<u8>) = db
             .query_row(
                 "SELECT body, tag FROM manifests WHERE id = ?1 AND length(body) <= ?2",
                 params![id, MANIFEST_LIMIT as u32],
@@ -499,7 +566,7 @@ impl Fixture {
     pub fn approve(&self, role: Role, plan: &Plan) -> Result<Approval, Error> {
         verify_role(role, Role::Approver)?;
         self.validate_plan(plan)?;
-        self.save_plan(plan)?;
+        self.save_plan(&self.db, plan)?;
         let nonce: [u8; 16] = random()?;
         let expires = Self::now(&self.db)?
             .checked_add(APPROVAL_TTL_MS)
@@ -534,10 +601,18 @@ impl Fixture {
         Ok(())
     }
 
-    fn validate_item(&self, db: &Connection, item: &Item) -> Result<Stored, Error> {
+    fn validate_item(
+        &self,
+        db: &Connection,
+        item: &Item,
+        inactivity_ms: u64,
+    ) -> Result<Stored, Error> {
         let current = row(db, &item.id)?;
         if current.header.revision != item.revision
-            || current.header.exclude(Self::now(db)?).is_some()
+            || current
+                .header
+                .exclude(Self::now(db)?, inactivity_ms, current.access_until)
+                .is_some()
             || record_digest(&item.id, &current.header, &item.plaintext_digest)?
                 != item.record_digest
             || self.bucket.key(&object_digest(
@@ -565,10 +640,10 @@ impl Fixture {
     pub fn stage(&self, role: Role, plan: &Plan, max_objects: usize) -> Result<usize, Error> {
         verify_role(role, Role::Operator)?;
         self.validate_plan(plan)?;
-        self.save_plan(plan)?;
+        self.save_plan(&self.db, plan)?;
         let mut staged = 0;
         for item in plan.items.iter().take(max_objects) {
-            let current = self.validate_item(&self.db, item)?;
+            let current = self.validate_item(&self.db, item, MIN_AGE_MS)?;
             if let Some(body) = current.body {
                 self.bucket.put_exact(&item.object, &body)?;
             } else {
@@ -616,16 +691,14 @@ impl Fixture {
             return Err(Error::Forbidden);
         }
         for item in &plan.items {
-            let current = self.validate_item(&db, item)?;
+            let current = self.validate_item(&db, item, MIN_AGE_MS)?;
             self.verify_cold(item)?;
             if current.body.is_some() {
                 if used {
                     return Err(Error::Forbidden);
                 }
-                changed += db.execute(
-                    "UPDATE items SET body = NULL, object = ?2, object_digest = ?3 WHERE id = ?1",
-                    params![item.id, item.object, item.plaintext_digest],
-                )?;
+                Self::swap(&db, item)?;
+                changed += 1;
             }
         }
         if !used {
@@ -638,8 +711,19 @@ impl Fixture {
         Ok(changed)
     }
 
-    fn readable_row(&self, role: Role, id: &str) -> Result<Stored, Error> {
-        let entry = row(&self.db, id).map_err(|error| {
+    fn swap(db: &Connection, item: &Item) -> Result<(), Error> {
+        let changed = db.execute(
+            "UPDATE items SET body = NULL, object = ?2, object_digest = ?3 WHERE id = ?1 AND body IS NOT NULL",
+            params![item.id, item.object, item.plaintext_digest],
+        )?;
+        if changed != 1 {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
+    fn readable_row(&self, db: &Connection, role: Role, id: &str) -> Result<Stored, Error> {
+        let entry = row(db, id).map_err(|error| {
             if error == Error::Changed && role != Role::Operator {
                 Error::Forbidden
             } else {
@@ -675,7 +759,7 @@ impl Fixture {
     }
 
     pub fn summary(&self, role: Role, id: &str) -> Result<Summary, Error> {
-        Ok(self.readable_row(role, id)?.header.into())
+        Ok(self.readable_row(&self.db, role, id)?.header.into())
     }
 
     fn authorize_read(&self, role: Role, header: &Header) -> Result<(), Error> {
@@ -693,8 +777,9 @@ impl Fixture {
     }
 
     pub fn read(&self, role: Role, id: &str) -> Result<Vec<u8>, Error> {
-        let entry = self.readable_row(role, id)?;
-        match (entry.body, entry.object, entry.object_digest) {
+        let db = self.db.unchecked_transaction()?;
+        let entry = self.readable_row(&db, role, id)?;
+        let body = match (entry.body, entry.object, entry.object_digest) {
             (Some(body), None, None) => Ok(body),
             (None, Some(object), Some(expected)) => {
                 let record = object_digest(id, entry.header.revision, &expected)?;
@@ -708,7 +793,24 @@ impl Fixture {
                 Ok(body)
             }
             _ => Err(Error::Integrity),
+        }?;
+        let now = Self::now(&db)?;
+        if entry.header.kind == Kind::CompletedTicket
+            && entry.access_until.is_some_and(|end| now > end)
+        {
+            // Commit coverage before releasing any bytes to the reader. Later
+            // reads in this interval need no write. A failed write fails the read.
+            let until: i64 = now
+                .checked_add(ACCESS_WINDOW_MS)
+                .and_then(|time| time.try_into().ok())
+                .ok_or(Error::Invalid)?;
+            db.execute(
+                "UPDATE items SET access_until = ?2 WHERE id = ?1",
+                params![id, until],
+            )?;
         }
+        db.commit()?;
+        Ok(body)
     }
 
     pub(super) fn begin_restore(&self) -> Result<rusqlite::Transaction<'_>, Error> {
@@ -758,6 +860,7 @@ impl Fixture {
                 "UPDATE metadata SET approval_epoch = approval_epoch + 1",
                 [],
             )?;
+            db.execute("UPDATE archive_policy SET paused = 1", [])?;
         }
         db.commit()?;
         Ok(changed)
