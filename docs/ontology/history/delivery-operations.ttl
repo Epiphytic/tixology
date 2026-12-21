@@ -4215,3 +4215,16 @@ tx:phaseRelease1450AfterEnrollmentRecovery a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50423573665>,
         <https://github.com/Epiphytic/tixology/blob/235214b5dda8e183914262461375cc7d15c5367c/releases/v1.45.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.44.0...203b7e8ce5e0f5b2deade422d422ceb7c4c639b2> .
+
+tx:history tx:includes tx:phaseRelease1460 .
+
+tx:phaseRelease1460 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.46.0" ;
+    tx:number 592 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/592> ;
+    tx:follows tx:phaseRelease1450AfterEnrollmentRecovery, tx:downstreamPriorityChange, tx:managedIsolationBenchmarkChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.46.0 release notes for downstream queue ranking, urgent priority 255, assignment isolation, reusable Lima environments, fresh agent sessions, cleanup, placement and measured isolation costs. Link the release candidate to the release contract and record the merge of PR 591." ;
+    tx:verification "phase.validate returned v1.46.0 and eight commits. All eight entries match the merged changes from PRs 584 through 591 since v1.45.0 through e8b57ba8." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a031174b3ef4918bb038936c133a6d9f314fcba1/releases/v1.46.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.45.0...e8b57ba8888e310520f9f1303fa72ad7ac6e23da> .

@@ -1252,7 +1252,9 @@ tx:history tx:includes tx:managedIsolationBenchmarkChange .
 tx:managedIsolationBenchmarkChange a tx:PullRequest ;
     tx:workItem "plan-389ed73735b243751a0c64da00aa6a8c9052d39c04a4ee07e9eebb99a20364f4" ;
     rdfs:label "test(agents): compare matched Lima workloads across isolation levels" ;
-    tx:number 591 ; tx:state "open" ;
+    tx:number 591 ; tx:state "merged" ;
+    tx:mergeCommit commit:e8b57ba8888e310520f9f1303fa72ad7ac6e23da ;
+    tx:mergedAt "2026-12-21T01:02:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/591> ;
     tx:follows tx:managedWarmPlacementChange ;
     tx:affects tx:managedIsolationBenchmark, tx:managedLimaTransport, tx:managedWarmPlacement, tx:repositoryOntologies ;
