@@ -232,3 +232,34 @@ tx:registryManifestEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .
+
+tx:privateHumanWorkspace a tx:Capability ;
+    rdfs:label "Compose principal-scoped project mounts in a private human workspace" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:humanDaemonCustody, tx:privateHumanTimeBudget, tx:humanWorkspaceSync, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/workspace.md> ;
+    rdfs:comment "Keep up to 128 local mounts under personal, family, professional and community branches. Resolve, rename and detach aliases for the authenticated principal. Bind each mount to origin, project, subtree, principal and grant. Deduplicate exact bindings for reads. Qualify nodes by origin, project and ID after checking subtree membership. Keep cached bytes scoped to the full binding." ;
+    rdfs:comment "Mounts confer no server access. Keep credentials outside the manifest. On Unix, checkpoint under an owner-only directory with a lock and reject a stale snapshot. Reopen and verify before retrying an uncertain save." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace/state.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace.rs> .
+
+tx:privateHumanTimeBudget a tx:Capability ;
+    rdfs:label "Serialize time commitments across devices for one person" ;
+    tx:partOf tx:privateHumanWorkspace ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/time.md> ;
+    rdfs:comment "Route devices to one controller with a private local SQLite ledger. Treat intervals as half-open Unix millisecond ranges. Keep offline suggestions separate from reservations. Hold a slot for up to one hour and commit the exact slot before expiry and start, or commit directly. Reuse operation IDs for retries. Preserve cancellations against delayed requests." ;
+    rdfs:comment "Prevent double booking and enforce protected intervals. Replace up to 1,000 resolved occurrences per calendar series atomically. Report conflicting reservation IDs and retain the previous series on conflict. An empty replacement releases the series. Enforce a configured allocation window, contingency and project maxima. Expose minima and targets as planning goals." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/time.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/time.test.mjs> .
+
+tx:humanWorkspaceSync a tx:Capability ;
+    rdfs:label "Resume private ticket snapshots and reconcile pending title edits" ;
+    tx:partOf tx:privateHumanWorkspace ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/sync.md> ;
+    rdfs:comment "Pin each local projection and checkpoint to the origin, project, subtree, principal and grant. Apply each validated snapshot or contiguous change page with its cursor, including deletions. Expose tickets only after authorized refresh reaches the observed watermark. Show edges only between visible tickets. Reopening or disconnect hides reads. A gap clears the projection while retaining the epoch and watermark floor. Confirmed revocation clears content and records the revoked binding." ;
+    rdfs:comment "Bound each page to 256 entries and 2 MiB, each ticket to 32 dependencies, each projection to 16,384 tickets and each checkpoint to 32 MiB. Reject invalid pages without partial application." ;
+    rdfs:comment "Recheck write authority before looking up the exact title edit operation. Require confirmed absence and another rights check before submission. On ambiguity, look up the receipt again if authorized. Submit at most once per call. The in-process fixture exercises the feed and replay contracts. Live use requires an adapter providing authoritative ordered changes and atomic operation receipts." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/state.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/replay.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/tests.rs> .
