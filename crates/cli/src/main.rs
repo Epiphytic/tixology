@@ -32,6 +32,7 @@ mod secrets_runtime;
 mod session;
 mod setup;
 mod stale;
+mod task_commands;
 mod ticket_lint;
 mod trace_report;
 mod trace_store;
@@ -322,6 +323,14 @@ enum MirrorCommand {
 
 #[derive(Subcommand)]
 enum PhaseCommand {
+    /// List readable registered phases as JSON with .items and .next_after
+    List {
+        /// Continue after the returned phase ID
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Create one task in an existing phase. Acceptance is a separate operation.
+    Append(task_commands::Append),
     /// Register a task path as a workflow phase
     Register(phase_register::Register),
     /// Validate a versioned plan and print its proposed changes and digest
@@ -346,6 +355,19 @@ enum PhaseCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Create one task and print the signed node receipt
+    #[command(
+        after_long_help = "Use tix add for a finding. For a batch in a new phase, use tix phase preview FILE followed by tix phase apply FILE --digest DIGEST. Use tix accept for ordinary admission or tix workflow accept for a pinned workflow."
+    )]
+    Create(task_commands::Create),
+    /// Accept an ordinary task using the designated approval authority
+    #[command(after_long_help = "Use tix workflow accept to admit work with a pinned workflow.")]
+    Accept(task_commands::Accept),
+    /// Set assigned priority on one or more exact task IDs
+    #[command(
+        after_long_help = "Reads all current versions before writing. Updates run in input order and stop on the first error. Earlier confirmed updates remain applied. JSON includes .items and .total."
+    )]
+    Priority(task_commands::Priority),
     /// Manage scoped Tix agents and the local listener service.
     Agent(agent_cli::Agent),
     /// Diagnose CLI, plugin, signing session, and service compatibility
@@ -382,7 +404,10 @@ enum Command {
     #[command(subcommand)]
     Trace(execution_trace::Control),
     /// Inspect task and phase dependencies and graph solvability
-    #[command(subcommand)]
+    #[command(
+        subcommand,
+        after_long_help = "To include completed tasks in dependencies, pass --include-completed."
+    )]
     Graph(graph_check::Command),
     /// Inspect the local source code ontology
     #[command(subcommand)]
@@ -401,7 +426,7 @@ enum Command {
     Knowledge(knowledge::Knowledge),
     /// Search readable project records by text
     Search(knowledge::Search),
-    /// List readable tickets with filters
+    /// List readable tickets with filters and JSON fields .items and .total
     #[command(
         after_help = "--json response fields:\n  items        Readable tickets on this page.\n  next_cursor  Opaque token for the next page, or null on the last page.\n  total        Count of all readable matches before pagination, across all pages.\n\nPass next_cursor to --cursor with the same filters and signer. The count can change if the matching tickets change."
     )]
@@ -614,6 +639,7 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Read a node by ID, canonical task path, or unique task path leaf
     ///
     /// Use tix comments ID to read comments and recorded turn updates.
+    /// Task acceptance criteria are under .document.acceptance_criteria.
     #[command(visible_aliases = ["show", "get"])]
     Read { id: String },
     /// Attach or list references owned by a record
@@ -634,6 +660,8 @@ produce draft JSON. Use tix add to create a task."#)]
     /// to check a known tix when it is absent from the queue.
     #[command(after_long_help = r#"List ordinary ready IDs.
   tix ready --json | jq -r '.[].id'
+The ordinary result is an array. Explanations are under .tasks.
+  tix ready --json --explain | jq '.tasks[]'
 
 Select by the local platform or supply explicit public labels.
   tix ready --discover-worker-capabilities
@@ -825,7 +853,11 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
     /// Reject a pending proposal
     Reject { id: String },
     /// Provision or revoke a scoped Nostr identity
-    #[command(subcommand, visible_alias = "subagents")]
+    #[command(
+        subcommand,
+        visible_alias = "subagents",
+        after_long_help = "Start with tix context to inspect signing scope. Use tix subagent new --help to provision an identity with scoped grants. The project bootstrap grant IDs are root-task, root-spec, and root-history. You still need live delegation authority to use a parent grant."
+    )]
     Subagent(agent::SubagentCommand),
     /// Apply an authenticated hook update from standard input
     TurnUpdate {
@@ -1046,6 +1078,19 @@ impl Command {
             }
             Self::Phase(PhaseCommand::Register(_)) | Self::Review(_) => {
                 unreachable!("signed command uses receipt validation")
+            }
+            Self::Create(_) | Self::Priority(_) | Self::Phase(PhaseCommand::Append(_)) => {
+                unreachable!("task command uses a signed dispatcher")
+            }
+            Self::Accept(args) => args.request()?,
+            Self::Phase(PhaseCommand::List { after }) => {
+                let route = if let Some(after) = after {
+                    validate_id(&after)?;
+                    format!("/phases?after={after}")
+                } else {
+                    "/phases".into()
+                };
+                Request::new(Method::GET, route, None)
             }
             Self::Phase(PhaseCommand::Preview { file }) => Request::new(
                 Method::POST,
@@ -1995,6 +2040,23 @@ fn parse_hint(error: &clap::Error) -> Option<&'static str> {
                 "To check a Turtle ontology before publishing, run tix import turtle /spec/ SOURCE FILE --check.",
             )
         }
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "closeout" => {
+            Some("Use tix review closeout --help for detached review closeout.")
+        }
+        _ => None,
+    }
+}
+
+fn nested_parse_hint(error: &clap::Error, args: &[std::ffi::OsString]) -> Option<&'static str> {
+    use clap::error::{ContextKind, ContextValue, ErrorKind};
+    match (error.kind(), error.get(ContextKind::InvalidSubcommand)) {
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name)))
+            if args
+                .windows(2)
+                .any(|pair| pair[0] == "actions" && pair[1] == name.as_str()) =>
+        {
+            Some("Use tix actions list TASK to read a task's recorded actions.")
+        }
         _ => None,
     }
 }
@@ -2022,7 +2084,7 @@ fn main() -> ExitCode {
     }
     recovery_budget::initialize();
     let clock = Clock::start();
-    let mut matches = cli_matches(arguments).unwrap_or_else(|error| {
+    let mut matches = cli_matches(arguments.clone()).unwrap_or_else(|error| {
         let code = u8::try_from(error.exit_code()).unwrap_or(2);
         if code != 0 {
             execution_trace::begin_recovery(vec!["parse".into()], false);
@@ -2031,7 +2093,7 @@ fn main() -> ExitCode {
         if trace_store::TraceStore::might_be_enabled() {
             execution_trace::parse_exit(clock, &error);
         }
-        if let Some(hint) = parse_hint(&error) {
+        if let Some(hint) = parse_hint(&error).or_else(|| nested_parse_hint(&error, &arguments)) {
             let _ = error.print();
             eprintln!("{hint}");
             std::process::exit(error.exit_code());
@@ -2785,6 +2847,15 @@ fn run(
         return Ok(());
     };
     let command = match command {
+        Command::Create(args) => {
+            return task_commands::create(args, &origin, &project, &credentials);
+        }
+        Command::Phase(PhaseCommand::Append(args)) => {
+            return task_commands::append(args, &origin, &project, &credentials);
+        }
+        Command::Priority(args) => {
+            return task_commands::priority(args, &origin, &project, &credentials);
+        }
         Command::Read { id } => {
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)
                 .read(&id);
@@ -3666,3 +3737,6 @@ mod agent_cli_contract {
 
 #[cfg(test)]
 mod ux_cli_tests;
+
+#[cfg(test)]
+mod task_commands_tests;
