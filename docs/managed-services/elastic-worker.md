@@ -56,5 +56,5 @@ Never snapshot a running worker. Preserve only the immutable pre-boot archive.
 If teardown fails, inspect the printed private Lima namespace and remove only
 the matching disposable guest after checking ownership. Keep provider
 credentials, signing keys, project content and ticket inputs out of all
-future image builds. Review the [simulator limits](../../crates/agent-cloud/README.md)
+future image builds. Review the [simulator setup and limits](../../crates/agent-cloud/README.md)
 before changing any capacity policy.
