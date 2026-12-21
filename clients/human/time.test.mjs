@@ -146,3 +146,18 @@ test('a late request cannot undo cancellation or revive an expired interval', (t
   )
   assert.equal(a.busy(clock(), slot.end).length, 0)
 })
+
+test('calendar changes report collisions and deletion releases the series', (t) => {
+  const ledger = new TimeBudget(setup(t), clock)
+  t.after(() => ledger.close())
+  ledger.commit('existing', slot)
+  const period = { start: slot.end, end: slot.end + minute }
+  ledger.protect('series', [period])
+  assert.throws(
+    () => ledger.protect('series', [slot]),
+    (e) => e.code === 'conflict' && e.ids.includes('task/existing'),
+  )
+  assert.equal(ledger.busy(period.start, period.end).length, 1)
+  ledger.protect('series', [])
+  assert.equal(ledger.busy(period.start, period.end).length, 0)
+})

@@ -13,7 +13,10 @@ authorized origin and project ID. Map remote tasks to these keys in
 the controller. Every interval is half-open in Unix milliseconds.
 Resolve recurring calendar events in their own time zone before calling
 `protect(seriesId, intervals)` with up to 1,000 occurrences. Replacing a
-series is atomic. Changing a device's display zone leaves reservations
+series is atomic. An empty series removes it. On overlap, the controller
+receives a conflict error with local reservation IDs. Keep the previous
+series and mark the calendar stale until the human resolves conflicts.
+Suspend new commitments while calendar state is uncertain. Changing a device's display zone leaves reservations
 unchanged. Refresh the series before extending the scheduling horizon.
 
 Configure one active allocation window with start, end, contingency

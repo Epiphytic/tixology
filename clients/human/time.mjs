@@ -169,15 +169,23 @@ export class TimeBudget {
 
   // Calendar adapter supplies a bounded series of resolved UTC occurrences.
   protect(id, series) {
-    requireValid(
-      Array.isArray(series) && series.length > 0 && series.length <= 1000,
-    )
+    requireValid(Array.isArray(series) && series.length <= 1000)
     this.#transaction(() => {
       const key = 'calendar/' + label(id)
       this.#db.prepare('DELETE FROM slots WHERE id=?').run(key)
       series.forEach((item, i) => {
         const { start, end } = span(item)
-        requireValid(!this.#busy(start, end).length)
+        const collisions = this.#db
+          .prepare(
+            `SELECT DISTINCT id FROM slots
+          WHERE end>? AND start<? AND state IN ('held','committed','protected')`,
+          )
+          .all(start, end)
+        if (collisions.length)
+          throw Object.assign(new Error('Calendar conflict'), {
+            code: 'conflict',
+            ids: collisions.map((row) => row.id),
+          })
         this.#db
           .prepare("INSERT INTO slots VALUES(?,?,NULL,?,?,'protected',NULL)")
           .run(key, i, start, end)
