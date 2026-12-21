@@ -244,6 +244,7 @@ tx:privateHumanWorkspace a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace.rs> .
 
 tx:privateHumanTimeBudget a tx:Capability ;
+    rdfs:seeAlso tx:privateHumanSessionPlanning ;
     rdfs:label "Serialize time commitments across devices for one person" ;
     tx:partOf tx:privateHumanWorkspace ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/time.md> ;
@@ -263,3 +264,37 @@ tx:humanWorkspaceSync a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/state.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/replay.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/tests.rs> .
+
+tx:privateHumanSessionPlanning a tx:Capability ;
+    rdfs:label "Propose feasible private sessions and reserve time after consent" ;
+    tx:partOf tx:privateHumanTimeBudget ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/session.md> ;
+    rdfs:comment "Propose up to 32 slots from the start of a free period. Recheck capacity after each choice, accounting for rest, switching, setup, spending, focus and the reserved margin. Shorten only interruptible work within its minimum. Stop when no task fits." ;
+    rdfs:comment "Decline, defer and delegate end a suggestion locally. Before reservation recheck the exact task version, project, eligibility and start time. Acceptance alone reserves time. Automatic claim requires explicit authorization for that suggestion. For uncertain claims, retain the slot and use the original controller to look up the operation and task. On confirmed refusal retry only local cleanup until cancellation succeeds." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/session.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/session.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/profile-session.mjs> .
+
+tx:privateCapacityCheckIn a tx:Capability ;
+    rdfs:label "Review and expire private session capacity" ;
+    tx:partOf tx:privateHumanSessionPlanning ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/checkin.md> ;
+    rdfs:comment "Preview structured overrides and inferred changes privately. Require confirmation within five minutes. Clear earlier suggestions on a new session and expire accepted overrides after the session or on clearing. Persist only explicit defaults across restarts." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/checkin.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/checkin.test.mjs> .
+
+tx:privateDeadlineEstimates a tx:Capability ;
+    rdfs:label "Propagate remaining work and deadlines across working intervals" ;
+    tx:partOf tx:privateHumanSessionPlanning ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/urgency.md> ;
+    rdfs:comment "Estimate earliest finishes and latest soft and hard starts over disjoint working periods. Propagate the tightest deadline to shared prerequisites. Distinguish missing evidence from an impossible hard date. Parallel branches can overlap, so estimates require separate resource checks." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/urgency.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/urgency.test.mjs> .
+
+tx:privateWorkingSetRank a tx:Capability ;
+    rdfs:label "Rank eligible tasks within private project allocations" ;
+    tx:partOf tx:privateHumanSessionPlanning ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/rank.md> ;
+    rdfs:comment "Filter for eligibility, project budget, available time, context, tools, effort, interruptions and spending before scoring. Validate stress on a 0–10 scale. When interruptions are expected require explicitly interruptible work. At equal project weights prefer eligible assigned priority 255. Account for effective priority, objectives, latest start and up to 100 distinct downstream tasks. Scores confer no claim authority." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/rank.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/rank.test.mjs> .

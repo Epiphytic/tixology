@@ -53,10 +53,22 @@ function validate(base, patch) {
 function infer(input) {
   const values = {}
   const s = input.toLowerCase().trim()
-  if (s.length > 512 || /\b(not|never|without|cannot|can't)\b/.test(s))
+  if (
+    s.length > 512 ||
+    /\b(not|never|without|cannot|can't|less|barely|hardly|limit|longer)\b/.test(
+      s,
+    )
+  )
     throw Error('Use explicit capacity fields')
   const times = [...s.matchAll(/\b(\d+|one|two|three)\s+(hours?|minutes?)\b/g)]
-  if (times.length > 1) throw Error('Choose a single duration')
+  if (
+    times.length > 1 ||
+    /[0-9]\s*[-.,–]\s*[0-9]|[-–]\s*\d/.test(s) ||
+    /\b(hours?|minutes?|hrs?|mins?|half)\b/.test(
+      s.replace(times[0]?.[0] ?? '', ''),
+    )
+  )
+    throw Error('Choose a single duration')
   if (times.length) {
     const [, number, unit] = times[0]
     values.minutes =
@@ -84,17 +96,21 @@ export class CheckIn {
   defaults(values) {
     const saved = validate({}, values)
     this.#store.set(key, JSON.stringify(saved))
-    this.clear()
+    this.#pending = new WeakMap()
   }
   #base() {
-    return validate({}, JSON.parse(this.#store.get(key) ?? 'null'))
+    const saved = this.#store.get(key)
+    if (saved === undefined) throw Error('Configure capacity defaults first')
+    return validate({}, JSON.parse(saved))
   }
   current() {
     const now = this.#clock()
-    if (this.#active && now >= this.#active.from && now < this.#active.until) {
+    if (this.#active && now < this.#active.until) {
       return structuredClone({
         ...this.#active.values,
-        minutes: Math.ceil((this.#active.until - now) / 60000),
+        minutes: Math.ceil(
+          (this.#active.until - Math.max(now, this.#active.from)) / 60000,
+        ),
       })
     }
     this.#active = undefined
@@ -120,6 +136,7 @@ export class CheckIn {
       time: this.#clock(),
       base: this.#store.get(key),
       session: this.#active,
+      duration: Object.hasOwn(patch, 'minutes'),
     })
     return preview
   }
@@ -137,7 +154,14 @@ export class CheckIn {
       throw Error('Review capacity again')
     const values = validate(preview.values, corrections)
     this.clear()
-    this.#active = { from: now, until: now + values.minutes * 60000, values }
+    this.#active = {
+      from: now,
+      until:
+        p.session && !p.duration && !Object.hasOwn(corrections, 'minutes')
+          ? p.session.until
+          : now + values.minutes * 60000,
+      values,
+    }
   }
   clear() {
     this.#pending = new WeakMap()
