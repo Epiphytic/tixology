@@ -60,3 +60,8 @@ and mount settings. Do not start work after a failed check. Preserve
 the operation ID so that the supervisor can inspect the container
 and reconcile the result. Guest expiry prevents new commands. The
 supervisor can still remove the exact container after expiry.
+
+Lima permits concurrent workspace commands. Container start, inspection
+and removal need exclusive access. These operations can return no result
+while any command is running. Wait for commands to settle and check the
+exact guest and container again. An absent result does not prove removal.
