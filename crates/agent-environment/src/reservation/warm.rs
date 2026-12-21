@@ -402,3 +402,6 @@ impl ReservedAssignment {
         })
     }
 }
+
+#[cfg(test)]
+mod composed;
