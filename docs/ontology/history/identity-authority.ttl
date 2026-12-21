@@ -735,3 +735,16 @@ tx:humanDeviceDelegationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/9c022417d15fbb41f312dc2a3a9ce673ac5cfda9/docs/human-workflows/local-custody.md>,
         <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/crates/identity/src/hid_audit.rs>,
         <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/qa/tests/human_audit.rs> .
+
+tx:history tx:includes tx:privateHumanWorkspaceChange .
+
+tx:privateHumanWorkspaceChange a tx:Change ;
+    rdfs:label "Compose private workspace mounts and share one time budget across devices" ;
+    tx:workItem "hw-workspace", "hw-time" ;
+    tx:follows tx:humanDeviceDelegationChange ;
+    tx:affects tx:privateHumanWorkspace, tx:privateHumanTimeBudget, tx:cli, tx:repositoryOntologies ;
+    rdfs:comment "Bind local aliases to exact grants and reject stale manifest writes. Add a private SQLite scheduler with expiring holds, calendar conflict reporting and cancellation receipts. Document controller responsibilities and update both graphs." ;
+    tx:verification "Five workspace tests and Clippy passed at 5a513af0. Six Node tests passed at 4fee96bb, including concurrent reservations, interval expiry, calendar conflicts and release of removed occurrences." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5a513af07ef761acbdf9bb393879d4387fb3a5b5/crates/cli/src/human_workspace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5a513af07ef761acbdf9bb393879d4387fb3a5b5/crates/cli/src/human_workspace/state.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4fee96bb42f05cd52afcbad50b22e9915a39c0b3/clients/human/time.test.mjs> .
