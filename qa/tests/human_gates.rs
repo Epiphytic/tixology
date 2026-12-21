@@ -33,6 +33,7 @@ fn proof(auth: &Authority, now: i64, expiry: i64, signer: u8) -> String {
 }
 
 #[test]
+#[ignore = "requires two disposable hosts; run qa/human_gates.py"]
 fn disconnected_human_gate_releases_once_and_retains_withdrawal_and_audit() {
     let destination = Project::new();
     let other_origin = std::env::var("TIXOLOGY_TEST_SECOND_URL").expect("second disposable host");
@@ -223,6 +224,7 @@ fn disconnected_human_gate_releases_once_and_retains_withdrawal_and_audit() {
 }
 
 #[test]
+#[ignore = "requires restart and recovery state from qa/human_gates.py"]
 fn recovers_historical_receipt_after_destination_restart() {
     let origin = std::env::var("TIXOLOGY_TEST_URL").unwrap();
     common::assert_loopback(&origin);

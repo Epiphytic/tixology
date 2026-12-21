@@ -148,6 +148,14 @@ esac
                          ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
                           "--all-targets", "--features", "rdf"])
 
+    def test_conformance_runs_two_host_gate_recovery_on_each_runtime(self):
+        for host in ("native", "worker"):
+            with self.subTest(host=host):
+                commands = subprocess.check_output(
+                    ["make", "-n", f"conformance-{host}"], cwd=WORKFLOWS.parents[1], text=True
+                ).splitlines()
+                self.assertIn(f"python3 -B qa/human_gates.py --host {host}", commands)
+
     def test_archive_smoke_runs_recovery_tests(self):
         manifest = "qa/r2-archive/Cargo.toml"
         self.assertEqual(select(["qa/r2-archive/src/tests.rs"])["rust"], manifest)

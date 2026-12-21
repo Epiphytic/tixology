@@ -1,4 +1,10 @@
--- Undo migrations 128 through 133 before replaying the older schema.
+-- Undo migrations 128 through 134 before replaying the older schema.
+DROP TRIGGER IF EXISTS human_condition_legacy_completion_update_guard;
+DROP TRIGGER IF EXISTS human_condition_legacy_completion_insert_guard;
+DROP TRIGGER IF EXISTS human_condition_legacy_lease_update_guard;
+DROP TRIGGER IF EXISTS human_condition_legacy_claim_guard;
+DROP TABLE IF EXISTS human_condition_events;
+DROP TABLE IF EXISTS human_condition_gates;
 DROP TABLE IF EXISTS scoped_secret_recipients;
 DROP INDEX IF EXISTS task_turn_updates_turns;
 DROP TABLE IF EXISTS managed_status_refreshes;

@@ -162,6 +162,7 @@ runtime: conformance-native conformance-worker
 
 conformance-native:
 	python3 qa/run.py --host native
+	python3 -B qa/human_gates.py --host native
 	@set -e; out="$${CARGO_TARGET_DIR:-$$PWD/qa/target}"; \
 	for crate in native identity cli; do \
 		cargo build --locked --manifest-path crates/$$crate/Cargo.toml --target-dir "$$out"; \
@@ -193,6 +194,7 @@ conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
 	python3 crates/worker/tests/local.py
 	python3 qa/run.py --host worker
+	python3 -B qa/human_gates.py --host worker
 	python3 qa/deployment.py worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py workerd
