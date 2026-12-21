@@ -1068,6 +1068,60 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
         restarted
             .remove_container(&lookup, "warm", &warm, deadline())
             .expect("remove warm runner");
+        // Old warm profiles may be inspected for explicit retirement.
+        let legacy_token = "legacy-warm";
+        let legacy_name = instance_name(&running.identity.owner, legacy_token).unwrap();
+        let owner = format!("org.tixology.operation={legacy_name}");
+        restarted
+            .podman(
+                name,
+                &[
+                    "create",
+                    "--name",
+                    &legacy_name,
+                    "--label",
+                    &owner,
+                    "--network=none",
+                    "--ipc=none",
+                    "--read-only",
+                    "--read-only-tmpfs=false",
+                    "--label",
+                    "org.tixology.warm=true",
+                    "--label",
+                    "org.tixology.slots=2",
+                    "--tmpfs",
+                    "/workspace:rw,nosuid,nodev,size=96m",
+                    "--memory=402653184",
+                    "--memory-swap=402653184",
+                    "--cpu-period=100000",
+                    "--cpu-quota=75000",
+                    image.trim(),
+                ],
+                deadline(),
+            )
+            .expect("old warm profile exists");
+        let legacy = restarted
+            .inspect_container(&lookup, legacy_token, deadline())
+            .unwrap();
+        assert!(legacy.declared_warm && !legacy.warm);
+        assert!(
+            restarted
+                .start_warm_container(&lookup, legacy_token, image.trim(), 2, deadline())
+                .is_none()
+        );
+        assert!(
+            restarted
+                .start_workspace_container(&lookup, legacy_token, image.trim(), 2, deadline())
+                .is_none()
+        );
+        restarted
+            .remove_container(&lookup, legacy_token, &legacy, deadline())
+            .expect("retire exact legacy container");
+        assert!(
+            restarted
+                .inspect_container(&lookup, legacy_token, deadline())
+                .is_none()
+        );
         if let Some(tar) = std::env::var_os("TIX_TEST_WARM_ROOTFS") {
             let tar = PathBuf::from(tar).canonicalize().unwrap();
             assert!(tar.is_file());
@@ -1591,6 +1645,8 @@ impl Lima {
         self.podman(&guest.identity.id, &args, deadline)
     }
 
+    /// Inspect ownership for explicit retirement, including older warm
+    /// profiles which do not satisfy the current execution contract.
     pub fn inspect_container(
         &self,
         guest: &Lookup,
