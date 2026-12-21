@@ -139,7 +139,9 @@ export async function request(home, device, privateKey, frame) {
     throw Error('Oversized request')
   const socket = configure(createConnection(privatePath(home)))
   try {
-    const { nonce } = await receive(socket)
+    const { nonce } = await receive(socket).catch(() => {
+      throw Object.assign(Error('Unavailable'), { code: 'ECONNREFUSED' })
+    })
     if (typeof nonce !== 'string' || !/^[a-f0-9]{64}$/.test(nonce))
       throw Error('Missing challenge')
     const signature = sign(
