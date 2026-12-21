@@ -184,7 +184,7 @@ TIXOLOGY_SECRET_KEY="$enrollment_secret" "$q" create "$project" codex 0.178.0 \
 ```sh
 tix eligibility-policy register-session "$session" --worker "$worker" \
   --branch "$branch" --policy-revision 1 --ttl-seconds 2400 \
-  --capabilities "{\\"project.host\\":\\"$host\\"}"
+  --capabilities "{\"project.host\":\"$host\"}"
 ```
 
 6. Confirm each identity sees only its two assignments. Refuse cross-role
