@@ -755,8 +755,10 @@ tx:privateHumanWorkspaceChange a tx:PullRequest ;
 
 tx:history tx:includes tx:privateHumanSessionPlanningChange .
 
-tx:privateHumanSessionPlanningChange a tx:Change ;
-    rdfs:label "Plan human work from private capacity, deadlines and project allocations" ;
+tx:privateHumanSessionPlanningChange a tx:PullRequest ;
+    rdfs:label "feat(human): plan private sessions around capacity and downstream deadlines" ;
+    tx:number 605 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/605> ;
     tx:workItem "hw-checkin", "hw-urgency", "hw-rank", "hw-plan" ;
     tx:follows tx:privateHumanWorkspaceChange ;
     tx:affects tx:privateHumanSessionPlanning, tx:privateCapacityCheckIn, tx:privateDeadlineEstimates, tx:privateWorkingSetRank, tx:privateHumanTimeBudget, tx:repositoryOntologies ;
