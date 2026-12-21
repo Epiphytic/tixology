@@ -552,6 +552,8 @@ tx:managedSessionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
 
 tx:managedWarmCleanup a tx:Capability ;
+    rdfs:comment "For pooled execution compare the project, task ID, path, signer, grant, claim ID and generation to the Tix binding. Match the lookup host. Call the pool to bind the approved reservation before invoking the warm runner." ;
+    rdfs:comment "For terminal abandonment after an execution attempt, require operator and host signatures on the exact binding, guest owner, grant revocation, activity settlement and removal of residual authority. Quarantine the entire guest before checking disposal. Return Busy while another reservation is live. Keep quarantine if the exact guest lookup cannot confirm disposal. On confirmed disposal, retire the environment generation and release the reservation in one transaction. Never reuse the abandoned guest." ;
     rdfs:label "Recover settled warm assignments and release verified slots" ;
     tx:partOf tx:managedWarmAssignments ;
     rdfs:seeAlso tx:managedEnvironmentRegistry, tx:managedAgentPool, tx:managedLimaTransport,
@@ -664,6 +666,8 @@ tx:managedAssignmentWorkspaces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
 
 tx:managedEnvironmentRegistry a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmCleanup ;
+    rdfs:comment "Refuse new reservations across all slots of a guest during pending abandonment. Other live reservations must settle before retirement." ;
     rdfs:comment "Bind the lease to its isolation mode. Require the same mode for replay. Use a separate lock for each slot across controller processes. Serialize each reserved operation against release of that slot. Recheck the active lease and mode under the lock. Independent slots can operate concurrently. If a slot is busy, check its durable receipt and reconcile the operation before retrying. Keep the lock files beside the canonical ledger for its lifetime. Reuse lock domains after retirement to limit each ledger to 16,384 slot lock files. For VM isolation require proof of zero previous use and a single slot. Reject new assignments on a consumed VM even after release." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/tests/reservation.rs> ;
     rdfs:seeAlso tx:managedAssignmentWorkspaces ;
