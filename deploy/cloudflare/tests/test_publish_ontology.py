@@ -566,10 +566,14 @@ class HistoryPublication(unittest.TestCase):
             if route == STAGE_ROUTE:
                 return {"source_checksum": dict(profile=PROFILE, scope="whole-project-read",
                                                 route=CHECKSUM_ROUTE, part_route=PART_ROUTE)}
-            self.assertEqual(route, CHECKSUM_ROUTE, "publisher requested payload")
             raw = self.records.get(body["source"])
             if raw is None:
                 raise SourceNotFound(body["source"])
+            if route == PART_ROUTE:
+                self.assertEqual(body["version"], 1)
+                self.assertEqual(body["part"], 0)
+                return {**body, "sha256": publication.digest(raw), "turtle": raw.decode()}
+            self.assertEqual(route, CHECKSUM_ROUTE)
             parts = [publication.digest(raw)]
             return {**body, "profile": PROFILE, "state": "verified", "version": 1,
                     "parts": parts, "sha256": committed_parts_sha(parts)}
@@ -586,6 +590,29 @@ class HistoryPublication(unittest.TestCase):
 
     def read(self):
         return publication.read_history(self.source, self.records.get)
+
+    def test_small_revision_reuses_unchanged_history_shards(self):
+        before = b"".join(f"<urn:s:{i:04d}> <urn:p> <urn:o> .\n".encode() for i in range(512))
+        self.publish(before, ceiling=64)
+        first = set(self.writes)
+        self.source = "history-bbbbbbbbbbbb"
+        after = b"<urn:s:0000> <urn:p> <urn:added> .\n" + before
+        self.publish(after, ceiling=64)
+        changed = set(self.writes) - first
+        self.assertLessEqual(len(changed), 2, changed)  # One bucket plus its manifest.
+        self.assertTrue(isomorphic(publication.history_graph(self.read()), publication.history_graph(after)))
+        self.assertEqual(len(set(self.writes)), len(self.writes))
+
+    def test_pinned_legacy_manifest_keeps_exact_signed_layout(self):
+        data = b"".join(f"<urn:s:{i:04d}> <urn:p> <urn:o> .\n".encode() for i in range(100))
+        with patch.object(publication, "pack_incremental_history", side_effect=publication.pack_shards):
+            self.assertEqual(self.publish(data, ceiling=25), "published")
+        before = dict(self.records)
+        self.assertEqual(self.publish(data, ceiling=25), "verified")
+        self.assertEqual(self.records, before)
+        with self.assertRaisesRegex(ValueError, "immutable history snapshot differs"):
+            self.publish(data + b"<urn:changed> <urn:p> <urn:o> .\n", ceiling=25)
+        self.assertEqual(self.records, before)
 
     def test_large_blank_component_and_repeated_components_round_trip(self):
         raw = b'''@prefix t: <urn:test:> .
