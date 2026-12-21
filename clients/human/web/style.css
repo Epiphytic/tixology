@@ -1,0 +1,164 @@
+:root {
+  --ink: #13294a;
+  --blue: #2348bc;
+  --tint: #e0edff;
+  --muted: #455c78;
+  --sky: #f5f8fc;
+  --mint: #9de7d6;
+  color: var(--ink);
+  background: var(--sky);
+  font:
+    17px/1.55 'Avenir Next',
+    'Segoe UI',
+    sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 5vw;
+  background: var(--ink);
+  color: white;
+}
+header strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 27px;
+  letter-spacing: -1px;
+}
+svg {
+  width: 32px;
+  color: var(--mint);
+}
+input,
+select,
+button {
+  font: inherit;
+  border: 1px solid var(--muted);
+  border-radius: 8px;
+  padding: 10px 14px;
+  min-height: 44px;
+  color: inherit;
+  background: white;
+  max-width: 100%;
+}
+button {
+  cursor: pointer;
+  font-weight: 600;
+}
+button:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+button.primary {
+  background: var(--blue);
+  color: white;
+  border-color: transparent;
+}
+button.primary:hover {
+  background: var(--ink);
+}
+header button {
+  font-size: 16px;
+  background: transparent;
+  border: 0;
+}
+button[aria-current] {
+  color: var(--ink);
+  background: var(--mint);
+}
+:focus-visible {
+  outline: 3px solid #cf5200;
+  outline-offset: 3px;
+}
+main:focus {
+  outline: none;
+}
+main,
+#status {
+  width: min(1060px, 90vw);
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+#status:not(:empty) {
+  padding: 14px 0;
+  font-weight: 600;
+}
+main {
+  padding: clamp(24px, 5vw, 68px) 0 70px;
+}
+h1,
+h2,
+p {
+  margin: 0 0 16px;
+}
+h1 {
+  font-size: clamp(36px, 5vw, 62px);
+  letter-spacing: -0.045em;
+  line-height: 1.12;
+  font-weight: 650;
+}
+h2 {
+  line-height: 1.22;
+  font-weight: 600;
+}
+p {
+  color: var(--muted);
+  max-width: 66ch;
+}
+article {
+  background: white;
+  padding: 24px;
+  margin-top: 16px;
+  border-radius: 15px;
+}
+form {
+  display: grid;
+  gap: 14px;
+  margin: 7vh auto;
+  width: min(100%, 480px);
+}
+form h1 {
+  font-size: 42px;
+}
+form input {
+  width: 100%;
+  min-width: 0;
+}
+.skip {
+  position: absolute;
+  top: -150px;
+  background: white;
+  padding: 10px;
+}
+.skip:focus {
+  top: 10px;
+}
+@media (max-width: 780px) {
+  header {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 4vw;
+  }
+  nav {
+    order: 3;
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+  }
+  header button {
+    font-size: 14px;
+    padding: 7px;
+  }
+  form h1 {
+    font-size: 34px;
+  }
+}
