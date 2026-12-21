@@ -29,15 +29,15 @@ new key and no project bindings. Revoke old grants at their issuing origins
 and authorize the new public key before enabling its projects.
 
 The trusted CLI controller constructs a custody registry with
-`human_custody_platform::Platform::custody()`. It uses Tix's existing
+`human_custody_platform::Platform::custody(path)`. It uses Tix's existing
 platform signing profiles and signed request transport. It takes a private,
-controller-owned directory and checkpoints public scope bindings after
-enrollment, rotation, removal, or failed key cleanup. Restart with
-`Custody::reopen(Platform, path)`, authenticate the person again, call
-`recover`, and reverify grants before enabling projects. Checkpoint and
-platform changes are separate operations. The controller must keep one
-writer and handle checkpoint failures before publishing an enrollment to a
-human or adapter.
+controller-owned directory. Enrollment checkpoints a quarantined public
+binding before placing the key in platform storage. If the process stops
+during enrollment, the trusted controller can remove that binding and retry.
+Restart with `Custody::reopen(Platform, path)`, authenticate the person
+again, call `recover`, and reverify grants before enabling projects.
+Logout also discards the original grant bindings. The controller must
+serialize access to the registry across processes.
 
 Project permissions and session handles live only in memory. On restart,
 a checkpoint restores scope, key reference, public key pin, and any

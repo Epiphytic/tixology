@@ -14,8 +14,16 @@ const MAX_STATE: u64 = 512 * 1024;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+struct RawScope {
+    person: String,
+    daemon: String,
+    instance: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Binding {
-    scope: Scope,
+    scope: RawScope,
     profile: String,
     public: String,
     removing: bool,
@@ -35,6 +43,18 @@ fn private_parent(path: &Path) -> Result<&Path, Error> {
 }
 
 impl<B: Backend> Custody<B> {
+    pub fn create_persistent(backend: B, path: &Path) -> Result<Self, Error> {
+        private_parent(path)?;
+        if !matches!(path.symlink_metadata(), Err(ref error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            return Err(Error::Storage);
+        }
+        let mut custody = Self::new(backend);
+        custody.state_path = Some(path.into());
+        checkpoint(&custody.records, path, true)?;
+        Ok(custody)
+    }
+
     /// Recover metadata only. Human login and grant verification are required
     /// again, and no adapter handle from the old process can be restored.
     pub fn reopen(backend: B, path: &Path) -> Result<Self, Error> {
@@ -62,20 +82,19 @@ impl<B: Backend> Custody<B> {
         let entries: Vec<Binding> = serde_json::from_slice(&body).map_err(|_| Error::Storage)?;
         let mut records = BTreeMap::new();
         for entry in entries {
-            Scope::new(
+            let scope = Scope::new(
                 &entry.scope.person,
                 &entry.scope.daemon,
                 &entry.scope.instance,
             )?;
             if !super::hid_profile(&entry.profile)
-                || entry.public.len() != 64
-                || !entry.public.bytes().all(|byte| byte.is_ascii_hexdigit())
+                || !super::valid_public(&entry.public)
                 || records
                     .values()
-                    .any(|r: &Record| r.profile == entry.profile)
+                    .any(|r: &Record| r.profile == entry.profile || r.public == entry.public)
                 || records
                     .insert(
-                        entry.scope,
+                        scope,
                         Record {
                             profile: entry.profile,
                             public: entry.public,
@@ -89,37 +108,57 @@ impl<B: Backend> Custody<B> {
                 return Err(Error::Storage);
             }
         }
-        Ok(Self { backend, records })
+        Ok(Self {
+            backend,
+            records,
+            state_path: Some(path.into()),
+        })
     }
 
     /// Persist public bindings atomically in the trusted controller's private
     /// directory. The controller must serialize writers and call this after
     /// enrollment, removal, rotation and any failed platform cleanup.
     pub fn checkpoint(&self, path: &Path) -> Result<(), Error> {
-        let parent = private_parent(path)?;
-        let entries: Vec<_> = self
-            .records
-            .iter()
-            .map(|(scope, record)| Binding {
-                scope: scope.clone(),
-                profile: record.profile.clone(),
-                public: record.public.clone(),
-                removing: record.removing,
-            })
-            .collect();
-        let body = serde_json::to_vec(&entries).map_err(|_| Error::Storage)?;
-        if body.len() as u64 > MAX_STATE {
-            return Err(Error::Storage);
-        }
-        let mut staging = tempfile::Builder::new()
-            .permissions(Permissions::from_mode(0o600))
-            .tempfile_in(parent)
-            .map_err(|_| Error::Storage)?;
-        staging.write_all(&body).map_err(|_| Error::Storage)?;
-        staging.as_file().sync_all().map_err(|_| Error::Storage)?;
-        staging.persist(path).map_err(|_| Error::Storage)?;
-        File::open(parent)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|_| Error::Storage)
+        checkpoint(&self.records, path, false)
     }
+}
+pub(super) fn checkpoint(
+    records: &BTreeMap<Scope, Record>,
+    path: &Path,
+    create: bool,
+) -> Result<(), Error> {
+    let parent = private_parent(path)?;
+    let entries: Vec<_> = records
+        .iter()
+        .map(|(scope, record)| Binding {
+            scope: RawScope {
+                person: scope.person.clone(),
+                daemon: scope.daemon.clone(),
+                instance: scope.instance.clone(),
+            },
+            profile: record.profile.clone(),
+            public: record.public.clone(),
+            removing: record.removing,
+        })
+        .collect();
+    let body = serde_json::to_vec(&entries).map_err(|_| Error::Storage)?;
+    if body.len() as u64 > MAX_STATE {
+        return Err(Error::Storage);
+    }
+    let mut staging = tempfile::Builder::new()
+        .permissions(Permissions::from_mode(0o600))
+        .tempfile_in(parent)
+        .map_err(|_| Error::Storage)?;
+    staging.write_all(&body).map_err(|_| Error::Storage)?;
+    staging.as_file().sync_all().map_err(|_| Error::Storage)?;
+    if create {
+        staging
+            .persist_noclobber(path)
+            .map_err(|_| Error::Storage)?;
+    } else {
+        staging.persist(path).map_err(|_| Error::Storage)?;
+    }
+    File::open(parent)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| Error::Storage)
 }

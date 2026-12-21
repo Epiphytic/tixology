@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 #[cfg(unix)]
 mod state;
 
-#[derive(Clone, Eq, Ord, PartialEq, PartialOrd, serde::Deserialize, serde::Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub struct Scope {
     person: String,
     daemon: String,
@@ -17,6 +16,13 @@ pub enum Error {
     Invalid,
     Denied,
     Storage,
+}
+
+fn valid_public(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn component(value: &str) -> bool {
@@ -75,7 +81,12 @@ impl Project {
 /// Implemented inside the trusted controller. Key material stays in the
 /// platform store or existing broker, and signed headers stay in the transport.
 pub trait Backend {
-    fn generate(&mut self, profile: &str) -> Result<String, Error>;
+    /// Record the public key before making the platform key available.
+    fn generate(
+        &mut self,
+        profile: &str,
+        record: &mut dyn FnMut(&str) -> Result<(), Error>,
+    ) -> Result<String, Error>;
     fn recover(&mut self, profile: &str, public: &str) -> Result<(), Error>;
     /// Delete only an exact profile/public-key match. An already-absent
     /// profile is success so an ambiguous deletion can be retried safely.
@@ -112,6 +123,8 @@ struct Record {
 pub struct Custody<B> {
     backend: B,
     records: BTreeMap<Scope, Record>,
+    #[cfg(unix)]
+    state_path: Option<std::path::PathBuf>,
 }
 
 fn random<const N: usize>() -> Result<[u8; N], Error> {
@@ -125,6 +138,8 @@ impl<B: Backend> Custody<B> {
         Self {
             backend,
             records: BTreeMap::new(),
+            #[cfg(unix)]
+            state_path: None,
         }
     }
 
@@ -134,18 +149,51 @@ impl<B: Backend> Custody<B> {
         }
         let profile = format!("hid-{}", hex::encode(random::<14>()?));
         let epoch = random()?;
-        let public = self.backend.generate(&profile)?;
-        self.records.insert(
-            scope.clone(),
-            Record {
-                profile,
-                public: public.clone(),
-                epoch: Some(epoch),
-                projects: BTreeMap::new(),
-                removing: false,
-            },
-        );
+        let records = &mut self.records;
+        #[cfg(unix)]
+        let state_path = &self.state_path;
+        let public = self.backend.generate(&profile, &mut |public| {
+            if !valid_public(public)
+                || records.contains_key(&scope)
+                || records.values().any(|record| record.public == public)
+            {
+                return Err(Error::Denied);
+            }
+            records.insert(
+                scope.clone(),
+                Record {
+                    profile: profile.clone(),
+                    public: public.into(),
+                    epoch: None,
+                    projects: BTreeMap::new(),
+                    removing: true,
+                },
+            );
+            #[cfg(unix)]
+            if let Some(path) = state_path {
+                state::checkpoint(records, path, false)?;
+            }
+            Ok(())
+        })?;
+        let record = self.records.get_mut(&scope).ok_or(Error::Storage)?;
+        if record.public != public {
+            return Err(Error::Storage);
+        }
+        record.removing = false;
+        if let Err(error) = self.sync() {
+            self.records.get_mut(&scope).ok_or(Error::Storage)?.removing = true;
+            return Err(error);
+        }
+        self.records.get_mut(&scope).ok_or(Error::Storage)?.epoch = Some(epoch);
         Ok((Session { scope, epoch }, public))
+    }
+
+    fn sync(&self) -> Result<(), Error> {
+        #[cfg(unix)]
+        if let Some(path) = &self.state_path {
+            self.checkpoint(path)?;
+        }
+        Ok(())
     }
 
     fn active(&mut self, session: &Session) -> Result<&mut Record, Error> {
@@ -204,7 +252,9 @@ impl<B: Backend> Custody<B> {
     }
 
     pub fn logout(&mut self, session: Session) -> Result<(), Error> {
-        self.active(&session)?.epoch = None;
+        let record = self.active(&session)?;
+        record.epoch = None;
+        record.projects.clear();
         Ok(())
     }
 
@@ -230,9 +280,11 @@ impl<B: Backend> Custody<B> {
         let record = self.records.get_mut(scope).ok_or(Error::Denied)?;
         record.removing = true;
         record.epoch = None;
-        self.backend.remove(&record.profile, &record.public)?;
+        let (profile, public) = (record.profile.clone(), record.public.clone());
+        self.sync()?;
+        self.backend.remove(&profile, &public)?;
         self.records.remove(scope);
-        Ok(())
+        self.sync()
     }
 
     /// The trusted operator revokes old grants and enrolls the returned key.
@@ -250,12 +302,21 @@ mod tests {
     struct Offline {
         profiles: BTreeMap<String, String>,
         lose_removal_reply: bool,
+        lose_generation_reply: bool,
     }
 
     impl Backend for Offline {
-        fn generate(&mut self, profile: &str) -> Result<String, Error> {
+        fn generate(
+            &mut self,
+            profile: &str,
+            record: &mut dyn FnMut(&str) -> Result<(), Error>,
+        ) -> Result<String, Error> {
             let public = format!("{:0>64}", &profile[4..]);
+            record(&public)?;
             self.profiles.insert(profile.into(), public.clone());
+            if std::mem::take(&mut self.lose_generation_reply) {
+                return Err(Error::Storage);
+            }
             Ok(public)
         }
 
@@ -333,6 +394,8 @@ mod tests {
         custody.logout(a).unwrap();
         assert_eq!(custody.read_task(&reader, "ticket"), Err(Error::Denied));
         let a = custody.recover(&alice).unwrap();
+        assert!(matches!(custody.reader(&a, &second), Err(Error::Denied)));
+        custody.enable_project(&a, second.clone()).unwrap();
         let recovered = custody.reader(&a, &second).unwrap();
         assert!(custody.read_task(&recovered, "ticket").is_ok());
         let (rotated, public) = custody.rotate(&alice).unwrap();
@@ -398,5 +461,60 @@ mod tests {
         assert!(matches!(custody.enroll(scope.clone()), Err(Error::Denied)));
         custody.remove(&scope).unwrap();
         assert!(custody.enroll(scope).is_ok());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn interrupted_enrollment_is_durably_quarantined() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let path = directory.path().canonicalize().unwrap().join("state.json");
+        let scope = Scope::new("alice", "desktop", "one").unwrap();
+        let backend = Offline {
+            lose_generation_reply: true,
+            ..Offline::default()
+        };
+        let mut custody = Custody::create_persistent(backend, &path).unwrap();
+        assert!(matches!(custody.enroll(scope.clone()), Err(Error::Storage)));
+        let mut custody = Custody::reopen(custody.backend, &path).unwrap();
+        assert!(matches!(custody.recover(&scope), Err(Error::Denied)));
+        custody.remove(&scope).unwrap();
+        assert!(custody.backend.profiles.is_empty());
+        custody.enroll(scope).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reopen_rejects_invalid_scope_noncanonical_keys_and_duplicate_publics() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let path = directory.path().canonicalize().unwrap().join("state.json");
+        let mut custody = Custody::create_persistent(Offline::default(), &path).unwrap();
+        custody
+            .enroll(Scope::new("alice", "desktop", "one").unwrap())
+            .unwrap();
+        custody
+            .enroll(Scope::new("bob", "desktop", "one").unwrap())
+            .unwrap();
+        let baseline: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for (field, replacement) in [
+            (
+                "scope",
+                serde_json::json!({"person":"../alice","daemon":"desktop","instance":"one"}),
+            ),
+            ("public", serde_json::json!("A".repeat(64))),
+            ("public", baseline[1]["public"].clone()),
+        ] {
+            let mut changed = baseline.clone();
+            changed[0][field] = replacement;
+            std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+            assert!(Custody::reopen(Offline::default(), &path).is_err());
+        }
     }
 }

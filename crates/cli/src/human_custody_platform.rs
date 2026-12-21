@@ -6,8 +6,9 @@ use crate::{Credentials, keystore, scoped_operation};
 pub struct Platform;
 
 impl Platform {
-    pub fn custody() -> Custody<Self> {
-        Custody::new(Self)
+    #[cfg(unix)]
+    pub fn custody(path: &std::path::Path) -> Result<Custody<Self>, Error> {
+        Custody::create_persistent(Self, path)
     }
 
     fn credentials(profile: &str, public: &str) -> Result<Credentials, Error> {
@@ -20,8 +21,15 @@ impl Platform {
 }
 
 impl Backend for Platform {
-    fn generate(&mut self, profile: &str) -> Result<String, Error> {
-        keystore::generate(profile).map_err(|_| Error::Storage)
+    fn generate(
+        &mut self,
+        profile: &str,
+        record: &mut dyn FnMut(&str) -> Result<(), Error>,
+    ) -> Result<String, Error> {
+        keystore::generate_recorded(profile, None, |public| {
+            record(public).map_err(|_| crate::input_error("could not checkpoint HID enrollment"))
+        })
+        .map_err(|_| Error::Storage)
     }
 
     fn recover(&mut self, profile: &str, public: &str) -> Result<(), Error> {
