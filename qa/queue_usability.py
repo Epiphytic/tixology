@@ -36,7 +36,11 @@ def exercise(binary, host, name):
         page = json.loads(invoke("phase", "list", "--after", "private"))
         assert page == listing, page
         invoke("phase", "append", "ship", "first", "First")
-        invoke("create", "second", "Second", "--phase", "ship")
+        invoke("create", "second", "Second", "--phase", "ship",
+               "--description", "Ship the update", "--criterion", "Report the version")
+        doc = json.loads(invoke("read", "second"))["document"]
+        assert doc["description"] == "Ship the update"
+        assert doc["acceptance_criteria"] == ["Report the version"]
         ids = ("first", "second")
 
         def priorities():
@@ -57,6 +61,16 @@ def exercise(binary, host, name):
         listed = json.loads(invoke("list", "--json"))
         assert listed["total"] == 2 and set(ids) == {row["id"] for row in listed["items"]}
         assert "updates" in json.loads(invoke("comments", "first", "--json"))
+        for task in ("common", "unique"):
+            invoke("create", task, task)
+        for child, parent in (("first", "common"), ("second", "common"), ("first", "unique")):
+            invoke("request", "POST", "/edges", "--json", "-", body={
+                "from_id": child, "to_id": parent, "kind": "depends_on",
+            })
+        comparison = json.loads(invoke("graph", "compare", *ids))
+        assert comparison["task"]["direct"] == ["common", "unique"], comparison
+        assert comparison["other"]["direct"] == ["common"], comparison
+        assert comparison["shared"] == ["common"], comparison
 
 
 if __name__ == "__main__":

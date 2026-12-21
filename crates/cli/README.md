@@ -4,10 +4,14 @@ Use the command-line interface (CLI) to claim a tix and read the project informa
 
 ## Plan and prioritize work
 
-Run `tix credentials workspace` from the checkout before starting a signing
-session. Compare its project, origin, profile and public key with the intended
+Run `tix credentials binding` from the checkout before starting a signing
+session. An unconfigured linked checkout has no enrolled signer. Compare its project, origin, profile and public key with the intended
 binding. Within a session, `tix context` reports the effective principal and
 project. A readable queue alone does not establish workflow approval authority.
+
+For pending cleanup records, run `tix credentials cleanup-status` outside
+the signing session. Inspect the credential kind, stage and recommended action
+before retrying cleanup.
 
 Use `tix phase list` to discover registered IDs and paths, including phases
 with no ready work. Continue with `--after` and the returned `next_after`
@@ -42,8 +46,10 @@ tix actions list "$id"
 ```
 
 Use `--include-completed` to inspect historical dependencies. Depth one
-shows direct prerequisites. To find prerequisites shared by two tasks,
-compare their direct producer IDs. Check `truncated` and follow
+shows direct prerequisites. Run `tix graph compare FIRST SECOND` to see each
+task's direct prerequisite IDs and their intersection in `.shared`. Results
+are limited to readable relationships. For the full dependency view, use
+`tix graph dependencies`. Check `truncated` and follow
 `next_cursor` with `--cursor` before treating the result as complete.
 
 ```sh
