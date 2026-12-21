@@ -41,7 +41,7 @@ fn header(kind: Kind) -> Header {
     }
 }
 
-fn assert_evidence(summary: &Header) {
+fn assert_evidence(summary: &Summary) {
     let signer = Ed25519KeyPair::from_seed_unchecked(&[42; 32]).unwrap();
     let signature: Vec<u8> = serde_json::from_str(&summary.signed_evidence).unwrap();
     UnparsedPublicKey::new(&ED25519, signer.public_key().as_ref())
@@ -482,6 +482,23 @@ fn persisted_manifest_and_external_fixture_keys_restore_after_state_loss() {
         reopened.load_plan(Role::Operator, plan_id),
         Err(Error::Integrity)
     ));
+    let artifact = |database: &rusqlite::Connection| {
+        database
+            .query_row("SELECT body, tag FROM manifests", [], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .unwrap()
+    };
+    let before = artifact(&reopened.db);
+    assert_eq!(
+        reopened.stage(Role::Operator, &plan, 2),
+        Err(Error::Integrity)
+    );
+    assert!(matches!(
+        reopened.approve(Role::Approver, &plan),
+        Err(Error::Integrity)
+    ));
+    assert_eq!(artifact(&reopened.db), before);
 }
 
 #[test]
@@ -551,4 +568,57 @@ fn bucket_refuses_a_symlink_even_to_authentic_ciphertext() {
         fixture.bucket.read(plan.object("ticket")),
         Err(Error::Integrity)
     );
+}
+
+#[test]
+fn reader_summary_omits_access_policy_and_eligibility_state() {
+    let fixture = Fixture::new().unwrap();
+    let mut restricted = header(Kind::CompletedTicket);
+    restricted.readers.push("other".into());
+    restricted.exclusions.as_mut().unwrap().unresolved_review = true;
+    fixture
+        .seed("private-policy", &restricted, PRIVATE)
+        .unwrap();
+    for role in [Role::Reader, Role::OtherReader] {
+        let summary = fixture.summary(role, "private-policy").unwrap();
+        let serialized = serde_json::to_value(summary).unwrap();
+        assert_eq!(serialized["title"], restricted.title);
+        let fields = serialized.as_object().unwrap();
+        assert!(!fields.contains_key("readers"));
+        assert!(!fields.contains_key("exclusions"));
+    }
+}
+
+#[test]
+fn approver_cannot_search_read_or_inspect_summaries() {
+    let fixture = Fixture::new().unwrap();
+    seed_eligible(&fixture);
+    assert_eq!(
+        fixture.search_summaries(Role::Approver, "Searchable"),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        fixture.summary(Role::Approver, "ticket"),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        fixture.read(Role::Approver, "ticket"),
+        Err(Error::Forbidden)
+    );
+}
+
+#[test]
+fn restore_reserves_sqlite_writer_before_reading() {
+    use std::time::Duration;
+    let fixture = Fixture::new().unwrap();
+    let peer = rusqlite::Connection::open(fixture.root().path().join("hot.db")).unwrap();
+    peer.busy_timeout(Duration::ZERO).unwrap();
+    let reserved = fixture.begin_restore().unwrap();
+    let error = peer.execute_batch("BEGIN IMMEDIATE").unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy)
+    );
+    reserved.rollback().unwrap();
+    peer.execute_batch("BEGIN IMMEDIATE; ROLLBACK;").unwrap();
 }

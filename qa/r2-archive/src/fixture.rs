@@ -65,6 +65,29 @@ pub struct Header {
     pub exclusions: Option<Exclusions>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Summary {
+    pub kind: Kind,
+    pub revision: u64,
+    pub title: String,
+    pub dependencies: Vec<String>,
+    pub signed_evidence: String,
+    pub pinned_references: Vec<String>,
+}
+
+impl From<Header> for Summary {
+    fn from(header: Header) -> Self {
+        Self {
+            kind: header.kind,
+            revision: header.revision,
+            title: header.title,
+            dependencies: header.dependencies,
+            signed_evidence: header.signed_evidence,
+            pinned_references: header.pinned_references,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Exclusions {
     pub active_claim: bool,
@@ -628,6 +651,9 @@ impl Fixture {
     }
 
     pub fn search_summaries(&self, role: Role, query: &str) -> Result<Vec<String>, Error> {
+        if role == Role::Approver {
+            return Err(Error::Forbidden);
+        }
         let mut select = self
             .db
             .prepare("SELECT id, header FROM items ORDER BY id LIMIT ?1")?;
@@ -648,8 +674,8 @@ impl Fixture {
         Ok(matches)
     }
 
-    pub fn summary(&self, role: Role, id: &str) -> Result<Header, Error> {
-        Ok(self.readable_row(role, id)?.header)
+    pub fn summary(&self, role: Role, id: &str) -> Result<Summary, Error> {
+        Ok(self.readable_row(role, id)?.header.into())
     }
 
     fn authorize_read(&self, role: Role, header: &Header) -> Result<(), Error> {
@@ -685,11 +711,18 @@ impl Fixture {
         }
     }
 
+    pub(super) fn begin_restore(&self) -> Result<rusqlite::Transaction<'_>, Error> {
+        Ok(rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?)
+    }
+
     pub fn restore(&mut self, role: Role, plan: &Plan) -> Result<usize, Error> {
         verify_role(role, Role::Operator)?;
         self.validate_plan(plan)?;
         self.load_plan(role, plan.digest)?;
-        let db = self.db.unchecked_transaction()?;
+        let db = self.begin_restore()?;
         let mut changed = 0;
         for item in &plan.items {
             let current = row(&db, &item.id)?;

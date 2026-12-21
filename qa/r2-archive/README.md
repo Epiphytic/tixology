@@ -41,11 +41,15 @@ preexisting approvals so a prior approval cannot compact restored data.
 Compaction rechecks eligibility, revision,
 metadata and authenticated object bytes inside the compaction boundary.
 Searchable titles, dependency IDs, permissions, signed evidence and
-references remain in the hot metadata. A restored payload uses the current
+references remain in the hot metadata. Reader summaries omit the access
+list and private eligibility flags. The approval role cannot read,
+inspect summaries, or search. A restored payload uses the current
 record's access policy and does not replace that policy with archive data.
 
 Missing, transplanted, tampered and wrong-key objects leave the hot state
-unchanged. An injected SQLite write abort proves that a partial restore
+unchanged. An invalid manifest blocks staging and approval while retaining
+its original bytes for investigation. Restore reserves the SQLite writer
+before inspecting rows. An injected SQLite write abort proves that a partial restore
 rolls back. Restoring the same plan again is idempotent. The fixture
 retains cold objects during restore and rollback. It does not automate
 deleting live rows or retiring production archive objects.
