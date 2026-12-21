@@ -61,7 +61,7 @@ class Provider(BaseHTTPRequestHandler):
 
 
 def receipt(request, result):
-    for field in ("generation", "digest", "engine", "model"):
+    for field in ("generation", "digest", "engine", "model", "provider_port"):
         if result[field] != request[field]:
             raise ValueError("unbound receipt")
     session, turn = result["startup"]["session"], result["completion"]["turn"]
@@ -80,12 +80,12 @@ def main():
         raise ValueError("unsettled workspace")
     if any(key.startswith(("TIX", "OPENAI", "OPENCODE", "CODEX", "ANTHROPIC")) for key in os.environ):
         raise ValueError("unexpected inherited state")
-    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 41371), Provider) as server:
         server.engine = tag.split("-")[0]
         server.marker = f"warm-ticket-{tag}"
         server.rejected = server.observed = False
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        request = {"generation": TAGS.index(tag) + 1, "digest": sys.argv[1],
+        request = {"provider_port": server.server_port, "generation": TAGS.index(tag) + 1, "digest": sys.argv[1],
                    "engine": server.engine, "prompt": server.marker,
                    "model": "synthetic" if server.engine == "opencode" else "gpt-6.2"}
         try:

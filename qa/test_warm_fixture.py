@@ -5,13 +5,15 @@ from warm_fixture import response, receipt
 
 class WarmFixture(unittest.TestCase):
     def test_mismatched_handoff(self):
-        request = {"engine": "codex", "generation": 1, "model": "gpt-6.2", "digest": "a" * 64}
+        request = {"provider_port": 41371, "engine": "codex", "generation": 1, "model": "gpt-6.2", "digest": "a" * 64}
         result = request | {"pid": 2, "startup": {"session": "s"},
                             "completion": {"session": "s", "turn": "t"},
                             "handoff": {"session": "s", "turn": "other", "status": "completed"}}
         with self.assertRaises(ValueError):
             receipt(request, result)
         result["handoff"]["turn"] = "t"
+        with self.assertRaises(ValueError):
+            receipt(request, result | {"provider_port": 41372})
         self.assertEqual(receipt(request, result),
                          {"engine": "codex", "pid": 2, "session": "s", "turn": "t"})
 
