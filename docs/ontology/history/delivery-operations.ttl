@@ -4328,3 +4328,17 @@ tx:humanDaemonProtocolChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/54c32dbc0d0822be294ab60c99f0272e7d35f736/docs/human-workflows/daemon.md>,
         <https://github.com/Epiphytic/tixology/blob/10a5cc198acfa084283e93184c9d5befcbefc69d/clients/human/harness.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/10a5cc198acfa084283e93184c9d5befcbefc69d/docs/human-workflows/harness.md> .
+
+tx:history tx:includes tx:humanPlannerBrowserChange .
+
+tx:humanPlannerBrowserChange a tx:Change ;
+    rdfs:label "Pair a local browser with the human daemon and exercise the planner views" ;
+    tx:workItem "hw-web-shell", "hw-today", "hw-inbox", "hw-calendar", "hw-mvp" ;
+    tx:follows tx:humanDaemonProtocolChange ;
+    tx:affects tx:humanPlannerBrowser, tx:localHumanDaemon, tx:repositoryOntologies ;
+    rdfs:comment "Add loopback browser pairing, Today, Inbox and Calendar views, a disposable controller and browser qualification. Keep signing in the controller. Document the limits of the demonstration and update both graphs." ;
+    tx:verification "At 97dfda45 all 50 Node tests passed. Chrome checks covered keyboard interaction and automated axe checks across 375, 1140 and 1200 pixel viewports. Two disposable device identities used a real signed socket with simulated project data and origin labels. Across 20 MCP observations, median time was 0.40 ms and maximum time was 1.01 ms, excluding remote service and model latency. The SQLite and workerd checks in PRs 602 and 604 were separate from this browser fixture." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/qa/human_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/qa/human_views.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/clients/human/demo.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/docs/human-workflows/web.md> .
