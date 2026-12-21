@@ -12,6 +12,7 @@ use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tixology_agent_provider::Fence;
+use tixology_identity::managed_authority::valid_principal;
 
 use crate::{Create, Definition, Placement, identifier};
 
@@ -93,6 +94,8 @@ impl BudgetPolicy {
 #[serde(deny_unknown_fields)]
 pub struct BudgetRequest {
     pub token: String,
+    /// Authenticated simulator provisioner, separate from the guest signer.
+    pub principal: String,
     pub owner: Fence,
     pub units: u32,
     pub model_micros: u64,
@@ -371,7 +374,8 @@ impl BudgetLedger {
             if !identifier(&request.token)
                 || request.owner.project != policy.project
                 || request.owner.provider != definition.provider
-                || request.owner.host_key != policy.owner
+                || request.principal != policy.owner
+                || !valid_principal(&request.owner.host_key)
                 || request.owner.definition
                     != definition.digest().map_err(|_| BudgetError::Invalid)?
                 || !identifier(&request.owner.shortage)
@@ -382,6 +386,13 @@ impl BudgetLedger {
                 || now >= definition.provision_until_ms
             {
                 return Err(BudgetError::Invalid);
+            }
+            let infra = definition
+                .unit_cost
+                .checked_mul(request.units.into())
+                .ok_or(BudgetError::Invalid)?;
+            if infra > definition.max_instance_cost {
+                return Err(BudgetError::Infra);
             }
             if let Some(entry) = state.entries.get(&request.token) {
                 return if !entry.terminal
@@ -405,10 +416,6 @@ impl BudgetLedger {
             if current.active >= policy.max_concurrent || state.entries.len() >= MAX_ROWS {
                 return Err(BudgetError::Capacity);
             }
-            let infra = definition
-                .unit_cost
-                .checked_mul(request.units.into())
-                .ok_or(BudgetError::Invalid)?;
             let active_infra = state
                 .entries
                 .values()

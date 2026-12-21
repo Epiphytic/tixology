@@ -32,6 +32,7 @@ fn policy() -> BudgetPolicy {
 fn request(policy: &BudgetPolicy, token: &str, model: u64) -> BudgetRequest {
     BudgetRequest {
         token: token.into(),
+        principal: policy.owner.clone(),
         units: 1,
         model_micros: model,
         owner: Fence {
@@ -41,7 +42,7 @@ fn request(policy: &BudgetPolicy, token: &str, model: u64) -> BudgetRequest {
             shortage: token.into(),
             definition: policy.definition.digest().unwrap(),
             token: [1; 32],
-            host_key: policy.owner.clone(),
+            host_key: tixology_identity::public_key(&format!("{:064x}", 2)).unwrap(),
         },
     }
 }
@@ -475,4 +476,55 @@ fn live_or_unreviewed_policy_is_refused_before_admission() {
         Err(BudgetError::Invalid)
     ));
     assert_eq!(sim.creates, 0);
+}
+
+#[test]
+fn provisioning_principal_and_guest_keys_are_independent_and_replay_is_exact() {
+    let (_root, db) = test_db();
+    let mut policy = policy();
+    policy
+        .definition
+        .machines
+        .insert(2, "approved-large".into());
+    policy.definition.max_instance_cost = 8_000_000;
+    policy.definition.max_total_cost = 12_000_000;
+    policy.daily_infra_micros = 12_000_000;
+    let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
+    let mut first = request(&policy, "first", 1);
+    first.owner.host_key = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
+    first.units = 2;
+    let mut second = request(&policy, "second", 1);
+    second.owner.host_key = tixology_identity::public_key(&format!("{:064x}", 3)).unwrap();
+    let mut wrong = second.clone();
+    wrong.principal = "unreviewed-provisioner".into();
+    assert!(matches!(
+        ledger.reserve(&wrong, 1),
+        Err(BudgetError::Invalid)
+    ));
+    wrong.principal = policy.owner.clone();
+    wrong.owner.host_key = "not-a-guest-key".into();
+    assert!(matches!(
+        ledger.reserve(&wrong, 1),
+        Err(BudgetError::Invalid)
+    ));
+    assert_eq!(
+        ledger.reserve(&first, 1).unwrap().owner.host_key,
+        first.owner.host_key
+    );
+    assert_eq!(
+        ledger.reserve(&second, 2).unwrap().owner.host_key,
+        second.owner.host_key
+    );
+    assert_eq!(ledger.status(2).unwrap().infra_micros, 12_000_000);
+    let mut changed = first.clone();
+    changed.owner.host_key = second.owner.host_key;
+    assert!(matches!(
+        ledger.reserve(&changed, 2),
+        Err(BudgetError::Conflict)
+    ));
+    assert_eq!(ledger.reserve(&first, 2).unwrap().owner, first.owner);
+
+    let mut over_cap = policy;
+    over_cap.definition.max_instance_cost = 7_999_999;
+    assert!(over_cap.digest().is_err());
 }
