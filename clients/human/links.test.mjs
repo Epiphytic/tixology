@@ -58,3 +58,31 @@ test('loss of visibility, staleness and access denial never unblock a consumer',
     assert.equal(view.eligible, false)
   }
 })
+
+test('two observers get fresh deadlines without private topology or score hints', () => {
+  const o = new Overlay()
+  o.add(purchase, income)
+  const shared = row(purchase, false, { hard: 7200000 })
+  const hidden = row(income, false, { priority: 255, title: 'CONFIDENTIAL' })
+  const project = (...rows) => o.schedule(purchase, rows, [[0, 7200000]], 0)
+  const a = project(shared, hidden)
+  assert.equal(a.state, 'unsatisfied')
+  const b = project(shared)
+  assert.equal(b.state, 'unknown')
+  assert.equal(b.eligible, false)
+  assert.equal(b.latest, null)
+  assert.equal(b.score, null)
+  for (const word of ['client.test', 'CONFIDENTIAL', '255', 'work'])
+    assert.equal(JSON.stringify(b).includes(word), false)
+  assert.deepEqual(project(shared, { ...hidden, revoked: true }), b)
+  assert.equal(project(shared, { ...hidden, complete: true }).latest, 6000000)
+  assert.equal(
+    project({ ...shared, hard: 6000000 }, { ...hidden, complete: true }).latest,
+    4800000,
+  )
+  assert.equal(
+    project({ ...shared, links: [income] }, { ...hidden, links: [purchase] })
+      .state,
+    'unknown',
+  )
+})

@@ -1,3 +1,4 @@
+import { latestStarts } from './urgency.mjs'
 function identity({ origin, project, id }) {
   if (
     typeof origin !== 'string' ||
@@ -54,19 +55,62 @@ export class Overlay {
   inspect(task, rows) {
     const map = index(rows),
       id = identity(task)
-    let state = 'satisfied'
-    for (const key of closure(id, this.#edges)) {
-      const item = map.get(key)
-      if (!visible(item)) {
-        state = 'unknown'
-        break
-      }
-      if (key !== id && item.complete !== true) state = 'unsatisfied'
+    const unknown = { state: 'unknown', eligible: false, enforcement: 'local' }
+    const edges = new Map()
+    const keys = new Set([id])
+    let satisfied = true
+    for (const key of keys) {
+      const row = map.get(key)
+      if (!visible(row) || row.hiddenPrerequisites) return unknown
+      const deps = new Set([
+        ...(this.#edges.get(key) ?? []),
+        ...(row.links ?? []).map(identity),
+      ])
+      edges.set(key, deps)
+      for (const next of deps) keys.add(next)
+      if (key !== id && row.complete !== true) satisfied = false
     }
+    // Topological check over the union of local and shared edges.
+    const counts = new Map(Array.from(keys, (k) => [k, 0]))
+    for (const deps of edges.values())
+      for (const k of deps) counts.set(k, counts.get(k) + 1)
+    const queue = Array.from(keys).filter((k) => counts.get(k) === 0)
+    for (const k of queue)
+      for (const next of edges.get(k)) {
+        counts.set(next, counts.get(next) - 1)
+        if (counts.get(next) === 0) queue.push(next)
+      }
+    if (queue.length !== keys.size) return unknown
     return {
-      state,
-      eligible: state === 'satisfied' && map.get(id)?.eligible === true,
+      state: satisfied ? 'satisfied' : 'unsatisfied',
+      eligible:
+        satisfied &&
+        map.get(id).eligible === true &&
+        map.get(id).complete !== true,
       enforcement: 'local',
+    }
+  }
+  schedule(task, rows, intervals, now) {
+    const status = this.inspect(task, rows)
+    if (status.state === 'unknown')
+      return {
+        ...status,
+        latest: null,
+        score: null,
+        notice: 'Recheck prerequisites',
+      }
+    const id = identity(task)
+    const current = index(rows).get(id)
+    const estimate = latestStarts(
+      [{ ...current, id, depends: [] }],
+      intervals,
+      now,
+    ).get(id)
+    return {
+      ...status,
+      latest: estimate.hard,
+      score: status.eligible ? (current.priority ?? 10) : null,
+      notice: status.eligible ? 'Available' : 'Waiting',
     }
   }
 }
