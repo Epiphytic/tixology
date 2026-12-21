@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic
 from unittest.mock import patch
 
 from rdf_revision_index import project_db
@@ -108,6 +109,7 @@ def measure(host, state, cli, revision, graphs, incremental):
     cases = [(phase, family) for family in ("vocabulary", "specification", "history")
              for phase in ("full", "retry", "incremental")]
     for phase, family in cases:
+        started = monotonic()
         upload = []
 
         def count_input(args, *other, **kwargs):
@@ -168,13 +170,15 @@ def measure(host, state, cli, revision, graphs, incremental):
                             raise AssertionError("restricted signer obtained cross-tree history commitments")
         after = counters(db_path)
         stats = by_stage(before, after)
-        row = dict(family=family, phase=phase, writes=sum(stats.values()), by_stage=stats,
-                   signed_imports=len(upload), cli_input_bytes=sum(upload))
+        total = sum(stats.values())
+        row = dict(family=family, phase=phase, writes=total, rdf_writes=total - stats.get("other", 0),
+                   by_stage=stats, signed_imports=len(upload), cli_input_bytes=sum(upload),
+                   elapsed_seconds=round(monotonic() - started, 3))
         print(json.dumps(row), flush=True)
         before = after
         if phase == "retry":
             # Restarting workerd can write unrelated runtime metadata.
-            assert row["writes"] - stats.get("other", 0) == row["signed_imports"] == 0, row
+            assert row["rdf_writes"] == row["signed_imports"] == 0, row
         if family == "history":
             limit[phase] = row
     return limit
@@ -194,7 +198,8 @@ def main():
         env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
         env.update(XDG_CONFIG_HOME=str(root), XDG_STATE_HOME=str(root), TIXOLOGY_SECRET_KEY=f"{1:064x}",
                    CLOUDFLARE_CF_FETCH_ENABLED="false", CLOUDFLARE_DEV_REGISTRY_PATH=str(root / "registry"),
-                   WRANGLER_LOG_PATH=str(root / "wrangler.log"), npm_config_offline="true")
+                   WRANGLER_LOG_PATH=str(root / "wrangler.log"), WRANGLER_SEND_METRICS="false",
+                   npm_config_offline="true", CARGO_NET_OFFLINE="true")
         with patch.dict(os.environ, env, clear=True):
             results = []
             for incremental in (False, True):
@@ -205,7 +210,7 @@ def main():
                 state.mkdir()
                 results.append(measure(host, state, cli, revision, graphs, incremental))
             baseline, improved = results
-            assert improved["incremental"]["writes"] * 2 < baseline["incremental"]["writes"], results
+            assert improved["incremental"]["rdf_writes"] * 2 < baseline["incremental"]["rdf_writes"], results
 
 
 if __name__ == "__main__":
