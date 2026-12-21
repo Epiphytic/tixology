@@ -88,6 +88,7 @@ def build(directory, probe, bootstrap, controller):
         raise ValueError("use a private output directory")
     if (directory / "manifest.json").exists() or (directory / "worker.tar").exists():
         raise FileExistsError("refusing to replace existing build")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     binary = release_binary(directory)
     expected = {"/usr/local/bin/tix": DIGEST, GUEST: sha(bootstrap)}
     with tempfile.TemporaryDirectory(dir=directory) as temp:
@@ -100,7 +101,8 @@ def build(directory, probe, bootstrap, controller):
         hashes = inspect_archive(archive, expected)
         if set(hashes) != set(expected).union(RUNTIME):
             raise ValueError("incomplete warm runtime")
-        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        if subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != revision:
+            raise ValueError("checkout changed while packaging")
         compiler = subprocess.check_output(["rustc", "--version"], text=True).strip()
         manifest = {"schema": 1, "local_revision": revision, "rustc": compiler,
                     "controller_sha256": sha(controller),
