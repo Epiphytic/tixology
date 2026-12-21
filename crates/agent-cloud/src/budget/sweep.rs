@@ -3,6 +3,12 @@ use std::time::Instant;
 use sha2::{Digest, Sha256};
 
 use super::{BudgetError, BudgetLedger, Result, read};
+/// Explicitly opts an offline simulation adapter into budget-controlled I/O.
+/// The identity must come from the adapter's own pinned configuration.
+pub trait SimulatorApi: CloudApi {
+    fn simulator_policy_digest(&self) -> [u8; 32];
+}
+
 use crate::{
     Change, CloudApi, Create, Evidence, Instance, Lookup, LookupKey, LookupMode, identifier,
 };
@@ -49,23 +55,43 @@ impl BudgetLedger {
     /// back by the exact request token, without issuing another create.
     pub fn launch_simulated(
         &mut self,
-        api: &mut impl CloudApi,
+        api: &mut impl SimulatorApi,
         request: &super::BudgetRequest,
         now: u64,
         deadline: Instant,
     ) -> Result<Option<Instance>> {
+        if api.simulator_policy_digest() != self.policy.digest()? {
+            return Err(BudgetError::Invalid);
+        }
         let _guard = self.sweep_guard()?;
         let create = self.reserve(request, now)?;
         let until = deadline.min(Instant::now() + crate::MAX_API_TIMEOUT);
         if Instant::now() >= until {
             return Ok(None);
         }
-        let dispatched = self.mutate(now, |state, _| {
+        let dispatched = self.mutate_at(now, |state, policy, observed| {
+            if state.killed {
+                return Err(BudgetError::Killed);
+            }
+            let current = state.status(observed)?;
             let entry = state
                 .entries
                 .get_mut(&create.token)
                 .ok_or(BudgetError::Storage)?;
+            if entry.terminal
+                || entry.sweeping
+                || entry.expired(policy, observed)
+                || observed >= policy.definition.provision_until_ms
+            {
+                return Err(BudgetError::Conflict);
+            }
             let prior = entry.dispatched;
+            if !prior && current.infra_micros > policy.daily_infra_micros {
+                return Err(BudgetError::Infra);
+            }
+            if !prior && current.model_micros > policy.daily_model_micros {
+                return Err(BudgetError::Model);
+            }
             entry.dispatched = true;
             Ok(prior)
         })?;
@@ -90,7 +116,7 @@ impl BudgetLedger {
         if !owned(&instance, &create) {
             return Ok(None);
         }
-        let accepted = self.mutate(now, |state, _| {
+        let accepted = self.mutate_at(now, |state, _, _| {
             let entry = state
                 .entries
                 .get_mut(&create.token)
@@ -113,10 +139,13 @@ impl BudgetLedger {
     /// This checks only exact creation tokens and immutable instance identities.
     pub fn sweep(
         &mut self,
-        api: &mut impl CloudApi,
+        api: &mut impl SimulatorApi,
         now: u64,
         deadline: Instant,
     ) -> Result<SweepReport> {
+        if api.simulator_policy_digest() != self.policy.digest()? {
+            return Err(BudgetError::Invalid);
+        }
         let _guard = self.sweep_guard()?;
         let tokens = self.mutate(now, |state, policy| {
             Ok(state
@@ -134,9 +163,10 @@ impl BudgetLedger {
             if Instant::now() >= deadline {
                 break;
             }
-            let Some((create, known)) = self.mutate(now, |state, policy| {
+            let Some((create, known)) = self.mutate_at(now, |state, policy, observed| {
                 let entry = state.entries.get_mut(&token).ok_or(BudgetError::Storage)?;
-                if entry.terminal || !(state.killed || entry.sweeping || entry.expired(policy, now))
+                if entry.terminal
+                    || !(state.killed || entry.sweeping || entry.expired(policy, observed))
                 {
                     return Ok(None);
                 }
@@ -150,7 +180,7 @@ impl BudgetLedger {
             let until = deadline.min(Instant::now() + crate::MAX_API_TIMEOUT);
             let terminal = self.sweep_one(api, &create, known, now, until)?;
             if terminal {
-                self.mutate(now, |state, _| {
+                self.mutate_at(now, |state, _, _| {
                     let entry = state.entries.get_mut(&token).ok_or(BudgetError::Storage)?;
                     if !entry.sweeping {
                         return Err(BudgetError::Conflict);
@@ -198,7 +228,7 @@ impl BudgetLedger {
                 }
                 Evidence::Applied(instance) if owned(&instance, create) => {
                     let id = instance.identity.id;
-                    self.mutate(now, |state, _| {
+                    self.mutate_at(now, |state, _, _| {
                         let entry = state
                             .entries
                             .get_mut(&create.token)

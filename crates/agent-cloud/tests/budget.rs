@@ -55,9 +55,10 @@ fn admission_fences_daily_spend_concurrency_rollover_and_kill_switch() {
     let db = root.path().canonicalize().unwrap().join("budget.db");
     let policy = policy();
     let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
+    let mut sim = Sim::for_policy(&policy);
     ledger
         .launch_simulated(
-            &mut Sim::default(),
+            &mut sim,
             &request(&policy, "a", 11_000_000),
             1,
             Instant::now() + Duration::from_secs(5),
@@ -87,6 +88,13 @@ fn admission_fences_daily_spend_concurrency_rollover_and_kill_switch() {
     ));
     assert_eq!(ledger.status(86_400_001).unwrap().infra_micros, 8_000_000);
     assert!(ledger.status(4).is_err());
+    assert_eq!(
+        ledger
+            .sweep(&mut sim, 7, Instant::now() + Duration::from_secs(5))
+            .unwrap()
+            .closed,
+        2
+    );
     ledger
         .record_costs(
             "a",
@@ -112,17 +120,38 @@ use tixology_agent_cloud::{
 
 #[derive(Default)]
 struct Sim {
+    policy_digest: [u8; 32],
     instances: BTreeMap<String, Instance>,
     deletes: usize,
     creates: usize,
     lose_reply: bool,
     lost_delete_reply: bool,
     deny: bool,
+    on_create: Option<Box<dyn FnOnce()>>,
+    on_delete: Option<Box<dyn FnOnce()>>,
+}
+
+impl Sim {
+    fn for_policy(policy: &BudgetPolicy) -> Self {
+        Self {
+            policy_digest: policy.digest().unwrap(),
+            ..Self::default()
+        }
+    }
+}
+
+impl SimulatorApi for Sim {
+    fn simulator_policy_digest(&self) -> [u8; 32] {
+        self.policy_digest
+    }
 }
 
 impl CloudApi for Sim {
     fn create(&mut self, request: &Create, _deadline: Instant) -> Option<Snapshot> {
         self.creates += 1;
+        if let Some(callback) = self.on_create.take() {
+            callback();
+        }
         let instance = Instance {
             identity: Identity {
                 fence: request.owner.clone(),
@@ -189,6 +218,9 @@ impl CloudApi for Sim {
         assert_eq!(self.instances.get(token), Some(expected));
         self.instances.remove(token);
         self.deletes += 1;
+        if let Some(callback) = self.on_delete.take() {
+            callback();
+        }
         if self.lost_delete_reply {
             return None;
         }
@@ -222,7 +254,7 @@ fn independent_sweep_recovers_lost_replies_and_never_deletes_foreign_identity() 
     let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
     let mut sim = Sim {
         lose_reply: true,
-        ..Sim::default()
+        ..Sim::for_policy(&policy)
     };
     let deadline = || Instant::now() + Duration::from_secs(5);
     let a = request(&policy, "a", 8_000_000);
@@ -367,7 +399,7 @@ fn profile_128_simulated_assignments() {
     policy.daily_infra_micros = 1_000_000_000;
     policy.daily_model_micros = 1_000_000_000;
     let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
-    let mut simulator = Sim::default();
+    let mut simulator = Sim::for_policy(&policy);
     let start = Instant::now();
     let mut now = 1;
     for index in 0..128 {
@@ -381,6 +413,14 @@ fn profile_128_simulated_assignments() {
             )
             .unwrap()
             .unwrap();
+        now += policy.idle_ms;
+        assert_eq!(
+            ledger
+                .sweep(&mut simulator, now, Instant::now() + Duration::from_secs(5))
+                .unwrap()
+                .closed,
+            1
+        );
         ledger
             .record_costs(
                 &request.token,
@@ -391,14 +431,6 @@ fn profile_128_simulated_assignments() {
                 now,
             )
             .unwrap();
-        now += policy.idle_ms;
-        assert_eq!(
-            ledger
-                .sweep(&mut simulator, now, Instant::now() + Duration::from_secs(5))
-                .unwrap()
-                .closed,
-            1
-        );
         now += 1;
     }
     let status = ledger.status(now).unwrap();
@@ -414,7 +446,7 @@ fn activity_cannot_extend_the_absolute_lifetime() {
     let (_root, db) = test_db();
     let policy = policy();
     let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
-    let mut sim = Sim::default();
+    let mut sim = Sim::for_policy(&policy);
     let request = request(&policy, "lifetime", 1);
     assert!(
         ledger
@@ -463,7 +495,7 @@ fn live_or_unreviewed_policy_is_refused_before_admission() {
     assert!(unrestricted.digest().is_err());
     let (_root, db) = test_db();
     let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
-    let mut sim = Sim::default();
+    let mut sim = Sim::for_policy(&policy);
     let mut invalid = request(&policy, "unreviewed", 1);
     invalid.owner.definition = [7; 32];
     assert!(matches!(
@@ -527,4 +559,91 @@ fn provisioning_principal_and_guest_keys_are_independent_and_replay_is_exact() {
     let mut over_cap = policy;
     over_cap.definition.max_instance_cost = 7_999_999;
     assert!(over_cap.digest().is_err());
+}
+
+#[test]
+fn settle_exact_receipts_after_concurrent_kill_and_clock_advance() {
+    let (_root, db) = test_db();
+    let policy = policy();
+    let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
+    let mut controller = BudgetLedger::open(&db, &policy).unwrap();
+    let mut reconciler = BudgetLedger::open(&db, &policy).unwrap();
+    let mut sim = Sim {
+        on_create: Some(Box::new(move || {
+            controller.set_kill_switch(true, 10).unwrap()
+        })),
+        on_delete: Some(Box::new(move || {
+            reconciler.set_kill_switch(true, 12).unwrap()
+        })),
+        ..Sim::for_policy(&policy)
+    };
+    let deadline = || Instant::now() + Duration::from_secs(5);
+    let a = request(&policy, "a", 8_000_000);
+    assert!(
+        ledger
+            .launch_simulated(&mut sim, &a, 1, deadline())
+            .unwrap()
+            .is_some()
+    );
+    assert!(ledger.status(10).unwrap().killed);
+    assert!(matches!(
+        ledger.launch_simulated(&mut sim, &request(&policy, "b", 1), 10, deadline()),
+        Err(BudgetError::Killed)
+    ));
+    assert_eq!(ledger.sweep(&mut sim, 11, deadline()).unwrap().closed, 1);
+    assert_eq!(ledger.status(12).unwrap().active, 0);
+    assert_eq!((sim.creates, sim.deletes), (1, 1));
+}
+
+#[test]
+fn actuals_require_terminal_state_and_preserve_late_overages() {
+    let (_root, db) = test_db();
+    let policy = policy();
+    let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
+    let mut sim = Sim::for_policy(&policy);
+    let deadline = || Instant::now() + Duration::from_secs(5);
+    let a = request(&policy, "a", 1);
+    ledger
+        .launch_simulated(&mut sim, &a, 1, deadline())
+        .unwrap();
+    let actual = CostUpdate {
+        model_micros: Some(22_000_000),
+        infra_micros: None,
+    };
+    assert!(matches!(
+        ledger.record_costs("a", actual, 2),
+        Err(BudgetError::Conflict)
+    ));
+    let tomorrow = 86_400_001;
+    assert_eq!(
+        ledger.sweep(&mut sim, tomorrow, deadline()).unwrap().closed,
+        1
+    );
+    ledger.record_costs("a", actual, tomorrow).unwrap();
+    assert_eq!(ledger.inspect_costs("a").unwrap(), actual);
+    assert_eq!(ledger.status(tomorrow).unwrap().model_micros, 22_000_000);
+    assert!(matches!(
+        ledger.reserve(&request(&policy, "b", 1), tomorrow),
+        Err(BudgetError::Model)
+    ));
+}
+
+#[test]
+fn other_simulator_identity_never_receives_budget_traffic() {
+    let (_root, db) = test_db();
+    let policy = policy();
+    let mut ledger = BudgetLedger::create(&db, &policy).unwrap();
+    let mut sim = Sim::for_policy(&policy);
+    sim.policy_digest = [0; 32];
+    let deadline = || Instant::now() + Duration::from_secs(5);
+    assert!(matches!(
+        ledger.launch_simulated(&mut sim, &request(&policy, "a", 1), 1, deadline()),
+        Err(BudgetError::Invalid)
+    ));
+    assert!(matches!(
+        ledger.sweep(&mut sim, 1, deadline()),
+        Err(BudgetError::Invalid)
+    ));
+    assert_eq!(ledger.status(1).unwrap().active, 0);
+    assert_eq!((sim.creates, sim.deletes), (0, 0));
 }

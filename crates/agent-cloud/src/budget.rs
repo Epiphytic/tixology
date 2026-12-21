@@ -1,4 +1,9 @@
 //! Durable simulator-only admission and independent expiry reconciliation.
+//!
+//! A ledger retains its terminal tokens as replay tombstones. Each ledger can
+//! admit at most 16,384 distinct tokens and stores at most 16 MiB of state.
+//! An interrupted initial creation leaves an unusable path for operator
+//! inspection instead of silently initializing over possible prior state.
 
 use std::{
     collections::BTreeMap,
@@ -17,7 +22,7 @@ use tixology_identity::managed_authority::valid_principal;
 use crate::{Create, Definition, Placement, identifier};
 
 mod sweep;
-pub use sweep::SweepReport;
+pub use sweep::{SimulatorApi, SweepReport};
 
 const DAY_MS: u64 = 86_400_000;
 const MAX_ROWS: usize = 16_384;
@@ -113,7 +118,7 @@ pub struct BudgetStatus {
     pub active: u32,
     pub cleanup_pending: u32,
     pub killed: bool,
-    /// Today's charged amount plus unresolved estimates from earlier days.
+    /// Actuals finalized today plus estimates for every unsettled charge.
     pub infra_micros: u64,
     pub model_micros: u64,
     pub unknown_infra: u32,
@@ -124,11 +129,11 @@ pub struct BudgetStatus {
 #[serde(deny_unknown_fields)]
 struct Entry {
     request: BudgetRequest,
-    admitted: u64,
     expires: u64,
     last_use: u64,
     estimate_infra: u64,
     actual: CostUpdate,
+    finalized_at_ms: CostUpdate,
     sweeping: bool,
     dispatched: bool,
     instance_id: Option<String>,
@@ -184,14 +189,18 @@ impl State {
             status.cleanup_pending += u32::from(entry.sweeping && !entry.terminal);
             status.unknown_infra += u32::from(entry.actual.infra_micros.is_none());
             status.unknown_model += u32::from(entry.actual.model_micros.is_none());
-            let today = entry.admitted / DAY_MS == now / DAY_MS;
-            if today || entry.actual.infra_micros.is_none() {
+            let today = Some(now / DAY_MS);
+            if entry.finalized_at_ms.infra_micros.map(|at| at / DAY_MS) == today
+                || entry.actual.infra_micros.is_none()
+            {
                 status.infra_micros = status
                     .infra_micros
                     .checked_add(entry.actual.infra_micros.unwrap_or(entry.estimate_infra))
                     .ok_or(BudgetError::Infra)?;
             }
-            if today || entry.actual.model_micros.is_none() {
+            if entry.finalized_at_ms.model_micros.map(|at| at / DAY_MS) == today
+                || entry.actual.model_micros.is_none()
+            {
                 status.model_micros = status
                     .model_micros
                     .checked_add(
@@ -339,16 +348,32 @@ impl BudgetLedger {
         now: u64,
         action: impl FnOnce(&mut State, &BudgetPolicy) -> Result<T>,
     ) -> Result<T> {
+        self.mutate_at(now, |state, policy, observed| {
+            if now != observed {
+                return Err(BudgetError::Invalid);
+            }
+            action(state, policy)
+        })
+    }
+
+    // Exact effect receipts can arrive after a different controller advances
+    // the clock. Apply them with the current ledger clock, without rewinding it.
+    fn mutate_at<T>(
+        &mut self,
+        now: u64,
+        action: impl FnOnce(&mut State, &BudgetPolicy, u64) -> Result<T>,
+    ) -> Result<T> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(storage)?;
         let mut state = read(&tx, &self.policy)?;
-        if now == 0 || now < state.clock {
+        if now == 0 {
             return Err(BudgetError::Invalid);
         }
-        let result = action(&mut state, &self.policy)?;
-        state.clock = now;
+        let observed = now.max(state.clock);
+        let result = action(&mut state, &self.policy, observed)?;
+        state.clock = observed;
         let body = serde_json::to_vec(&state).map_err(|_| BudgetError::Storage)?;
         if body.len() > MAX_BODY {
             return Err(BudgetError::Capacity);
@@ -445,11 +470,11 @@ impl BudgetLedger {
                 .min(definition.instance_expiry_ms);
             let entry = Entry {
                 request: request.clone(),
-                admitted: now,
                 expires,
                 last_use: now,
                 estimate_infra: infra,
                 actual: CostUpdate::default(),
+                finalized_at_ms: CostUpdate::default(),
                 sweeping: false,
                 dispatched: false,
                 instance_id: None,
@@ -466,18 +491,29 @@ impl BudgetLedger {
     pub fn record_costs(&mut self, token: &str, update: CostUpdate, now: u64) -> Result<()> {
         self.mutate(now, |state, _| {
             let entry = state.entries.get_mut(token).ok_or(BudgetError::Conflict)?;
-            if !entry.dispatched && !entry.terminal {
+            if !entry.terminal {
                 return Err(BudgetError::Conflict);
             }
-            for (actual, new) in [
-                (&mut entry.actual.infra_micros, update.infra_micros),
-                (&mut entry.actual.model_micros, update.model_micros),
+            for (actual, finalized_at, new) in [
+                (
+                    &mut entry.actual.infra_micros,
+                    &mut entry.finalized_at_ms.infra_micros,
+                    update.infra_micros,
+                ),
+                (
+                    &mut entry.actual.model_micros,
+                    &mut entry.finalized_at_ms.model_micros,
+                    update.model_micros,
+                ),
             ] {
-                if let Some(new) = new {
-                    if actual.is_some_and(|old| old != new) {
-                        return Err(BudgetError::Conflict);
+                let Some(new) = new else { continue };
+                match *actual {
+                    Some(old) if old != new => return Err(BudgetError::Conflict),
+                    Some(_) => {}
+                    None => {
+                        *actual = Some(new);
+                        *finalized_at = Some(now);
                     }
-                    *actual = Some(new);
                 }
             }
             Ok(())
@@ -496,8 +532,10 @@ impl BudgetLedger {
     }
 
     pub fn set_kill_switch(&mut self, enabled: bool, now: u64) -> Result<()> {
-        let _guard = self.sweep_guard()?;
-        self.mutate(now, |state, _| {
+        self.mutate_at(now, |state, _, observed| {
+            if !enabled && now != observed {
+                return Err(BudgetError::Invalid);
+            }
             state.killed = enabled;
             Ok(())
         })
