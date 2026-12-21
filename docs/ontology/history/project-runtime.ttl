@@ -1275,7 +1275,9 @@ tx:history tx:includes tx:elasticGuestControlsChange .
 
 tx:elasticGuestControlsChange a tx:PullRequest ;
     rdfs:label "feat(agents): verify disposable worker images and limit simulated spend" ;
-    tx:number 593 ; tx:state "open" ;
+    tx:number 593 ; tx:state "merged" ;
+    tx:mergeCommit commit:8bb1fc943c8bbd7dffd12596d33e183c72bc72f8 ;
+    tx:mergedAt "2026-12-21T01:53:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/593> ;
     tx:workItem "plan-04b99fa9edb70e26d70125f2eec5c8f442196b0c8f836cf1251a69316c2bdc0f", "plan-49e800b9a1b43b0d67b15ae1065f75f539d544a05f3e81508e4143a6cdd237c0" ;
     tx:follows tx:phaseRelease1460 ;
