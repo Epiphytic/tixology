@@ -1040,3 +1040,19 @@ tx:managedAgentInventoryAndRefreshCheck a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/codex_hook_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/test_codex_hook_upgrade.py>,
         <https://github.com/Epiphytic/tixology/blob/ec6ff462ced6bab629694a6941cedd7d4b66727d/qa/codex_release_registry_native.py> .
+
+tx:history tx:includes tx:providerConformanceLockRepair .
+
+tx:providerConformanceLockRepair a tx:Change ;
+    rdfs:label "Refresh the provider conformance lockfile after cloud adapter dependency changes" ;
+    tx:workItem "finding-408459f0835baa65eb8ad7b1fab343050c76e45bd528928f1d6190a18ed2ae40" ;
+    tx:follows tx:phaseRelease1460AfterAuthorityRepair ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:release, tx:repositoryOntologies ;
+    rdfs:comment "Record the five missing dependencies of tixology-agent-cloud in the provider conformance lockfile. Route nested QA inputs to their own package and check provider conformance when Rust sources, manifests or lockfiles change in the provider, adapter or identity crates. Update both graphs and reconcile the merge of PR 597." ;
+    tx:verification "In release run 50717781766, job 156503129062 stopped when locked Clippy with no default features required a change to qa/provider-conformance/Cargo.lock. An offline cargo tree scan of 42 manifests identified this as the only stale lockfile. After the repair all 42 manifests passed cargo tree --offline --locked. Locked Clippy and provider conformance tests passed for the static and all-feature configurations. All 82 CI script tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50717781766/job/156503129062>,
+        <https://github.com/Epiphytic/tixology/blob/4f6f1fc994abc739e1f14b795c0a9dd3e803e627/crates/agent-cloud/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/qa/provider-conformance/Cargo.lock>,
+        <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/.github/scripts/pr_smoke.py>,
+        <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/.github/workflows/phase-checks.yml> .

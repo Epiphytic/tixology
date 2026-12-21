@@ -4278,7 +4278,9 @@ tx:history tx:includes tx:phaseRelease1460AfterAuthorityRepair .
 
 tx:phaseRelease1460AfterAuthorityRepair a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.46.0 after claim fixture repair" ;
-    tx:number 597 ; tx:state "open" ;
+    tx:number 597 ; tx:state "merged" ;
+    tx:mergeCommit commit:4f6f1fc994abc739e1f14b795c0a9dd3e803e627 ;
+    tx:mergedAt "2026-12-21T02:57:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/597> ;
     tx:supersedes tx:phaseRelease1460 ;
     tx:follows tx:isolatedAuthorityClaimFixtures, tx:elasticGuestControlsChange, tx:instanceSimulatorChange, tx:queueEditingUsabilityChange ;
