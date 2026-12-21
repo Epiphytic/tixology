@@ -2,15 +2,15 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve, join } from 'node:path'
 import { web } from '../clients/human/web.mjs'
-import { workspace } from '../clients/human/planner.mjs'
+import { demo } from '../clients/human/demo.mjs'
 const load = createRequire(
   resolve(process.env.HUMAN_TEST_LIB ?? 'qa/target/webtests', 'package.json'),
 )
 const { chromium } = load('playwright-core')
 const { default: Axe } = load('@axe-core/playwright')
 const browser = await chromium.launch({ channel: 'chrome' })
-const fixture = workspace()
-const service = await web(fixture)
+const fixture = await demo()
+const service = await web(fixture.browser)
 const context = await browser.newContext({
   viewport: { width: 1200, height: 820 },
 })
@@ -68,7 +68,7 @@ try {
   await context.setOffline(false)
   await click('Retry capture')
   await visible('Check drainage at the gate')
-  await page.getByText('Review breakdown',{exact:true}).click()
+  await page.getByText('Review breakdown', { exact: true }).click()
   await click('Accept breakdown')
   await visible('Scoping complete. The outcome remains open.')
   await click('Approve')
@@ -78,12 +78,36 @@ try {
   await visible('Deferred for this session.')
   await click('Delegate')
   await visible('Delegation requested. No permissions changed.')
+  await click('Start')
+  await visible('Time reserved. See Calendar to finish or move it.')
+  const shared = await fixture.chat({ method: 'snapshot' })
+  assert.equal(shared.released, 1)
+  assert.equal(shared.reservations.length, 2)
+  await click('Calendar')
+  await click('Complete')
+  await visible('Task completed.')
+  const samples = []
+  for (let i = 0; i < 20; i++) {
+    const before = performance.now()
+    await fixture.chat({ method: 'snapshot' })
+    samples.push(performance.now() - before)
+  }
+  samples.sort((a, b) => a - b)
+  console.log(
+    '20 MCP reads median ms',
+    ((samples[9] + samples[10]) / 2).toFixed(2),
+    'max',
+    samples[19].toFixed(2),
+  )
+  fixture.revoke()
+  await click('Refresh')
+  await page.getByLabel('Pairing code').waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'Interactive planner and two viewport accessibility checks passed',
   )
 } finally {
   await browser.close()
-  fixture.close()
+  await fixture.close()
   await service.close()
 }
