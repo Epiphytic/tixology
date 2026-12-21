@@ -987,7 +987,32 @@ tx:cliQueueEditing a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/landed_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/queue_usability.py> .
 
+tx:localHumanDaemon a tx:Capability ;
+    rdfs:label "Authenticate local device requests and recover interrupted effects" ;
+    tx:partOf tx:humanDaemonProtocol ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/daemon.md> ;
+    rdfs:comment "Serve one unlocked profile through an owner-only Unix socket. Verify the enrolled Ed25519 device signature over a fresh challenge, alias and frame. Keep local authentication separate from remote grant checks. Require the controller to supply the binding, authorization, consent and effect adapters. Limit connections to 16 concurrent requests with a five-second deadline and bound sync responses to 256 items." ;
+    rdfs:comment "Keep an exclusive SQLite journal in a private directory. Reserve an operation before consuming consent and commit the pending entry before dispatch. Limit unresolved entries to 10,000. Keep settled receipts available across restarts. Reconcile pending operations without repeating effects. Recover a stale socket only after confirming refusal and the same socket identity." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/daemon.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/daemon.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/profile-daemon.mjs> .
+
+tx:humanDaemonProtocol a tx:Capability ;
+    rdfs:seeAlso tx:localHumanDaemon ;
+    rdfs:label "Dispatch versioned human daemon requests under controller authority" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:privateHumanWorkspace, tx:humanDaemonCustody, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/protocol.md> ;
+    rdfs:comment "Accept a version 1 request with an operation ID, supported method and typed parameters. Bound requests to 32 KiB and result data to 24 KiB. Reject unknown fields or unsupported versions and return typed errors without backend details. The trusted controller supplies the authenticated binding and checks current authorization before receipt lookup." ;
+    rdfs:comment "Keep observations and suggestions read-only. Require independent consent for a new effect tied to the binding, operation ID and normalized intent. Reserve before dispatch. Return the prior settled outcome on matching retries, reject changed intent and reconcile pending operations without reissuing them. Report outcome_unknown when settlement remains uncertain. The Rust memory journal is process-local. Restart recovery requires persistent atomic journal and adapter support." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol/journal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/protocol.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/protocol-v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/protocol.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol/tests.rs> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:humanDaemonProtocol ;
     rdfs:seeAlso tx:cliQueueEditing ;
     rdfs:seeAlso tx:supervisorSetupGuide ;
     rdfs:comment "The read command and its visible aliases show and get prefer exact IDs, then resolve a readable canonical task path or unique leaf. Scan at most 32 pages of 100 records and recheck the selected task. Use exact IDs for changes. Accept renew and report aliases, explicit JSON flags for queue reads and a tasks queue selector for watches. Keep task and branch status filters separate from queue notifications." ;
