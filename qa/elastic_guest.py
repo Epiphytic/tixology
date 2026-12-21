@@ -82,7 +82,10 @@ def exercise(shell, controller, manifest, manifest_file, archive, root):
     if (accepted.get("verified") is not True or accepted["instance"] != instance
             or accepted["guest_public_key"] != guest_key):
         raise ValueError("proof mismatch")
+    inside("sh", "-ec", "test -s /state/used")
     inside(*command, data=challenge, denied=True)
+    # Successful reverification rules out expiry as the reason for refusal.
+    call(controller, "verify", "--pins", path, "--challenge", issued, data=proof)
     shell("podman", "rm", "-f", instance)
     if shell("podman", "ps", "-aq").strip():
         raise ValueError("container remains")
@@ -94,6 +97,7 @@ def run(boot, directory, controller, manifest_digest):
     manifest_file = directory / "manifest.json"
     checked(manifest_file, manifest_digest)
     manifest = json.loads(manifest_file.read_bytes())
+    checked(controller, manifest["controller_sha256"])
     archive = directory / "worker.tar"
     checked(archive, manifest["image_sha256"])
     if (manifest["components"]["/usr/local/bin/tix"] != DIGEST
@@ -116,6 +120,9 @@ def run(boot, directory, controller, manifest_digest):
         lima("start", "--tty=false", "--name=" + name, config)
         exercise(shell, controller, manifest, manifest_file, archive, root)
     finally:
+        # Remove signer material even when a guest has to be reconciled manually.
+        for file in ("controller/key", "pins.json", "challenge.json"):
+            (root / file).unlink(missing_ok=True)
         if (root / "vm" / name).exists():
             lima("delete", "--force", name)
         if (root / "vm" / name).exists() or lima("list", "--quiet").strip():

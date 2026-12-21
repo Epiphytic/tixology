@@ -35,11 +35,28 @@ class ImageTests(unittest.TestCase):
                 with self.assertRaises(ValueError, msg=extra):
                     inspect_archive(bundle, {"/usr/local/bin/tix": sha(asset)})
 
+    def test_executable_parent_may_not_redirect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "redirect.tar"
+            import hashlib
+            with tarfile.open(bundle, "w") as archive:
+                parent = tarfile.TarInfo("usr/local/bin")
+                parent.type = tarfile.SYMTYPE
+                parent.linkname = "/tmp"
+                archive.addfile(parent)
+                entry = tarfile.TarInfo("usr/local/bin/tix")
+                entry.mode = 0o755
+                entry.size = 1
+                archive.addfile(entry, io.BytesIO(b"x"))
+            with self.assertRaises(ValueError):
+                inspect_archive(bundle, {"/usr/local/bin/tix": hashlib.sha256(b"x").hexdigest()})
+
     def test_component_must_be_a_regular_file_with_the_right_digest(self):
         with tempfile.TemporaryDirectory() as tmp:
             bundle = Path(tmp) / "test.tar"
             with tarfile.open(bundle, "w") as archive:
                 entry = tarfile.TarInfo("usr/local/bin/tix")
+                entry.mode = 0o755
                 entry.size = 1
                 archive.addfile(entry, io.BytesIO(b"x"))
             with self.assertRaises(ValueError):

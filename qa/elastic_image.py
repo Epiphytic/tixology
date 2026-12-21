@@ -52,6 +52,8 @@ def release_binary(directory):
 def inspect_archive(path, expected):
     seen = set()
     found = {}
+    parents = {str(parent) for path in (*expected, *RUNTIME)
+               for parent in PurePosixPath(path).parents}
     with tarfile.open(path, "r:") as archive:
         for item in archive:
             parts = PurePosixPath(item.name).parts
@@ -61,6 +63,10 @@ def inspect_archive(path, expected):
                 raise ValueError("duplicate or unsafe image path")
             seen.add(parts)
             name = "/" + "/".join(parts)
+            if name in parents and not item.isdir():
+                raise ValueError("component parent must be a directory")
+            if name in ("/etc/machine-id", "/var/lib/dbus/machine-id") and item.size:
+                raise ValueError("copied machine identity")
             if (name.startswith(("/home/", "/workspace/", "/tmp/", "/var/tmp/", "/var/lib/cloud/",
                                  "/etc/ssh/ssh_host_", "/run/secrets/"))
                     or (name.startswith("/root/") and name not in
@@ -77,9 +83,11 @@ def inspect_archive(path, expected):
     return found
 
 
-def build(directory, probe, bootstrap):
+def build(directory, probe, bootstrap, controller):
     if directory.stat().st_mode & 0o077 or directory.is_symlink():
         raise ValueError("use a private output directory")
+    if (directory / "manifest.json").exists() or (directory / "worker.tar").exists():
+        raise FileExistsError("refusing to replace existing build")
     binary = release_binary(directory)
     expected = {"/usr/local/bin/tix": DIGEST, GUEST: sha(bootstrap)}
     with tempfile.TemporaryDirectory(dir=directory) as temp:
@@ -92,13 +100,22 @@ def build(directory, probe, bootstrap):
         hashes = inspect_archive(archive, expected)
         if set(hashes) != set(expected).union(RUNTIME):
             raise ValueError("incomplete warm runtime")
-        manifest = {"schema": 1, "platform": "linux/arm64", "base": warm_rootfs.BASE,
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        compiler = subprocess.check_output(["rustc", "--version"], text=True).strip()
+        manifest = {"schema": 1, "local_revision": revision, "rustc": compiler,
+                    "controller_sha256": sha(controller),
+                    "clients": {name: digest for name, _, _, digest in warm_rootfs.CLIENTS}, "platform": "linux/arm64", "base": warm_rootfs.BASE,
                     "tix": VERSION, "source": REVISION, "components": hashes,
                     "image_sha256": sha(archive)}
         out = directory / "worker.tar"
+        meta = root / "manifest.json"
+        meta.write_text(json.dumps(manifest, sort_keys=True))
         os.link(archive, out)
-        with (directory / "manifest.json").open("x") as stream:
-            json.dump(manifest, stream, sort_keys=True)
+        try:
+            os.link(meta, directory / "manifest.json")
+        except BaseException:
+            out.unlink()
+            raise
     return out
 
 
