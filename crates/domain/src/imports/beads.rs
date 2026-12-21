@@ -322,7 +322,13 @@ impl Operation<'_> {
             let path = format!("{}{id}/", input.destination);
             self.require_mutation(&path)?;
             let field = tixology::execution_capabilities::REQUIREMENTS_FIELD;
-            if let Some(requirements) = issue.document.get(field) {
+            let requirements = issue.document.get(field);
+            if requirements.is_some()
+                || issue
+                    .document
+                    .get(crate::ticket_fields::human_work::FIELD)
+                    .is_some()
+            {
                 let previous = current
                     .as_ref()
                     .map(|task| {
@@ -330,7 +336,9 @@ impl Operation<'_> {
                             .map_err(|_| Failure::internal())
                     })
                     .transpose()?;
-                if previous.as_ref().and_then(|document| document.get(field)) != Some(requirements)
+                crate::ticket_fields::human_work::validate(&issue.document, previous.as_ref())?;
+                if requirements.is_some()
+                    && previous.as_ref().and_then(|document| document.get(field)) != requirements
                 {
                     self.validate_task_eligibility(&issue.document)?;
                 }
