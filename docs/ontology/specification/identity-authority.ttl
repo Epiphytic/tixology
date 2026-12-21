@@ -127,7 +127,20 @@ tx:exactProjectGrantReplay a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/grant_replay.rs> .
 
+tx:humanDaemonCustody a tx:Capability ;
+    rdfs:label "Keep human daemon signing profiles under local controller custody" ;
+    tx:partOf tx:humanDeviceDelegation ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/local-custody.md> ;
+    rdfs:comment "Bind a platform key to one person, daemon and instance. After controller verification of a grant, expose a task read handle for the exact HTTPS origin and project. Keep request signing inside the trusted backend. Invalidate handles on reported project loss, logout or key removal. Quarantine failed removal and start rotation with no enabled projects." ;
+    rdfs:comment "Checkpoint public bindings, key references and pending removals in private storage. Reopening requires fresh authentication, verification of the pinned public key and reauthorization of projects. Session handles and project permissions stay in memory. The controller coordinates checkpoint and platform changes separately." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody/state.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody_platform.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody.rs> .
+
 tx:humanDeviceDelegation a tx:Capability ;
+    rdfs:seeAlso tx:humanDaemonCustody ;
     rdfs:label "Delegate a human contributor’s scoped project access to a device key" ;
     tx:partOf tx:delegation ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/delegation.md> ;

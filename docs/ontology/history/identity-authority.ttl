@@ -721,11 +721,15 @@ tx:preserveCheckpointAgeAcrossRetries a tx:Decision ;
 
 tx:history tx:includes tx:humanDeviceDelegationChange .
 
-tx:humanDeviceDelegationChange a tx:Change ;
-    rdfs:label "Qualify human device delegation on local hosts" ;
-    tx:workItem "hw-delegation" ;
-    tx:affects tx:humanDeviceDelegation, tx:delegation, tx:repositoryOntologies ;
-    rdfs:comment "Document device-specific grants and rotation. Exercise the existing signed grant API with synthetic keys, including descendant revocation and independent origins. Device discovery and coordinated revocation remain outside the fixture. Update both graphs and record the merge of PR 599." ;
-    tx:verification "At 761a2e1c, two ordinary tests and the opt-in live expiry test passed on each of SQLite and workerd. Independent revocation across two loopback origins passed in 3.12 seconds. Clippy passed at e5bc8e7c." ;
+tx:humanDeviceDelegationChange a tx:PullRequest ;
+    rdfs:label "feat(identity): qualify per-device human delegation and audit boundaries" ;
+    tx:number 601 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/601> ;
+    tx:workItem "hw-delegation", "hw-keys" ;
+    tx:affects tx:humanDeviceDelegation, tx:humanDaemonCustody, tx:delegation, tx:repositoryOntologies ;
+    rdfs:comment "Add controller-side signing profiles for each person, daemon and instance, with scoped read handles and private recovery metadata. Document device-specific grants and rotation. Exercise the existing signed grant API with synthetic keys, including descendant revocation and independent origins. Device discovery and coordinated revocation remain outside the fixture. Update both graphs and record the merge of PR 599." ;
+    tx:verification "At 761a2e1c, two ordinary tests and the opt-in live expiry test passed on each of SQLite and workerd. Independent revocation across two loopback origins passed in 3.12 seconds. At 6c6ad123 the CLI library suite passed 74 tests with four ignored and all-target Clippy passed. Custody tests used a disposable backend." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/761a2e1cb146da1046f5a49245228091c0491fe6/qa/tests/human_delegation.rs>,
-        <https://github.com/Epiphytic/tixology/blob/761a2e1cb146da1046f5a49245228091c0491fe6/docs/human-workflows/delegation.md> .
+        <https://github.com/Epiphytic/tixology/blob/761a2e1cb146da1046f5a49245228091c0491fe6/docs/human-workflows/delegation.md>,
+        <https://github.com/Epiphytic/tixology/blob/6c6ad123deab7519647b2d0c706b69360bba4460/crates/cli/src/human_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6c6ad123deab7519647b2d0c706b69360bba4460/docs/human-workflows/local-custody.md> .
