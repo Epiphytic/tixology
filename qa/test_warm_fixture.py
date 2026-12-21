@@ -1,0 +1,23 @@
+"""Exercise the offline warm-container model fixture."""
+import unittest
+from warm_fixture import response
+
+
+class WarmFixture(unittest.TestCase):
+    def test_codex(self):
+        wire = response("codex", "/v1/responses", {"input": ["current"]}, "current")
+        self.assertIn(b"response.output_item.done", wire)
+        self.assertIn(b"response.completed", wire)
+
+    def test_opencode(self):
+        wire = response("opencode", "/v1/chat/completions", {"messages": ["current"]}, "current")
+        self.assertIn(b"data: [DONE]", wire)
+
+    def test_missing_or_previous_prompt(self):
+        for body in ([], ["current", "warm-ticket-codex-1"]):
+            with self.assertRaises(ValueError):
+                response("codex", "/v1/responses", {"input": body}, "current")
+
+
+if __name__ == "__main__":
+    unittest.main()
