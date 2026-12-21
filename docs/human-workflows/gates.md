@@ -14,7 +14,7 @@ and challenge for each independently authorized destination effect. A higher
 revision replaces the current policy and puts the task back into waiting.
 An unknown gate returns 404 on the read route.
 
-A destination reader relays the signed DSSE envelope as the string `proof`
+A destination relay with task read and write access submits the signed DSSE envelope as the string `proof`
 in a signed `POST .../human-condition/receipts` with a stable `operation`
 ID. The destination verifies the proof against its own current policy.
 Malformed, expired, out-of-scope and already spent evidence cannot release
@@ -33,8 +33,9 @@ performs no network polling and will not fetch a proof or another graph.
 An operator can post a higher `revision` to
 `.../human-condition/withdrawal` to block new claims and guarded workflow
 steps. Withdrawal can arrive before an older policy and keeps it from
-reopening the gate. A currently held lease is retained so its holder can
-reconcile work already in progress. Withdrawal does not undo work completed
+reopening the gate. A currently held lease remains recorded so its holder can
+surrender it. Withdrawal freezes renewal and completion until fresh approval
+and does not extend the lease. Withdrawal does not undo work completed
 under a previously released gate. Fresh approval requires a new challenge.
 The destination operator can inspect the bounded recent event history at
 `GET .../human-condition/audit`; the history contains no source graph

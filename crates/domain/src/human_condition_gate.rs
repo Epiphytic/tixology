@@ -46,6 +46,19 @@ impl Operation<'_> {
         Ok(())
     }
 
+    pub(super) fn require_human_condition_released(&self, id: &str) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 FROM human_condition_gates WHERE task_id = ?1 AND state <> 'released'",
+                &[json!(id)],
+            )?
+            .is_empty()
+        {
+            return Err(Failure::new(409, "task awaits an external human condition"));
+        }
+        Ok(())
+    }
+
     pub(super) fn read_human_condition(&self, id: &str, audit: bool) -> Result<Value, Failure> {
         self.condition_access(id, audit)?;
         if audit {
@@ -132,6 +145,10 @@ impl Operation<'_> {
 
     pub(super) fn deliver_human_condition(&self, id: &str) -> Result<Value, Failure> {
         self.condition_access(id, false)?;
+        let node = self.load_node(id)?;
+        if !self.permitted("task", &node.path, WRITE)? {
+            return Err(Failure::forbidden());
+        }
         let input: Delivery = self.parse()?;
         validate_id(&input.operation)?;
         if input.proof.len() > MAX_PROOF_BYTES {

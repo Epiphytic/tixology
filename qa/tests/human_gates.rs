@@ -83,6 +83,24 @@ fn disconnected_human_gate_releases_once_and_retains_withdrawal_and_audit() {
         destination.check(1, "GET", "/tasks/ready", None, 200),
         json!([])
     );
+    let projection = destination.check(1, "GET", "/tasks/shared/why", None, 200);
+    assert!(
+        projection["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|blocker| blocker["code"] == "external_human_condition")
+    );
+    post(
+        &destination,
+        1,
+        "/grants",
+        json!({
+            "id":"read-only-relay","parent_id":"root-task","recipient":pubkey(4),
+            "branch":"/task/shared/","actions":["read"],"delegable":false
+        }),
+        201,
+    );
     let mut wrong_target = authority.clone();
     wrong_target.audience = "44".repeat(32);
     let wrong = proof(&wrong_target, now, now + 300, 3);
@@ -117,6 +135,13 @@ fn disconnected_human_gate_releases_once_and_retains_withdrawal_and_audit() {
         Some(json!({"operation":"untrusted-relay","proof":signed})),
         404,
     );
+    post(
+        &destination,
+        4,
+        RECEIPTS,
+        json!({"operation":"readonly-relay","proof":signed}),
+        403,
+    );
     let delivery = json!({"operation":"release","proof":signed});
     let receipt = post(&destination, 1, RECEIPTS, delivery.clone(), 200);
     assert_eq!(receipt["state"], "released");
@@ -146,14 +171,20 @@ fn disconnected_human_gate_releases_once_and_retains_withdrawal_and_audit() {
         json!({"lease_seconds":120}),
         409,
     );
-    let still_held = post(
+    post(
         &destination,
         1,
         "/tasks/shared/heartbeat",
         json!({"lease_seconds":120, "token":lease["token"]}),
-        200,
+        409,
     );
-    assert_eq!(still_held["token"], lease["token"]);
+    post(
+        &destination,
+        1,
+        "/tasks/shared/complete",
+        json!({"token":lease["token"]}),
+        409,
+    );
     assert_eq!(
         post(&destination, 1, RECEIPTS, delivery.clone(), 200),
         receipt
