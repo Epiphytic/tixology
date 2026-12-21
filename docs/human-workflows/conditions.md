@@ -55,13 +55,17 @@ key derived from the condition, audience and challenge. Multiple
 signatures, issuer rotation, and revision changes keep the same replay key
 for the same operation. The destination must atomically consume that key
 with the protected effect or its durable authorization receipt. Check the
-current trust generation and expiry within that transaction. A receipt
+current trust generation and expiry within that transaction. Retain consumed
+key tombstones permanently across renewals and rotations. A proof expiry or
+authority window end is insufficient because another valid proof for the same
+operation can outlive that deadline. Store only the opaque replay key and any
+minimal receipt reference needed for recovery. A receipt
 lookup can recover a lost response without spending the same challenge
 again or running the effect again.
 
 To withdraw authority, disable the condition or issuer in trusted
-destination policy. To replace it, advance the revision and update the
-pinned key or scope as needed. Perform withdrawal, replacement, and gate
+destination policy. Every replacement, including issuer rotation, must advance the revision
+and update the pinned key or scope as needed. Perform withdrawal, replacement, and gate
 consumption against the same authority generation so concurrent requests
 cannot commit against stale policy. The verifier has no remote revocation
 lookup. If the destination cannot determine the current policy or record

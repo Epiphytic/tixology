@@ -17,7 +17,8 @@ mod tests;
 
 /// Current authority selected by the destination from trusted policy.
 /// Opaque values are generated independently of source ticket metadata.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+/// Serialization is for trusted policy storage, never untrusted input or logs.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Authority {
     pub condition: String,
@@ -27,6 +28,17 @@ pub struct Authority {
     pub revision: u64,
     pub valid_from: i64,
     pub valid_until: i64,
+}
+
+impl std::fmt::Debug for Authority {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Authority")
+            .field("revision", &self.revision)
+            .field("valid_from", &self.valid_from)
+            .field("valid_until", &self.valid_until)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -68,6 +80,7 @@ pub struct VerifiedCondition {
 }
 
 impl VerifiedCondition {
+    /// Retain a consumed key permanently across validity windows and rotations.
     pub fn replay_key(&self) -> [u8; 32] {
         self.replay_key
     }
@@ -76,6 +89,7 @@ impl VerifiedCondition {
         self.revision
     }
 
+    /// Exclusive validity boundary of this proof. It is not a replay retention deadline.
     pub fn expires_at(&self) -> i64 {
         self.expires_at
     }
