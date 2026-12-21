@@ -148,6 +148,12 @@ esac
                          ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
                           "--all-targets", "--features", "rdf"])
 
+    def test_archive_smoke_runs_recovery_tests(self):
+        manifest = "qa/r2-archive/Cargo.toml"
+        self.assertEqual(select(["qa/r2-archive/src/tests.rs"])["rust"], manifest)
+        self.assertEqual(rust_command(manifest),
+                         ["cargo", "test", "--locked", "--manifest-path", manifest, "--all-targets"])
+
     def test_pr_smoke_checks_nested_qa_and_provider_consumers(self):
         for package in ("provider-conformance", "managed-supervision", "managed-workflows"):
             manifest = f"qa/{package}/Cargo.toml"

@@ -305,9 +305,22 @@ pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError>
     {
         return Err(input_error("invalid managed worker reference"));
     }
+    delete_pinned(profile, pinned)
+}
+
+pub(crate) fn delete_hid(profile: &str, pinned: &str) -> Result<(), CliError> {
+    if !tixology_cli::human_custody::hid_profile(profile) {
+        return Err(input_error("invalid HID signing profile"));
+    }
+    delete_pinned(profile, pinned)
+}
+
+fn delete_pinned(profile: &str, pinned: &str) -> Result<(), CliError> {
     if let Some(secret) = find(profile, None)? {
         if public_key(&secret).map_err(input_error)? != pinned {
-            return Err(input_error("refusing to remove a replaced worker identity"));
+            return Err(input_error(
+                "refusing to remove a replaced signing identity",
+            ));
         }
         #[cfg(test)]
         if let Some(path) = fixture_worker_path(profile) {

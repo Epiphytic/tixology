@@ -1305,6 +1305,24 @@ tx:rankDistinctBlockedTasks a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/task-loop.md>,
         <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/workflow/phase-schedule.md> .
 
+tx:history tx:includes tx:sharedHumanWorkEstimatesChange .
+
+tx:sharedHumanWorkEstimatesChange a tx:PullRequest ;
+    rdfs:label "feat(tasks): define shared human estimates and planning maturity" ;
+    tx:number 602 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/602> ;
+    tx:workItem "hw-fields", "hw-privacy", "hw-maturity", "hw-compat" ;
+    tx:affects tx:sharedHumanWorkEstimates, tx:personalEstimatePrivacy, tx:taskPlanningMaturity, tx:dispatchEligibilityExplanation, tx:phaseAcceptanceGates, tx:typedTicketFields, tx:atomicPhasePlans, tx:beadsImports, tx:repositoryOntologies ;
+    rdfs:comment "Add the optional human_work extension to ticket validation and document its task-level meaning. Preserve existing opaque data on unrelated edits. Gate explicitly planned work on executable actions and add a signed fixture for mixed legacy and extended documents. Keep personal overrides in memory and require confirmation of selected ratings before preparing a shared revision. Update both graphs and record the merge of PR 599." ;
+    tx:verification "At 7a76a366, six field tests and Clippy passed. The regression tests cover schema changes that could hide existing estimates and preserve the distinction between unknown bounds and zero. Three JavaScript estimate tests passed. At 95ddb9db six maturity tests, ten queue tests and Clippy passed. At 3c3ba16b qa/human_work.py passed on SQLite and local workerd, covering signed edits, exports, claim rejection, executable promotion and lease protection. Over 20 signed reads per fixture, median build and draft times were 25.24 and 24.51 ms on SQLite and 6.94 and 7.19 ms on workerd. These local timings include signing and connection setup. The fixtures also differ in ID and title." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7a76a3669a3bbd44f186c7eef13f7471f11b5304/crates/domain/src/ticket_fields/human_work_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3c3ba16b95eb00ae081c3dffccb7d8ec8a8c8c32/docs/human-workflows/fields.md#host-verification>,
+        <https://github.com/Epiphytic/tixology/blob/3c3ba16b95eb00ae081c3dffccb7d8ec8a8c8c32/qa/human_work.py>,
+        <https://github.com/Epiphytic/tixology/blob/b6d1da979e854893ebab1a3e07693c4ca8dc84cb/clients/human/estimates.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b6d1da979e854893ebab1a3e07693c4ca8dc84cb/docs/human-workflows/privacy.md>,
+        <https://github.com/Epiphytic/tixology/blob/95ddb9db044befc0a7490039440265b301b46314/crates/domain/src/ticket_fields/planning.rs>,
+        <https://github.com/Epiphytic/tixology/blob/95ddb9db044befc0a7490039440265b301b46314/crates/domain/tests/authority/planning_maturity.rs> .
+
 tx:history tx:includes tx:assignmentIsolationPolicyChange .
 
 tx:assignmentIsolationPolicyChange a tx:PullRequest ;
@@ -1330,3 +1348,41 @@ tx:requireMinimumIsolation a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/environment.rs>,
         <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/eligibility.rs>,
         <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/docs/managed-services/pool.md> .
+
+tx:history tx:includes tx:humanOutcomeCaptureChange .
+
+tx:humanOutcomeCaptureChange a tx:PullRequest ;
+    rdfs:label "feat(human): recover title capture and review incremental scoping" ;
+    tx:number 604 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/604> ;
+    tx:workItem "hw-capture", "hw-breakdown", "hw-mixed" ;
+    tx:follows tx:sharedHumanWorkEstimatesChange ;
+    tx:affects tx:humanOutcomeCapture, tx:humanScopeReview, tx:workflowStagedWorkingTaskApproval, tx:cli, tx:repositoryOntologies ;
+    rdfs:comment "Add a CLI library helper that uses stable operation-derived IDs and signed graph evidence to recover a partial capture. Allow replay after planning progresses only with intact evidence. Add local preview and one-time approval for incremental scoping. Document caller-owned retry state and qualify the existing signed approval gate with distinct worker, coordinator and human identities. Update both graphs." ;
+    tx:verification "At 284a15da five signed capture tests passed on each of SQLite and local workerd, and Clippy passed. At 11c88a6a four breakdown tests and three privacy tests passed. At 441b275d the opt-in human_mixed suite passed all four cases across SQLite and workerd in 107.83 seconds. It exercised refusal of the agent and coordinator under their own grants, grant expiry, rework and integration replay." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/284a15da39962939844874636a337e96285ca187/crates/cli/src/human_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/284a15da39962939844874636a337e96285ca187/qa/tests/human_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/11c88a6a404afe088688003dae463a405c2d2464/clients/human/breakdown.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/11c88a6a404afe088688003dae463a405c2d2464/clients/human/breakdown.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/441b275d82f33f52f6e3b8fdfe6f6f92a5ac528d/qa/human_mixed.py>,
+        <https://github.com/Epiphytic/tixology/blob/441b275d82f33f52f6e3b8fdfe6f6f92a5ac528d/qa/tests/human_mixed.rs> .
+
+tx:history tx:includes tx:sampledReadyQueueAlertsChange .
+
+tx:sampledReadyQueueAlertsChange a tx:PullRequest ;
+    rdfs:label "feat(agents): watch for repeated unclaimed blockers and hand evidence to a local model" ;
+    tx:number 600 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/600> ;
+    tx:workItem "plan-f67505c2e8c58ad448d80a2896844b0957aebb239bdfcc5fe8e4adb4f330f75b" ;
+    tx:affects tx:sampledReadyQueueAlerts, tx:queue, tx:repositoryOntologies ;
+    rdfs:comment "Add an optional observer for repeatedly eligible work with downstream dependents. Document the limits of sampling, operator callbacks and loopback advice. Update both graphs and record the merge of PR 599." ;
+    tx:verification "Ten tests passed at e3187296, including a loopback HTTP fixture and historical MS-06 replay. The single historical observation established a baseline and could not detect the original stall. Tests used a fixture writer. No live model call or Tix write was made." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/test_watcher.py>,
+        <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/README.md> .
+
+tx:separateWatcherAdviceFromAuthority a tx:Decision ;
+    rdfs:label "Keep sampled evidence and local model advice separate from corrective authority" ;
+    tx:recordedIn tx:sampledReadyQueueAlertsChange ;
+    tx:affects tx:sampledReadyQueueAlerts ;
+    rdfs:comment "Polling cannot prove continuous readiness between observations. A long acceptance age alone cannot establish a stall. Require repeated evidence and leave any corrective operation with a separately authorized operator." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/watcher.py> .

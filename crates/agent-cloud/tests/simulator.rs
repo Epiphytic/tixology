@@ -51,6 +51,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_capacity(1)
+    }
+
+    fn with_capacity(capacity: u32) -> Self {
         let directory = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()
@@ -65,11 +69,11 @@ impl Fixture {
             image: "immutable-image".into(),
             region: "dev-region".into(),
             machines: [(1, "small".into())].into(),
-            capabilities: ["egress-none".into()].into(),
+            capabilities: ["egress-none".into(), "isolated-build".into()].into(),
             unit_cost: 1,
             max_instance_cost: 1,
-            max_total_cost: 1,
-            max_concurrency: 1,
+            max_total_cost: u64::from(capacity),
+            max_concurrency: capacity,
             provision_until_ms: 2000,
             instance_expiry_ms: EXPIRES,
             resize: false,
@@ -85,10 +89,10 @@ impl Fixture {
             project: policy.project.clone(),
             owner: "offline".into(),
             definition,
-            daily_infra_micros: 2,
-            daily_model_micros: 5,
+            daily_infra_micros: 2 * u64::from(capacity),
+            daily_model_micros: 5 * u64::from(capacity),
             max_model_per_launch_micros: 5,
-            max_concurrent: 1,
+            max_concurrent: capacity,
             max_lifetime_ms: EXPIRES,
             idle_ms: EXPIRES,
         };
@@ -117,10 +121,14 @@ impl Fixture {
     }
 
     fn sign(&self, nonce: &str, action: Action) -> Authorization {
+        self.sign_for("work", nonce, action)
+    }
+
+    fn sign_for(&self, shortage: &str, nonce: &str, action: Action) -> Authorization {
         let intent = Intent {
             provider: "simulator".into(),
-            shortage: "work".into(),
-            nonce: nonce.into(),
+            shortage: shortage.into(),
+            nonce: format!("{shortage}-{nonce}"),
             issued_at: NOW,
             expires_at: 2000,
             action,
@@ -153,9 +161,15 @@ impl Fixture {
             capabilities: ["egress-none".into()].into(),
             host_key: public_key(&key(3)).unwrap(),
         };
-        let reservation = self.sign("reserve", Action::Reserve(demand));
+        self.prepare_for(demand)
+    }
+
+    fn prepare_for(&mut self, demand: Demand) -> (Authorization, Create) {
+        let shortage = demand.shortage.clone();
+        let reservation = self.sign_for(&shortage, "reserve", Action::Reserve(demand));
         let reservation = self.ledger.reserve(&reservation, NOW).unwrap();
-        let authorization = self.sign("create", Action::Create);
+        assert_eq!(reservation.phase, Phase::Reserved);
+        let authorization = self.sign_for(&shortage, "create", Action::Create);
         let request = self
             .budget
             .reserve(
@@ -330,6 +344,25 @@ fn durable_cancellation_fences_delayed_execution_and_releases_spend_after_proof(
     );
     let resolved = f.budget.sweep(&mut sim, EXPIRES, deadline()).unwrap();
     assert_eq!((resolved.held, resolved.closed), (0, 1));
+    let unsettled = f.budget.status(EXPIRES).unwrap();
+    assert_eq!((unsettled.active, unsettled.cleanup_pending), (0, 0));
+    assert_eq!((unsettled.unknown_infra, unsettled.unknown_model), (1, 1));
+    assert_eq!((unsettled.infra_micros, unsettled.model_micros), (1, 3));
+    f.budget
+        .record_costs(
+            &create.token,
+            tixology_agent_cloud::budget::CostUpdate {
+                infra_micros: Some(0),
+                model_micros: Some(0),
+            },
+            EXPIRES,
+        )
+        .unwrap();
+    let status = f.budget.status(EXPIRES).unwrap();
+    assert_eq!(
+        (status.active, status.infra_micros, status.model_micros),
+        (0, 0, 0)
+    );
     let mut cloud = f.cloud(sim);
     let reconcile = f.sign("confirm-cancel", Action::Reconcile);
     assert_eq!(
@@ -509,3 +542,6 @@ fn kill_switch_fences_signed_dispatch_but_preserves_reconciliation_of_prior_queu
         assert_eq!(f.budget.status(NOW).unwrap().active, 1);
     }
 }
+
+#[path = "simulator/qualification.rs"]
+mod qualification;

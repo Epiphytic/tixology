@@ -855,6 +855,11 @@ fn authority_status(origin: &str, provisioning: bool) -> Result<Value> {
             if let Some(error) = crate::retry::Transient::status(status, response.headers()) {
                 return Err(crate::AttemptFailure::Transient(error));
             }
+            if status == ureq::http::StatusCode::NOT_FOUND {
+                return Err(failure(
+                    "HTTP 404. Use tix authority status --origin URL with the deployment's public origin. Check that the deployment exposes cold-root authority status.",
+                ).into());
+            }
             if !status.is_success() {
                 return Err(failure(format!("HTTP {status}")).into());
             }

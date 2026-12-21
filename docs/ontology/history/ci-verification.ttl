@@ -1060,3 +1060,26 @@ tx:providerConformanceLockRepair a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/.github/scripts/pr_smoke.py>,
         <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/de557fea8566e501a10c1b28b83c2acf446f3e5a/.github/workflows/phase-checks.yml> .
+
+tx:history tx:includes tx:offlineColdArchiveChange .
+
+tx:offlineColdArchiveChange a tx:PullRequest ;
+    rdfs:label "test(ops): qualify encrypted archive recovery on disposable data" ;
+    tx:number 615 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/615> ;
+    tx:workItem "cf-cost-archive" ;
+    tx:affects tx:offlineColdArchiveQualification, tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add a Unix test crate for eligibility planning, resumable encrypted staging, exact approval, compaction and restoration. Run archive recovery tests in pull request smoke. Check reader summary privacy, approver restrictions, exclusive writer reservation, authenticated manifest recovery, exact expiry boundaries, approval reuse after restoration, changed plans, missing or altered objects, symbolic links, wrong keys and rollback after an injected SQLite abort. Reconcile PR 599 and update both graphs." ;
+    tx:verification "Ten archive tests passed with network access denied. All-target Clippy and 32 workflow tests passed. On macOS arm64 the separate profile staged 256 records of 4 KiB each, producing 1056000 encrypted bytes from 1048576 plaintext bytes. Dry run took 15 ms, staging with local syncs 2.11 s, compaction 29 ms and restore 22 ms. These local measurements establish no R2 or D1 performance, production pricing or live deletion behavior." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/qa/r2-archive/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/.github/scripts/pr_smoke.py>,
+        <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/qa/r2-archive/README.md> .
+
+tx:keepColdArchiveRecoveryLocal a tx:Decision ;
+    rdfs:label "Keep archive qualification reversible and separate from deployed storage" ;
+    tx:recordedIn tx:offlineColdArchiveChange ;
+    tx:affects tx:offlineColdArchiveQualification ;
+    rdfs:comment "Local roles, disposable keys and directory operations cannot demonstrate production authorization, recoverable key custody or remote conditional writes. Retain archived objects and current access policy during restoration. Require separate live adapter and recovery qualification before deployment." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/qa/r2-archive/src/fixture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/qa/r2-archive/README.md> .

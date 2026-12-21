@@ -4308,3 +4308,85 @@ tx:phaseRelease1460AfterProviderLockRepair a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50717781766/job/156503129062>,
         <https://github.com/Epiphytic/tixology/blob/274a0d179fde504b8cfc99adfa918f3265104543/releases/v1.46.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.45.0...92d9d4ee4d618b1d574ab4acc46a24b3419b3642> .
+
+tx:history tx:includes tx:humanDaemonProtocolChange .
+
+tx:humanDaemonProtocolChange a tx:PullRequest ;
+    rdfs:label "feat(human): authenticate portable HID requests and recover local effects" ;
+    tx:number 606 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/606> ;
+    tx:workItem "hw-hid-api", "hw-daemon", "hw-harness" ;
+    tx:follows tx:privateHumanSessionPlanningChange ;
+    tx:affects tx:humanDaemonProtocol, tx:localHumanDaemon, tx:humanDaemonHarness, tx:cli, tx:repositoryOntologies ;
+    rdfs:comment "Add bounded request validation and typed responses in Rust and JavaScript. Keep consent outside the request, bind retries to the original intent and exercise both implementations with shared vectors. Add an optional authenticated local socket service and a persistent journal for recovery after restart. Connect a stdio MCP tool to the signed device transport and reconcile interrupted agent wakes by decision ID. Document controller responsibilities and update both graphs." ;
+    tx:verification "All 21 shared protocol vectors passed through Node and Rust. At 7ee6efbb the Rust CLI library passed 93 tests with five ignored and Clippy passed. At 54c32dbc the 38 passing Node tests included four protocol and four daemon tests. At 10a5cc19 five harness tests passed including the isolated stdio process and signed observation. A separate run with TIX_TEST_HERMES=1 passed all 43 Node tests including Hermes discovery. OpenClaw setup was documented only. The local profile sent 300 signed socket updates across three fixture mounts with simulated project acknowledgement. Median latency was 0.39 ms and p95 was 0.64 ms including journaling. The process used 49,004,544 resident bytes and 594 microseconds of CPU during one idle second." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/08747963a438b257d22d84f1b6c4c034222c41c3/clients/human/protocol.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/08747963a438b257d22d84f1b6c4c034222c41c3/clients/human/protocol.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/7ee6efbbd9b8c1bf568237063c1d96528c935d04/crates/cli/src/human_protocol/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/54c32dbc0d0822be294ab60c99f0272e7d35f736/clients/human/protocol-v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/54c32dbc0d0822be294ab60c99f0272e7d35f736/clients/human/daemon.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/54c32dbc0d0822be294ab60c99f0272e7d35f736/docs/human-workflows/daemon.md>,
+        <https://github.com/Epiphytic/tixology/blob/10a5cc198acfa084283e93184c9d5befcbefc69d/clients/human/harness.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/10a5cc198acfa084283e93184c9d5befcbefc69d/docs/human-workflows/harness.md> .
+
+tx:history tx:includes tx:humanPlannerBrowserChange .
+
+tx:humanPlannerBrowserChange a tx:PullRequest ;
+    rdfs:label "feat(web): plan and review private work from a paired browser" ;
+    tx:number 607 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/607> ;
+    tx:workItem "hw-web-shell", "hw-today", "hw-inbox", "hw-calendar", "hw-mvp" ;
+    tx:follows tx:humanDaemonProtocolChange ;
+    tx:affects tx:humanPlannerBrowser, tx:localHumanDaemon, tx:repositoryOntologies ;
+    rdfs:comment "Add loopback browser pairing, Today, Inbox and Calendar views, a disposable controller and browser qualification. Keep signing in the controller. Recheck pairing expiry after authorization, restore focus and preserve drafts across views. Document the limits of the demonstration and update both graphs." ;
+    tx:verification "At c4689164 all 50 Node tests passed and browser checks passed again with explicit focus and draft preservation assertions. Chrome checks covered keyboard interaction and automated axe checks across 375, 1140 and 1200 pixel viewports. Two disposable device identities used a real signed socket with simulated project data and origin labels. Across 20 MCP observations, median time was 0.40 ms and maximum time was 1.01 ms, excluding remote service and model latency. The SQLite and workerd checks in PRs 602 and 604 were separate from this browser fixture." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c4689164c1d37f0edaa092f061591ac8faa3e9ba/qa/human_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/c4689164c1d37f0edaa092f061591ac8faa3e9ba/qa/human_views.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/clients/human/demo.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/97dfda45eb8ebfe94a315d4b58c99994db16dee5/docs/human-workflows/web.md> .
+
+tx:history tx:includes tx:queueAndSignerGuidanceChange .
+
+tx:queueAndSignerGuidanceChange a tx:PullRequest ;
+    rdfs:label "feat(cli): limit ready output and clarify queue and signer operations" ;
+    tx:number 609 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/609> ;
+    tx:workItem "finding-be175784b3042f8fbd209033d7109ee1f5e8ec0ba59d50eb5016df7688e7fd76" ;
+    tx:follows tx:queueEditingUsabilityChange ;
+    tx:affects tx:cli, tx:cliQueueEditing, tx:cliHttpRecovery, tx:gitScopedIdentities, tx:workerCredentialLifecycle, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Limit ready rows after dispatch and show examples for pagination, explanation fields and phase discovery. Explain unavailable stage routes. Inspect public authority and linked signer registrations, distinguish revocation scopes and give actionable cleanup reports. Preserve hook success for deferred collection. Update both graphs." ;
+    tx:verification "After the hook adjustment, 674 CLI tests passed with 27 ignored and Clippy passed on all targets. Signed Dev ready and ready --explain preserved the first two of four entries in order. Phase list --json returned 88 IDs. Public workspace lookup matched the original live registration. Session GC reported skipped true and reason signing_session." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/docs/task-loop.md> .
+
+tx:inspectRegisteredSignerBeforeRevocation a tx:Decision ;
+    rdfs:label "Separate public worktree inspection from revocation" ;
+    tx:recordedIn tx:queueAndSignerGuidanceChange ;
+    tx:affects tx:gitScopedIdentities, tx:workerCredentialLifecycle ;
+    rdfs:comment "A registration lookup cannot atomically check retained or active workers and revoke grants that can release leases. Keep lookup read-only. Verify identity and reconcile outstanding work before the issuer revokes project grants." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/README.md> .
+
+tx:history tx:includes tx:cloudflareWriteBudgetChange .
+
+tx:cloudflareWriteBudgetChange a tx:PullRequest ;
+    rdfs:label "feat(ops): report Cloudflare SQL write budgets and bursts" ;
+    tx:number 613 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/613> ;
+    tx:workItem "cf-cost-alerts" ;
+    tx:affects tx:cloudflareWriteBudget, tx:cloudflareSites, tx:repositoryOntologies ;
+    rdfs:comment "Add an operator monitor for account allowance thresholds, projected usage, project write bursts and stale samples. Correlate recent writes with publication windows and deduplicate alert output locally. Document external scheduling and notification handling. Reconcile PR 599 and update both graphs." ;
+    tx:verification "Seven unit tests passed, covering idle projects, delayed projections, alert rearming and malformed state. Two read-only Dev samples took 615 and 301 ms and returned 2954 bytes each. The second produced no new alerts. No billing data was accessed and no outbound notifications were sent." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6803844f7393954b0cf827c1591a2daef5bcc6d2/deploy/cloudflare/tests/test_write_budget.py>,
+        <https://github.com/Epiphytic/tixology/blob/6803844f7393954b0cf827c1591a2daef5bcc6d2/deploy/cloudflare/write-budget.md> .
+
+tx:separateAccountWriteEstimate a tx:Decision ;
+    rdfs:label "Estimate overage at account scope and attribute bursts to a project" ;
+    tx:recordedIn tx:cloudflareWriteBudgetChange ;
+    tx:affects tx:cloudflareWriteBudget ;
+    rdfs:comment "Project rows are a subset of account usage. Counting them again would overstate consumption. Keep project rates separate and identify overage as an estimate based on the configured cycle and allowance." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6803844f7393954b0cf827c1591a2daef5bcc6d2/deploy/cloudflare/write_budget.py> .

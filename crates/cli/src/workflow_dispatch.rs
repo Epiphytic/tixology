@@ -22,7 +22,7 @@ impl Stage {
 
 #[derive(Args)]
 pub(super) struct Selection {
-    /// Select a working workflow queue
+    /// Select a stage queue on a workflow-role-preview server (requires --phase)
     #[arg(long, requires = "phase")]
     pub stage: Option<Stage>,
     /// Restrict dispatch to one phase
