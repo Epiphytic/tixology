@@ -47,6 +47,11 @@ struct Process {
 }
 
 impl ProcessIdentity {
+    /// The process group leader observed at native launch.
+    pub fn leader_pid(&self) -> u32 {
+        self.leader
+    }
+
     /// Test whether the recorded group is absent in the same kernel scope.
     /// A surviving orphan group holds recovery even when its leader is gone.
     /// An error is ambiguous and provides no evidence of shutdown.
