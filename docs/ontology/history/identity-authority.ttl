@@ -723,7 +723,9 @@ tx:history tx:includes tx:humanDeviceDelegationChange .
 
 tx:humanDeviceDelegationChange a tx:PullRequest ;
     rdfs:label "feat(identity): qualify per-device human delegation and audit boundaries" ;
-    tx:number 601 ; tx:state "open" ;
+    tx:number 601 ; tx:state "merged" ;
+    tx:mergeCommit commit:b3fa8ea5f4aadbb8ace5b52d47b41db067a025bd ;
+    tx:mergedAt "2026-12-21T08:04:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/601> ;
     tx:workItem "hw-delegation", "hw-keys", "hw-audit" ;
     tx:affects tx:humanDeviceDelegation, tx:humanDaemonCustody, tx:humanTicketEditIntent, tx:delegation, tx:repositoryOntologies ;
@@ -740,7 +742,9 @@ tx:history tx:includes tx:privateHumanWorkspaceChange .
 
 tx:privateHumanWorkspaceChange a tx:PullRequest ;
     rdfs:label "feat(human): compose private workspaces and coordinate device reservations" ;
-    tx:number 603 ; tx:state "open" ;
+    tx:number 603 ; tx:state "merged" ;
+    tx:mergeCommit commit:8d23e88c29f5aff4665380a30d4d139de7012ff9 ;
+    tx:mergedAt "2026-12-21T08:06:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/603> ;
     tx:workItem "hw-workspace", "hw-time", "hw-sync" ;
     tx:follows tx:humanDeviceDelegationChange ;
@@ -757,7 +761,9 @@ tx:history tx:includes tx:privateHumanSessionPlanningChange .
 
 tx:privateHumanSessionPlanningChange a tx:PullRequest ;
     rdfs:label "feat(human): plan private sessions around capacity and downstream deadlines" ;
-    tx:number 605 ; tx:state "open" ;
+    tx:number 605 ; tx:state "merged" ;
+    tx:mergeCommit commit:178f887edd011d838d5af317049ed4297c130a1e ;
+    tx:mergedAt "2026-12-21T08:07:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/605> ;
     tx:workItem "hw-checkin", "hw-urgency", "hw-rank", "hw-plan" ;
     tx:follows tx:privateHumanWorkspaceChange ;
@@ -774,7 +780,9 @@ tx:history tx:includes tx:privateHumanLinksChange .
 
 tx:privateHumanLinksChange a tx:PullRequest ;
     rdfs:label "feat(human): coordinate private dependencies and household work" ;
-    tx:number 608 ; tx:state "open" ;
+    tx:number 608 ; tx:state "merged" ;
+    tx:mergeCommit commit:bafade561311e5ae860261b4dc69246cc1e2dbc4 ;
+    tx:mergedAt "2026-12-21T08:13:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/608> ;
     tx:workItem "hw-overlay", "hw-partial", "hw-attest", "hw-gates", "hw-offer", "hw-award", "hw-feedback", "hw-money", "hw-evaluate", "hw-accept" ;
     tx:follows tx:humanPlannerBrowserChange ;

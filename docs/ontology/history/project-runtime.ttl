@@ -1342,7 +1342,9 @@ tx:history tx:includes tx:staticHostQualificationChange .
 
 tx:staticHostQualificationChange a tx:PullRequest ;
     rdfs:label "feat(host): verify independent static host enrollment and recovery" ;
-    tx:number 611 ; tx:state "open" ;
+    tx:number 611 ; tx:state "merged" ;
+    tx:mergeCommit commit:74f6a384bb3fc4825b51ecc02ed0240e1e5ea93e ;
+    tx:mergedAt "2026-12-21T08:19:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/611> ;
     tx:workItem "plan-c505686d63b43ff87a362ae10a5f34a347c8d57bd63b48631e5df3b8a5486829", "plan-c9f429b290582cda37b40c2221a15ac3544d0f11c5ab4f43557383afee08d41d" ;
     tx:follows tx:managedHostPlacementChange ;
@@ -1363,7 +1365,9 @@ tx:history tx:includes tx:offlineSimulatorQualificationChange .
 
 tx:offlineSimulatorQualificationChange a tx:PullRequest ;
     rdfs:label "test(cloud): qualify simulated burst capacity and failure recovery" ;
-    tx:number 610 ; tx:state "open" ;
+    tx:number 610 ; tx:state "merged" ;
+    tx:mergeCommit commit:993bdfb4c4de740f8e4a5f7b5c307eab1e545daa ;
+    tx:mergedAt "2026-12-21T08:20:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/610> ;
     tx:workItem "finding-7a99c74c990c0fa693bf25c14ce4136df22704b61e707f5d467e1597716bd498" ;
     tx:follows tx:instanceSimulatorChange ;
