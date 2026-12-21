@@ -557,11 +557,12 @@ tx:managedWarmAssignments a tx:Capability ;
     rdfs:seeAlso tx:managedLimaTransport, tx:managedAssignmentWorkspaces, tx:managedEnvironmentRegistry ;
     rdfs:comment "Use a trusted process or worktree reservation with the exact guest, project, assignment, engine and signed envelope digest. Use Codex or OpenCode with an explicit loopback provider, no plugins and no required secrets. Check the signed brief and live authority at startup, bootstrap and settlement. Keep the broker outside the container. Pass up to 64 KiB of assignment input to the fixed runner on standard input." ;
     rdfs:comment "Serialize use of each warm container. Require a strictly increasing positive generation for the slot even after container replacement. Save a pending receipt before execution. Require only PID 1 in the idle container. Start with an empty workspace and give the runner a fresh home, temporary directory and working directory." ;
-    rdfs:comment "Check the generation, digest, engine, model and nonzero process ID. Match the startup session to the completed turn and its handoff. Require supervisor settlement, workspace cleanup and an idle container before recording a clean receipt. A pending receipt blocks another assignment." ;
+    rdfs:comment "Check the generation, digest, engine, model, pinned provider port and nonzero process ID. Match the startup session to the completed turn and its handoff. Require supervisor settlement, workspace cleanup and an idle container before recording a clean receipt. If cleanup is uncertain after settlement, return the settled result with cleanup_pending set. A pending receipt blocks another assignment." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/warm.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/authority.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm/composed.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_warm_fixture.py> .

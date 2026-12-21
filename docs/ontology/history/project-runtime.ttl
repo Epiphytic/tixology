@@ -1158,19 +1158,19 @@ tx:managedWarmAssignmentsChange a tx:Change ;
     tx:workItem "plan-e4bd15596b3c0bc000cd595955c825dfbbbaa5e3514547f0845ea3bb742f799d" ;
     tx:follows tx:assignmentWorkspacesChange, tx:managedModelSessionsChange ;
     tx:affects tx:managedWarmAssignments, tx:managedModelSessions, tx:managedAssignmentWorkspaces, tx:managedLimaTransport, tx:repositoryOntologies ;
-    rdfs:comment "Add the optional loopback OpenCode transport and a signed assignment bridge for trusted Lima slots. Check the native session, completion and handoff before accepting a result. Update both graphs and record the merge of PR 587." ;
+    rdfs:comment "Add the optional loopback OpenCode transport and a signed assignment bridge for trusted Lima slots. Check the pinned provider port, native session, completion and handoff before accepting a result. Preserve settled results if cleanup is uncertain. Update both graphs and record the merge of PR 587." ;
     tx:verification "Tests passed for adapters, sessions, environments, transport and local VMs. Clippy passed. Native OpenCode completed two host sessions with a loopback provider. The 91.52 second live Lima fixture ran two BusyBox assignments and blocked reuse after an orphan process." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-transport/tests/opencode.rs>,
-        <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-session/tests/session.rs>,
-        <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-localvm/src/lima.rs>,
-        <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-transport/examples/warm_probe.rs>,
-        <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/qa/test_warm_fixture.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-transport/tests/opencode.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-session/tests/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-transport/examples/warm_probe.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/qa/test_warm_fixture.py> .
 
 tx:retainUnsettledWarmSlot a tx:Decision ;
     rdfs:label "Require clean settlement before another warm assignment" ;
     tx:recordedIn tx:managedWarmAssignmentsChange ;
     tx:affects tx:managedWarmAssignments, tx:managedLimaTransport ;
     rdfs:comment "Keep the last generation and settlement state with the slot across container replacement. Require a new process and private directories for each assignment. An orphan process or an uncertain handoff leaves the receipt pending so the next assignment cannot use the slot." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-environment/src/reservation/warm.rs>,
-        <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-localvm/src/lima/warm.rs>,
-        <https://github.com/Epiphytic/tixology/blob/02ed56e2c5c9d8b77ab664fe6ec108a4f1abe9c9/crates/agent-session/src/authority.rs> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-environment/src/reservation/warm.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-localvm/src/lima/warm.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8e8cce757e0ef68f753a081c9516beb27f035754/crates/agent-session/src/authority.rs> .
