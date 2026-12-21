@@ -3,6 +3,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -72,31 +73,40 @@ def receipt(request, result):
     return {"engine": request["engine"], "pid": result["pid"], "session": session, "turn": turn}
 
 
-def main():
-    tag = sys.stdin.buffer.read(64).decode().strip()
-    if tag not in TAGS or sys.argv[1:] != [f"{TAGS.index(tag) + 1:064x}", "worktree"]:
+def assignment(wire, pins):
+    if len(wire) > 65536 or len(pins) != 2 or pins[1] not in ("process", "worktree"):
+        raise ValueError("invalid assignment")
+    request = json.loads(wire)
+    models = {"codex": "gpt-6.2", "opencode": "synthetic"}
+    if (not re.fullmatch("[a-f0-9]{64}", pins[0]) or request["digest"] != pins[0]
+            or request["provider_port"] != 41371 or request["generation"] <= 0
+            or models[request["engine"]] != request["model"] or not request["prompt"]):
         raise ValueError("wrong assignment")
+    return request
+
+
+def main():
+    wire = sys.stdin.buffer.read(65537)
+    request = assignment(wire, sys.argv[1:])
     if any(Path.home().iterdir()) or any(Path.cwd().iterdir()):
         raise ValueError("unsettled workspace")
     if any(key.startswith(("TIX", "OPENAI", "OPENCODE", "CODEX", "ANTHROPIC")) for key in os.environ):
         raise ValueError("unexpected inherited state")
     with ThreadingHTTPServer(("127.0.0.1", 41371), Provider) as server:
-        server.engine = tag.split("-")[0]
-        server.marker = f"warm-ticket-{tag}"
+        server.engine = request["engine"]
+        server.marker = json.dumps(request["prompt"])[1:-1]
         server.rejected = server.observed = False
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        request = {"provider_port": server.server_port, "generation": TAGS.index(tag) + 1, "digest": sys.argv[1],
-                   "engine": server.engine, "prompt": server.marker,
-                   "model": "synthetic" if server.engine == "opencode" else "gpt-6.2"}
         try:
             result = subprocess.run(
                 ["/usr/local/bin/warm_probe", "--assignment", str(server.server_port)],
-                check=True, input=json.dumps(request).encode(), stdout=subprocess.PIPE, timeout=60)
+                check=True, input=wire, stdout=subprocess.PIPE, timeout=60)
         finally:
             server.shutdown()
         if not server.observed or server.rejected:
             raise ValueError("missing or unexpected loopback request")
-        print(json.dumps(receipt(request, json.loads(result.stdout))))
+        receipt(request, json.loads(result.stdout))
+        sys.stdout.buffer.write(result.stdout)
 
 
 if __name__ == "__main__":

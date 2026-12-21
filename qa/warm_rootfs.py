@@ -52,6 +52,7 @@ def build(directory, probe):
                             raise ValueError(name)
                         add(archive, "usr/local/bin/" + name, bundle.extractfile(entry), entry.size)
             for dest, source in [("bin/warm_probe", probe),
+                                 ("libexec/tix-fixture-init", Path(__file__).with_name("warm_init.py")),
                                  ("libexec/tix-assignment", Path(__file__).with_name("warm_fixture.py"))]:
                 with source.open("rb") as stream:
                     add(archive, "usr/local/" + dest, stream, source.stat().st_size)

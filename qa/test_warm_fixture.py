@@ -1,9 +1,19 @@
 """Exercise the offline warm-container model fixture."""
+import json
 import unittest
-from warm_fixture import response, receipt
+from warm_fixture import response, receipt, assignment
 
 
 class WarmFixture(unittest.TestCase):
+    def test_request_requires_pinned_input(self):
+        data = {"generation": 7, "digest": "b" * 64, "model": "synthetic",
+                "engine": "opencode", "provider_port": 41371, "prompt": "exact ticket"}
+        wire = json.dumps(data).encode()
+        self.assertEqual(assignment(wire, ["b" * 64, "process"]), data)
+        for pin in [["c" * 64, "process"], ["b" * 64, "vm"]]:
+            with self.assertRaises(ValueError):
+                assignment(wire, pin)
+
     def test_mismatched_handoff(self):
         request = {"provider_port": 41371, "engine": "codex", "generation": 1, "model": "gpt-6.2", "digest": "a" * 64}
         result = request | {"pid": 2, "startup": {"session": "s"},
