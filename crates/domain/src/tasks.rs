@@ -47,12 +47,32 @@ macro_rules! detached_review_gate {
 }
 pub(super) use detached_review_gate;
 
-macro_rules! task_dependency_gate {
+macro_rules! graph_task_dependency_gate {
     () => {
         "NOT EXISTS (
           SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
           WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
         )"
+    };
+}
+pub(super) use graph_task_dependency_gate;
+
+macro_rules! human_condition_gate {
+    () => {
+        "NOT EXISTS (
+          SELECT 1 FROM human_condition_gates g WHERE g.task_id = n.id AND g.state <> 'released'
+        )"
+    };
+}
+pub(super) use human_condition_gate;
+
+macro_rules! task_dependency_gate {
+    () => {
+        concat!(
+            crate::tasks::graph_task_dependency_gate!(),
+            " AND ",
+            crate::tasks::human_condition_gate!()
+        )
     };
 }
 pub(super) use task_dependency_gate;
@@ -1059,7 +1079,11 @@ impl Operation<'_> {
             return Err(not_ready());
         }
         let gates = self.ordinary_claim_gates(id)?;
-        if gates["accepted_phase"] != 1 || gates["ordinary"] != 1 || gates["dependencies"] != 1 {
+        if gates["accepted_phase"] != 1
+            || gates["ordinary"] != 1
+            || gates["dependencies"] != 1
+            || gates["human_condition"] != 1
+        {
             return Err(not_ready());
         }
         let (grant, lineage) = self.claim_authority(&node.path)?;
@@ -1243,6 +1267,7 @@ impl Operation<'_> {
         let input: HeartbeatRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
         let node = self.check_lease(id, &input.token)?;
+        self.require_human_condition_released(id)?;
         let trust = self.own_claim_eligibility(&node)?;
         let lease = self
             .query(
@@ -1278,6 +1303,7 @@ impl Operation<'_> {
         node: &StoredNode,
         revision: Option<i64>,
     ) -> Result<Value, Failure> {
+        self.require_human_condition_released(id)?;
         if self.workflow_pin(id)?.is_some() {
             return Err(Failure::new(
                 409,

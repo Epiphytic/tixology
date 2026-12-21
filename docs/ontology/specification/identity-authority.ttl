@@ -174,6 +174,7 @@ tx:delegation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
 
 tx:authority a tx:Capability ;
+    rdfs:seeAlso tx:opaqueHumanCondition ;
     rdfs:label "Request authentication and delegated authority" ;
     rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr, JWT and SPIFFE principals. Credential validation alone conveys no grant. Claim session attestations supplement the current grants of the worker and session. An independent Nostr administrator attests the capabilities. Secret designation, checkout and readiness for required references use scoped Nostr authority. A readiness check grants no access. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
     rdfs:seeAlso tx:workflowEvidence,
@@ -234,6 +235,9 @@ tx:registryManifestEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .
 
 tx:privateHumanWorkspace a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
+        tx:privateHouseholdOffers ;
+    rdfs:seeAlso tx:privateDependencyOverlay ;
     rdfs:label "Compose principal-scoped project mounts in a private human workspace" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:humanDaemonCustody, tx:privateHumanTimeBudget, tx:humanWorkspaceSync, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/workspace.md> ;
@@ -266,6 +270,9 @@ tx:humanWorkspaceSync a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/tests.rs> .
 
 tx:privateHumanSessionPlanning a tx:Capability ;
+    rdfs:seeAlso tx:privatePolicyEvaluation ;
+    rdfs:seeAlso tx:privateAffordability ;
+    rdfs:seeAlso tx:privateTaskFeedback ;
     rdfs:label "Propose feasible private sessions and reserve time after consent" ;
     tx:partOf tx:privateHumanTimeBudget ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/session.md> ;
@@ -298,3 +305,82 @@ tx:privateWorkingSetRank a tx:Capability ;
     rdfs:comment "Filter for eligibility, project budget, available time, context, tools, effort, interruptions and spending before scoring. Validate stress on a 0–10 scale. When interruptions are expected require explicitly interruptible work. At equal project weights prefer eligible assigned priority 255. Account for effective priority, objectives, latest start and up to 100 distinct downstream tasks. Scores confer no claim authority." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/rank.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/rank.test.mjs> .
+
+tx:privateDependencyOverlay a tx:Capability ;
+    rdfs:label "Inspect private prerequisites across projects without disclosing hidden work" ;
+    tx:partOf tx:privateHumanWorkspace ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/links.md> ;
+    rdfs:comment "Key each endpoint by HTTPS origin, project and task ID. Reject local cycles and inspect local and shared edges together. Hidden, stale, missing, disconnected or revoked evidence and combined cycles yield unknown readiness with no score or latest start. Keep omitted edges until explicitly removed. Require both endpoint grants for explicit sharing and a provider to recheck them at submission. Local edges alone have no server enforcement." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/links.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/links.test.mjs> .
+
+tx:opaqueHumanCondition a tx:Capability ;
+    rdfs:label "Verify a signed condition without exposing the source task" ;
+    tx:partOf tx:authority ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/conditions.md> ;
+    rdfs:comment "Verify a single signed DSSE statement against the trusted issuer, opaque condition, audience, challenge, revision and exclusive expiry. The proof reports satisfaction without source task details. Keep the replay key stable for the same condition, audience and challenge across revisions and key rotation. Verification alone consumes nothing. The destination must check current authority and expiry and atomically record consumption with the effect or durable receipt." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/human_condition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/human_condition/tests.rs> .
+
+tx:humanConditionGate a tx:Capability ;
+    rdfs:label "Gate task readiness on a destination receipt" ;
+    tx:partOf tx:opaqueHumanCondition ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/gates.md> ;
+    rdfs:comment "Consume a matching proof and release its prerequisite atomically under the current destination policy. Other readiness checks still apply. Exact retries recover the historical receipt even after withdrawal. A newer withdrawal blocks claims, renewal and completion while preserving surrender. Withdrawal returns HTTP 409 for a new detached closeout before completion evidence is stored. The review remains accepted. An authorized exact replay of a completed closeout still returns its historical result. Read current state separately and require a fresh challenge to reopen. For waiting or withdrawn gates, migration 0134 blocks older ordinary SQL for lease acquisition, extension, replacement and task completion. Shortening and surrender remain available. Drain stale writers because arbitrary workflow role effects fall outside these triggers. Any gate or unknown gate count blocks in-place service downgrade." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/human_condition_gate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dispatch_explanation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_deferrals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0134_human_condition_gates.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_gates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/human_gates.py> .
+
+tx:privateHouseholdOffers a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/offers.md> ;
+    rdfs:label "Preview and withdraw a limited household offer" ;
+    tx:partOf tx:privateHumanWorkspace ;
+    rdfs:comment "Freeze a preview containing a qualified task and version, time window, expected time, expiry and optional public rationale. Confirm the original preview once while unexpired and available. Allow decline before confirmation, withdrawal and removal on failed availability checks. A local offer alone grants no task authority." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/offers.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/offers.test.mjs> .
+
+tx:privateHouseholdAward a tx:Capability ;
+    rdfs:label "Reserve an approved interval and reconcile an interrupted award" ;
+    tx:partOf tx:privateHouseholdOffers ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
+        tx:privateHumanTimeBudget, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/offers.md> ;
+    rdfs:comment "Check active offer, consent and authorization before reserving the exact interval. Send only the versioned task and operation ID to the project adapter. At startup recover unresolved operations from the private ledger under current authority. Keep the interval on success or uncertainty. A definitive refusal releases it. An optional atomic fence can prevent a late commit. Resolve all pending awards before downgrading the controller. Tests simulate the remote project adapter." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/award.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/time.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/award.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/acceptance.test.mjs> .
+
+tx:privateTaskFeedback a tx:Capability ;
+    rdfs:label "Review personal estimates against observed work" ;
+    tx:partOf tx:privateHumanSessionPlanning ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/evaluation.md> ;
+    rdfs:comment "Keep private actuals separate from original estimates and confidence. Correct actuals without rewriting estimates. Suggest medians after three observations and a smaller step after three deferrals. Disabling learning suppresses recording, history-based estimates and export. Clearing removes local observations and deferrals." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/feedback.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/feedback.test.mjs> .
+
+tx:privateAffordability a tx:Capability ;
+    rdfs:label "Check cumulative proposed spending against dated commitments" ;
+    tx:partOf tx:privateHumanSessionPlanning ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/evaluation.md> ;
+    rdfs:comment "Track integer minor units separately per currency. Count commitments up to 366 occurrences per receipt and credit only settled income and refunds at their posting times. Reject conflicting receipt reuse. Positive costs including fees require both a spending cap and ledger. Accumulate selections on a private copy when planning a session. No payment or currency exchange is performed." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/money.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/rank.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/session.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/money.test.mjs> .
+
+tx:privatePolicyEvaluation a tx:Capability ;
+    rdfs:label "Compare scheduling policies on a synthetic workload" ;
+    tx:partOf tx:privateHumanSessionPlanning ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/evaluation.md> ;
+    rdfs:comment "Compare a priority baseline and five planning goals over the same fixture mornings. Make dependents eligible on the turn after parent completion. Count children unlocked separately from those finished. Report aggregate deadline misses, project switches, declines and time and affordability violations. The comparison does not measure production behavior." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.test.mjs> .

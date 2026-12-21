@@ -1,5 +1,6 @@
 // One controller owns the clock, policy, project mapping and private database.
 // HIDs send requests to that controller. They never write disconnected replicas.
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -62,6 +63,8 @@ export class TimeBudget {
         id TEXT, occurrence INTEGER, project TEXT, start INTEGER, end INTEGER,
         state TEXT, expiry INTEGER, PRIMARY KEY(id,occurrence)
       );
+      CREATE TABLE IF NOT EXISTS awards(id TEXT PRIMARY KEY,task TEXT NOT NULL,state TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS award_operations(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL);
       CREATE INDEX IF NOT EXISTS busy_end ON slots(end);
     `)
   }
@@ -201,11 +204,66 @@ export class TimeBudget {
   commit(id, slot) {
     return this.#reserve(id, slot, 0)
   }
-  #reserve(id, input, ttl) {
+  beginAward(id, slot, task, expires) {
+    return this.#reserve(id, slot, 0, { task, expires })
+  }
+  pendingAwards() {
+    return this.#db
+      .prepare("SELECT id FROM awards WHERE state='unknown' ORDER BY id")
+      .all()
+      .map((row) => row.id)
+  }
+  award(id) {
+    const row = this.#db
+      .prepare(
+        'SELECT task,state,COALESCE(operation,id) AS operation FROM awards LEFT JOIN award_operations USING(id) WHERE id=?',
+      )
+      .get(label(id))
+    return (
+      row && {
+        task: JSON.parse(row.task),
+        state: row.state,
+        operation: row.operation,
+      }
+    )
+  }
+  settleAward(id, outcome) {
+    requireValid(['claimed', 'refused'].includes(outcome))
+    return this.#transaction(() => {
+      const row = this.award(id)
+      requireValid(row && (row.state === 'unknown' || row.state === outcome))
+      if (row.state === 'unknown') {
+        this.#db
+          .prepare('UPDATE awards SET state=? WHERE id=?')
+          .run(outcome, id)
+        if (outcome === 'refused')
+          requireValid(
+            this.#db
+              .prepare(
+                "UPDATE slots SET state='cancelled' WHERE id=? AND state='committed'",
+              )
+              .run('award/' + id).changes === 1,
+          )
+      }
+      return { state: outcome }
+    })
+  }
+
+  #reserve(id, input, ttl, award) {
     const slot = taskSlot(input)
     const { start, end, project } = slot
-    const key = 'task/' + label(id)
+    const key = (award ? 'award/' : 'task/') + label(id)
     return this.#transaction((now) => {
+      if (award) {
+        const existing = this.award(id)
+        if (existing) {
+          requireValid(
+            JSON.stringify(existing.task) === JSON.stringify(award.task),
+          )
+          return { state: existing.state }
+        }
+        if (award.expires <= now) return { state: 'expired' }
+      }
       const old = this.#db.prepare('SELECT * FROM slots WHERE id=?').get(key)
       if (old) {
         if (old.state === 'cancelled' && old.project === null)
@@ -239,6 +297,16 @@ export class TimeBudget {
           state,
           ttl ? Math.min(now + ttl, start) : null,
         )
+      if (award) {
+        this.#db
+          .prepare("INSERT INTO awards VALUES(?,?,'unknown')")
+          .run(id, JSON.stringify(award.task))
+        const operation = randomUUID()
+        this.#db
+          .prepare('INSERT INTO award_operations VALUES(?,?)')
+          .run(id, operation)
+        return { state: 'reserved', operation }
+      }
       return { state }
     })
   }
