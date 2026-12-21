@@ -4291,3 +4291,16 @@ tx:phaseRelease1460AfterAuthorityRepair a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463882255>,
         <https://github.com/Epiphytic/tixology/blob/1a0ccb0cf26446669fca9a60472ea2b6b6f30dcd/releases/v1.46.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.45.0...c1065a1133ce5c62e37d84079e7ce6c03c8a06d3> .
+
+tx:history tx:includes tx:phaseRelease1460AfterProviderLockRepair .
+
+tx:phaseRelease1460AfterProviderLockRepair a tx:Change ;
+    rdfs:label "Prepare the third v1.46.0 qualification after the provider lockfile repair" ;
+    tx:supersedes tx:phaseRelease1460AfterAuthorityRepair ;
+    tx:follows tx:providerConformanceLockRepair ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "The second v1.46.0 qualification was blocked when locked Clippy found stale provider conformance dependencies in release run 50717781766. No v1.46.0 tag existed at preparation time. Regenerate the notes to include PR 598, record its merge and link the new candidate to the release contract." ;
+    tx:verification "All 15 generated entries match the first-parent commits since v1.45.0 through 92d9d4ee." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50717781766/job/156503129062>,
+        <https://github.com/Epiphytic/tixology/blob/274a0d179fde504b8cfc99adfa918f3265104543/releases/v1.46.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.45.0...92d9d4ee4d618b1d574ab4acc46a24b3419b3642> .

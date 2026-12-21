@@ -303,6 +303,7 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1450AfterEnrollmentRecovery,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.45.0.md>,
         tx:phaseRelease1460, tx:phaseRelease1460AfterAuthorityRepair,
+        tx:phaseRelease1460AfterProviderLockRepair,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.46.0.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>, tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
