@@ -52,6 +52,8 @@ macro_rules! task_dependency_gate {
         "NOT EXISTS (
           SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
           WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
+        ) AND NOT EXISTS (
+          SELECT 1 FROM human_condition_gates g WHERE g.task_id = n.id AND g.state <> 'released'
         )"
     };
 }
