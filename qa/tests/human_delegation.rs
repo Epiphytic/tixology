@@ -163,6 +163,11 @@ fn local_delegation_scopes_independent_devices_and_descendants() {
     );
     read_inside(&project, DOWNSTREAM, 200);
 
+    for path in ["/grants/laptop/revoke", "/grants/human/revoke"] {
+        project.check(DESKTOP, "POST", path, None, 403);
+    }
+    read_inside(&project, LAPTOP, 200);
+    read_inside(&project, HUMAN, 200);
     let receipt = project.check(HUMAN, "POST", "/grants/laptop/revoke", None, 200);
     assert_eq!(receipt["id"], "laptop");
     assert!(receipt["revoked_at"].is_i64());
@@ -183,7 +188,7 @@ fn unix_seconds() -> i64 {
 fn local_delegation_enforces_expiry_and_action_subset() {
     let project = Project::new();
     fixture(&project);
-    let expiry = unix_seconds() + 5;
+    let expiry = unix_seconds() + 3600;
     let mut read = grant("temporary", "human", DESKTOP, BRANCH, &["read"], true);
     read["expires_at"] = json!(expiry);
     issue(&project, HUMAN, read, 201);
@@ -226,8 +231,36 @@ fn local_delegation_enforces_expiry_and_action_subset() {
     assert_eq!(receipt["expires_at"], expiry);
     read_inside(&project, DESKTOP, 200);
     read_inside(&project, DOWNSTREAM, 200);
+}
 
-    let max_wait = Instant::now() + Duration::from_secs(7);
+#[test]
+#[ignore = "requires a disposable loopback origin and waits for a live grant to expire"]
+fn live_grant_expiry_revokes_descendant_access() {
+    let origin = std::env::var("TIXOLOGY_TEST_URL").unwrap();
+    assert_loopback(&origin);
+    let project = Project::new();
+    fixture(&project);
+    let expiry = unix_seconds() + 15;
+    let mut read = grant("temporary", "human", DESKTOP, BRANCH, &["read"], true);
+    read["expires_at"] = json!(expiry);
+    issue(&project, HUMAN, read, 201);
+    issue(
+        &project,
+        DESKTOP,
+        grant(
+            "inherited-deadline",
+            "temporary",
+            DOWNSTREAM,
+            BRANCH,
+            &["read"],
+            false,
+        ),
+        201,
+    );
+    read_inside(&project, DESKTOP, 200);
+    read_inside(&project, DOWNSTREAM, 200);
+
+    let max_wait = Instant::now() + Duration::from_secs(17);
     while unix_seconds() < expiry {
         assert!(
             Instant::now() < max_wait,
@@ -259,13 +292,8 @@ fn revocation_is_independent_per_origin() {
     let first = std::env::var("TIXOLOGY_TEST_URL").unwrap();
     let second = std::env::var("TIXOLOGY_TEST_SECOND_URL").unwrap();
     assert_ne!(first, second);
-    for origin in [&first, &second] {
-        assert!(
-            origin
-                .strip_prefix("http://127.0.0.1:")
-                .is_some_and(|port| port.parse::<u16>().is_ok())
-        );
-    }
+    assert_loopback(&first);
+    assert_loopback(&second);
     let project = format!("/projects/test-{}", nonce());
     let first = Project(format!("{first}{project}"));
     let second = Project(format!("{second}{project}"));
@@ -289,4 +317,13 @@ fn revocation_is_independent_per_origin() {
     read_inside(&second, DESKTOP, 200);
     second.check(HUMAN, "POST", "/grants/desktop/revoke", None, 200);
     read_inside(&second, DESKTOP, 404);
+}
+
+fn assert_loopback(origin: &str) {
+    assert!(
+        origin
+            .strip_prefix("http://127.0.0.1:")
+            .is_some_and(|port| port.parse::<u16>().is_ok()),
+        "use a disposable loopback HTTP origin"
+    );
 }

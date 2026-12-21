@@ -71,11 +71,14 @@ signed endpoints:
 ```sh
 TIXOLOGY_TEST_URL="$origin" cargo test --locked --manifest-path qa/Cargo.toml \
   --test human_delegation
+TIXOLOGY_TEST_URL="$origin" cargo test --locked --manifest-path qa/Cargo.toml \
+  --test human_delegation live_grant_expiry_revokes_descendant_access -- --exact --ignored
 TIXOLOGY_TEST_URL="$first" TIXOLOGY_TEST_SECOND_URL="$second" \
   cargo test --locked --manifest-path qa/Cargo.toml --test human_delegation \
   revocation_is_independent_per_origin -- --exact --ignored
 ```
 
+The live expiry check requires a loopback host and waits up to 17 seconds.
 For the paired case, supply distinct loopback origins. The test uses the same
 project ID and device public keys on both, checks that each signed request
 is bound to its origin, and revokes each grant independently.
