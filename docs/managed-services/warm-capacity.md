@@ -122,3 +122,55 @@ a new process each time. A cache hit here means another assignment already
 used that warm slot. Package downloads during preparation are reported
 separately from guest network traffic. The guest uses trusted NAT. Only
 the containers have networking disabled.
+
+## Observed results on Apple Silicon
+
+The comparison used Lima 2.3.0, Podman 5.4.2 and Git 2.47.3, with the image
+above. All 100 outputs matched their expected digests across the five runs.
+All 24 measured guest directories were gone after teardown. Both single-slot
+warm runs reused a slot 19 times. The two-slot run reused slots 18 times.
+Fresh containers and VMs had zero slot hits.
+
+Times are milliseconds, with nearest-rank percentiles. Startup counts new
+capacity allocated for one task. On an already started slot, launching the
+process is included in task time. Task time includes cleanup. The last column
+divides elapsed time including shared costs by 20. Warm modes use measured
+batch wall time including replay and observation probes so overlapping tasks
+are counted once. Fresh modes use summed task timings and shared costs,
+excluding inter-task probes.
+
+| Mode | Startup p50 / p95 | Task p50 / p95 | Cleanup p50 | Shared cost | Average including shared cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fresh VM | 11291 / 12667 | 14247 / 15220 | 2897 | 0 | 15783 |
+| Fresh container | 698 / 828 | 1465 / 1680 | 559 | 23740 | 2682 |
+| Process | 0 / 0 | 831 / 1038 | 377 | 56249 | 3975 |
+| Worktree | 0 / 0 | 883 / 1025 | 397 | 25301 | 2503 |
+| Two worktree slots | 0 / 0 | 789 / 836 | 339 | 25733 | 1819 |
+
+The prepared worktree batch took 24.76 seconds with one slot and 10.65 seconds
+with two (0.81 and 1.88 tasks per second). Each Podman guest downloaded
+60,287,876 bytes of package archives once. Preparation varied from 8.69 to
+41.79 seconds. The process run incurred the longest preparation. Guest boots
+used a cached image. No task requested package downloads. Guest-wide inbound
+traffic during individual tasks ranged from zero to 596 bytes.
+
+| Mode | Active CPU ticks | Change in available KiB | Workspace filesystem used KiB | Change in allocated VM disk KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh VM | 2 | -556 | 64 | 0 |
+| Fresh container | 41 | 4196 | 64 | -156 |
+| Process | 23 | -4988 | 64 | 32 |
+| Worktree | 25 | -632 | 188 | -164 |
+| Two worktree slots | 36 | -4740 | 188 | -68 |
+
+Resource columns are medians. CPU, available memory and allocated disk deltas
+cover guest activity around each task, excluding shared boot and preparation.
+Memory and disk can be reclaimed during a measurement. Filesystem use is
+sampled with the effect present. Parallel observations overlap and must not
+be summed. Several independent runs overlapped on the host. Package mirrors
+and host load varied. These are short synthetic tasks, so measure your own
+builds before choosing capacity or predicting model throughput.
+
+Start trusted projects with worktree isolation and try a second slot when
+tasks can proceed independently. Process reuse saved little median latency
+here and requires stricter cleanup. Choose a fresh container for a separate
+filesystem and process boundary, and a fresh VM for mutually untrusted work.
