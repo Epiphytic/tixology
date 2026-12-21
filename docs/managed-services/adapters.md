@@ -75,3 +75,54 @@ do
 done
 python3 -B -m unittest discover -s qa -p test_split_qa.py
 ```
+
+## Test a new OpenCode process
+
+Use the `opencode` engine only with an explicitly configured disposable
+loopback provider. Pin the IPv4 address and nonzero port in
+`ClaimBinding.opencode_loopback`. Leave the other provider endpoint unset
+and the plugin list empty. The signed claim must require no secrets.
+Never pass the host login, broker capability or Podman socket to OpenCode.
+
+The transport starts `opencode acp` with a new home. It verifies the
+protocol version, session ID and selected model before it sends a prompt.
+A new assignment needs a fresh process and a new session. An uncertain
+turn requires reconciliation before any new delivery.
+
+```sh
+TIX_TEST_OPENCODE="$(command -v opencode)" cargo test --locked \
+  --manifest-path crates/agent-transport/Cargo.toml --test opencode -- --ignored
+```
+
+## Check native clients on a warm container
+
+Use a disposable Apple Silicon test host with Lima 2.3, rootless Podman
+in the guest, Python 3.11 or later on the host, crane and the Rust
+`aarch64-unknown-linux-musl` target. Set `IMAGE` to the absolute path of
+a verified Debian 13 ARM64 cloud image. Keep the archive in a private
+scratch directory. The fixture downloads a digest-pinned Python base image
+and verifies the Codex 0.178.0 and OpenCode 2.4.6 archives. Provisioning
+uses the guest network. Model responses come from the fixture inside
+the network-disabled container.
+
+```sh
+set -eu
+umask 077
+scratch="$(mktemp -d)"
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$(rustc --print sysroot)/lib/rustlib/aarch64-apple-darwin/bin/rust-lld"
+cargo build --locked --release --target aarch64-unknown-linux-musl \
+  --manifest-path crates/agent-transport/Cargo.toml --example warm_probe
+probe=crates/agent-transport/target/aarch64-unknown-linux-musl/release/examples/warm_probe
+python3 -B qa/test_warm_fixture.py
+python3 -B qa/warm_rootfs.py "$scratch" "$probe"
+TIX_TEST_WARM_ROOTFS="$scratch/fixture.tar" TIX_TEST_LIMACTL="$(command -v limactl)" \
+  TIX_TEST_LIMA_IMAGE="$IMAGE" TIX_TEST_LIMA_PODMAN=1 cargo test --locked \
+  --manifest-path crates/agent-localvm/Cargo.toml --lib \
+  recovers_real_owned_guest -- --ignored --nocapture
+rm "$scratch/fixture.tar"
+rmdir "$scratch"
+```
+
+The test runs two tickets per engine. It checks distinct process and
+session IDs and requires a completed turn for every ticket. The fixture
+uses synthetic prompts. It does not grant access to a live provider.
