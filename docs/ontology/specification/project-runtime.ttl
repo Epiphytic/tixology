@@ -462,6 +462,7 @@ tx:nativeSlotSchedulerMigration a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedAgentPool a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmPlacement ;
     rdfs:seeAlso tx:managedEnvironmentRegistry, tx:managedPreparationCache ;
     rdfs:comment "Binding::environment_generation requires an accepted claim. Derive the assignment generation from the project, host generation, host, slot, work ID, admission, task, claim ID and claim generation. A renewal that changes only the deadline preserves the generation." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/durability.rs> ;
@@ -487,6 +488,7 @@ tx:managedAgentPool a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedHostPlacement a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmPlacement ;
     rdfs:label "Reserve eligible host capacity and require an exact lease before waking a session" ;
     tx:partOf tx:managedStaticHosts ;
     rdfs:seeAlso tx:attestedClaimEligibility, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md> ;
@@ -550,6 +552,29 @@ tx:managedSessionRecovery a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-adapters/tests/retirement/mod.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
+
+tx:managedWarmPlacement a tx:Capability ;
+    rdfs:label "Select compatible warm slots and drain aging capacity" ;
+    tx:partOf tx:managedEnvironmentRegistry ;
+    rdfs:seeAlso tx:managedAgentPool, tx:managedHostPlacement, tx:managedWarmCleanup, tx:managedHostStatus,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/operator.md#check-local-warm-capacity> ;
+    rdfs:comment "Allow a pool to check capacity for its eligible host before admission and claim. Filter by compatibility, isolation mode and resources. Prefer an idle environment, then a free parallel slot, then compatible offers for a new container, prepared VM or cold VM. Rank within a tier by cost, readiness delay and stable identifier. A preview allocates nothing. Recheck the exact host, generation and slot before a new reservation." ;
+    rdfs:comment "For process or worktree isolation, pickup_warm requires a compatible warm slot on the eligible host. A provisioning offer alone cannot trigger a claim. Persist the selected plan and pool binding without a token. Match the live accepted claim, Tix authority, engine and signed brief before reserving. Hold custody for reconciliation if the generation changes or reservation fails. Check the binding and exact lease again before signed execution." ;
+    rdfs:comment "Persist warm limits across restarts. A zero maximum disables new placement. Preserve the minimum when draining idle environments. Enforce task and age limits and drain consumed single-use VMs independently of that minimum. Exclude draining or quarantined capacity from new work. Before retiring a drained generation require all slots to be free and verify disposal or authoritative absence. Accept a repeated retirement for the same recorded generation." ;
+    rdfs:comment "Read tix agent placement-status from an existing local ledger with its private provider policy. Report warm and idle counts, busy and free slots, cleanup, drains, shortfall and cache hits. The last observation is null until recorded, then includes the reason, queue delay and cache hit. Reading status leaves capacity and assignments unchanged." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/environment/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/environment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/schedule.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/src/policy.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed-supervision/tests/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/tests/environment_placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/pool.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-status-cli/tests/status.rs> .
 
 tx:managedWarmCleanup a tx:Capability ;
     rdfs:comment "For pooled execution compare the project, task ID, path, signer, grant, claim ID and generation to the Tix binding. Match the lookup host. Call the pool to bind the approved reservation before invoking the warm runner." ;
@@ -666,6 +691,7 @@ tx:managedAssignmentWorkspaces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
 
 tx:managedEnvironmentRegistry a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmPlacement ;
     rdfs:seeAlso tx:managedWarmCleanup ;
     rdfs:comment "Refuse new reservations across all slots of a guest during pending abandonment. Other live reservations must settle before retirement." ;
     rdfs:comment "Bind the lease to its isolation mode. Require the same mode for replay. Use a separate lock for each slot across controller processes. Serialize each reserved operation against release of that slot. Recheck the active lease and mode under the lock. Independent slots can operate concurrently. If a slot is busy, check its durable receipt and reconcile the operation before retrying. Keep the lock files beside the canonical ledger for its lifetime. Reuse lock domains after retirement to limit each ledger to 16,384 slot lock files. For VM isolation require proof of zero previous use and a single slot. Reject new assignments on a consumed VM even after release." ;
@@ -914,6 +940,7 @@ tx:localAgentListenerService a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_profile.py> .
 
 tx:managedHostStatus a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmPlacement ;
     rdfs:label "Request task-scoped host observations without waking a model" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:localAgentLifecycle, tx:managedTaskCommands, tx:cli,
