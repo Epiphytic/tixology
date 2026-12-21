@@ -40,12 +40,26 @@ parent's priority. A designated approver accepts ordinary tasks. Use
 
 ```sh
 tix list --status held --json | jq '.total, .items[].id'
-tix ready --json | jq '.[].id'
+tix ready --json --limit 5 | jq '.[].id'
 tix ready --explain | jq '.tasks[].task.id'
+tix why "$id" | jq -r '.blockers[] | .readable_tasks[]?'
+tix phase list | jq -r '.items[] | [.id, .path] | @tsv'
 tix read "$id" | jq '.document.acceptance_criteria'
 tix comments "$id" --json | jq '.updates[] | [.sequence,.comment]'
 tix actions list "$id"
 ```
+
+Use `list` for unfinished work and `ready` for dispatch. The ready limit
+accepts 1 through 100. It displays the first matching rows from the current
+server page in their original order. It does not reduce the server scan.
+To continue the ordinary queue, pass the last displayed task path to
+`--after` with the same filters. Workflow queues have separate live claims
+and expiry alerts. The limit only trims ready entries.
+
+The ordinary ready response is an array. Explanations wrap each task
+inside a row in `.tasks`. Each readable prerequisite in a blocker is already an ID string.
+An empty list can mean that access is limited. Inspect the blocker code
+before concluding the task is eligible.
 
 Use `--include-completed` to inspect historical dependencies. Depth one
 shows direct prerequisites. Run `tix graph compare FIRST SECOND` to see each
@@ -366,9 +380,29 @@ Run `tix init --worktree --task ID` with the intended scope and verify
 registration marker between worktrees. Existing registrations based on
 directory creation time continue to work.
 
-Before deleting the linked worktree, revoke its public key with
-`tix subagent revoke WORKTREE_PUBKEY` from the primary checkout using the
-repository signer.
+From the primary checkout, inspect the linked checkout before removing it.
+
+```sh
+tix credentials workspace --workspace /path/to/linked-checkout \
+  --origin "$origin" --project "$project"
+```
+
+Use the linked checkout root. A signing session supplies its project and
+origin, so you can omit both flags there. This reports public registration
+data without opening the worker key. Compare the project, origin and
+public key with the original enrollment.
+Check that no worker, pending delivery, lease or retained slot depends on
+the identity. If ownership is uncertain, preserve the checkout for review.
+Otherwise run `tix subagent revoke WORKTREE_PUBKEY` from the primary
+checkout with the issuer's signer and verify the result before removal.
+This revocation affects the worker's grants and can release leases.
+Use `authority revoke` only for site administration. Inspect public site
+authority outside a signing session with `tix authority status --origin "$origin"`.
+
+Run `tix credentials cleanup-status` from an operator shell outside
+`tix session run` to inspect local cleanup failures. Resolve the reported
+cause before using `tix credentials gc`. Do not delete a replacement
+identity or a retained worker's key by hand.
 
 `tix credentials workspace` reports the origin, project, profile and public
 key of the explicit checkout binding. Use `tix pubkey` to check that the
