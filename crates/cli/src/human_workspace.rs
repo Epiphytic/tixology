@@ -31,7 +31,11 @@ pub enum Error {
     Conflict,
     Missing,
     Storage,
+    NotFound,
+    Capacity,
 }
+
+const MAX_MOUNTS: usize = 128;
 
 fn id(value: &str) -> bool {
     !value.is_empty()
@@ -76,7 +80,12 @@ impl Binding {
         grant: &str,
     ) -> Result<Self, Error> {
         let (origin, _) = canonical_origin(origin).map_err(|_| Error::Invalid)?;
-        if !id(project) || !subtree(path) || !public_key(principal) || !id(grant) {
+        if origin.len() > 512
+            || !id(project)
+            || !subtree(path)
+            || !public_key(principal)
+            || !id(grant)
+        {
             return Err(Error::Invalid);
         }
         Ok(Self {
@@ -104,6 +113,11 @@ impl Binding {
         &self.grant
     }
 
+    /// Key derived data by both the node and the full verified access binding.
+    pub fn read_cache_key(&self, node: &str, path: &str) -> Result<(Self, NodeIdentity), Error> {
+        Ok((self.clone(), self.qualify(node, path)?))
+    }
+
     /// Pin the exact transport target for the H3 custody controller.
     /// The controller must separately verify the mount's grant and principal.
     pub fn custody_project(&self) -> Result<crate::human_custody::Project, Error> {
@@ -123,7 +137,8 @@ impl Binding {
     }
 }
 
-/// Stable remote identity, used for deduplicating views. This conveys no access.
+/// Stable remote identity for deduplicating views. Never use it for authorization
+/// or as a cache key for returned content. Use the full binding for access.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct NodeIdentity {
     origin: String,
@@ -131,15 +146,23 @@ pub struct NodeIdentity {
     node: String,
 }
 
+/// Controller-owned state for authenticated principals. Never hand this
+/// registry or its manifest to an adapter.
 #[derive(Clone, Default)]
 pub struct Workspace {
     mounts: BTreeMap<(String, Branch, String), Binding>,
+    #[cfg(unix)]
+    snapshot: std::cell::RefCell<Option<state::Snapshot>>,
 }
 
 impl Workspace {
     pub fn attach(&mut self, branch: Branch, alias: &str, binding: Binding) -> Result<(), Error> {
         if !id(alias) {
             return Err(Error::Invalid);
+        }
+        // Bound the worst-case serialized manifest below the 512 KiB limit.
+        if self.mounts.len() >= MAX_MOUNTS {
+            return Err(Error::Capacity);
         }
         match self
             .mounts
@@ -169,10 +192,15 @@ impl Workspace {
         if !id(new_alias) {
             return Err(Error::Invalid);
         }
-        let binding = self.resolve(principal, branch, alias)?.clone();
+        self.resolve(principal, branch, alias)?;
         if alias != new_alias {
-            self.attach(branch, new_alias, binding)?;
-            self.detach(principal, branch, alias)?;
+            let source = (principal.into(), branch, alias.into());
+            let target = (principal.into(), branch, new_alias.into());
+            if self.mounts.contains_key(&target) {
+                return Err(Error::Conflict);
+            }
+            let binding = self.mounts.remove(&source).ok_or(Error::Missing)?;
+            self.mounts.insert(target, binding);
         }
         Ok(())
     }
@@ -245,6 +273,10 @@ mod tests {
             shared.qualify("same", "/task/a/sub/"),
             remote.qualify("same", "/task/a/sub/")
         );
+        assert_ne!(
+            shared.read_cache_key("same", "/task/a/sub/"),
+            other.read_cache_key("same", "/task/a/sub/")
+        );
         assert!(shared.qualify("same", "/task/ab/sub/").is_err());
         assert!(
             Binding::new(
@@ -303,5 +335,68 @@ mod tests {
         );
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(matches!(Workspace::reopen(&path), Err(Error::Storage)));
+        assert_eq!(Workspace::default().checkpoint(&path), Err(Error::Storage));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn stale_writer_and_unopened_manifest_cannot_overwrite() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::Builder::new()
+            .permissions(std::fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let path = directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("workspace.json");
+        assert!(matches!(Workspace::reopen(&path), Err(Error::NotFound)));
+        Workspace::default().checkpoint(&path).unwrap();
+        assert_eq!(Workspace::default().checkpoint(&path), Err(Error::Conflict));
+        let mut fresh = Workspace::reopen(&path).unwrap();
+        let stale = Workspace::reopen(&path).unwrap();
+        let principal = "a".repeat(64);
+        let binding = Binding::new(
+            "https://one.test",
+            "shared",
+            "/task/a/",
+            &principal,
+            "grant",
+        )
+        .unwrap();
+        fresh.attach(Branch::Community, "new", binding).unwrap();
+        fresh.checkpoint(&path).unwrap();
+        assert_eq!(stale.checkpoint(&path), Err(Error::Conflict));
+    }
+    #[test]
+    fn mount_capacity_still_permits_rename_and_detach() {
+        let mut workspace = Workspace::default();
+        let principal = "a".repeat(64);
+        let binding = Binding::new(
+            "https://one.test",
+            "shared",
+            "/task/a/",
+            &principal,
+            "grant",
+        )
+        .unwrap();
+        for i in 0..MAX_MOUNTS {
+            workspace
+                .attach(Branch::Personal, &format!("a{i}"), binding.clone())
+                .unwrap();
+        }
+        assert_eq!(
+            workspace.attach(Branch::Personal, "extra", binding.clone()),
+            Err(Error::Capacity)
+        );
+        workspace
+            .rename(&principal, Branch::Personal, "a0", "renamed")
+            .unwrap();
+        workspace
+            .detach(&principal, Branch::Personal, "renamed")
+            .unwrap();
+        workspace
+            .attach(Branch::Personal, "extra", binding)
+            .unwrap();
     }
 }
