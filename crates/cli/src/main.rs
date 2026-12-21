@@ -325,7 +325,15 @@ enum MirrorCommand {
 #[derive(Subcommand)]
 enum PhaseCommand {
     /// List readable registered phases as JSON with .items and .next_after
+    #[command(
+        after_long_help = r#"List phase IDs, then continue using the returned .next_after ID.
+  tix phase list --json | jq -r '.items[].id'
+  tix phase list --after release"#
+    )]
     List {
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
         /// Continue after the returned phase ID
         #[arg(long)]
         after: Option<String>,
@@ -429,7 +437,7 @@ enum Command {
     Search(knowledge::Search),
     /// List readable tickets with filters and JSON fields .items and .total
     #[command(
-        after_help = "--json response fields:\n  items        Readable tickets on this page.\n  next_cursor  Opaque token for the next page, or null on the last page.\n  total        Count of all readable matches before pagination, across all pages.\n\nPass next_cursor to --cursor with the same filters and signer. The count can change if the matching tickets change."
+        after_help = "--json response fields:\n  items        Readable tickets on this page.\n  next_cursor  Opaque token for the next page, or null on the last page.\n  total        Count of all readable matches before pagination, across all pages.\n\nPass next_cursor to --cursor with the same filters and signer. The count can change if the matching tickets change.\n  tix list --json | jq -r '.items[].id'"
     )]
     List(knowledge::List),
     /// Find ranked duplicate ticket candidates
@@ -661,8 +669,17 @@ produce draft JSON. Use tix add to create a task."#)]
     /// to check a known tix when it is absent from the queue.
     #[command(after_long_help = r#"List ordinary ready IDs.
   tix ready --json | jq -r '.[].id'
-The ordinary result is an array. Explanations are under .tasks.
+The ordinary result is an array. Explanations are under .tasks, with each
+ticket under .task. Workflow queues also put ready entries under .tasks.
   tix ready --json --explain | jq '.tasks[]'
+For the general ticket inventory, use:
+  tix list --json | jq '.items'
+
+--limit shows the first N ready entries returned by the server.
+Workflow live claims and expiry alerts are shown separately. For the
+ordinary queue, continue with the last displayed task path and the same
+filters. Use .path for the ordinary array or .tasks[].task.path with --explain.
+  tix ready --limit 10 --after /task/example/
 
 Select by the local platform or supply explicit public labels.
   tix ready --discover-worker-capabilities
@@ -676,7 +693,10 @@ Mandatory requirements still require a trusted session attestation."#)]
         /// Print JSON (the default).
         #[arg(long)]
         json: bool,
-        /// Resume the legacy queue after this task path
+        /// Show the first N ready entries from the server-ordered page
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+        limit: Option<u16>,
+        /// Continue the ordinary queue after the last displayed canonical task path
         #[arg(long, conflicts_with = "stage")]
         after: Option<String>,
         /// Include dispatch eligibility and next action
@@ -706,6 +726,10 @@ Mandatory requirements still require a trusted session attestation."#)]
     /// Explain why a task can or cannot be dispatched
     #[command(after_long_help = r#"Read ordinary dispatch blockers.
   tix why TICKET_ID --json | jq '.blockers'
+  tix why TICKET_ID --json | jq -r '.blockers[] | select(.code == "task_prerequisite") | .readable_tasks[]'
+
+.readable_tasks contains only prerequisite IDs you can read. An empty list
+can mean that none of the prerequisites are readable.
 
 Check a mismatch against reviewed public labels.
   tix why TICKET_ID --worker-capabilities '{"host.os":"macos","project.renderer":"metal"}'
@@ -1084,7 +1108,7 @@ impl Command {
                 unreachable!("task command uses a signed dispatcher")
             }
             Self::Accept(args) => args.request()?,
-            Self::Phase(PhaseCommand::List { after }) => {
+            Self::Phase(PhaseCommand::List { after, .. }) => {
                 let route = if let Some(after) = after {
                     validate_id(&after)?;
                     format!("/phases?after={after}")
@@ -1939,7 +1963,7 @@ fn send(
     url: Url,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
-    send_with_readback(request, url, credentials, None)
+    send_with_readback(request, url, credentials, None, None)
 }
 
 fn send_with_readback(
@@ -1947,6 +1971,7 @@ fn send_with_readback(
     url: Url,
     credentials: &Credentials,
     workflow_status_task: Option<&str>,
+    ready_limit: Option<u16>,
 ) -> std::result::Result<(), CliError> {
     let mut signed_headers = None;
     let mut exchange = |request: &Request, url: &Url, deadline, retrying| {
@@ -1977,17 +2002,40 @@ fn send_with_readback(
     {
         execution_trace::task_response(kind, &value);
     }
+    let limited = ready_limit
+        .map(|limit| limit_ready_body(&body, limit))
+        .transpose()?
+        .flatten()
+        .map(Zeroizing::new);
+    let body = limited.as_deref().map_or(body.as_slice(), Vec::as_slice);
     let mut output = io::stdout().lock();
-    output.write_all(&body).map_err(unknown_outcome)?;
+    output.write_all(body).map_err(unknown_outcome)?;
     if !body.is_empty() && !body.ends_with(b"\n") {
         output.write_all(b"\n").map_err(unknown_outcome)?;
     }
     output.flush().map_err(unknown_outcome)?;
     if let Some(task) = workflow_status_task {
         drop(output);
-        workflow_status::explain(task, &body);
+        workflow_status::explain(task, body);
     }
     Ok(())
+}
+
+fn limit_ready_body(body: &[u8], limit: u16) -> std::result::Result<Option<Vec<u8>>, CliError> {
+    let mut value: Value = serde_json::from_slice(body).map_err(failure)?;
+    let entries = match &mut value {
+        Value::Array(entries) => entries,
+        Value::Object(fields) => fields
+            .get_mut("tasks")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| failure("ready response lacks a tasks array"))?,
+        _ => return Err(failure("invalid ready response")),
+    };
+    if entries.len() <= usize::from(limit) {
+        return Ok(None);
+    }
+    entries.truncate(usize::from(limit));
+    serde_json::to_vec(&value).map(Some).map_err(failure)
 }
 
 // Spool exports so a failed transfer can be replayed without emitting a
@@ -2912,12 +2960,22 @@ fn run(
         Command::Workflow(WorkflowCommand::Status { id }) => Some(id.clone()),
         _ => None,
     };
+    let ready_limit = match &command {
+        Command::Ready { limit, .. } => *limit,
+        _ => None,
+    };
     let request = command.request(&credentials).map_err(input_error)?;
     let url = request.url(&origin, &project).map_err(input_error)?;
     if is_watch {
         watch(request, url, &credentials)
     } else {
-        send_with_readback(request, url, &credentials, workflow_status_task.as_deref())
+        send_with_readback(
+            request,
+            url,
+            &credentials,
+            workflow_status_task.as_deref(),
+            ready_limit,
+        )
     }
 }
 
