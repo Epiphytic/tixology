@@ -406,7 +406,10 @@ process and start through the enrolled launcher.
 
 For supported invocations, the launcher presents the existing canonical Git
 checkout as a local marketplace within the process. This also applies to
-an installed canonical plugin before you stage the first release. This prevents native
+an installed canonical plugin before you stage the first release.
+Supervised pool workers can use the documented builder permissions, network
+proxy and shell environment settings with the release selector. Arbitrary
+configuration overrides remain outside fresh release selection. This prevents native
 discovery from refreshing that Git source and replacing its existing cache
 while older sessions use it. The configured marketplace source stays
 unchanged. An operator pin or customized source pauses fresh selection.

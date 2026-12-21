@@ -37,10 +37,10 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.registry.session_receipt.return_value = self.selection.receipt
         self.native = Mock(return_value=True)
 
-    def choose(self, args, *, allow_fresh=True):
+    def choose(self, args, *, allow_fresh=True, managed_worker=False):
         return self.launch.select_launch(
             ["codex", *args], self.env, self.scope, registry=self.registry,
-            version=lambda *_: "0.177.4", review=self.native, allow_fresh=allow_fresh,
+            version=lambda *_: "0.177.4", review=self.native, allow_fresh=allow_fresh, managed_worker=managed_worker,
         )
 
     def test_scoped_signer_and_optional_origin_slash(self):
@@ -152,6 +152,22 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.assertEqual(self.choose(["test"]).command, ["codex", *override, "--no-daemon", "test"])
         self.assertEqual(config.read_text(), original)
         self.registry.reserve.assert_not_called()
+
+    def test_managed_builder_profile_selects_reviewed_release_without_config_override(self):
+        args = ["exec", "-m", "gpt-6.2-sol", "--enable", "network_proxy",
+                "-c", 'default_permissions="builder"',
+                "-c", 'permissions.builder.extends=":workspace"',
+                "-c", 'permissions.builder.filesystem={ "/tmp/fixture.lock" = "write" }',
+                "-c", 'permissions.builder.network.enabled=true',
+                "-c", 'shell_environment_policy.include_only=["PATH"]', "test"]
+        self.assertIsNone(self.choose(args).selection)
+        for extra in (["-c", 'plugins.agent-turn@tixology.enabled=false'],
+                      ["--enable", "plugins"], ["-c", 'marketplaces.tixology.ref="operator"']):
+            self.assertIsNone(self.choose(args[:-1] + extra + ["test"], managed_worker=True).selection)
+        self.registry.reserve.assert_not_called()
+        selected = self.choose(args, managed_worker=True)
+        self.assertEqual(selected.command, ["codex", *self.selection.options, *args])
+        self.native.assert_called_once()
 
     def test_unsupported_and_retained_context_do_not_reserve(self):
         for args, allowed in ((["--profile", "operator"], True),

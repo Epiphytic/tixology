@@ -41,7 +41,17 @@ def codex_home(env):
     return Path(env.get("CODEX_HOME") or Path(env.get("HOME", str(Path.home()))) / ".codex").resolve()
 
 
-def mode(args):
+BUILDER_KEYS = {
+    "default_permissions", "permissions.builder.extends", "permissions.builder.filesystem",
+    "permissions.builder.network.enabled", "permissions.builder.network.mode",
+    "permissions.builder.network.enable_socks5", "permissions.builder.network.unix_sockets",
+    "permissions.builder.network.dangerously_allow_all_unix_sockets",
+    "permissions.builder.network.domains", "shell_environment_policy.inherit",
+    "shell_environment_policy.include_only",
+}
+
+
+def mode(args, *, managed_worker=False):
     """Only accept fresh local UI/exec and explicit local resume forms."""
     frontend = None
     interactive = True
@@ -53,7 +63,19 @@ def mode(args):
         index += 1
         if argument == "--":
             return True, exact, interactive
-        if option in VALUE_OPTIONS:
+        if managed_worker and frontend == "exec" and option in ("-c", "--config", "--enable"):
+            # The documented pool profile configures the sandbox, never the marketplace.
+            if not sep:
+                if index == len(args):
+                    return False, None, False
+                value = args[index]
+                index += 1
+            if option == "--enable":
+                if value != "network_proxy":
+                    return False, None, False
+            elif "=" not in value or value.partition("=")[0] not in BUILDER_KEYS:
+                return False, None, False
+        elif option in VALUE_OPTIONS:
             if not sep:
                 if index == len(args) or args[index].startswith("-"):
                     return False, exact, interactive
@@ -219,7 +241,7 @@ def marketplace_guard(home):
 
 
 def select_launch(command, env, scope, *, registry=None, version=running_version,
-                  review=review_native, allow_fresh=True):
+                  review=review_native, allow_fresh=True, managed_worker=False):
     child_env = {key: value for key, value in env.items() if key not in (REFERENCE, HOOK_SOURCE, WORKSPACE, PREVIOUS)}
     pin = child_env.pop("TIXOLOGY_CODEX_RELEASE_PIN", None)
     if Path(command[0]).name != "codex":
@@ -229,7 +251,7 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     home = codex_home(env)
     original = Launch(command, child_env, home)
     if pin is not None:
-        eligible, exact, _ = mode(command[1:])
+        eligible, exact, _ = mode(command[1:], managed_worker=managed_worker)
         if (not eligible or exact or not allow_fresh or env.get(REFERENCE)
                 or env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
                 or not (home / "tixology-releases").is_dir()):
@@ -239,7 +261,7 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     staged = (home / "tixology-releases").is_dir()
     if not staged and not (home / "plugins/cache/tixology/agent-turn").is_dir():
         return original
-    eligible, exact, interactive = mode(command[1:])
+    eligible, exact, interactive = mode(command[1:], managed_worker=managed_worker)
     if not exact and (not eligible or env.get(REFERENCE)):
         return original
     registry = (registry or release_registry()) if staged else None
