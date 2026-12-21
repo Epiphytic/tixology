@@ -60,6 +60,18 @@ class Provider(BaseHTTPRequestHandler):
         self.server.observed = True
 
 
+def receipt(request, result):
+    for field in ("generation", "digest", "engine", "model"):
+        if result[field] != request[field]:
+            raise ValueError("unbound receipt")
+    session, turn = result["startup"]["session"], result["completion"]["turn"]
+    if (not session or not turn or result["pid"] <= 0
+            or result["completion"]["session"] != session
+            or result["handoff"] != {"session": session, "turn": turn, "status": "completed"}):
+        raise ValueError("unsettled handoff")
+    return {"engine": request["engine"], "pid": result["pid"], "session": session, "turn": turn}
+
+
 def main():
     tag = sys.stdin.buffer.read(64).decode().strip()
     if tag not in TAGS or sys.argv[1:] != [f"{TAGS.index(tag) + 1:064x}", "worktree"]:
@@ -73,15 +85,18 @@ def main():
         server.marker = f"warm-ticket-{tag}"
         server.rejected = server.observed = False
         threading.Thread(target=server.serve_forever, daemon=True).start()
+        request = {"generation": TAGS.index(tag) + 1, "digest": sys.argv[1],
+                   "engine": server.engine, "prompt": server.marker,
+                   "model": "synthetic" if server.engine == "opencode" else "gpt-6.2"}
         try:
             result = subprocess.run(
-                ["/usr/local/bin/warm_probe", server.engine, str(server.server_port), server.marker],
-                check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, timeout=60)
+                ["/usr/local/bin/warm_probe", "--assignment", str(server.server_port)],
+                check=True, input=json.dumps(request).encode(), stdout=subprocess.PIPE, timeout=60)
         finally:
             server.shutdown()
         if not server.observed or server.rejected:
             raise ValueError("missing or unexpected loopback request")
-        print(json.dumps(json.loads(result.stdout)))
+        print(json.dumps(receipt(request, json.loads(result.stdout))))
 
 
 if __name__ == "__main__":

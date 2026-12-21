@@ -1,9 +1,20 @@
 """Exercise the offline warm-container model fixture."""
 import unittest
-from warm_fixture import response
+from warm_fixture import response, receipt
 
 
 class WarmFixture(unittest.TestCase):
+    def test_mismatched_handoff(self):
+        request = {"engine": "codex", "generation": 1, "model": "gpt-6.2", "digest": "a" * 64}
+        result = request | {"pid": 2, "startup": {"session": "s"},
+                            "completion": {"session": "s", "turn": "t"},
+                            "handoff": {"session": "s", "turn": "other", "status": "completed"}}
+        with self.assertRaises(ValueError):
+            receipt(request, result)
+        result["handoff"]["turn"] = "t"
+        self.assertEqual(receipt(request, result),
+                         {"engine": "codex", "pid": 2, "session": "s", "turn": "t"})
+
     def test_codex(self):
         wire = response("codex", "/v1/responses", {"input": ["current"]}, "current")
         self.assertIn(b"response.output_item.done", wire)
