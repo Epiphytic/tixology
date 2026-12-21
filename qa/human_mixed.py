@@ -8,7 +8,6 @@ import os
 
 from run import ROOT, native, worker
 from signing import build_signer
-from test_lifecycle_admission_rollback import project_snapshot
 from test_lifecycle_staged_admission import BINDING_ENV, qualification_worker_config
 from workflow_lifecycle_first_event import QUALIFICATION
 from workflow_approval_enabled_lifecycle import (
@@ -56,9 +55,9 @@ def exercise(send, state, *, expire=False):
             if expire:
                 assert expiry is not None and time() < expiry
                 sleep(max(0, expiry - time()) + .15)
-                before = project_snapshot(state)
+                before = send("GET", WORKFLOW, raw=True)
                 send(method, route, payload, actor=actor, status=403)
-                assert project_snapshot(state) == before
+                assert send("GET", WORKFLOW, raw=True) == before
                 raise ExpiryProven
         return send(method, route, payload, actor=actor, status=status, raw=raw)
 
