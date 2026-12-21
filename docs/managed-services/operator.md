@@ -92,6 +92,18 @@ compatibility checks. Use `below_min` to spot a warm capacity shortfall and
 `cleanup_pending` and `draining` to investigate stalled turnover. Verify the
 exact generation and cleanup evidence before retiring capacity.
 
+A failed preflight leaves the queue head in place. Supply compatible capacity
+or resolve that ticket through the normal queue controls. If a concurrent
+reservation takes the slot after pickup, the supervisor holds the claim for
+reconciliation. Check custody before retrying. Run reconciliation regularly
+so idle time and drain decisions reflect completed cleanup.
+
+Before a downgrade, stop admission, set both warm limits to zero and finish
+all active assignments and drains with verified disposal. Keep the ledger
+and its matching supervisor together for recovery. Older supervisors cannot
+read a placement-enabled registry. Never edit out the placement state or
+restore an older snapshot over live assignments.
+
 ## Control an enrolled host
 
 Obtain separate signed controls from the lifecycle operator. Bind each to the
