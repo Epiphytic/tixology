@@ -3504,13 +3504,15 @@ tx:distinguishInstalledAndCandidateRecovery a tx:Decision ;
 
 tx:history tx:includes tx:managedPoolUpdateChange .
 
-tx:managedPoolUpdateChange a tx:Change ;
-    rdfs:label "Drain and restart managed workers on update" ;
+tx:managedPoolUpdateChange a tx:PullRequest ;
+    rdfs:label "feat(agents): drain and restart worker pools on update" ;
+    tx:number 622 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/622> ;
     tx:workItem "pool-update-taints" ;
     tx:follows tx:phaseRelease1471 ;
     tx:affects tx:managedPoolUpdate, tx:supervisedWorkerLoop, tx:nativePoolQuickStart, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Add automatic update detection, slot and pool drain requests, emergency interruption and ticket accounting across restarts to agent-turn 0.34.0. Document enrollment, preflight retry and interrupted claim recovery. Register the launcher in the operating inventory and the rollout tests in unit-tests. Reconcile the merge of PR 621 and the v1.47.1 release in both graphs." ;
-    tx:verification "Ten pool rollout tests passed, including explicit checkpoint recovery authority and group shutdown on an invalid restart request. The launcher inventory check passed after registering the new entry point. The retained admission suite passed 23 tests with three skipped. With a disposable 0.34.0 marketplace plugin the two launcher cases verified delivery before restart with distinct worker PIDs and a retained binding without delivery after interrupting a TERM-resistant host at its ticket limit." ;
+    tx:verification "The final rerun passed 127 launcher tests and ten pool rollout tests, including explicit checkpoint recovery authority and group shutdown on an invalid restart request. The launcher inventory check passed after registering the new entry point. The retained admission suite passed 23 tests with three skipped. With a disposable 0.34.0 marketplace plugin the two launcher cases verified delivery before restart with distinct worker PIDs and a retained binding without delivery after interrupting a TERM-resistant host at its ticket limit." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/qa/test_pool_rollout.py>,
         <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/integrations/agent-turn/plugin.json>,
