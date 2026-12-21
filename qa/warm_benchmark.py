@@ -80,6 +80,7 @@ def verify_run(rows):
             end, = records("teardown")
             shared = setup["guest_boot_ms"] + setup["prepare_ms"] + end["cleanup_ms"]
             summary["setup_download_bytes"] = setup["downloads_bytes"]
+        elapsed = sum(r["elapsed_ms"] for r in records("sample"))
         if mode in {"process", "worktree"}:
             start, = records("warmup")
             batch, = records("batch")
@@ -87,9 +88,13 @@ def verify_run(rows):
                 raise ValueError("inconsistent batch")
             shared += start["startup_ms"]
             summary["slots"] = start["slots"]
-            summary["batch_ms"] = batch["elapsed_ms"]
+            elapsed = batch["elapsed_ms"]
+            if elapsed <= 0 or not isfinite(elapsed):
+                raise ValueError("invalid batch duration")
+            summary["batch_ms"] = elapsed
+            summary["tickets_per_second"] = 20_000 / elapsed
         summary["shared_ms"] = shared
-        summary["amortized_ms"] = (shared + sum(r["elapsed_ms"] for r in records("sample"))) / 20
+        summary["amortized_ms"] = (shared + elapsed) / 20
     return report
 
 

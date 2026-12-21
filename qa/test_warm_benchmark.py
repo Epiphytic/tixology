@@ -30,9 +30,17 @@ class Benchmark(unittest.TestCase):
             data.append(dict(kind="batch", mode=mode, count=20, slots=1, elapsed_ms=500))
         report = verify_run(data + samples())
         self.assertEqual(report["vm"]["cache_hits"], 0)
-        self.assertEqual(report["process"]["amortized_ms"], 18.5)
+        self.assertEqual(report["process"]["amortized_ms"], 31)
         self.assertEqual(report["container"]["amortized_ms"], 17.5)
         self.assertEqual(report["process"]["setup_download_bytes"], 12)
+        for row in data:
+            if row["mode"] == "worktree" and "slots" in row:
+                row["slots"] = 2
+                row["elapsed_ms"] = 150
+        parallel = verify_run(data + samples())["worktree"]
+        self.assertEqual(parallel["amortized_ms"], 13.5)
+        self.assertEqual(parallel["elapsed_ms"]["p95"], 21)
+        self.assertAlmostEqual(parallel["tickets_per_second"], 20_000 / 150)
         for invalid in (data[:3] + data[4:], data[:-1], data + data[:1]):
             with self.assertRaises(ValueError):
                 verify_run(invalid + samples())
