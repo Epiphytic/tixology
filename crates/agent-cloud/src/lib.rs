@@ -1,5 +1,6 @@
 //! Direct instance API operations for the managed capacity ledger.
 
+pub mod budget;
 mod evidence;
 
 use std::{
@@ -97,9 +98,11 @@ impl Definition {
     }
 }
 
+const MAX_IDENTIFIER_BYTES: usize = 128;
+
 fn identifier(value: &str) -> bool {
     !value.is_empty()
-        && value.len() <= 128
+        && value.len() <= MAX_IDENTIFIER_BYTES
         && value
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))

@@ -646,7 +646,39 @@ tx:managedModelSessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
+tx:managedGuestBootstrap a tx:Capability ;
+    rdfs:label "Verify a worker image and enroll a newly created guest once" ;
+    tx:partOf tx:managedCapacityProviders ;
+    rdfs:seeAlso tx:managedLimaTransport, tx:managedCloudInstances ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/elastic-worker.md> ;
+    rdfs:comment "Build the probe and bootstrap from locked sources. Require an independently approved manifest digest and verify the matching controller, archive and components before boot. Generate a fresh guest key in private tmpfs inside a read-only container with only loopback networking. Keep the controller key outside the guest." ;
+    rdfs:comment "Package a Linux ARM64 simulator image with an attested Tix binary, a bootstrap executable and the warm runtime. Record image and component digests. Reject duplicate and unsafe archive paths, forbidden local state, missing components and mismatched executable hashes." ;
+    rdfs:comment "Use an authenticated launch channel to bind a signed controller challenge to a distinct guest key, provider allocation and generation, resource, image, runtime, components and capabilities. Check installed components and consume the guest response opportunity before emitting signed readiness. Require separate authorization to enroll through the provider ledger. Accept initial enrollment only for a newly created allocation without prior enrollment. Keep renewal separate." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/build_elastic_image.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/elastic_image.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-bootstrap/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-bootstrap/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/operations.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_elastic_image.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/elastic_guest.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-bootstrap/tests/bootstrap.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-bootstrap/tests/cli.rs> .
+
+tx:managedSimulatorBudget a tx:Capability ;
+    rdfs:label "Limit simulated launches and reconcile expired instances" ;
+    tx:partOf tx:managedCloudInstances ;
+    rdfs:comment "Initialize SQLite in private staging, checkpoint and sync before publication, reject existing database sidecars and never overwrite an existing ledger. Retain terminal tokens for replay checks. Limit each ledger to 16,384 distinct tokens and 16 MiB of serialized state. Before admission reserve space for maximum remaining instance identifiers, timestamps and cost settlements." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/budget.rs> ;
+    rdfs:comment "Use a durable SQLite ledger for the dev-simulator account with egress disabled and resizing forbidden. Require the pinned owner and policy. Enforce concurrent capacity, daily infrastructure and model budgets, a per-launch model limit and a kill switch before launch. Activity can refresh the idle deadline only within the absolute lifetime." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/README.md#qualify-a-development-worker-without-a-provider-account> ;
+    rdfs:comment "Check the simulator adapter policy digest before launch or sweep. Keep the provisioner separate from each guest key. Reserve both costs before dispatch and recheck limits, expiry and the kill switch at dispatch. Reconcile an existing token without issuing a second create. Carry unsettled costs across UTC midnight and accept actual costs only after terminal evidence. Preserve late overages." ;
+    rdfs:comment "Sweep expired or killed reservations independently. Resolve a lost creation response by exact token. Require evidence of nonexecution and current absence or confirmed deletion. Only delete a drained instance matching the recorded immutable identity and owner. Hold capacity on uncertain outcomes, foreign identities and incomplete drains." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/budget/sweep.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/budget.rs> .
+
 tx:managedCloudInstances a tx:Capability ;
+    rdfs:seeAlso tx:managedSimulatorBudget, tx:managedGuestBootstrap ;
     rdfs:comment "Cloud reservation rejects a size outside the approved machine set. If a caller reserves directly through the ledger, provisioning still rejects that size before dispatch. The unused reservation remains cancellable." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional/cloud.rs> ;
@@ -779,6 +811,7 @@ tx:managedTerraformPlans a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:seeAlso tx:managedGuestBootstrap, tx:managedSimulatorBudget ;
     rdfs:seeAlso tx:managedLimaTransport, tx:managedEnvironmentRegistry ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/provider-conformance.md> ;
     rdfs:comment "Static capacity works without optional adapters. In the combined fixture each managed provider advertises create and destroy only. On one ledger with all four adapters, prefer an eligible idle permanent host and preserve its reservation during unrelated recovery. After cancellation and restart, reconcile each pending operation without repeating a mutation. Require cleanup of a late resource and refuse its enrollment." ;

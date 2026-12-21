@@ -1270,3 +1270,44 @@ tx:separateSharedCostsFromTaskLatency a tx:Decision ;
     tx:affects tx:managedIsolationBenchmark ;
     rdfs:comment "Guest boot and preparation recur at different rates across isolation modes. Retain shared costs for amortized comparisons and report warm batch wall time separately because two tasks can overlap. Require matching outputs before comparing costs." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/0f86d88a5d55cab6b0b68f8a7bfea251084c6b72/qa/warm_benchmark.py> .
+
+tx:history tx:includes tx:elasticGuestControlsChange .
+
+tx:elasticGuestControlsChange a tx:PullRequest ;
+    rdfs:label "feat(agents): verify disposable worker images and limit simulated spend" ;
+    tx:number 593 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/593> ;
+    tx:workItem "plan-04b99fa9edb70e26d70125f2eec5c8f442196b0c8f836cf1251a69316c2bdc0f", "plan-49e800b9a1b43b0d67b15ae1065f75f539d544a05f3e81508e4143a6cdd237c0" ;
+    tx:follows tx:phaseRelease1460 ;
+    tx:affects tx:managedGuestBootstrap, tx:managedSimulatorBudget, tx:managedCloudInstances, tx:managedCapacityProviders, tx:repositoryOntologies ;
+    rdfs:comment "Package and inspect a Linux ARM64 worker image, bind signed readiness to the reviewed launch and enforce initial enrollment in the provider ledger. Add simulator budget reservations, cost tracking and independent expiry reconciliation. Publish the initialized ledger atomically and reject reservations that could prevent later settlement. Update both graphs and record the merge of PR 592." ;
+    tx:verification "Three bootstrap tests, 18 provider tests, 20 cloud tests, four Python tests and Clippy passed. After the storage limit fix, the release profile took 4.844 seconds for 128 simulated admissions, expiry and final spend transitions. A real Lima guest verified signed readiness in a container with only loopback networking, refused a second response and completed exact cleanup. The build script reproduced the identical archive with SHA-256 992e04edbc50cb1595527d2bee8cc5009ff239063eb18b0df524b59e3e24641f. Separate tests exercised the signed provider enrollment transaction. No live cloud provider was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e5cab695f7c1460ffd15a61a0392b28148b61a80/crates/agent-bootstrap/tests/bootstrap.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d86bb7308274f6f7c1a82a8e853063a10ff61dba/qa/test_elastic_image.py>,
+        <https://github.com/Epiphytic/tixology/blob/addb52c468316a31c50394741e76a2d51173ffda/crates/agent-cloud/tests/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/52404e650cc48fc093a36ed38bf1ea93ded20eb4/docs/managed-services/elastic-worker.md>,
+        <https://github.com/Epiphytic/tixology/blob/af0b01da5ad3ea2a9262ee39b6e07090c3ad405a/qa/build_elastic_image.sh>,
+        <https://github.com/Epiphytic/tixology/blob/d86bb7308274f6f7c1a82a8e853063a10ff61dba/qa/elastic_guest.py> .
+
+tx:separateInitialGuestEnrollment a tx:Decision ;
+    rdfs:label "Require fresh provider authority for initial guest enrollment" ;
+    tx:recordedIn tx:elasticGuestControlsChange ;
+    tx:affects tx:managedGuestBootstrap, tx:managedCapacityProviders ;
+    rdfs:comment "A guest can demonstrate possession of its key before the controller accepts it. Consume the one-time response locally and check initial enrollment atomically in the provider ledger so an existing enrollment cannot be renewed by replaying bootstrap." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e5cab695f7c1460ffd15a61a0392b28148b61a80/crates/agent-bootstrap/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e5cab695f7c1460ffd15a61a0392b28148b61a80/crates/agent-provider/src/operations.rs> .
+
+tx:holdSimulatorCostsUntilSettlement a tx:Decision ;
+    rdfs:label "Retain unresolved simulator costs across day boundaries" ;
+    tx:recordedIn tx:elasticGuestControlsChange ;
+    tx:affects tx:managedSimulatorBudget ;
+    rdfs:comment "Expiry and a kill request can race with provisioning. Reconcile exact receipts after the clock advances, retain outstanding reservations and record final costs only after terminal evidence. This preserves late overages for subsequent admission checks." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d86bb7308274f6f7c1a82a8e853063a10ff61dba/crates/agent-cloud/src/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d86bb7308274f6f7c1a82a8e853063a10ff61dba/crates/agent-cloud/src/budget/sweep.rs> .
+
+tx:reserveSimulatorSettlementSpace a tx:Decision ;
+    rdfs:label "Reserve storage for settlement before accepting a launch" ;
+    tx:recordedIn tx:elasticGuestControlsChange ;
+    tx:affects tx:managedSimulatorBudget ;
+    rdfs:comment "A reservation can grow when the instance identifier and final costs arrive. Check the largest remaining serialized state at admission so an accepted launch can still settle at the storage limit." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/addb52c468316a31c50394741e76a2d51173ffda/crates/agent-cloud/src/budget.rs> .
