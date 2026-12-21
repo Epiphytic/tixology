@@ -76,6 +76,7 @@ example, this template requires a fresh worktree for trusted project work.
 {"version": 1, "minimum": "worktree", "allow_sequential_checkout": false}
 ```
 
+See [local configuration and measurements](warm-capacity.md).
 Call `AssignmentPolicy::resolve` before allocation. Supply the template,
 the operator, worker and secret restrictions, the accepted task requirements,
 the trust relationship and the supported isolation levels. The strongest

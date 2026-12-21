@@ -69,3 +69,56 @@ matching supervisor available for recovery.
    Verify disposal by generation before retiring each environment. Keep
    ambiguous resources fenced until independently reconciled. For rollback
    to a legacy supervisor use a separate ledger and a new identity.
+
+## Repeat the local benchmark
+
+Use Apple Silicon with Lima 2.3.0, VZ, a cached Debian ARM64 cloud image
+and outbound access to the guest package mirrors during preparation. Use
+an account permitted to boot disposable VMs. From the repository root,
+set `TIX_TEST_LIMA_IMAGE` to the absolute path of the image, then run this
+Bash script. Each command creates its own private Lima directory. The test
+checks exact disposal before deleting that directory. On failure retain the
+log and reconcile the printed directory before retrying. Keep failed runs
+out of the comparison.
+
+```bash
+set -euo pipefail
+export TIX_TEST_LIMA_IMAGE
+export TIX_TEST_LIMACTL="$(command -v limactl)"
+digest=178e4a70e7a35e1dc7f3b5c319fb30dea8878a948d0ae7447756597871f12b7c
+printf '%s  %s\n' "$digest" "$TIX_TEST_LIMA_IMAGE" | shasum -a 256 -c -
+mkdir -p qa/target
+logs=$(mktemp -d qa/target/qualification.XXXXXXXX)
+for arm in vm container process worktree parallel
+do
+  mode=$arm
+  slots=1
+  if [[ $arm == parallel ]]; then mode=worktree; slots=2; fi
+  TIX_TEST_BENCH_MODE="$mode" TIX_TEST_BENCH_SLOTS="$slots" \
+    TIX_TEST_BENCH_START=1 TIX_TEST_BENCH_COUNT=20 \
+    cargo test --locked --manifest-path crates/agent-localvm/Cargo.toml \
+      --lib qualification_offline_isolation_modes -- --ignored --nocapture \
+      2>&1 | tee "$logs/$arm.log"
+done
+for variant in worktree parallel
+do
+  python3 -B qa/warm_benchmark.py "$logs"/{vm,container,process}.log "$logs/$variant.log"
+done
+```
+
+Each task writes a numbered input, copies it eight times and verifies its
+SHA-256 digest. The runner checks an empty home and temporary directory and
+writes a synthetic marker. Warm assignments also test generation replay
+after completion. The worktree runner creates and removes a detached checkout
+at the pinned fixture commit. This measures local orchestration and filesystem
+work. It excludes model latency, remote Tix calls and protected credentials.
+
+Each guest has 2 vCPUs, 1024 MiB of memory and an 8192 MiB disk. One slot
+receives 1.5 CPUs and 768 MiB. Two slots receive 0.75 CPU and 384 MiB each.
+The VM baseline runs the workload directly in each new guest. Other modes
+share one guest per arm. A fresh container uses the preloaded image for each
+task. Process and worktree modes reuse the same container per slot and start
+a new process each time. A cache hit here means another assignment already
+used that warm slot. Package downloads during preparation are reported
+separately from guest network traffic. The guest uses trusted NAT. Only
+the containers have networking disabled.
