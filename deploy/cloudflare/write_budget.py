@@ -119,11 +119,11 @@ def report(d, now, allowance, thresholds, hourly):
         estimated_overage_usd=None,
         projected_overage_usd=None,
     )
-    if not 0 <= now - d["asof"] <= 1800 or (
-        "last_bucket" in d
-        and (not d["last_bucket"] or now - stamp(d["last_bucket"]) > 1800)
-    ):
+    if not 0 <= now - d["asof"] <= 1800:
         return dict(result, alerts=["stale"])
+    idle = "last_bucket" in d and (
+        not d["last_bucket"] or now - stamp(d["last_bucket"]) > 1800
+    )
 
     def cost(rows):
         return (max(0, rows - allowance) + 999999) // 1000000
@@ -134,14 +134,20 @@ def report(d, now, allowance, thresholds, hourly):
     alerts = [
         f"threshold-{t}" for t in sorted(set(thresholds)) if used * 100 >= t * allowance
     ]
-    if projected > allowance:
+    if idle:
+        alerts.append("idle-or-stale")
+    if elapsed < 3600:
+        projected = None
+    elif projected > allowance:
         alerts.append("projected")
     if d["rate"] >= hourly:
-        alerts.append("rate")
+        alerts.append(
+            "rate-near-publication" if d.get("near_publication", 0) else "rate"
+        )
     return dict(
         result,
         estimated_overage_usd=cost(used),
-        projected_overage_usd=cost(projected),
+        projected_overage_usd=cost(projected) if projected is not None else None,
         projected_rows=projected,
         alerts=alerts,
     )
@@ -151,9 +157,15 @@ def select(r, previous):
     scope = [
         r[k] for k in ("start", "end", "environment", "name", "namespace", "allowance")
     ]
+    if (
+        not isinstance(previous, dict)
+        or not isinstance(previous.get("seen"), list)
+        or not all(isinstance(x, str) for x in previous["seen"])
+    ):
+        previous = {}
     seen = set(previous["seen"]) if previous.get("scope") == scope else set()
     current = set(r["alerts"])
-    sticky = {x for x in seen if x.startswith("threshold-") or x == "projected"}
+    sticky = {x for x in seen if x.startswith("threshold-")}
     return sorted(current - seen), dict(scope=scope, seen=sorted(sticky | current))
 
 
@@ -198,7 +210,11 @@ def monitor(args):
         r = report(
             usage, now, args.allowance, args.threshold or [70, 90, 100], args.hourly
         )
-        previous = json.loads(path.read_bytes()) if path.exists() else {}
+        try:
+            previous = json.loads(path.read_bytes()) if path.exists() else {}
+        except (ValueError, UnicodeError):
+            previous = {}
+            r["state_warning"] = "unreadable suppression state, alerts rearmed"
         r["new_alerts"], value = select(r, previous)
         print(json.dumps(r, sort_keys=True), flush=True)
         if value != previous:

@@ -42,7 +42,7 @@ class Cost(unittest.TestCase):
         self.assertTrue(select(dict(r, start=1), state)[0])
         self.assertTrue(select(dict(r, environment="prod"), state)[0])
         cleared = select(dict(r, alerts=[]), state)[1]
-        self.assertEqual(select(r, cleared)[0], ["rate"])
+        self.assertEqual(select(r, cleared)[0], ["projected", "rate"])
 
     def test_stale_or_missing(self):
         stale = report(dict(self.data, asof=self.now - 4000), self.now, *self.args)
@@ -105,3 +105,19 @@ class Cost(unittest.TestCase):
                     }
                 }
             )
+
+    def test_idle_scope_keeps_account_alerts(self):
+        r = report(dict(self.data, last_bucket=None, rate=0), self.now, *self.args)
+        self.assertIn("threshold-80", r["alerts"])
+        self.assertIn("idle-or-stale", r["alerts"])
+        recent = report(
+            dict(self.data, start=self.now - 900, near_publication=42000),
+            self.now,
+            *self.args,
+        )
+        self.assertIn("rate-near-publication", recent["alerts"])
+        self.assertIsNone(recent["projected_overage_usd"])
+
+    def test_corrupt_state_rearms_alerts(self):
+        r = report(self.data, self.now, *self.args)
+        self.assertTrue(select(r, ["malformed"])[0])

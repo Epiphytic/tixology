@@ -27,8 +27,8 @@ Run every 15 minutes from an existing operations scheduler. Send standard
 output to a durable local log. Route nonempty `new_alerts` and nonzero
 exit codes through the approved on-call channel. The program sends no
 messages. Keep the state directory private and stable across runs.
-Threshold and projection alerts fire once per cycle and scope. Rate and
-staleness alerts rearm when the condition clears. Verify the namespace
+Threshold alerts fire once per cycle and scope. Projection, rate and
+idle-or-stale alerts rearm when the condition clears. Verify the namespace
 and analytics access on a stale reading. An idle project can also be stale.
 On a burst compare the publication timestamps and check pending imports
 before retrying. Pause discretionary backfills if the account is near
@@ -44,7 +44,7 @@ and returned 2,954 bytes each. The second emitted no new alerts.
 
 The estimate assumes [Workers Paid SQL pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 with 50 million included rows per month and USD 1 per additional million,
-rounded up. The projection extends the observed account rate to the
+rounded up. After one hour, the projection extends the observed account rate to the
 cycle end. This excludes storage, requests, compute, discounts and taxes.
 The monitor does not read invoices and assumes no billing access. Confirm
 the cycle, plan and actual charge with the billing owner. See [analytics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/).
