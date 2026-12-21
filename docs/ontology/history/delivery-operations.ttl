@@ -4220,7 +4220,9 @@ tx:history tx:includes tx:phaseRelease1460 .
 
 tx:phaseRelease1460 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.46.0" ;
-    tx:number 592 ; tx:state "open" ;
+    tx:number 592 ; tx:state "merged" ;
+    tx:mergeCommit commit:601b6b0c2344aa5562e22ca18f0db64c86206ffc ;
+    tx:mergedAt "2026-12-21T01:07:31Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/592> ;
     tx:follows tx:phaseRelease1450AfterEnrollmentRecovery, tx:downstreamPriorityChange, tx:managedIsolationBenchmarkChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
