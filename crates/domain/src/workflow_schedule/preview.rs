@@ -379,7 +379,7 @@ impl Operation<'_> {
         include_scope: bool,
     ) -> Result<Vec<Value>, Failure> {
         let rows = self.query(
-            "SELECT node.id, node.path, node.accepted_at, node.priority, pin.state,
+            concat!("SELECT node.id, node.path, node.accepted_at, node.priority, pin.state,
                     CASE WHEN ?4 THEN node.document ELSE 'null' END AS document,
                     coalesce((SELECT max(recorded_at) FROM workflow_working_role_events WHERE task_id = node.id),
                              (SELECT max(recorded_at) FROM workflow_transition_receipts WHERE task_id = node.id),
@@ -394,7 +394,10 @@ impl Operation<'_> {
              WHERE member.phase_id = ?1 AND node.task_open = 1 AND node.accepted_at IS NOT NULL
                AND (?3 IS NULL OR node.id = ?3)
                AND NOT EXISTS (SELECT 1 FROM task_deferrals d WHERE d.task_id = node.id AND d.deferred_until > ?5)
-             ORDER BY node.path LIMIT ?2",
+             AND ",
+                crate::ticket_fields::planning::executable!("node.document"),
+                " ORDER BY node.path LIMIT ?2"
+            ),
             &[json!(phase), json!(MAX_CANDIDATES + 1), json!(task_filter), json!(u8::from(include_scope)), json!(self.req.now)],
         )?;
         if rows.len() > MAX_CANDIDATES {

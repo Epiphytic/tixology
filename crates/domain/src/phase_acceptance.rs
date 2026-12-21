@@ -32,11 +32,14 @@ pub(super) struct AcceptTask {
 /// its candidate node as n.
 macro_rules! accepted_phase_gate {
     () => {
-        "n.accepted_at IS NOT NULL AND NOT EXISTS (
+        concat!(
+            crate::ticket_fields::planning::executable!("n.document"),
+            " AND n.accepted_at IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM workflow_phase_members member
             JOIN workflow_blocked_phase_edges edge ON edge.consumer_id = member.phase_id
             WHERE member.task_id = n.id
         )"
+        )
     };
 }
 pub(super) use accepted_phase_gate;

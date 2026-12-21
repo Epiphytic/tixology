@@ -491,6 +491,23 @@ fn operator_hint(
                 "Use tix phase list to find registered phase IDs. If the destination is an existing phase, use tix phase append --help to add a task there. For a new phase, choose an available destination.",
             )
         }
+        StatusCode::NOT_FOUND
+            if request.method == Method::GET
+                && matches!(
+                    route,
+                    "/workflow/dispatch"
+                        | "/workflow/dispatch/explain"
+                        | "/workflow/dispatch/blocked"
+                        | "/workflow/dispatch/why"
+                )
+                && response.is_some_and(|body| {
+                    *body == serde_json::json!({"error":"route not found"})
+                }) =>
+        {
+            Some(
+                "The selected stage route requires a server built with workflow-role-preview. On a standard server, inspect the phase with tix phase status ID or list its readable tickets with tix list --phase ID --json.",
+            )
+        }
         StatusCode::NOT_FOUND if route == "/graph/dependencies" => match body() {
             Some(body) if body["task"].is_string() && body["include_completed"] == false => Some(
                 "Pass the native task ID to --task. If the task is completed, retry with --include-completed.",
@@ -541,7 +558,7 @@ fn http_result(
     let parsed = body
         .as_ref()
         .ok()
-        .filter(|_| matches!(status.as_u16(), 403 | 409 | 428))
+        .filter(|_| matches!(status.as_u16(), 403 | 404 | 409 | 428))
         .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok());
     let retained_revision = if status == http::StatusCode::CONFLICT {
         parsed
@@ -913,5 +930,50 @@ fn request_hints_distinguish_approval_routes_and_conflict() {
         operator_hint(&graph, StatusCode::NOT_FOUND, None)
             .unwrap()
             .contains("--include-completed")
+    );
+}
+
+#[test]
+fn dispatch_route_diagnostic_requires_exact_missing_route_and_read() {
+    let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+    let diagnostic = |method, route: &str, message: &str| {
+        let request = Request::new(method, route, None);
+        let response = http::Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(
+                ureq::Body::builder().data(
+                    serde_json::json!({"error":message})
+                        .to_string()
+                        .into_bytes(),
+                ),
+            )
+            .unwrap();
+        let Some(AttemptFailure::Terminal { error, .. }) =
+            http_result(&request, response, &credentials).err()
+        else {
+            panic!("expected terminal HTTP error");
+        };
+        error.1.to_string()
+    };
+    for path in [
+        "/workflow/dispatch",
+        "/workflow/dispatch/explain",
+        "/workflow/dispatch/blocked",
+        "/workflow/dispatch/why",
+    ] {
+        let route = format!("{path}?phase=release&stage=build");
+        let missing = diagnostic(Method::GET, &route, "route not found");
+        assert!(missing.contains("workflow-role-preview"), "{missing}");
+        assert!(missing.contains("tix phase status ID"), "{missing}");
+        assert!(
+            !diagnostic(Method::GET, &route, "phase not found").contains("workflow-role-preview")
+        );
+        assert!(
+            !diagnostic(Method::POST, &route, "route not found").contains("workflow-role-preview")
+        );
+    }
+    assert!(
+        !diagnostic(Method::GET, "/workflow/dispatch/other", "route not found")
+            .contains("workflow-role-preview")
     );
 }

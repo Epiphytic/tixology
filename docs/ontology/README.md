@@ -159,3 +159,49 @@ after which a new stage may collect it.
 Imported owner and path fields remain source data. Tixology derives native tix IDs and paths from the project, destination, source and issue ID. Only Beads `blocks` relationships affect scheduling. A `closed` issue requires `closed_at`. Other source statuses remain in the document and map to an open native tix. An active lease prevents content changes. Under `/history/`, append a new revision as a new Turtle source. An existing history source accepts identical replays and policy skips.
 
 When Tixology has already completed an imported tix, a later closed Beads record can update its fields and preserve its own `closed_at` in the source document. The native completion time remains the time recorded by Tixology. An import that would reopen that native completion returns a conflict.
+
+## Batch Dev publication
+
+Use one trusted coordinator clone and the command in [AGENTS.md](../../AGENTS.md).
+The local Git common directory holds the last verified receipt and a writer
+lock. All linked worktrees of that clone share them. Do not place that
+directory on an untrusted filesystem or enable a second publisher.
+
+Use `tick` after each merge and in the hourly coordinator check. The first
+tick verifies or publishes the current main graphs. Later ticks collect
+first-parent Turtle changes since the verified revision. A release notes
+commit closes the phase. Flush immediately at that boundary, on an explicit
+`flush`, after an interrupted attempt or when the oldest change reaches
+`--max-age` seconds (1 through 86400, default 86400). With hourly checks
+a healthy publisher starts within 25 hours. A stopped coordinator, stale
+clone, unavailable signing session or failed publish can exceed this bound.
+Alert on nonzero exit, a missing hourly check or an overdue status. The
+command does not install a scheduler.
+
+Use `status` with the same options for the verified main SHA in `active`,
+the source IDs and graph digests in `sources`, pending commits in `pending`
+and the oldest age in `age_seconds`. This reports the coordinator receipt.
+It does not query Dev for out-of-band edits. Use `flush` to verify again.
+The publisher uses signed checksums for history, vocabulary and specification.
+The sources can change separately. If an attempt stops or main moves,
+`active` is null until all checks pass. Do not describe the old receipt as
+the current remote state. Fetch main and retry. If a reviewed graph must
+be rolled back, merge its revert through review and flush the new main.
+
+Intermediate history remains in Git. Use the history backfill procedure
+above for an earlier commit that needs an immutable Dev source. The
+source name still uses the merge that last changed the history graph.
+For eight changing merges in a single phase, the coordinator test sends
+one publication instead of eight. At the observed estimate of 295,000
+row writes per full import, that is 295,000 versus 2,360,000 estimated
+writes. This comparison assumes equal import sizes. It excludes readback,
+backfills and savings from incremental reuse.
+
+The status command checks the advertised remote main and needs Git network
+access. During a publication, status and tick can report `busy` without
+starting another writer. A competing explicit flush fails. Check again
+after the writer exits. On a rewritten main or damaged receipt, first stop
+all writers, review the new tip and preserve the coordinator receipt from
+the Git common directory for investigation. Move the old receipt aside
+only after an operator has verified the replacement history. Run `flush`
+and check all three signed results before resuming periodic checks.

@@ -459,7 +459,51 @@ tx:projectEligibilityPolicy a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/eligibility_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/src/execution_capabilities/eligibility.rs> .
 
+tx:taskPlanningMaturity a tx:Capability ;
+    rdfs:label "Require an executable action for tasks with explicit planning maturity" ;
+    tx:partOf tx:typedTicketFields ;
+    rdfs:seeAlso tx:dispatchEligibilityExplanation, tx:phaseAcceptanceGates,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/maturity.md> ;
+    rdfs:comment "The optional planning_maturity object requires version 1, kind and maturity. Outcomes and actions can be captured, unscoped, scoping or scoped. Only actions can be executable. Gate dispatch on executable actions when present and report planning_required for unfinished planning. Tasks without this field retain ordinary dispatch behavior. A captured outcome stays out of ready results and direct claim returns HTTP 409. Once claimed as an executable action, reverting to a captured outcome during the lease returns HTTP 409. Executability leaves acceptance and other prerequisites independent." ;
+    rdfs:comment "Each task has its own planning state. Retain the field on replacement and preserve it when omitted by a Beads refresh. Prevent a return to planning during an active lease, pending detached review or workflow pin." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields/planning.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dispatch_explanation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_schedule/preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_plan.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/planning_maturity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/human_work.py> .
+
+tx:personalEstimatePrivacy a tx:Capability ;
+    rdfs:label "Keep personal estimates local until a selected revision is confirmed" ;
+    tx:partOf tx:sharedHumanWorkEstimates ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/privacy.md> ;
+    rdfs:comment "Use one in-memory estimate map per unlocked profile, keyed by origin, project and task. Planning reads local overrides without enumerating them in JSON. Export, notification, search, log and prompt views copy the original shared task. Clearing the profile invalidates overrides and pending previews." ;
+    rdfs:comment "Preview only explicitly selected ratings. Require a single-use preview matching the task identity, version, current shared estimates and private ratings. Refuse unsupported schemas or existing estimates with other provenance. Confirmation returns the expected version and estimated human_work for a separately authorized revision. It sends no request." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/estimates.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/estimates.test.mjs> .
+
+tx:sharedHumanWorkEstimates a tx:Capability ;
+    rdfs:seeAlso tx:personalEstimatePrivacy ;
+    rdfs:label "Validate shared task estimates for human and agent work" ;
+    tx:partOf tx:typedTicketFields ;
+    rdfs:seeAlso tx:beadsImports, tx:atomicPhasePlans, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/fields.md> ;
+    rdfs:comment "Read optional human_work from legacy and version 1 ticket documents. Require extension version 1 and provenance. Validate bounded effort and reward scores, labels, session duration, explicit time offsets, recurrence and separate cost and return estimates. Distinguish omission, explicit unknowns, zero and empty lists. Keep the original JSON authoritative." ;
+    rdfs:comment "Validate changed estimates during task creation, replacement, typed edits, phase planning and Beads imports. Replace the extension as a whole in typed patches. Reject unsupported versions and unknown keys on changed estimates. Revalidate even an unchanged estimate when the ticket schema changes. Reject unsupported ticket schemas in that case. Preserve opaque data on unrelated edits. All authorized ticket readers can see the estimates. Provenance is declared by the writer. A replacement Beads import removes local estimates when its document omits them. Estimates leave priority, eligibility, enforced deadlines and top-level skill requirements unchanged." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields/human_work.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_plan.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/beads.rs> ;
+    rdfs:comment "Signed reads and JSON-LD neighborhood exports preserve the shared task document alongside legacy tasks without estimates. A stale expected version returns HTTP 409." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_fields/human_work_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/human_work.py> .
+
 tx:typedTicketFields a tx:Capability ;
+    rdfs:seeAlso tx:sharedHumanWorkEstimates, tx:taskPlanningMaturity ;
     rdfs:seeAlso tx:ticketTemplatesAndLint ;
     rdfs:label "Read and propose edits to versioned ticket fields" ;
     rdfs:comment "The typed reader accepts schema version 1 and legacy objects without a version. It distinguishes missing fields from invalid values and preserves text and lists as distinct values. Unsupported versions and non-object documents remain available as raw JSON. The node, work revision and forest RDF JSON literal use the existing document storage.\n\nTicket edit and follow-up proposals accept a ticket_fields patch. The proposal validates the keys and values, rejects typed edits to unsupported versions, and uses the existing external reference validation. A ticket edit records the prior values of patched keys, including explicit null, and omits absent keys. Approval applies only the proposed fields and requested title or description edits under existing scope and base-version checks. Date and relation fields describe the work.\n\nTask documents can include execution_requirements. Validate new and changed requirements against the current project eligibility policy. Preserve existing mandatory keys. Allow alternatives to narrow only. For environment.isolation, permit a higher minimum and reject removal or a lower minimum. Preserve unchanged legacy requirements when editing other fields. Apply the vocabulary to findings, proposal patches and Beads imports. Reject explicit null and malformed labels. Omission or an empty map adds no constraint. A requirement or worker map accepts up to 32 public keys. Each value is a string or a list of 1 to 16 distinct alternatives. Keys and labels contain 1 to 64 ASCII letters, digits, periods, underscores or hyphens. Start with a letter or digit.\n\nThe generic label matcher requires an exact case-sensitive value in common for every required key. For protected claims the environment.isolation policy uses an ordered minimum. Report missing keys and keys with no matching value in key order. Omit worker values from mismatch reports. The offline tix worker-capabilities command reports host.os and host.arch for the running binary. Explicit public labels from --capabilities JSON take precedence. Apply the key limit after adding defaults.\n\nThe server resolves secret_references when a task document is created or replaced. Combine the explicit list with defaults from all matching task paths. Sort and deduplicate the names. Store the effective names and purposes. A title edit or policy change alone leaves existing references in place. On a document edit, keep omitted explicit names only if the current policy permits them. An empty explicit list clears prior selections. Reject new unknown names, forged effective values and extra fields. Proposal patches can supply only explicit names. Beads input cannot set secret_references. Validate execution_requirements and apply project defaults on import and exclude the field from comparisons with the source." ;
@@ -776,3 +820,21 @@ tx:assignmentIsolationPolicy a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/src/execution_capabilities/environment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/src/execution_capabilities/eligibility.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/eligibility_policy.py> .
+
+tx:humanOutcomeCapture a tx:Capability ;
+    rdfs:label "Capture an unscoped outcome with a first executable scoping action" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:humanScopeReview, tx:taskPlanningMaturity, tx:typedTicketFields, tx:scopedGraphDependencies, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/capture.md> ;
+    rdfs:comment "Derive the outcome and scope IDs from a caller-persisted operation ID. Send separate signed writes under one origin, project and signer. Create an unscoped outcome, its executable scoping child and a direct dependency from the outcome to the child. Link both documents to each other. Capture grants no authority and sends no acceptance or claim." ;
+    rdfs:comment "Treat a write returning HTTP 408 or 5xx as uncertain. On retry, inspect existing nodes and create missing records without rewriting estimates or priority. Require initial planning states for repair. Accept a completed capture after maturity changes only with valid planning metadata and intact graph evidence. Require positive evidence of the exact direct dependency before returning both IDs. Stop on inconsistent identity or lineage and on an incomplete graph without positive evidence." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_capture.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_capture.rs> .
+
+tx:humanScopeReview a tx:Capability ;
+    rdfs:label "Review incremental scoping decisions against a complete project graph" ;
+    tx:partOf tx:taskPlanningMaturity ;
+    rdfs:seeAlso tx:humanOutcomeCapture, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/breakdown.md> ;
+    rdfs:comment "Preview rescope, execute, defer, delegate or abandon for an open outcome. Require a future UTC instant for deferral. Accept up to 64 proposed children and 256 proposed dependency pairs. Give each new outcome its own executable scoping action. Reject conflicting identities, duplicate paths, cycles and incomplete projections." ;
+    rdfs:comment "Retain existing work and keep the parent open. Consume a review once against an unchanged ordered graph. Return a proposed local projection. The controller must recheck authorization and submit signed writes separately. Approval grants no permission and performs no external action." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/breakdown.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/breakdown.test.mjs> .
