@@ -102,3 +102,22 @@ unrecognized values can remain unchanged under their original schema.
 A Beads import that replaces a task document also replaces its estimates.
 If the incoming document omits them, local estimates disappear. Keep the
 authoritative values in the source when using replacement imports.
+
+## Host verification
+
+Run `python3 qa/human_work.py` for disposable SQLite and workerd hosts.
+No new routes or storage migrations are needed. The existing document
+write routes validate changed estimates and planning metadata. The
+planning gate also applies at claim time. Unlike replaceable estimates,
+an existing planning marker survives a Beads refresh that omits it.
+
+Each row summarizes 20 sequential signed GET requests, including local
+signing and connection setup. The two fixtures differ in title and ID as
+well as metadata. These are local observations, without a latency target.
+
+| Host | Fixture | Response bytes | Median ms | Maximum ms |
+| --- | --- | ---: | ---: | ---: |
+| SQLite | build | 108 | 25.24 | 27.59 |
+| SQLite | draft | 262 | 24.51 | 27.87 |
+| workerd | build | 108 | 6.94 | 7.83 |
+| workerd | draft | 262 | 7.19 | 10.89 |
