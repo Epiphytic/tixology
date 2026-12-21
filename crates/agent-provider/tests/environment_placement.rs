@@ -555,6 +555,33 @@ fn configured_placement_is_fenced_against_older_registry_writers() {
             .placement_status(1)
             .is_ok()
     );
+    let mut reopened = Ledger::open(&path, &policy).unwrap();
+    let versioned_before_scale: serde_json::Value = serde_json::from_slice(&stored()).unwrap();
+    reopened
+        .configure_placement(
+            PlacementLimits {
+                min_warm: 0,
+                max_warm: 0,
+                max_tasks: 2,
+                max_age_ms: 100,
+                max_idle_ms: 100,
+            },
+            2,
+        )
+        .unwrap();
+    drop(reopened);
+    let bytes = stored();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        body["registry_version"],
+        versioned_before_scale["registry_version"]
+    );
+    assert!(body["registry_version"].is_number());
+    assert!(serde_json::from_slice::<LegacyRegistry>(&bytes).is_err());
+    let reopened = Ledger::open(&path, &policy).unwrap();
+    assert_eq!(reopened.placement_status(2).unwrap().warm, 0);
+    assert!(serde_json::from_slice::<LegacyRegistry>(&stored()).is_err());
+    drop(reopened);
     let mut body: serde_json::Value = serde_json::from_slice(&stored()).unwrap();
     body["registry_version"] = serde_json::json!(255);
     db.execute(
@@ -565,7 +592,7 @@ fn configured_placement_is_fenced_against_older_registry_writers() {
     assert!(
         Ledger::open(&path, &policy)
             .unwrap()
-            .placement_status(1)
+            .placement_status(2)
             .is_err()
     );
 }
