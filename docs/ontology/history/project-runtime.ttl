@@ -1227,7 +1227,7 @@ tx:managedWarmPlacementChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-environment/src/reservation/placement.rs>,
         <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/tests/environment_placement.rs>,
         <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-status-cli/tests/status.rs>,
-        <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/docs/managed-services/operator.md> .
+        <https://github.com/Epiphytic/tixology/blob/990b9571369b29376d7e63ede66bd3587eb09838/docs/managed-services/operator.md> .
 
 tx:checkWarmCapacityBeforeClaim a tx:Decision ;
     rdfs:label "Keep capacity previews advisory and verify the slot again at reservation" ;
@@ -1241,6 +1241,6 @@ tx:versionConfiguredPlacementRegistry a tx:Decision ;
     rdfs:label "Prevent older supervisors from discarding placement state" ;
     tx:recordedIn tx:managedWarmPlacementChange ;
     tx:affects tx:managedEnvironmentRegistry, tx:managedWarmPlacement ;
-    rdfs:comment "An older writer could ignore an extra placement field and erase it on the next update. Nest the configured registry inside a versioned object so the legacy decoder cannot find its required top-level fields. Preserve the legacy format for installations that have never configured placement." ;
+    rdfs:comment "An older writer could ignore an extra placement field and erase it on the next update. Nest the configured registry inside a versioned object so the legacy decoder cannot find its required top-level fields. Preserve the legacy format only for ledgers that have never configured placement. The change is one-way even with both warm limits at zero and all capacity retired. Document separate enrollment under a new ledger and identity for an older supervisor after verified drain." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/tests/environment_placement.rs> .
