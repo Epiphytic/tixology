@@ -561,6 +561,7 @@ tx:managedWarmPlacement a tx:Capability ;
     rdfs:comment "Allow a pool to check capacity for its eligible host before admission and claim. Filter by compatibility, isolation mode and resources. Prefer an idle environment, then a free parallel slot, then compatible offers for a new container, prepared VM or cold VM. Rank within a tier by cost, readiness delay and stable identifier. A preview allocates nothing. Recheck the exact host, generation and slot before a new reservation." ;
     rdfs:comment "For process or worktree isolation, pickup_warm requires a compatible warm slot on the eligible host. A provisioning offer alone cannot trigger a claim. Persist the selected plan and pool binding without a token. Match the live accepted claim, Tix authority, engine and signed brief before reserving. Hold custody for reconciliation if the generation changes or reservation fails. Check the binding and exact lease again before signed execution." ;
     rdfs:comment "Persist warm limits across restarts. A zero maximum disables new placement. Preserve the minimum when draining idle environments. Enforce task and age limits and drain consumed single-use VMs independently of that minimum. Exclude draining or quarantined capacity from new work. Before retiring a drained generation require all slots to be free and verify disposal or authoritative absence. Accept a repeated retirement for the same recorded generation." ;
+    rdfs:comment "After a failed preflight keep the ticket at the queue head. Reconcile regularly to observe completed cleanup. Before downgrade stop admission, set both warm limits to zero, finish assignments and verify disposal of drained capacity. Retain the matching supervisor and ledger for recovery. Zero limits leave the versioned format in place." ;
     rdfs:comment "Read tix agent placement-status from an existing local ledger with its private provider policy. Report warm and idle counts, busy and free slots, cleanup, drains, shortfall and cache hits. The last observation is null until recorded, then includes the reason, queue delay and cache hit. Reading status leaves capacity and assignments unchanged." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/placement.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/release.rs>,
@@ -691,6 +692,9 @@ tx:managedAssignmentWorkspaces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
 
 tx:managedEnvironmentRegistry a tx:Capability ;
+    rdfs:comment "Keep the legacy registry format until placement is configured. Then wrap the registry in version 1 so older supervisors cannot silently discard placement state. Reject unknown versions and mismatches between format and configuration." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/tests/environment_placement.rs> ;
     rdfs:seeAlso tx:managedWarmPlacement ;
     rdfs:seeAlso tx:managedWarmCleanup ;
     rdfs:comment "Refuse new reservations across all slots of a guest during pending abandonment. Other live reservations must settle before retirement." ;

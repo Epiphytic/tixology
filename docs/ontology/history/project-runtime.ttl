@@ -1219,13 +1219,13 @@ tx:managedWarmPlacementChange a tx:Change ;
     tx:workItem "plan-35f09aea4ceab3dbf8013680ed823cb7f0675572c7d5ff5fa9f5e83e3167bfc7" ;
     tx:follows tx:managedWarmCleanupChange ;
     tx:affects tx:managedWarmPlacement, tx:managedAgentPool, tx:managedEnvironmentRegistry, tx:managedHostPlacement, tx:managedHostStatus, tx:repositoryOntologies ;
-    rdfs:comment "Add an optional check before pool admission, rank warm slots and provisioning offers within the selected host, and persist limits, drain decisions and observations in the provider ledger. Bind warm pickup to the accepted pool claim and signed brief. Hold custody when the selected slot is lost. Drain consumed VMs and recognize exact retirement retries. Expose local placement status through the CLI and document the operator checks. Update both graphs and record the merge of PR 589." ;
-    tx:verification "At c2484d3a, 17 provider tests, 20 pool tests, 10 environment tests, five managed supervision tests, seven CLI dispatch tests and seven helper tests passed. Clippy and the signed SQLite regression passed. Managed supervision checked that absent warm capacity left the broker claim untouched, enrollment permitted pickup and saving and reloading the placement preserved the binding and plan." ;
+    rdfs:comment "Add an optional check before pool admission, rank warm slots and provisioning offers within the selected host, and persist limits, drain decisions and observations in the provider ledger. Bind warm pickup to the accepted pool claim and signed brief. Hold custody when the selected slot is lost. Drain consumed VMs and recognize exact retirement retries. Protect configured registries from older writers and document reconciliation and downgrade steps. Expose local placement status through the CLI and document the operator checks. Update both graphs and record the merge of PR 589." ;
+    tx:verification "At a81de4b4, 18 provider tests passed, including legacy decoder rejection after placement configuration, restart and rejection of registry version 255. At c2484d3a, 20 pool tests, 10 environment tests, five managed supervision tests, seven CLI dispatch tests and seven helper tests passed. Clippy and the signed SQLite regression passed. Managed supervision checked that absent warm capacity left the broker claim untouched, enrollment permitted pickup and saving and reloading the placement preserved the binding and plan." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/qa/managed-supervision/tests/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-environment/src/reservation/placement.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-provider/tests/environment_placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/tests/environment_placement.rs>,
         <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-status-cli/tests/status.rs>,
-        <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/docs/managed-services/operator.md> .
+        <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/docs/managed-services/operator.md> .
 
 tx:checkWarmCapacityBeforeClaim a tx:Decision ;
     rdfs:label "Keep capacity previews advisory and verify the slot again at reservation" ;
@@ -1234,3 +1234,11 @@ tx:checkWarmCapacityBeforeClaim a tx:Decision ;
     rdfs:comment "Check the queue head and enrolled host first. A failed preview can then stop pickup before registry admission or broker claim. Capacity may change while the pool obtains a claim. Recompute the best eligible slot on that host inside the provider transaction before issuing a new lease." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-pool/src/schedule.rs>,
         <https://github.com/Epiphytic/tixology/blob/c2484d3a34e902ce88e941dbf66cc25d2bc4c726/crates/agent-provider/src/environment/placement.rs> .
+
+tx:versionConfiguredPlacementRegistry a tx:Decision ;
+    rdfs:label "Prevent older supervisors from discarding placement state" ;
+    tx:recordedIn tx:managedWarmPlacementChange ;
+    tx:affects tx:managedEnvironmentRegistry, tx:managedWarmPlacement ;
+    rdfs:comment "An older writer could ignore an extra placement field and erase it on the next update. Nest the configured registry inside a versioned object so the legacy decoder cannot find its required top-level fields. Preserve the legacy format for installations that have never configured placement." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/tests/environment_placement.rs> .
