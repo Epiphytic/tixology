@@ -718,3 +718,105 @@ tx:preserveCheckpointAgeAcrossRetries a tx:Decision ;
     tx:recordedIn tx:reconcileManifestCheckpointsChange ;
     tx:affects tx:manifestMirrorCheckpoint, tx:manifestRegistryMirror ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l2-reconcile-a-disconnected-mirror> .
+
+tx:history tx:includes tx:humanDeviceDelegationChange .
+
+tx:humanDeviceDelegationChange a tx:PullRequest ;
+    rdfs:label "feat(identity): qualify per-device human delegation and audit boundaries" ;
+    tx:number 601 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/601> ;
+    tx:workItem "hw-delegation", "hw-keys", "hw-audit" ;
+    tx:affects tx:humanDeviceDelegation, tx:humanDaemonCustody, tx:humanTicketEditIntent, tx:delegation, tx:repositoryOntologies ;
+    rdfs:comment "Add controller-side signing profiles for each person, daemon and instance, with scoped read handles and private recovery metadata. Journal enrollment before platform key storage. Verify signed human and device title edit intents against the pinned root authority and trusted server receive times independently of HTTP outcomes. Document device-specific grants and rotation. Exercise the existing signed grant API with synthetic keys, including descendant revocation and independent origins. Device discovery and coordinated revocation remain outside the fixture. Update both graphs and record the merge of PR 599." ;
+    tx:verification "At 761a2e1c, two ordinary tests and the opt-in live expiry test passed on each of SQLite and workerd. Independent revocation across two loopback origins passed in 3.12 seconds. At 6c6ad123 the CLI library suite passed 74 tests with four ignored and all-target Clippy passed. Custody tests used a disposable backend. At 9c022417 five custody tests and Clippy passed. At 0a661352 two audit tests passed on SQLite in 5.84 seconds and two on workerd in 1.94 seconds. At 99bb4e4b two audit and two delegation tests passed on each host, including rejection of mismatched root authority. Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/qa/tests/human_delegation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/761a2e1cb146da1046f5a49245228091c0491fe6/docs/human-workflows/delegation.md>,
+        <https://github.com/Epiphytic/tixology/blob/9c022417d15fbb41f312dc2a3a9ce673ac5cfda9/crates/cli/src/human_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9c022417d15fbb41f312dc2a3a9ce673ac5cfda9/docs/human-workflows/local-custody.md>,
+        <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/crates/identity/src/hid_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/qa/tests/human_audit.rs> .
+
+tx:history tx:includes tx:privateHumanWorkspaceChange .
+
+tx:privateHumanWorkspaceChange a tx:PullRequest ;
+    rdfs:label "feat(human): compose private workspaces and coordinate device reservations" ;
+    tx:number 603 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/603> ;
+    tx:workItem "hw-workspace", "hw-time", "hw-sync" ;
+    tx:follows tx:humanDeviceDelegationChange ;
+    tx:affects tx:privateHumanWorkspace, tx:privateHumanTimeBudget, tx:humanWorkspaceSync, tx:cli, tx:repositoryOntologies ;
+    rdfs:comment "Bind local aliases to exact grants and reject stale manifest writes. Add a private SQLite scheduler with expiring holds, calendar conflict reporting and cancellation receipts. Add scoped snapshot and change replay, private checkpoints and reconciliation of uncertain title edits. Document controller responsibilities and update both graphs." ;
+    tx:verification "Five workspace tests and Clippy passed at 5a513af0. Six Node tests passed at 4fee96bb, including concurrent reservations, interval expiry, calendar conflicts and release of removed occurrences. At ccf967c7 the integrated CLI library suite passed 88 tests with five ignored. A separate fixture profile loaded 10,000 tickets and changed 100 per origin across three bindings. Initial loads took 22 to 26 ms for 40 pages each. One-page updates took 16 to 20 ms each. Timings include checkpoint writes and exclude network and server latency. No live adapter was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5a513af07ef761acbdf9bb393879d4387fb3a5b5/crates/cli/src/human_workspace.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5a513af07ef761acbdf9bb393879d4387fb3a5b5/crates/cli/src/human_workspace/state.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4fee96bb42f05cd52afcbad50b22e9915a39c0b3/clients/human/time.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/ccf967c7a9ea09757615fe688f3fa436ecab3c57/crates/cli/src/human_sync/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ccf967c7a9ea09757615fe688f3fa436ecab3c57/docs/human-workflows/sync.md#fixture-profile> .
+
+tx:history tx:includes tx:privateHumanSessionPlanningChange .
+
+tx:privateHumanSessionPlanningChange a tx:PullRequest ;
+    rdfs:label "feat(human): plan private sessions around capacity and downstream deadlines" ;
+    tx:number 605 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/605> ;
+    tx:workItem "hw-checkin", "hw-urgency", "hw-rank", "hw-plan" ;
+    tx:follows tx:privateHumanWorkspaceChange ;
+    tx:affects tx:privateHumanSessionPlanning, tx:privateCapacityCheckIn, tx:privateDeadlineEstimates, tx:privateWorkingSetRank, tx:privateHumanTimeBudget, tx:repositoryOntologies ;
+    rdfs:comment "Review private capacity changes, propagate deadlines to prerequisites and rank feasible tasks before proposing a session. Separate local consent, time reservations and authorized claims. Document the controller responsibilities and update both graphs." ;
+    tx:verification "At 340bba1c all 30 tests passed, six each for check-ins, urgency, ranking, sessions and time reservations. The documented 90-minute profile selected three slots across two projects at each size. Ten measured plans after warm-up yielded medians of 0.29, 1.55 and 15.09 ms for 100, 1,000 and 10,000 tasks respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/checkin.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/urgency.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/rank.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/session.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/docs/human-workflows/session.md> .
+
+tx:history tx:includes tx:privateHumanLinksChange .
+
+tx:privateHumanLinksChange a tx:PullRequest ;
+    rdfs:label "feat(human): coordinate private dependencies and household work" ;
+    tx:number 608 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/608> ;
+    tx:workItem "hw-overlay", "hw-partial", "hw-attest", "hw-gates", "hw-offer", "hw-award", "hw-feedback", "hw-money", "hw-evaluate", "hw-accept" ;
+    tx:follows tx:humanPlannerBrowserChange ;
+    tx:affects tx:privateDependencyOverlay, tx:opaqueHumanCondition, tx:humanConditionGate, tx:privateHouseholdOffers, tx:privateHouseholdAward, tx:privateHumanTimeBudget, tx:privateTaskFeedback, tx:privateAffordability, tx:privatePolicyEvaluation, tx:privateWorkingSetRank, tx:privateHumanWorkspace, tx:privateHumanSessionPlanning, tx:authority, tx:repositoryOntologies ;
+    rdfs:comment "Keep cross-project dependencies local unless explicitly shared. Withhold recommendations under incomplete visibility. Gate shared work on verified receipts and freeze renewal and completion on withdrawal. Check the gate before inserting detached completion evidence. Preview revocable household offers, recover uncertain claims from private reservations and account for personal feedback and cumulative spending. Add synthetic policy comparisons and document qualification, upgrade and rollback. Keep gates enforced during client rollback and reconcile outstanding effects before a server downgrade. Update both graphs." ;
+    tx:verification "At b6823172 all 64 Node tests passed in ten consecutive runs. Six identity library tests and native and WebAssembly Clippy passed. At 9fd7806b all 71 human client tests passed. The combined acceptance case uses separate local ledgers and simulated project operations. Gate checks passed on SQLite and local workerd including restart and withdrawal. At b9c7ed76 replaying old ordinary write SQL on both stopped hosts’ migrated files confirmed that waiting and withdrawn gates blocked acquisition, renewal, ownership replacement and completion while allowing shortening and surrender. The native service from 3d7de687 refused schema 134 at cold start. At e68eabb4 both SQLite and local workerd returned HTTP 409 for withdrawn detached closeout, completed after approval and replayed the same receipt after another withdrawal. In the revised synthetic comparison each of five planning goals missed 106 deadlines and unlocked 72 children compared with 118 and zero for the baseline. All six policies respected declines, protected time and spending and project limits across 30 fixture mornings each." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/links.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/crates/identity/src/human_condition/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/qa/tests/human_gates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/offers.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/award.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/feedback.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/money.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/acceptance.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/evaluation.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/docs/human-workflows/evaluation.md>,
+        <https://github.com/Epiphytic/tixology/blob/306d4e58c8070ba1d66ea4d7151da38b2f26c101/docs/human-workflows/acceptance.md>,
+        <https://github.com/Epiphytic/tixology/blob/b9c7ed76890792078f50fe75b8149efb6a709360/qa/human_gates.py>,
+        <https://github.com/Epiphytic/tixology/blob/b9c7ed76890792078f50fe75b8149efb6a709360/docs/human-workflows/gates.md>,
+        <https://github.com/Epiphytic/tixology/blob/e68eabb4dae81571529e5b84b87bc104e090c003/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e68eabb4dae81571529e5b84b87bc104e090c003/qa/tests/detached_claim_review.rs> .
+
+tx:drainOlderGateWriters a tx:Decision ;
+    rdfs:label "Drain older writers before enabling human condition gates" ;
+    tx:recordedIn tx:privateHumanLinksChange ;
+    tx:affects tx:humanConditionGate, tx:privateHouseholdAward ;
+    rdfs:comment "Migration 0134 guards ordinary task writes. A stale writer can still perform workflow role effects outside those guards. Keep upgraded writers during client rollback. With writes isolated, any gate or uncertain gate count at any destination rules out an in-place service downgrade. Reconcile all pending awards before downgrading a private controller." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b9c7ed76890792078f50fe75b8149efb6a709360/migrations/0134_human_condition_gates.sql>,
+        <https://github.com/Epiphytic/tixology/blob/b9c7ed76890792078f50fe75b8149efb6a709360/docs/human-workflows/acceptance.md> .
+
+tx:preserveUnknownAward a tx:Decision ;
+    rdfs:label "Retain an uncertain reservation across restarts" ;
+    tx:recordedIn tx:privateHumanLinksChange ;
+    tx:affects tx:privateHouseholdAward, tx:privateHumanTimeBudget ;
+    rdfs:comment "A missing reply can conceal a committed claim. Journal the operation with its exact interval before submission and recover it by lookup even if the offer cache has disappeared. Only a definitive refusal can free that time early." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/clients/human/award.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/9fd7806b8abff85efab6049f1913bcd321729695/docs/human-workflows/offers.md> .
+
+tx:stableHumanConditionReplay a tx:Decision ;
+    rdfs:label "Retain condition consumption across proof renewal and issuer rotation" ;
+    tx:recordedIn tx:privateHumanLinksChange ;
+    tx:affects tx:opaqueHumanCondition ;
+    rdfs:comment "A replacement proof can outlive the original expiry. Identify the intended operation by condition, audience and challenge so a new signature or revision cannot reset its consumption record." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/crates/identity/src/human_condition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/docs/human-workflows/conditions.md> .

@@ -20,6 +20,7 @@ The original JSON remains available in both cases.
 | `reproduction` | Text or a list of reproduction steps. |
 | `expected_behavior`, `actual_behavior`, `design` | Text. |
 | `required_skills`, `files` | Lists of text items. File entries are path descriptions. |
+| `human_work` | Optional [shared task estimates](human-workflows/fields.md) for people and agents, visible to all ticket readers. |
 | `execution_requirements` | Optional map of required worker capabilities. |
 | `secret_references` | Optional list of explicit names and the calculated list of references for this revision. |
 | `externalReferences` | The existing list of [external reference objects](task-loop.md#what-workers-receive). |

@@ -69,13 +69,22 @@ impl Operation<'_> {
         )?.pop().and_then(|row| row["deferred_until"].as_i64()))
     }
 
+    #[cfg(feature = "workflow-role-preview")]
     pub(super) fn task_is_deferred(&self, id: &str) -> Result<bool, Failure> {
         Ok(self.active_deferral_until(id)?.is_some())
     }
 
     pub(super) fn require_task_not_deferred(&self, id: &str) -> Result<(), Failure> {
-        if self.task_is_deferred(id)? {
+        let gates = self.query(
+            "SELECT EXISTS(SELECT 1 FROM task_deferrals WHERE task_id = ?1 AND deferred_until > ?2) AS deferred,
+                    EXISTS(SELECT 1 FROM human_condition_gates WHERE task_id = ?1 AND state <> 'released') AS waiting",
+            &[json!(id), json!(self.req.now)],
+        )?.pop().ok_or_else(Failure::internal)?;
+        if gates["deferred"] == 1 {
             return Err(Failure::new(409, "task is deferred"));
+        }
+        if gates["waiting"] == 1 {
+            return Err(Failure::new(409, "task awaits an external human condition"));
         }
         Ok(())
     }

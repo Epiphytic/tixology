@@ -297,7 +297,7 @@ fn preauth_digest(payload: &[u8]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn open_payload(
+pub(super) fn open_payload(
     bytes: &[u8],
     trusted_key: impl FnOnce() -> Result<VerifyingKey, Error>,
 ) -> Result<Vec<u8>, Error> {
@@ -394,7 +394,7 @@ fn sign_with_aux(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn seal_payload(
+pub(super) fn seal_payload(
     payload: &[u8],
     key: &SigningKey,
     keyid: Option<String>,

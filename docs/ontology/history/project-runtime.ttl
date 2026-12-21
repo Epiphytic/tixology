@@ -1338,6 +1338,27 @@ tx:distinguishSimulatorDispatchAndSettlement a tx:Decision ;
     rdfs:comment "Stopping dispatch cannot establish whether a previously queued request ran. Preserve the accepted token and distinguish durable cancellation from an instance that arrived late. Keep the latter visible for drain and exact cleanup." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-cloud/src/simulator.rs> .
 
+tx:history tx:includes tx:staticHostQualificationChange .
+
+tx:staticHostQualificationChange a tx:PullRequest ;
+    rdfs:label "feat(host): verify independent static host enrollment and recovery" ;
+    tx:number 611 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/611> ;
+    tx:workItem "plan-c505686d63b43ff87a362ae10a5f34a347c8d57bd63b48631e5df3b8a5486829", "plan-c9f429b290582cda37b40c2221a15ac3544d0f11c5ab4f43557383afee08d41d" ;
+    tx:follows tx:managedHostPlacementChange ;
+    tx:affects tx:managedStaticHosts, tx:staticHostQualification, tx:managedHostPlacement, tx:attestedClaimEligibility, tx:localAgentRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Add a Rust example for offline enrollment and independent checkpoint verification. Document separate build and review guests, signed results, recovery after interruption, failed upgrade rollback and teardown. Reconcile PR 599 and update both graphs." ;
+    tx:verification "Agent-host passed 27 tests with one ignored. Seven Python scheduler guard tests, four migration tests and all-target Clippy passed. A shell check confirmed that the session registration example passes the host label as JSON. Dev evidence 3659 and 3661 covers two disposable Ubuntu guests. Build and review took 1498.1 and 1773.7 ms for the first pair and 1458.1 and 636.0 ms for the second. Each ordinary task recorded one signed result. Both stale writes failed, seven temporary signers lost read access and both guests were deleted. Deterministic Python workers ran under systemd after SSH disconnected. Codex 0.178.0 was checked for version only. No model inference, native detached review, network outage or retained pool migration was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b9525e79c2b46fa330cdf679dc3bb25bcb42a30a/crates/agent-host/examples/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a80c126781151ad5608e9b3287d9ec6f411ac198/docs/managed-services/static-hosts.md#recorded-dev-run> .
+
+tx:externalQualificationAnchor a tx:Decision ;
+    rdfs:label "Retain the operator key and checkpoint anchor independently of the guest policies" ;
+    tx:recordedIn tx:staticHostQualificationChange ;
+    tx:affects tx:staticHostQualification ;
+    rdfs:comment "A restored bundle cannot establish its own expected checkpoint. Verify with the independently pinned operator public key and anchor before installation and after restart. Stop after incomplete creation and preserve existing records." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a80c126781151ad5608e9b3287d9ec6f411ac198/docs/managed-services/static-hosts.md#qualify-two-disposable-dev-hosts> .
+
 tx:history tx:includes tx:offlineSimulatorQualificationChange .
 
 tx:offlineSimulatorQualificationChange a tx:PullRequest ;

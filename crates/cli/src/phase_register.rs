@@ -9,7 +9,7 @@ use crate::{
 
 #[derive(Args)]
 #[command(
-    after_long_help = "Registration requires scoped workflow approval authority on the chosen path. The path may contain no tasks."
+    after_long_help = "Registration requires scoped workflow approval authority on the chosen path. The path may contain no tasks.\n\n  tix phase register release --path /task/release/\n  tix phase status release\n\nIf registration returns HTTP 409, inspect the phase with phase status before retrying."
 )]
 pub(crate) struct Register {
     id: String,

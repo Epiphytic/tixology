@@ -998,6 +998,7 @@ impl Operation<'_> {
                 "no matching independently accepted detached artifact",
             ));
         }
+        self.require_human_condition_released(id)?;
         let revision = integer(&row, "revision")?;
         self.check_detached_work_revision(id, revision)?;
         self.require_lifecycle_review(id, detached_policy_binding(&row))?;

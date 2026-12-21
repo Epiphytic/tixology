@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Tix · Personal planner</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <a href="#main" class="skip">Skip to workspace</a>
+    <header>
+      <strong
+        ><svg aria-hidden="true" viewBox="0 0 40 40">
+          <path
+            d="M5 11h30M20 11v24M7 23l10 11L34 5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="5"
+          /></svg
+        >Tix</strong
+      >
+      <nav aria-label="Workspace"></nav>
+      <div id="account"></div>
+    </header>
+    <div id="status" role="status"></div>
+    <main id="main" tabindex="-1"></main>
+  </body>
+</html>

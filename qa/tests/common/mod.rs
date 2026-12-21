@@ -169,3 +169,13 @@ impl Project {
         serde_json::from_str(&result).unwrap_or(Value::Null)
     }
 }
+
+#[allow(dead_code)] // Only fixtures that require local hosts call this guard.
+pub fn assert_loopback(origin: &str) {
+    assert!(
+        origin
+            .strip_prefix("http://127.0.0.1:")
+            .is_some_and(|port| port.parse::<u16>().is_ok()),
+        "use a disposable loopback HTTP origin"
+    );
+}

@@ -1,10 +1,11 @@
-use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{collections::BTreeMap, fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 use serde::{Deserialize, Serialize};
 
 use super::{ErrorKind, Inventory, Result, failure};
+use crate::CliError;
 
-#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Stage {
     LeaseRemoval,
@@ -18,13 +19,79 @@ pub(super) struct Pending {
     kind: Kind,
     reference: String,
     stage: Stage,
+    #[serde(default, skip_serializing_if = "Reason::is_other")]
+    reason: Reason,
 }
 
-#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
     Lease,
     Worker,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Reason {
+    LockedOrDenied,
+    ReplacedIdentity,
+    NotDeleted,
+    StoreUnavailable,
+    #[default]
+    Other,
+}
+
+impl Reason {
+    fn is_other(&self) -> bool {
+        *self == Self::Other
+    }
+
+    fn classify(error: &CliError) -> Self {
+        match error.1.to_string().as_str() {
+            "macOS Keychain locked or access denied"
+            | "Secret Service collection locked or access denied" => Self::LockedOrDenied,
+            "refusing to remove a replaced signing identity" => Self::ReplacedIdentity,
+            "macOS Keychain item was not deleted" | "Secret Service item was not deleted" => {
+                Self::NotDeleted
+            }
+            "macOS Keychain unavailable"
+            | "could not connect to Secret Service. For headless use, omit --profile and set TIXOLOGY_SECRET_KEY" => {
+                Self::StoreUnavailable
+            }
+            _ => Self::Other,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::LockedOrDenied => "keychain locked or access denied",
+            Self::ReplacedIdentity => "replaced identity",
+            Self::NotDeleted => "item still present",
+            Self::StoreUnavailable => "credential store unavailable",
+            Self::Other => "other",
+        }
+    }
+
+    fn next_action(self, stage: Stage) -> &'static str {
+        match self {
+            Self::LockedOrDenied => {
+                "Unlock the credential store or allow access in the operator shell, then retry cleanup."
+            }
+            Self::ReplacedIdentity => {
+                "Review the registered public signer before attempting more cleanup."
+            }
+            Self::NotDeleted => "Check credential-store access and retry cleanup.",
+            Self::StoreUnavailable => "Restore the credential store before retrying cleanup.",
+            Self::Other => match stage {
+                Stage::LeaseRemoval => "Retry removal of expired leases.",
+                Stage::WorkerInspection => "Retry inspection of managed worktrees.",
+                Stage::WorktreeRegistration => {
+                    "Check the local worktree registration before retrying."
+                }
+                Stage::WorkerRemoval => "Retry removal of abandoned worktree signers.",
+            },
+        }
+    }
 }
 
 impl Pending {
@@ -33,6 +100,7 @@ impl Pending {
             kind: Kind::Lease,
             reference: reference.into(),
             stage: Stage::LeaseRemoval,
+            reason: Reason::Other,
         }
     }
 
@@ -41,7 +109,13 @@ impl Pending {
             kind: Kind::Worker,
             reference: reference.into(),
             stage,
+            reason: Reason::Other,
         }
+    }
+
+    pub(super) fn with_error(mut self, error: &CliError) -> Self {
+        self.reason = Reason::classify(error);
+        self
     }
 }
 
@@ -50,48 +124,29 @@ pub(super) struct Group {
     kind: Kind,
     stage: Stage,
     count: usize,
+    reason: Reason,
     next_action: &'static str,
 }
 
 pub(super) const OUTSIDE: &str = "Open a separate terminal outside tix session run and run tix credentials cleanup-status there. Run tix credentials gc there to retry cleanup.";
 
 pub(super) fn groups(pending: &[Pending]) -> Vec<Group> {
-    [
-        (
-            Kind::Lease,
-            Stage::LeaseRemoval,
-            "Retry removal of expired leases.",
-        ),
-        (
-            Kind::Worker,
-            Stage::WorkerInspection,
-            "Retry inspection of managed worktrees.",
-        ),
-        (
-            Kind::Worker,
-            Stage::WorktreeRegistration,
-            "Check the local worktree registration before retrying.",
-        ),
-        (
-            Kind::Worker,
-            Stage::WorkerRemoval,
-            "Retry removal of abandoned worktree signers.",
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(kind, stage, next_action)| {
-        let count = pending
-            .iter()
-            .filter(|record| record.kind == kind && record.stage == stage)
-            .count();
-        (count > 0).then_some(Group {
+    let mut counts = BTreeMap::new();
+    for record in pending {
+        *counts
+            .entry((record.kind, record.stage, record.reason))
+            .or_insert(0) += 1;
+    }
+    counts
+        .into_iter()
+        .map(|((kind, stage, reason), count)| Group {
             kind,
             stage,
             count,
-            next_action,
+            reason,
+            next_action: reason.next_action(stage),
         })
-    })
-    .collect()
+        .collect()
 }
 
 pub(super) fn warning(pending: &[Pending]) -> Option<String> {
@@ -104,7 +159,11 @@ pub(super) fn warning(pending: &[Pending]) -> Option<String> {
                 Stage::WorktreeRegistration => "worktree registration",
                 Stage::WorkerRemoval => "worker removal",
             };
-            format!("{label}: {}", group.count)
+            if group.reason.is_other() {
+                format!("{label}: {}", group.count)
+            } else {
+                format!("{label}: {} ({})", group.count, group.reason.label())
+            }
         })
         .collect::<Vec<_>>()
         .join(", ");
@@ -164,4 +223,33 @@ fn cleanup_groups_safe_stages_without_references() {
     assert!(warning.contains("lease removal: 2"));
     assert!(warning.contains("outside"));
     assert!(!warning.contains("never-print"));
+}
+
+#[test]
+fn cleanup_summary_groups_static_reasons_and_reads_old_inventory() {
+    let legacy: Pending = serde_json::from_value(serde_json::json!({
+        "kind":"lease","reference":"hidden-old","stage":"lease_removal"
+    }))
+    .unwrap();
+    let records = [
+        legacy,
+        Pending::lease("hidden-locked")
+            .with_error(&failure("macOS Keychain locked or access denied")),
+        Pending::worker("hidden-replaced", Stage::WorkerRemoval)
+            .with_error(&failure("refusing to remove a replaced signing identity")),
+    ];
+    let grouped = serde_json::to_value(groups(&records)).unwrap();
+    let summary = grouped.as_array().unwrap();
+    assert_eq!(summary.len(), 3);
+    assert!(
+        summary
+            .iter()
+            .any(|group| group["reason"] == "locked_or_denied")
+    );
+    assert!(
+        summary
+            .iter()
+            .any(|group| group["reason"] == "replaced_identity")
+    );
+    assert!(!grouped.to_string().contains("hidden-"));
 }
