@@ -930,3 +930,134 @@ fn exercise_environment_rotation(rotations: u32) {
         Err(Error::State)
     ));
 }
+
+#[test]
+fn long_environment_effect_blocks_only_its_slot_release() {
+    use std::{sync::mpsc, time::Duration};
+
+    let (_temp, path) = fixture();
+    let policy = policy();
+    let mut ledger = Ledger::create(&path, &policy).unwrap();
+    let compatibility = EnvironmentCompatibility {
+        project: "test".into(),
+        trust_domain: "internal".into(),
+        image: [1; 32],
+        engine: "codex".into(),
+        platform: "linux-arm64".into(),
+        toolchain: [2; 32],
+        policy: [3; 32],
+        dependencies: [4; 32],
+    };
+    let env = ledger
+        .register_environment(EnvironmentSpec {
+            id: "env".into(),
+            compatibility: compatibility.clone(),
+            slots: 2,
+        })
+        .unwrap();
+    let mut request = EnvironmentReservation {
+        environment: env.id,
+        environment_generation: env.generation,
+        compatibility,
+        assignment: "first".into(),
+        assignment_generation: [5; 32],
+    };
+    let first = ledger.reserve_environment(&request).unwrap();
+    request.assignment = "second".into();
+    let second = ledger.reserve_environment(&request).unwrap();
+    let (started_tx, started_rx) = mpsc::channel();
+    let (finish_tx, finish_rx) = mpsc::channel();
+    let (different_slot, release, effect) = std::thread::scope(|scope| {
+        let first_lease = first.clone();
+        let worker_path = &path;
+        let worker_policy = &policy;
+        let worker = scope.spawn(move || {
+            let mut separate = Ledger::open(worker_path, worker_policy).unwrap();
+            separate.with_active_environment(&first_lease, EnvironmentUse::Legacy, || {
+                started_tx.send(()).unwrap();
+                finish_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            })
+        });
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let different_slot = ledger.with_active_environment(
+            &second,
+            EnvironmentUse::Legacy,
+            || "different slot worked",
+        );
+        let release = ledger.release_environment(&first);
+        finish_tx.send(()).unwrap();
+        (different_slot, release, worker.join().unwrap())
+    });
+    assert_eq!(different_slot.unwrap(), "different slot worked");
+    assert!(matches!(release, Err(Error::Busy)));
+    effect.unwrap();
+    assert!(ledger.release_environment(&first).unwrap());
+    assert!(
+        ledger
+            .with_active_environment(&first, EnvironmentUse::Legacy, || {
+                panic!("released lease cannot act")
+            })
+            .is_err()
+    );
+    assert!(ledger.release_environment(&second).unwrap());
+
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "environment_effect_child"])
+        .env("TIX_SLOT_TEST_LEDGER", &path)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let marker = path.with_extension("ready");
+    while !marker.exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut third = request;
+    third.assignment = "child".into();
+    let lease = ledger.reserve_environment(&third);
+    let collision = lease
+        .as_ref()
+        .ok()
+        .map(|lease| ledger.release_environment(lease));
+    let ready = marker.exists();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(ready);
+    assert!(matches!(collision, Some(Err(Error::Busy))));
+    assert!(ledger.release_environment(&lease.unwrap()).unwrap());
+    assert_eq!(
+        std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".lock"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+#[ignore = "started by the cross-process slot lock fixture"]
+fn environment_effect_child() {
+    let Some(path) = std::env::var_os("TIX_SLOT_TEST_LEDGER").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let mut ledger = Ledger::open(&path, &policy()).unwrap();
+    let env = ledger.environment("env").unwrap().unwrap();
+    let lease = ledger
+        .reserve_environment(&EnvironmentReservation {
+            environment: env.id,
+            environment_generation: env.generation,
+            compatibility: env.compatibility,
+            assignment: "child".into(),
+            assignment_generation: [5; 32],
+        })
+        .unwrap();
+    ledger
+        .with_active_environment(&lease, EnvironmentUse::Legacy, || {
+            std::fs::write(path.with_extension("ready"), []).unwrap();
+            use std::io::Read;
+            std::io::stdin().read_exact(&mut [0]).unwrap();
+        })
+        .unwrap();
+}

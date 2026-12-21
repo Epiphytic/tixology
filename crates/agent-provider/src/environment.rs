@@ -84,9 +84,36 @@ pub(crate) struct Registry {
     unused: std::collections::BTreeSet<String>,
     #[serde(default)]
     consumed_vms: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    lock_domains: std::collections::BTreeMap<String, u16>,
 }
 
 impl Registry {
+    fn allocate_lock_domain(&mut self, environment: &str) -> Result<u16> {
+        if let Some(&domain) = self.lock_domains.get(environment) {
+            return Ok(domain);
+        }
+        let mut used = [false; MAX_ENVIRONMENTS];
+        for &domain in self.lock_domains.values() {
+            let entry = used.get_mut(usize::from(domain)).ok_or(Error::Storage)?;
+            if std::mem::replace(entry, true) {
+                return Err(Error::Storage);
+            }
+        }
+        let free = used
+            .iter()
+            .position(|claimed| !claimed)
+            .ok_or(Error::Capacity)? as u16;
+        self.lock_domains.insert(environment.to_owned(), free);
+        Ok(free)
+    }
+
+    fn active_receipt(&self, lease: &EnvironmentLease) -> Option<&Receipt> {
+        self.environment_receipts
+            .iter()
+            .find(|receipt| !receipt.released && receipt.lease == *lease)
+    }
+
     pub(crate) fn archive(&mut self, tx: &Transaction<'_>) -> Result<()> {
         for env in self.environments.values().filter(|env| env.retired) {
             tx.execute(
@@ -99,6 +126,8 @@ impl Registry {
         self.unused.retain(|id| self.environments.contains_key(id));
         self.consumed_vms
             .retain(|id| self.environments.contains_key(id));
+        self.lock_domains
+            .retain(|id, _| self.environments.contains_key(id));
         for receipt in self
             .environment_receipts
             .iter()
@@ -168,6 +197,7 @@ impl Ledger {
                 slots: spec.slots,
                 retired: false,
             };
+            data.allocate_lock_domain(&result.id)?;
             data.unused.insert(result.id.clone());
             data.environments.insert(result.id.clone(), result.clone());
             Ok(result)
@@ -279,20 +309,56 @@ impl Ledger {
         mode: EnvironmentUse,
         effect: impl FnOnce() -> T,
     ) -> Result<T> {
-        self.inspect_environments(|registry| {
-            if !registry
-                .environment_receipts
-                .iter()
-                .any(|receipt| !receipt.released && receipt.lease == *lease && receipt.mode == mode)
-            {
-                return Err(Error::State);
-            }
-            Ok(effect())
-        })
+        let Some(_guard) = self.lock_active_environment(lease)? else {
+            return Err(Error::State);
+        };
+        if !self
+            .read_environments()?
+            .active_receipt(lease)
+            .is_some_and(|receipt| receipt.mode == mode)
+        {
+            return Err(Error::State);
+        }
+        Ok(effect())
+    }
+
+    fn lock_active_environment(
+        &mut self,
+        lease: &EnvironmentLease,
+    ) -> Result<Option<std::fs::File>> {
+        let state = self.read_environments()?;
+        if state.active_receipt(lease).is_none() {
+            return Ok(None);
+        }
+        if lease.slot >= MAX_SLOTS {
+            return Err(Error::Storage);
+        }
+        let domain = if let Some(&domain) = state.lock_domains.get(&lease.environment) {
+            domain
+        } else {
+            // Migrate an older live reservation without changing its receipt.
+            let domain = self.mutate_environments(|_, state, _| {
+                if state.active_receipt(lease).is_none() {
+                    return Ok(None);
+                }
+                state.allocate_lock_domain(&lease.environment).map(Some)
+            })?;
+            let Some(domain) = domain else {
+                return Ok(None);
+            };
+            domain
+        };
+        if usize::from(domain) >= MAX_ENVIRONMENTS {
+            return Err(Error::Storage);
+        }
+        self.lock_environment_slot(domain, lease.slot).map(Some)
     }
 
     /// The supervisor must first verify process exit and assignment cleanup.
     pub fn release_environment(&mut self, lease: &EnvironmentLease) -> Result<bool> {
+        let Some(_guard) = self.lock_active_environment(lease)? else {
+            return Ok(false);
+        };
         self.mutate_environments(|_, data, _| {
             if let Some(receipt) = data
                 .environment_receipts

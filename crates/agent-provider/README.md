@@ -107,3 +107,15 @@ in the same transaction that records a permanent replay guard. Those
 guards use indexed tables and grow with use. Include them in the provider
 database backup and monitor disk usage. Capacity and storage errors
 leave existing custody intact.
+
+Use the same canonical ledger path for every controller. The ledger
+assigns a lock domain to each registered environment. A slot lock
+serializes its release and effect calls across processes. A concurrent
+operation on the same slot can return `Busy`. Retry after checking the
+original receipt and operation outcome. If a controller exits, the OS
+releases its lock. Use the durable receipt to reconcile the effect.
+
+The private ledger directory can contain up to 16,384 slot lock files
+for each ledger. Domains are reused after retirement. Keep lock files
+in place for the life of the ledger. Replacing an active lock file can
+let two controllers operate on the same slot.
