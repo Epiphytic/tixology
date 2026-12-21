@@ -804,10 +804,15 @@ dependencies = [
 name = "tixology-agent-cloud"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
+ "thiserror",
  "tixology-agent-provider",
+ "tixology-identity",
 ]
 
 [[package]]
