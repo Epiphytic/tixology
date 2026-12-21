@@ -173,7 +173,8 @@ def measure(host, state, cli, revision, graphs, incremental):
         print(json.dumps(row), flush=True)
         before = after
         if phase == "retry":
-            assert row["writes"] == row["signed_imports"] == 0, row
+            # Restarting workerd can write unrelated runtime metadata.
+            assert row["writes"] - stats.get("other", 0) == row["signed_imports"] == 0, row
         if family == "history":
             limit[phase] = row
     return limit
