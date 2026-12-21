@@ -1,5 +1,5 @@
 use tixology_agent_host::placement::{ClaimReceipt, ClaimRequest};
-use tixology_identity::managed_authority::{Permission, Request};
+use tixology_identity::managed_authority::{Permission, Request, SignedRequest};
 
 use crate::{
     Binding, DurableAuthority, Error, Pool, Proof, ProofKind, Result, SignedProof, digest,
@@ -93,6 +93,56 @@ impl<A: DurableAuthority> Pool<A> {
             self.persist(now)?;
         }
         Ok(())
+    }
+
+    /// Join the live accepted pool claim to an exact provider reservation.
+    /// The operator signs the returned binding before the provider pins it.
+    pub fn environment_cleanup_binding(
+        &self,
+        binding: &Binding,
+        lease: &tixology_agent_provider::EnvironmentLease,
+        mode: tixology_agent_provider::EnvironmentUse,
+    ) -> Result<tixology_agent_provider::CleanupBinding> {
+        if self.poisoned
+            || binding.work_id != lease.assignment
+            || mode == tixology_agent_provider::EnvironmentUse::Legacy
+        {
+            return Err(Error::Held);
+        }
+        self.index(binding)?;
+        let claim = binding.claim.as_ref().ok_or(Error::Held)?;
+        let host = self.registry.host(&binding.host).ok_or(Error::Registry)?;
+        if host.generation() != binding.host_generation {
+            return Err(Error::Held);
+        }
+        Ok(tixology_agent_provider::CleanupBinding {
+            project: binding.project.clone(),
+            lease: lease.clone(),
+            mode,
+            host: binding.host.clone(),
+            host_generation: binding.host_generation,
+            host_signer: host.spec().public_key.clone(),
+            task: binding.task.clone(),
+            claim_id: claim.id.clone(),
+            claim_generation: claim.generation.clone(),
+        })
+    }
+
+    /// Pin provider custody using an operator approval over the live pool
+    /// binding. No pool release or second ledger write is part of this join.
+    pub fn bind_provider_cleanup(
+        &self,
+        ledger: &mut tixology_agent_provider::Ledger,
+        binding: &Binding,
+        lease: &tixology_agent_provider::EnvironmentLease,
+        mode: tixology_agent_provider::EnvironmentUse,
+        approval: &SignedRequest,
+    ) -> Result<tixology_agent_provider::CleanupBinding> {
+        let cleanup = self.environment_cleanup_binding(binding, lease, mode)?;
+        ledger
+            .bind_environment_cleanup(&cleanup, approval)
+            .map_err(|_| Error::Held)?;
+        Ok(cleanup)
     }
 
     /// Verify completion and revocation for an accepted lease, or revocation

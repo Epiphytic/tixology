@@ -932,10 +932,22 @@ dependencies = [
  "tixology-agent-adapters",
  "tixology-agent-cache",
  "tixology-agent-localvm",
+ "tixology-agent-pool",
  "tixology-agent-provider",
  "tixology-agent-session",
  "tixology-identity",
  "zeroize",
+]
+
+[[package]]
+name = "tixology-agent-host"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tixology",
+ "tixology-identity",
 ]
 
 [[package]]
@@ -949,6 +961,24 @@ dependencies = [
  "sha2",
  "tempfile",
  "tixology-agent-provider",
+]
+
+[[package]]
+name = "tixology-agent-pool"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tixology",
+ "tixology-agent-host",
+ "tixology-agent-provider",
+ "tixology-identity",
 ]
 
 [[package]]

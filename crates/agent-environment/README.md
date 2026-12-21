@@ -95,3 +95,53 @@ requires investigation. Check for live children and unsettled output.
 Release the lease only after independent cleanup confirmation.
 
 See the [qualification procedure](../../docs/managed-services/adapters.md).
+
+## Return a managed slot to service
+
+1. Before launch, call `Pool::environment_cleanup_binding` with the
+   accepted claim, reservation and isolation mode. Check the host generation
+   and signer against the trusted host registry. Have the operator sign
+   the binding and call `Ledger::bind_environment_cleanup`. Ordinary
+   release cannot clear this reservation.
+2. Persist the accepted output and the exact `output_sha256` from
+   `WarmCompletion`. Do not compute the digest from a new serialization.
+   Finish activity delivery and revoke the assignment grant. Stop all
+   assignment processes. Keep the supervisor outside the container.
+3. If the controller stopped after settlement, read the durable result.
+   Use the operator-signed settlement with `recover_warm_cleanup`.
+   Verify the same guest, container, slot, generation, isolation mode,
+   assignment digest and output digest before resuming cleanup. Do not
+   run the agent again. Preserve unexpected files. Keep the slot on hold
+   if a child is alive or settlement cannot be verified.
+4. Verify the checkout and removal of the private home, credentials and
+   sockets. The host and operator must sign the same `CleanupEvidence`.
+   Submit both signatures to `Ledger::settle_environment_cleanup`. Its
+   callback can run again after a restart. Check the recorded result
+   without repeating delivery.
+5. Finish the pool claim with its own signed completion, revocation and
+   cleanup proofs. Release of the environment alone does not clear the
+   pool claim. After an interruption, reconcile each ledger separately.
+   An identical completed cleanup returns `AlreadyReleased`.
+
+Use `release_never_started_environment` only when both signers can prove
+that no assignment started, the grant is revoked, activity is settled and
+no resources remain. Once startup enters the protected execution path,
+missing output requires investigation. Never invent an output digest to
+release the slot.
+
+The workspace check requires an empty work directory. Export and settle
+changes before the runner returns. The supervisor may remove only the
+expected private home, temporary directory and empty working directory.
+If a controller stops during removal, resume only with the same cleanup
+intent. An expired guest cannot return to service. To retire a guest with
+an obsolete container profile, inspect the exact operation and container
+identity and verify removal before disposing of the guest.
+
+For an accepted pool assignment, use `pooled_warm_binding` to obtain
+the exact cleanup binding, then pass its operator approval to
+`execute_pooled_warm`. The execution gate compares the task, path, signer,
+grant, claim ID and generation with the Tix authority binding. Keep the
+returned handoff and raw output digest for `recover_warm_cleanup` and
+`release_warm_after_cleanup`. For terminal abandonment, obtain independent
+operator and host signatures and call `abandon_warm_guest` only with the
+exact guest lookup. The provider retires the guest after verified disposal.

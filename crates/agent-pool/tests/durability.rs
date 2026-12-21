@@ -87,6 +87,37 @@ fn independent_anchor_refuses_a_rolled_back_pool_snapshot() {
     let mut current = fixture.open(NOW + 1).unwrap();
     assert_eq!(current.status(NOW + 1).unwrap().held, 1);
     let restored = current.custody(ticket.operation_id()).unwrap();
+    let lease = tixology_agent_provider::EnvironmentLease {
+        environment: "guest".into(),
+        environment_generation: [1; 32],
+        assignment: restored.work_id.clone(),
+        assignment_generation: [2; 32],
+        slot: 0,
+    };
+    let cleanup = current
+        .environment_cleanup_binding(
+            restored,
+            &lease,
+            tixology_agent_provider::EnvironmentUse::Worktree,
+        )
+        .unwrap();
+    assert_eq!(cleanup.claim_id, restored.claim.as_ref().unwrap().id);
+    assert_eq!(
+        cleanup.claim_generation,
+        restored.claim.as_ref().unwrap().generation
+    );
+    assert_eq!(cleanup.host, restored.host);
+    let mut stale = restored.clone();
+    stale.host_generation += 1;
+    assert!(
+        current
+            .environment_cleanup_binding(
+                &stale,
+                &lease,
+                tixology_agent_provider::EnvironmentUse::Worktree
+            )
+            .is_err()
+    );
     let fence = pickup.binding.environment_generation().unwrap();
     assert_eq!(restored.environment_generation().unwrap(), fence);
     let mut renewed = restored.clone();

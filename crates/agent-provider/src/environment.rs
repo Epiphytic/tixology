@@ -73,6 +73,8 @@ pub(crate) struct Receipt {
     released: bool,
     #[serde(default)]
     mode: EnvironmentUse,
+    #[serde(default)]
+    cleanup: Option<cleanup::Custody>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -250,6 +252,16 @@ impl Ledger {
             if released {
                 return Err(Error::Replay);
             }
+            if data.environment_receipts.iter().any(|receipt| {
+                !receipt.released
+                    && receipt.lease.environment == env.id
+                    && receipt
+                        .cleanup
+                        .as_ref()
+                        .is_some_and(|custody| custody.abandoning.is_some())
+            }) {
+                return Err(Error::State);
+            }
             let mut occupied = 0_u64;
             for receipt in &data.environment_receipts {
                 let lease = &receipt.lease;
@@ -296,9 +308,26 @@ impl Ledger {
                 lease: lease.clone(),
                 released: false,
                 mode,
+                cleanup: None,
             });
             Ok(lease)
         })
+    }
+
+    pub fn check_environment_reservation(
+        &self,
+        lease: &EnvironmentLease,
+        mode: EnvironmentUse,
+    ) -> Result<()> {
+        if self
+            .read_environments()?
+            .active_receipt(lease)
+            .is_some_and(|receipt| receipt.mode == mode)
+        {
+            Ok(())
+        } else {
+            Err(Error::State)
+        }
     }
 
     /// Serialize an effect against release of the exact lease.
@@ -315,7 +344,7 @@ impl Ledger {
         if !self
             .read_environments()?
             .active_receipt(lease)
-            .is_some_and(|receipt| receipt.mode == mode)
+            .is_some_and(|receipt| receipt.mode == mode && receipt.cleanup.is_none())
         {
             return Err(Error::State);
         }
@@ -365,6 +394,9 @@ impl Ledger {
                 .iter_mut()
                 .find(|entry| !entry.released && entry.lease == *lease)
             {
+                if receipt.cleanup.is_some() {
+                    return Err(Error::Authority);
+                }
                 receipt.released = true;
                 return Ok(true);
             }
@@ -397,3 +429,6 @@ impl Ledger {
         })
     }
 }
+
+mod cleanup;
+pub use cleanup::*;

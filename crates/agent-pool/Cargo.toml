@@ -18,3 +18,4 @@ thiserror = "2"
 tixology = { path = "../.." }
 tixology-agent-host = { path = "../agent-host" }
 tixology-identity = { path = "../identity" }
+tixology-agent-provider = { path = "../agent-provider" }

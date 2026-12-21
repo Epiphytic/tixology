@@ -46,7 +46,7 @@ impl ReservedAssignment {
 
     /// Recheck the original reservation after a supervisor restart.
     pub fn revalidate(&self, ledger: &mut Ledger) -> tixology_agent_provider::Result<()> {
-        ledger.with_active_environment(&self.lease, usage(self.isolation), || ())
+        ledger.check_environment_reservation(&self.lease, usage(self.isolation))
     }
 
     fn operation(&self) -> String {

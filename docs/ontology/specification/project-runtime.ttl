@@ -551,7 +551,30 @@ tx:managedSessionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
 
+tx:managedWarmCleanup a tx:Capability ;
+    rdfs:comment "For pooled execution compare the project, task ID, path, signer, grant, claim ID and generation to the Tix binding. Match the lookup host. Call the pool to bind the approved reservation before invoking the warm runner." ;
+    rdfs:comment "For terminal abandonment after an execution attempt, require operator and host signatures on the exact binding, guest owner, grant revocation, activity settlement and removal of residual authority. Quarantine the entire guest before checking disposal. Return Busy while another reservation is live. Keep quarantine if the exact guest lookup cannot confirm disposal. On confirmed disposal, retire the environment generation and release the reservation in one transaction. Never reuse the abandoned guest." ;
+    rdfs:label "Recover settled warm assignments and release verified slots" ;
+    tx:partOf tx:managedWarmAssignments ;
+    rdfs:seeAlso tx:managedEnvironmentRegistry, tx:managedAgentPool, tx:managedLimaTransport,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/README.md> ;
+    rdfs:comment "Before launch, pin an operator-signed binding between the accepted pool claim, registered host generation and signer, isolation mode and exact provider lease. Record the execution attempt before invoking the runtime. Reject repeat execution and ordinary release of the bound reservation. After release, reject attempts to start, execute or settle the assignment through the old reservation." ;
+    rdfs:comment "Recover the exact container and assignment with the SHA-256 digest of the original output. Require operator confirmation of settlement, activity delivery and grant revocation. Check the guest lifetime and idle process list. Preserve unexpected files and block reuse on uncertainty. Record cleanup intent before removing private directories. Resume only that cleanup without repeating the assignment. Recovery does not release capacity." ;
+    rdfs:comment "Require the operator and a distinct host signer to attest the same evidence for settled output, revocation, activity delivery, process exit, workspace cleanup and removal of credentials, sockets and home. Recheck cleanup under the slot lock. Record release and the replay receipt together. Return AlreadyReleased on identical replay. For a reservation without an execution attempt require both signatures on proof of revocation, settled activity and absent resources. Settle the pool claim separately." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/environment/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/warm.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/durability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/src/reservation/warm/composed.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
+
 tx:managedWarmAssignments a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmCleanup ;
+    rdfs:comment "Retain the raw output digest with the handoff. An interrupted assignment can resume cleanup only after verification of the exact settled output." ;
     rdfs:label "Run a fresh signed assignment on a trusted warm slot" ;
     tx:partOf tx:managedModelSessions ;
     rdfs:seeAlso tx:managedLimaTransport, tx:managedAssignmentWorkspaces, tx:managedEnvironmentRegistry,
@@ -643,6 +666,8 @@ tx:managedAssignmentWorkspaces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima.rs> .
 
 tx:managedEnvironmentRegistry a tx:Capability ;
+    rdfs:seeAlso tx:managedWarmCleanup ;
+    rdfs:comment "Refuse new reservations across all slots of a guest during pending abandonment. Other live reservations must settle before retirement." ;
     rdfs:comment "Bind the lease to its isolation mode. Require the same mode for replay. Use a separate lock for each slot across controller processes. Serialize each reserved operation against release of that slot. Recheck the active lease and mode under the lock. Independent slots can operate concurrently. If a slot is busy, check its durable receipt and reconcile the operation before retrying. Keep the lock files beside the canonical ledger for its lifetime. Reuse lock domains after retirement to limit each ledger to 16,384 slot lock files. For VM isolation require proof of zero previous use and a single slot. Reject new assignments on a consumed VM even after release." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-environment/tests/reservation.rs> ;
     rdfs:seeAlso tx:managedAssignmentWorkspaces ;
@@ -667,6 +692,7 @@ tx:managedPreparationCache a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cache/tests/reuse.rs> .
 
 tx:managedLimaTransport a tx:Capability ;
+    rdfs:comment "For retirement of an obsolete container profile, verify the operation and exact container identity before removal. Confirm removal before guest disposal." ;
     rdfs:seeAlso tx:managedWarmAssignments ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/warm.rs> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/README.md> ;
