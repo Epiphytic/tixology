@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use tixology_agent_provider::Fence;
 use tixology_identity::managed_authority::valid_principal;
 
-use crate::{Create, Definition, Placement, identifier};
+use crate::{Create, Definition, MAX_IDENTIFIER_BYTES, Placement, identifier};
 
 mod sweep;
 pub use sweep::{SimulatorApi, SweepReport};
@@ -125,7 +125,7 @@ pub struct BudgetStatus {
     pub unknown_model: u32,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
     request: BudgetRequest,
@@ -167,7 +167,7 @@ impl Entry {
     }
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct State {
     clock: u64,
@@ -176,6 +176,32 @@ struct State {
 }
 
 impl State {
+    fn check_admission_capacity(&self, max_body: usize) -> Result<()> {
+        // Size the serialized ledger with all possible post-admission growth.
+        // Instance IDs use the bounded ASCII identifier format. Every entry
+        // flag is monotonic and can only shrink from false to true.
+        let mut largest = self.clone();
+        largest.clock = u64::MAX;
+        largest.killed = false;
+        for entry in largest.entries.values_mut() {
+            if !entry.terminal {
+                entry.last_use = u64::MAX;
+                if entry.instance_id.is_none() {
+                    entry.instance_id = Some("i".repeat(MAX_IDENTIFIER_BYTES));
+                }
+            }
+            for costs in [&mut entry.actual, &mut entry.finalized_at_ms] {
+                costs.infra_micros.get_or_insert(u64::MAX);
+                costs.model_micros.get_or_insert(u64::MAX);
+            }
+        }
+        let body = serde_json::to_vec(&largest).map_err(|_| BudgetError::Storage)?;
+        if body.len() > max_body {
+            return Err(BudgetError::Capacity);
+        }
+        Ok(())
+    }
+
     fn status(&self, now: u64) -> Result<BudgetStatus> {
         if now == 0 || now < self.clock {
             return Err(BudgetError::Invalid);
@@ -513,6 +539,7 @@ impl BudgetLedger {
             };
             let create = entry.create(policy)?;
             state.entries.insert(request.token.clone(), entry);
+            state.check_admission_capacity(MAX_BODY)?;
             Ok(create)
         })
     }
@@ -592,5 +619,74 @@ impl BudgetLedger {
         check_file(&file.metadata().map_err(|_| BudgetError::Storage)?)?;
         file.try_lock().map_err(|_| BudgetError::Busy)?;
         Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admission_leaves_room_for_largest_settlement_and_clock() {
+        let token = "t".repeat(128);
+        let mut state = State::default();
+        state.entries.insert(
+            token.clone(),
+            Entry {
+                request: BudgetRequest {
+                    token: token.clone(),
+                    principal: "p".repeat(128),
+                    owner: Fence {
+                        project: "p".repeat(128),
+                        provider: "simulator".into(),
+                        generation: u64::MAX,
+                        shortage: "s".repeat(128),
+                        definition: [255; 32],
+                        token: [255; 32],
+                        host_key: "h".repeat(130),
+                    },
+                    units: u32::MAX,
+                    model_micros: u64::MAX,
+                },
+                expires: u64::MAX,
+                last_use: 0,
+                estimate_infra: u64::MAX,
+                actual: CostUpdate::default(),
+                finalized_at_ms: CostUpdate::default(),
+                sweeping: false,
+                dispatched: false,
+                instance_id: None,
+                terminal: false,
+            },
+        );
+        let admitted_bytes = serde_json::to_vec(&state).unwrap().len();
+        assert!(matches!(
+            state.check_admission_capacity(admitted_bytes),
+            Err(BudgetError::Capacity)
+        ));
+
+        let max_cost = CostUpdate {
+            infra_micros: Some(u64::MAX),
+            model_micros: Some(u64::MAX),
+        };
+        let mut settled = state.clone();
+        settled.clock = u64::MAX;
+        let entry = settled.entries.get_mut(&token).unwrap();
+        entry.last_use = u64::MAX;
+        entry.actual = max_cost;
+        entry.finalized_at_ms = max_cost;
+        entry.instance_id = Some("i".repeat(MAX_IDENTIFIER_BYTES));
+        entry.dispatched = true;
+        entry.sweeping = true;
+        entry.terminal = true;
+        let settled_bytes = serde_json::to_vec(&settled).unwrap().len();
+        // Three false -> true transitions shorten the settled representation.
+        let capacity = settled_bytes + 3;
+        state.check_admission_capacity(capacity).unwrap();
+        settled.check_admission_capacity(capacity).unwrap();
+        assert!(matches!(
+            state.check_admission_capacity(capacity - 1),
+            Err(BudgetError::Capacity)
+        ));
     }
 }
