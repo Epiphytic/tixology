@@ -40,11 +40,20 @@ def coordinate(directory, mode, now, maximum, head, changes, publish):
         raise ValueError("use a private coordinator directory")
     receipt = directory / "receipt.json"
     with (directory / "writer.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        busy = False
+        try:
+            access = fcntl.LOCK_SH if mode == "status" else fcntl.LOCK_EX
+            fcntl.flock(lock, access | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if mode == "flush":
+                raise
+            busy = True
         record = json.loads(receipt.read_bytes()) if receipt.exists() else {}
+        if not isinstance(record, dict):
+            raise ValueError("invalid coordinator receipt")
         last = record.get("last_verified")
         tip = head()
-        if not SHA.fullmatch(tip) or (last is not None and not SHA.fullmatch(last)):
+        if not SHA.fullmatch(tip) or (last is not None and not SHA.fullmatch(str(last))):
             raise ValueError("expected complete Git commit IDs")
         pending, boundary = changes(last, tip) if last and last != tip else ([], False)
         interrupted = bool(record.get("attempt"))
@@ -61,7 +70,10 @@ def coordinate(directory, mode, now, maximum, head, changes, publish):
             reason = "overdue"
         else:
             reason = "waiting"
-        if mode != "status" and (mode == "flush" or reason not in ("current", "waiting")):
+        if busy:
+            reason = "busy"
+            interrupted = True
+        elif mode != "status" and (mode == "flush" or reason not in ("current", "waiting")):
             save(receipt, dict(record, attempt=tip))
             sources = publish(tip)
             if head() != tip:
@@ -69,7 +81,8 @@ def coordinate(directory, mode, now, maximum, head, changes, publish):
             record = dict(last_verified=tip, sources=sources, verified_at=int(time.time()))
             save(receipt, record)
             pending, age, interrupted = [], 0, False
-        return dict(record, active=None if interrupted else record.get("last_verified"),
+            reason = "published"
+        return dict(record, busy=busy, active=None if interrupted else record.get("last_verified"),
                     main=tip, pending=[sha for sha, _ in pending], age_seconds=age,
                     reason=reason, max_age_seconds=maximum)
 
@@ -132,7 +145,7 @@ def main():
         output = subprocess.check_output([
             "uv", "run", "--script", script, "--repo", repo, "--revision", tip,
             "--origin", args.origin, "--project", args.project,
-        ], env=env)
+        ], env=dict(os.environ, GIT_NO_REPLACE_OBJECTS="1"))
         return verified_rows(output, tip)
 
     print(json.dumps(coordinate(common / ("ontology-" + scope), args.mode,

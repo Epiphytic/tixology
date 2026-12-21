@@ -88,7 +88,10 @@ tix session run --no-prompt -- python3 -B deploy/cloudflare/ontology_batch.py ti
 ```
 
 Use `flush` for an urgent correction or a phase ending without release notes.
-Use `status` for a local report without graph writes. The coordinator must
+Use `status` to compare the receipt to remote main without graph writes.
+Reuse `/spec/repository/` sources `specification` and `vocabulary`.
+Use an explicit conflict policy for reviewed replacements. Compare the
+Turtle export to the reviewed graph when investigating a readback mismatch. The coordinator must
 keep failed readbacks pending and reconcile before announcing a revision.
 Verify agent-turn 0.11.0 or later with the on-demand reader before activating
 a staged specification. Keep deployment credentials off hosted CI.

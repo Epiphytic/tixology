@@ -81,3 +81,21 @@ class Batch(unittest.TestCase):
         from deploy.cloudflare.ontology_batch import official
         self.assertTrue(official("git@github.com:Epiphytic/tixology.git"))
         self.assertFalse(official("https://github.com/other/tixology.git"))
+
+    def test_busy_status_and_fresh_result(self):
+        def publishing(tip):
+            for mode in ("status", "tick"):
+                report = self.run_batch(mode)
+                self.assertTrue(report["busy"])
+                self.assertIsNone(report["active"])
+            return []
+        self.send.side_effect = publishing
+        self.assertEqual(self.run_batch(now=71)["reason"], "published")
+
+    def test_invalid_receipt_and_shared_directory(self):
+        (self.state / "receipt.json").write_text("[]")
+        with self.assertRaises(ValueError):
+            self.run_batch()
+        self.state.chmod(0o755)
+        with self.assertRaises(ValueError):
+            self.run_batch()

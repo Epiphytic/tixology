@@ -196,3 +196,12 @@ one publication instead of eight. At the observed estimate of 295,000
 row writes per full import, that is 295,000 versus 2,360,000 estimated
 writes. This comparison assumes equal import sizes. It excludes readback,
 backfills and savings from incremental reuse.
+
+The status command checks the advertised remote main and needs Git network
+access. During a publication, status and tick can report `busy` without
+starting another writer. A competing explicit flush fails. Check again
+after the writer exits. On a rewritten main or damaged receipt, first stop
+all writers, review the new tip and preserve the coordinator receipt from
+the Git common directory for investigation. Move the old receipt aside
+only after an operator has verified the replacement history. Run `flush`
+and check all three signed results before resuming periodic checks.
