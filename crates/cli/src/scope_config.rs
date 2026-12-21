@@ -540,6 +540,94 @@ fn inherited_signer_error() -> CliError {
     input_error("inherited credentials conflict with the configured Git scope")
 }
 
+fn binding_report(
+    checkout: Option<&Checkout>,
+    worktree: Option<&Binding>,
+    repository: Option<&Binding>,
+    configuration_available: bool,
+) -> serde_json::Value {
+    let linked = checkout.is_some_and(Checkout::is_linked);
+    let binding = worktree.or(if linked { None } else { repository });
+    let (state, next_action) = if binding.is_some() {
+        ("configured", None)
+    } else if checkout.is_some() && !configuration_available {
+        (
+            "configuration_directory_unavailable",
+            Some("Set an absolute XDG_CONFIG_HOME or HOME to inspect the checkout binding."),
+        )
+    } else if linked {
+        (
+            "unconfigured_linked_worktree",
+            Some(
+                "Run tix init --worktree from this checkout in an operator shell outside the signing session, or explicitly select a scoped identity and target.",
+            ),
+        )
+    } else if checkout.is_some() {
+        (
+            "unconfigured_checkout",
+            Some("Check tix init --help or explicitly select a signing profile and target."),
+        )
+    } else {
+        (
+            "outside_git_checkout",
+            Some("Run this command in the intended Git checkout to inspect its binding."),
+        )
+    };
+    serde_json::json!({
+        "state": state,
+        "checkout": checkout.map(|checkout| serde_json::json!({
+            "kind": if linked { "linked" } else { "primary" },
+            "root": checkout.worktree_root(),
+        })),
+        "binding": binding.map(public_reference),
+        "repository_target": repository.filter(|_| linked && worktree.is_none()).map(|repository| {
+            serde_json::json!({"origin": repository.origin, "project": repository.project})
+        }),
+        "next_action": next_action,
+    })
+}
+
+fn public_reference(binding: &Binding) -> serde_json::Value {
+    serde_json::json!({
+        "origin": binding.origin,
+        "project": binding.project,
+        "profile": binding.profile,
+        "public_key": binding.public_key,
+    })
+}
+
+pub(crate) fn print_binding_diagnostic(options: &Options) -> Result<()> {
+    let checkout = Checkout::discover(&env::current_dir().map_err(failure)?)?;
+    let configuration_available = scope_dir().is_some();
+    let (worktree, repository) = match checkout.as_ref().filter(|_| configuration_available) {
+        Some(checkout) => {
+            let worktree = checkout.read_worktree_binding()?;
+            let repository = if worktree.is_none() {
+                checkout.enrolled_repository()?
+            } else {
+                None
+            };
+            (worktree, repository)
+        }
+        None => (None, None),
+    };
+    let mut report = binding_report(
+        checkout.as_ref(),
+        worktree.as_ref(),
+        repository.as_ref(),
+        configuration_available,
+    );
+    let binding = worktree.as_ref().or(repository.as_ref());
+    report["selection"] = serde_json::json!({
+        "explicit_identity_file": options.identity_file.is_some(),
+        "explicit_site": options.site.is_some(),
+        "environment_key_present": init::has_env_credentials(),
+        "requested_profile": options.profile.as_deref().map(keystore::profile_name).transpose()?,
+        "target_conflicts_with_registration": binding.map(|binding| binding.check_target(options).is_err()),
+    });
+    writeln!(std::io::stdout().lock(), "{report}").map_err(failure)
+}
+
 pub(crate) fn print_workspace(options: &Options) -> Result<()> {
     if options.site.is_some()
         || options.profile.is_some()
@@ -561,13 +649,7 @@ pub(crate) fn print_workspace(options: &Options) -> Result<()> {
     binding.check_target(options)?;
     let stdout = std::io::stdout();
     let mut stdout = stdout.lock();
-    let public_reference = serde_json::json!({
-        "origin": binding.origin,
-        "project": binding.project,
-        "profile": binding.profile,
-        "public_key": binding.public_key,
-    });
-    serde_json::to_writer(&mut stdout, &public_reference).map_err(failure)?;
+    serde_json::to_writer(&mut stdout, &public_reference(&binding)).map_err(failure)?;
     writeln!(stdout).map_err(failure)
 }
 

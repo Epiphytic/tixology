@@ -18,6 +18,9 @@ const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 pub(crate) struct Comments {
     /// Exact tix ID
     id: String,
+    /// Print JSON with .updates and .cursor (the default)
+    #[arg(long)]
+    json: bool,
     /// Start after this sequence
     #[arg(long, default_value_t = 0)]
     after: u64,

@@ -160,6 +160,7 @@ fn phase_guidance_requires_a_readable_task_node_after_404() {
 fn comments(after: u64, latest: Option<u32>) -> Comments {
     Comments {
         id: "ticket".into(),
+        json: false,
         after,
         latest,
         turns_only: false,

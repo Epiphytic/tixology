@@ -24,6 +24,8 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
 
 tx:cliHttpRecovery a tx:Capability ;
+    rdfs:comment "Explain which signing authority a rejected plan or acceptance requires. For unavailable phase destinations suggest listing or appending. Distinguish phase IDs from task IDs and explain how to include completed dependencies." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     rdfs:comment "Only the designated latest-history probe recognizes the exact legacy numeric cursor HTTP 400 reply within 256 bytes as a compatibility signal. Omit a permanent failure event for that signal. Preserve raw request errors, unrelated failures and any denial during the forward scan. When a task path lookup fails after an ID miss, show both diagnostics and return the lookup failure exit code." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_tail_recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages/tests.rs> ;
@@ -214,6 +216,11 @@ tx:secretDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
 
 tx:signingSession a tx:Capability ;
+    rdfs:comment "Use credentials binding to inspect public checkout configuration. Distinguish an unavailable configuration directory from a linked worktree with no enrolled signer. Show the repository target separately for the latter. Outside the session, credentials cleanup-status groups pending work by kind and stage with recovery actions and omits credential references." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs> ;
     rdfs:comment "For interactive coding, tix codex starts one signing session for Codex and its descendants. The broker can sign a claim readiness request. It cannot decrypt a credential for secrets exec. That command requires native key custody. An interactive host in the same foreground process group can handle a terminal Ctrl-C while the broker stays available. Multiple Codex launches in one shell can reuse its signing session until the shell exits. A complete inherited session must pass the signer and target checks before Codex starts. Missing session fields, a stale broker or a target mismatch stop launch without a second credential lookup. A managed ticket uses agent-launch.py so its binding, heartbeat and hooks stay together.\n\nSession run checks origin, project, Nostr signer and any bound lease. On macOS --no-prompt suppresses dialogs. Command exit ends signing access. Only a matching session can recover a valid saved managed lease. Other tokens stay in memory. Retry transient private Unix connections. Before HTTP dispatch a drop with no reply permits one Sign, Check or PublicKey retry on the same verified socket within the original deadline. Never retry partial frames, denials, timeouts, malformed replies, lease operations or HTTP requests this way. Zero budget disables retries." ;
     rdfs:seeAlso tx:workflowScopedRoleStandby, tx:sessionScopedCodingChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
@@ -964,7 +971,23 @@ tx:supervisorSetupGuide a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/task_secret_authoring.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
+tx:cliQueueEditing a tx:Capability ;
+    rdfs:label "Discover phases, create and accept tasks and edit priorities" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:taskPriority, tx:phaseStatusSnapshot, tx:scopedGraphDependencies, tx:signingSession, tx:cliHttpRecovery,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#plan-and-prioritize-work> ;
+    rdfs:comment "Use phase list with --after to discover readable registrations. Create a single task with create or append it to an existing phase with phase append. Store --description and --criterion in the task document as description and acceptance criteria. Keep ordinary accept separate from workflow digest approval. For priority, read all current versions for up to 100 IDs before writing in input order. Preserve explicit zero and 255. Stop on the first error and keep earlier successful edits." ;
+    rdfs:comment "Use review closeout --landed with an operator-selected Git ref. Check the signed review revision and require local ancestry or equal trees for a squash. Reuse the operation ID on retry with the same resolved commit." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/task_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/task_commands_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/task_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/landed_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/queue_usability.py> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:cliQueueEditing ;
     rdfs:seeAlso tx:supervisorSetupGuide ;
     rdfs:comment "The read command and its visible aliases show and get prefer exact IDs, then resolve a readable canonical task path or unique leaf. Scan at most 32 pages of 100 records and recheck the selected task. Use exact IDs for changes. Accept renew and report aliases, explicit JSON flags for queue reads and a tasks queue selector for watches. Keep task and branch status filters separate from queue notifications." ;
     rdfs:seeAlso tx:taskProgressHandoffs, tx:phaseStatusSnapshot, tx:advisoryWorkerSelection ;

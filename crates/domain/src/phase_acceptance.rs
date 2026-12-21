@@ -248,6 +248,41 @@ fn validate_evidence(value: &str) -> Result<(), Failure> {
 }
 
 impl Operation<'_> {
+    pub(super) fn list_workflow_phases(&self) -> Result<Value, Failure> {
+        if !self.req.body.is_empty() {
+            return Err(Failure::bad_request("phase listing takes no request body"));
+        }
+        let after = match self.req.route.split_once('?') {
+            None => "",
+            Some((_, query)) => {
+                let id = query
+                    .strip_prefix("after=")
+                    .ok_or_else(|| Failure::bad_request("expected one phase cursor ?after=ID"))?;
+                validate_id(id)?;
+                id
+            }
+        };
+        // Filter direct and pooled read scopes before the lookahead so a hidden
+        // registration never changes the cursor or takes a place on the page.
+        let mut branches = self.read_branches()?;
+        branches.retain(|branch| branch.starts_with("/task/"));
+        let mut items = self.query(
+            "SELECT p.id, p.path FROM workflow_phases p
+             WHERE p.id > ?1 AND EXISTS (
+                 SELECT 1 FROM json_each(?2) b
+                 WHERE substr(p.path, 1, length(b.value)) = b.value
+             ) ORDER BY p.id LIMIT ?3",
+            &[
+                json!(after),
+                json!(json!(branches).to_string()),
+                json!(MAX_BATCH + 1),
+            ],
+        )?;
+        let next_after = (items.len() > MAX_BATCH).then(|| items[MAX_BATCH - 1]["id"].clone());
+        items.truncate(MAX_BATCH);
+        Ok(json!({"items":items,"next_after":next_after}))
+    }
+
     pub(super) fn read_workflow_phase(&self, id: &str) -> Result<Value, Failure> {
         let phase = self.require_readable_phase(id)?;
         Ok(

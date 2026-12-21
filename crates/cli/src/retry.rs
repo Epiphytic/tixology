@@ -446,6 +446,75 @@ fn unavailable_revision(response: &mut HttpResponse) -> Option<u64> {
     (revision <= 9_007_199_254_740_991).then_some(revision)
 }
 
+fn operator_hint(
+    request: &Request,
+    status: StatusCode,
+    response: Option<&Value>,
+) -> Option<&'static str> {
+    let route = request.route.split('?').next().unwrap_or_default();
+    let phase_plan =
+        request.method == Method::POST && matches!(route, "/phases/plan/preview" | "/phases/plan");
+    let task_route = route.strip_prefix("/tasks/");
+    let body = || {
+        request
+            .body
+            .as_ref()
+            .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+    };
+    match status {
+        StatusCode::FORBIDDEN if phase_plan => Some(
+            "Phase plans require a profile authorized for phase plan review or apply. Check the current binding with tix credentials binding and use the designated approver profile.",
+        ),
+        StatusCode::FORBIDDEN
+            if request.method == Method::POST
+                && task_route
+                    .and_then(|route| route.strip_suffix("/accept"))
+                    .is_some_and(|id| validate_id(id).is_ok()) =>
+        {
+            if body().is_some_and(|body| body["workflow_digest"].is_string()) {
+                Some(
+                    "For pinned workflow acceptance, use the designated workflow approver profile. See tix workflow accept --help.",
+                )
+            } else {
+                Some(
+                    "For task acceptance, use a profile authorized to accept the task. Check the current binding with tix credentials binding.",
+                )
+            }
+        }
+        StatusCode::CONFLICT
+            if phase_plan
+                && response.is_some_and(|body| {
+                    body["error"] == "phase plan destination is unavailable"
+                }) =>
+        {
+            Some(
+                "Use tix phase list to find registered phase IDs. If the destination is an existing phase, use tix phase append --help to add a task there. For a new phase, choose an available destination.",
+            )
+        }
+        StatusCode::NOT_FOUND if route == "/graph/dependencies" => match body() {
+            Some(body) if body["task"].is_string() && body["include_completed"] == false => Some(
+                "Pass the native task ID to --task. If the task is completed, retry with --include-completed.",
+            ),
+            Some(body) if body["phase"].is_string() => {
+                Some("Pass a registered phase ID to --phase. Run tix phase list to find phase IDs.")
+            }
+            _ => None,
+        },
+        StatusCode::NOT_FOUND if route.starts_with("/phases/") && !phase_plan => {
+            Some("Pass a registered phase ID. Run tix phase list to find phase IDs.")
+        }
+        StatusCode::NOT_FOUND
+            if route.starts_with("/nodes/")
+                || task_route.is_some_and(|route| route.contains('/')) =>
+        {
+            Some(
+                "Check the task's native ID and project. To look up a canonical task path, use tix read with the full path.",
+            )
+        }
+        _ => None,
+    }
+}
+
 fn http_result(
     request: &Request,
     mut response: HttpResponse,
@@ -493,7 +562,11 @@ fn http_result(
         Ok(_) => String::new(),
         Err(error) => format!(" (could not read error response: {error})"),
     };
-    let diagnostic = format!("HTTP {status}{details}");
+    let mut diagnostic = format!("HTTP {status}{details}");
+    if let Some(hint) = operator_hint(request, status, parsed.as_ref()) {
+        diagnostic.push('\n');
+        diagnostic.push_str(hint);
+    }
     let error = if status == StatusCode::CONFLICT
         && let Some(source) = parsed.as_ref().and_then(upload_recheck)
     {
@@ -805,3 +878,40 @@ mod tests {
 #[cfg(test)]
 #[path = "retry/scenarios.rs"]
 mod scenarios;
+
+#[test]
+fn request_hints_distinguish_approval_routes_and_conflict() {
+    let preview = Request::new(Method::POST, "/phases/plan/preview", None);
+    let conflict = serde_json::json!({"error":"phase plan destination is unavailable"});
+    assert!(
+        operator_hint(&preview, StatusCode::FORBIDDEN, None)
+            .unwrap()
+            .contains("phase plan")
+    );
+    assert!(
+        operator_hint(&preview, StatusCode::CONFLICT, Some(&conflict))
+            .unwrap()
+            .contains("phase append")
+    );
+    assert!(operator_hint(&preview, StatusCode::CONFLICT, None).is_none());
+    let accept = Request::new(
+        Method::POST,
+        "/tasks/task-fixture/accept",
+        Some(br#"{"workflow_digest":"fixture"}"#.to_vec()),
+    );
+    assert!(
+        operator_hint(&accept, StatusCode::FORBIDDEN, None)
+            .unwrap()
+            .contains("workflow")
+    );
+    let graph = Request::new(
+        Method::POST,
+        "/graph/dependencies",
+        Some(br#"{"task":"task-fixture","include_completed":false}"#.to_vec()),
+    );
+    assert!(
+        operator_hint(&graph, StatusCode::NOT_FOUND, None)
+            .unwrap()
+            .contains("--include-completed")
+    );
+}

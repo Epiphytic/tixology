@@ -2,6 +2,79 @@
 
 Use the command-line interface (CLI) to claim a tix and read the project information for that claim. The command names `tix` and `tixology` are equivalent.
 
+## Plan and prioritize work
+
+Run `tix credentials binding` from the checkout before starting a signing
+session. An unconfigured linked checkout has no enrolled signer. If the
+report says `configuration_directory_unavailable`, check that XDG_CONFIG_HOME
+or HOME points to an absolute directory before trying to enroll. Compare its project, origin, profile and public key with the intended
+binding. Within a session, `tix context` reports the effective principal and
+project. A readable queue alone does not establish workflow approval authority.
+
+For pending cleanup records, run `tix credentials cleanup-status` outside
+the signing session. Inspect the credential kind, stage and recommended action
+before retrying cleanup.
+
+Use `tix phase list` to discover registered IDs and paths, including phases
+with no ready work. Continue with `--after` and the returned `next_after`
+until it is null. Use a phase ID with `tix phase status` and a task ID with
+`tix read`. A canonical task path ends with a slash. Use `tix phase preview`
+and `tix phase apply` for a new batch. If the destination already exists,
+choose an unused task ID and append it to that phase.
+
+```sh
+tix phase append release check-assets "Verify released assets"
+tix create check-docs "Check the upgrade guide" --phase release
+tix priority 20 check-assets check-docs
+tix accept check-assets
+```
+
+Priority changes use the current version of each ticket. If a batch stops,
+check the result before retrying the remaining IDs. Zero is valid. New tickets
+default to 10. Explicit 255 takes precedence over all derived scores once the
+ticket is eligible. Use `tix add --parent ID` for a finding that inherits its
+parent's priority. A designated approver accepts ordinary tasks. Use
+`tix workflow accept` for acceptance of a pinned workflow digest.
+
+### Read the queue in scripts
+
+```sh
+tix list --status held --json | jq '.total, .items[].id'
+tix ready --json | jq '.[].id'
+tix ready --explain | jq '.tasks[].task.id'
+tix read "$id" | jq '.document.acceptance_criteria'
+tix comments "$id" --json | jq '.updates[] | [.sequence,.comment]'
+tix actions list "$id"
+```
+
+Use `--include-completed` to inspect historical dependencies. Depth one
+shows direct prerequisites. Run `tix graph compare FIRST SECOND` to see each
+task's direct prerequisite IDs and their intersection in `.shared`. Results
+are limited to readable relationships. The two reads can observe different
+snapshots during concurrent edits. The command refuses incomplete results,
+including views exceeding 512 rows per task with advisory relationships. For the full dependency view, use
+`tix graph dependencies`. Check `truncated` and follow
+`next_cursor` with `--cursor` before treating the result as complete.
+
+```sh
+tix graph dependencies --task "$id" --depth 1 --include-completed |
+  jq '.rows[] | select(.kind == "depends_on") | .producer.id'
+```
+
+### Delegate and close out
+
+Project bootstrap creates the grant IDs `root-task`, `root-spec` and
+`root-history`. Knowing an ID confers no authority. See the
+[delegation example](../../docs/authority.md#bootstrap-and-handoff).
+Use `tix subagent new --help` to provision a scoped identity.
+
+An authorized closer can use `tix review closeout "$id" --landed origin/main`
+after fetching the trusted integration ref and reviewed commit. For a squash,
+select the actual landing commit if the branch has advanced. The CLI checks
+the signed review revision and verifies local Git ancestry or equality of the
+two trees. The operator selects the trusted ref and verifies remote branch
+policy. Retrying with the same resolved commit uses the same operation ID.
+
 ## Find commands by role
 
 Use `tix help` or `tix --help` for command groups. For a role page, run

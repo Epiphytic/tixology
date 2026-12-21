@@ -76,3 +76,43 @@ fn a_birth_time_enrollment_uses_the_existing_scope_id() {
     );
     assert!(!git_dir.join(worktree_generation::MARKER).exists());
 }
+
+#[test]
+fn linked_binding_displays_repository_target_without_inheriting_signer() {
+    let checkout = Checkout {
+        root: "/fixtures/linked".into(),
+        git_dir: "/fixtures/repo/.git/worktrees/linked".into(),
+        common_dir: "/fixtures/repo/.git".into(),
+    };
+    let repo = Binding {
+        origin: "http://127.0.0.1:1".into(),
+        project: "fixture".into(),
+        profile: "never-inherit".into(),
+        public_key: "unused-test-key".into(),
+        checkout_root: None,
+    };
+    let result = binding_report(Some(&checkout), None, Some(&repo), true);
+    assert_eq!(result["state"], "unconfigured_linked_worktree");
+    assert!(
+        result["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("outside the signing session")
+    );
+    let unavailable = binding_report(Some(&checkout), None, None, false);
+    assert_eq!(unavailable["state"], "configuration_directory_unavailable");
+    assert_eq!(unavailable["checkout"]["kind"], "linked");
+    assert!(
+        unavailable["next_action"]
+            .as_str()
+            .unwrap()
+            .contains("XDG_CONFIG_HOME")
+    );
+
+    assert_eq!(result["checkout"]["root"], "/fixtures/linked");
+    assert_eq!(result["repository_target"]["project"], "fixture");
+    assert!(result["binding"].is_null());
+    assert!(!result.to_string().contains("never-inherit"));
+    let result = binding_report(Some(&checkout), Some(&repo), None, true);
+    assert_eq!(result["binding"]["profile"], "never-inherit");
+}

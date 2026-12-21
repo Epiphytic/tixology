@@ -1318,7 +1318,9 @@ tx:history tx:includes tx:instanceSimulatorChange .
 
 tx:instanceSimulatorChange a tx:PullRequest ;
     rdfs:label "feat(agents): exercise signed instance operations on an isolated simulator" ;
-    tx:number 594 ; tx:state "open" ;
+    tx:number 594 ; tx:state "merged" ;
+    tx:mergeCommit commit:fe81a1dade056c32eac5e5a9790d8d9095a81fc9 ;
+    tx:mergedAt "2026-12-21T01:59:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/594> ;
     tx:workItem "plan-e7b581e463333c594771ddefc074a9b56e9ef04649b5a5a8c7d060302e50e3ee" ;
     tx:follows tx:elasticGuestControlsChange ;

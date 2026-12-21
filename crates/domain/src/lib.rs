@@ -733,6 +733,11 @@ fn dispatch_route(
                 .read_memory_version(track)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["phases"]) => {
+            return operation
+                .list_workflow_phases()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["phases", id]) if req.route == path => {
             return operation
                 .read_workflow_phase(id)

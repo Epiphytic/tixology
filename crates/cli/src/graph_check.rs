@@ -11,10 +11,22 @@ use crate::{
     read_json, recover_http,
 };
 
+mod compare;
 mod dependencies;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Compare two tasks' visible direct depends_on edges and shared producer IDs as JSON
+    ///
+    /// Inspect task.direct, other.direct and shared. Scoped visibility omits hidden
+    /// edges. The two reads are separate snapshots. Inherited phase gates are excluded.
+    Compare {
+        task: String,
+        other: String,
+        /// Include completed targets and prerequisites
+        #[arg(long)]
+        include_completed: bool,
+    },
     /// Print bounded upstream or downstream dependencies as JSON
     Dependencies(dependencies::Dependencies),
     /// Submit a reviewed dependency edit for independent approval
@@ -215,6 +227,18 @@ impl Command {
                 json,
                 ..
             } => (proposed, findings_offset, expected_revision, json),
+            Self::Compare {
+                task,
+                other,
+                include_completed,
+            } => {
+                let report = compare::report(&task, &other, include_completed, |body| {
+                    let request = Request::post("/graph/dependencies", body);
+                    let bytes = read_graph(request, origin, project, credentials)?;
+                    serde_json::from_slice(&bytes).map_err(failure)
+                })?;
+                return writeln!(io::stdout().lock(), "{report}").map_err(failure);
+            }
             Self::Dependencies(args) => return args.run(origin, project, credentials),
             Self::Suggest {
                 proposed,
@@ -403,3 +427,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod compare_tests;

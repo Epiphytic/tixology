@@ -4247,3 +4247,27 @@ tx:isolatedAuthorityClaimFixtures a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463881891>,
         <https://github.com/Epiphytic/tixology/blob/b8f45cacc9d98ae44cb9ac426458b1e44aa2e7fd/crates/domain/tests/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/4fe8535bfe757b18c2056019a27fff918a4be58c/crates/domain/tests/authority/rdf_linked_intake.rs> .
+
+tx:history tx:includes tx:queueEditingUsabilityChange .
+
+tx:queueEditingUsabilityChange a tx:PullRequest ;
+    rdfs:label "feat(cli): discover phases, compare prerequisites and edit queue priorities" ;
+    tx:number 596 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/596> ;
+    tx:workItem "finding-d44678337c70094d987f85b681593d72c10172e7dd33b651d30a70d6c8cd70b6" ;
+    tx:follows tx:phaseRelease1460 ;
+    tx:affects tx:cliQueueEditing, tx:cli, tx:scopedGraphDependencies, tx:phaseStatusSnapshot, tx:taskPriority, tx:signingSession, tx:cliHttpRecovery, tx:repositoryOntologies ;
+    rdfs:comment "List readable registered phases before selecting a destination. Add task creation, ordinary acceptance and bulk priority commands. Verify detached review landing against a local Git ref. Expose public signing bindings, grouped cleanup status and command-specific recovery hints. Document JSON results and queue operations. Compare visible direct prerequisites across two tasks and distinguish unavailable configuration from an unconfigured worktree. Update both graphs and reconcile PR 595." ;
+    tx:verification "Signed queue editing, task descriptions and acceptance criteria, phase scoping and comparison of shared and distinct prerequisites passed on SQLite and workerd. With 202 phase registrations and 101 visible, the first 100 visible items took three queries and 3,261 SQLite VM steps." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/domain/tests/authority/phase_directory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bdffca0c4056578e24fc547e25079e5f3f6e9d7e/qa/queue_usability.py>,
+        <https://github.com/Epiphytic/tixology/blob/bdffca0c4056578e24fc547e25079e5f3f6e9d7e/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bdffca0c4056578e24fc547e25079e5f3f6e9d7e/crates/cli/src/graph_check/compare.rs>,
+        <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/cli/src/detached_review_cli.rs> .
+
+tx:preflightPriorityVersions a tx:Decision ;
+    rdfs:label "Check every selected task before writing priorities" ;
+    tx:recordedIn tx:queueEditingUsabilityChange ;
+    tx:affects tx:cliQueueEditing, tx:taskPriority ;
+    rdfs:comment "A failed read prevents all writes. A later version conflict stops the remaining requests. Keep successful changes visible so the operator can inspect the queue and retry only the outstanding IDs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/cli/src/task_commands.rs> .
