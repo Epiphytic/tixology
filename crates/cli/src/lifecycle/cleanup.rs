@@ -38,6 +38,7 @@ enum Reason {
     NotDeleted,
     StoreUnavailable,
     #[default]
+    #[serde(other)]
     Other,
 }
 
@@ -252,4 +253,31 @@ fn cleanup_summary_groups_static_reasons_and_reads_old_inventory() {
             .any(|group| group["reason"] == "replaced_identity")
     );
     assert!(!grouped.to_string().contains("hidden-"));
+}
+
+#[test]
+fn future_cleanup_reason_uses_generic_diagnostics_without_retaining_raw_text() {
+    let pending: Pending = serde_json::from_value(serde_json::json!({
+        "kind": "worker", "reference": "private-worker", "stage": "worker_removal",
+        "reason": "private-unrecognized-reason"
+    }))
+    .unwrap();
+    let round_trip = serde_json::to_value(&pending).unwrap();
+    assert!(round_trip.get("reason").is_none());
+    assert_eq!(
+        serde_json::from_value::<Pending>(round_trip).unwrap(),
+        pending
+    );
+
+    let raw_error = Pending::worker("another-worker", Stage::WorkerRemoval).with_error(&failure(
+        "macOS Keychain locked or access denied: /private/path",
+    ));
+    let records = [pending, raw_error];
+    let summary = serde_json::to_value(groups(&records)).unwrap();
+    assert_eq!(summary[0]["reason"], "other");
+    assert_eq!(summary[0]["count"], 2);
+    assert!(!summary.to_string().contains("private"));
+    let output = warning(&records).unwrap();
+    assert!(output.contains("worker removal: 2"));
+    assert!(!output.contains("private"));
 }
