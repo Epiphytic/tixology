@@ -352,21 +352,46 @@ impl Ledger {
         enrollment: &Enrollment,
         signed: &SignedRequest,
     ) -> Result<Allocation> {
+        self.enroll_with_mode(auth, now, enrollment, signed, false)
+    }
+
+    /// Consume only the first enrollment of a newly created allocation.
+    /// Existing renewals use `enroll` and retain their separate contract.
+    pub fn enroll_initial(
+        &mut self,
+        auth: &Authorization,
+        now: u64,
+        enrollment: &Enrollment,
+        signed: &SignedRequest,
+    ) -> Result<Allocation> {
+        self.enroll_with_mode(auth, now, enrollment, signed, true)
+    }
+
+    fn enroll_with_mode(
+        &mut self,
+        auth: &Authorization,
+        now: u64,
+        enrollment: &Enrollment,
+        signed: &SignedRequest,
+        initial_only: bool,
+    ) -> Result<Allocation> {
         if auth.intent.action != Action::Enroll {
             return Err(Error::Invalid);
         }
         self.mutate(|policy, data| {
             authorize(policy, data, auth, now)?;
             let row = scoped_row_mut(data, &auth.intent)?;
-            if !matches!(
-                row.phase,
-                Phase::Created
-                    | Phase::Enrolled
-                    | Phase::InUse
-                    | Phase::Ready
-                    | Phase::Draining
-                    | Phase::Drained
-            ) || row.reused_host.is_some()
+            if (initial_only && (row.phase != Phase::Created || row.enrollment_expires.is_some()))
+                || !matches!(
+                    row.phase,
+                    Phase::Created
+                        | Phase::Enrolled
+                        | Phase::InUse
+                        | Phase::Ready
+                        | Phase::Draining
+                        | Phase::Drained
+                )
+                || row.reused_host.is_some()
                 || row.pending.is_some()
                 || row
                     .provider_expires
@@ -455,6 +480,13 @@ fn scoped_row_mut<'a>(data: &'a mut Data, intent: &Intent) -> Result<&'a mut All
         .get_mut(&intent.shortage)
         .filter(|row| row.fence.provider == intent.provider)
         .ok_or(Error::State)
+}
+
+impl Authorization {
+    /// Stable token for the signed operation, suitable for a correlated spend hold.
+    pub fn operation_key(&self) -> Result<String> {
+        operation_key(self)
+    }
 }
 
 fn operation_key(auth: &Authorization) -> Result<String> {
