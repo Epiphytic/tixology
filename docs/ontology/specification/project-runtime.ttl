@@ -554,6 +554,7 @@ tx:managedSessionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/tests/session/recovery.rs> .
 
 tx:managedWarmPlacement a tx:Capability ;
+    rdfs:seeAlso tx:managedIsolationBenchmark, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/warm-capacity.md> ;
     rdfs:label "Select compatible warm slots and drain aging capacity" ;
     tx:partOf tx:managedEnvironmentRegistry ;
     rdfs:seeAlso tx:managedAgentPool, tx:managedHostPlacement, tx:managedWarmCleanup, tx:managedHostStatus,
@@ -721,7 +722,21 @@ tx:managedPreparationCache a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cache/src/lib.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cache/tests/reuse.rs> .
 
+tx:managedIsolationBenchmark a tx:Capability ;
+    rdfs:label "Compare matched local tasks across Lima isolation levels" ;
+    tx:partOf tx:managedLimaTransport ;
+    rdfs:seeAlso tx:managedWarmPlacement, tx:managedWarmAssignments, tx:managedAssignmentWorkspaces,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/warm-capacity.md#repeat-the-local-benchmark> ;
+    rdfs:comment "Run qualification_offline_isolation_modes explicitly with a pinned image. Compare 20 numbered filesystem tasks per mode. Use a fresh VM per task for the baseline and one guest per remaining mode. Compare fresh containers with fresh processes in warm slots using a shared checkout or detached worktrees. Repeat the worktree batch with two slots. Check private home and temporary directories, verify the expected output digest and check disposal. Guest preparation uses trusted NAT. Containers run without networking." ;
+    rdfs:comment "Compare successful logs with matching setup versions and one sample per task per mode. Reject duplicate or incomplete samples, invalid measurements and mismatched output hashes. Report nearest-rank p50, p95 and maximum latency and resource observations. Account separately for shared startup and cleanup, package downloads, warm batch duration and slot reuse. Compute warm throughput from 20 tasks divided by measured batch wall time. Include that duration once when amortizing shared costs across the batch. For fresh capacity sum the individual task times before adding shared costs. A cache hit counts a previously used warm slot. The workload excludes model latency and remote Tix calls." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/benchmark.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/warm_benchmark.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/warm-capacity.md#observed-results-on-apple-silicon>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/benchmark.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_warm_benchmark.py> .
+
 tx:managedLimaTransport a tx:Capability ;
+    rdfs:seeAlso tx:managedIsolationBenchmark ;
     rdfs:comment "For retirement of an obsolete container profile, verify the operation and exact container identity before removal. Confirm removal before guest disposal." ;
     rdfs:seeAlso tx:managedWarmAssignments ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/lima/warm.rs> ;

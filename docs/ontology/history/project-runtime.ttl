@@ -1216,7 +1216,9 @@ tx:history tx:includes tx:managedWarmPlacementChange .
 
 tx:managedWarmPlacementChange a tx:PullRequest ;
     rdfs:label "feat(agents): prefer compatible warm slots and drain spent capacity" ;
-    tx:number 590 ; tx:state "open" ;
+    tx:number 590 ; tx:state "merged" ;
+    tx:mergeCommit commit:eaa016753c3c09a3ed8c3836fa434e05893cbe27 ;
+    tx:mergedAt "2026-12-21T00:49:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/590> ;
     tx:workItem "plan-35f09aea4ceab3dbf8013680ed823cb7f0675572c7d5ff5fa9f5e83e3167bfc7" ;
     tx:follows tx:managedWarmCleanupChange ;
@@ -1244,3 +1246,23 @@ tx:versionConfiguredPlacementRegistry a tx:Decision ;
     rdfs:comment "An older writer could ignore an extra placement field and erase it on the next update. Nest the configured registry inside a versioned object so the legacy decoder cannot find its required top-level fields. Preserve the legacy format only for ledgers that have never configured placement. The change is one-way even with both warm limits at zero and all capacity retired. Document separate enrollment under a new ledger and identity for an older supervisor after verified drain." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/a81de4b41391cad0f568a33adbe2902042142ea9/crates/agent-provider/tests/environment_placement.rs> .
+
+tx:history tx:includes tx:managedIsolationBenchmarkChange .
+
+tx:managedIsolationBenchmarkChange a tx:Change ;
+    tx:workItem "plan-389ed73735b243751a0c64da00aa6a8c9052d39c04a4ee07e9eebb99a20364f4" ;
+    rdfs:label "Measure local assignment isolation with matched Lima workloads" ;
+    tx:follows tx:managedWarmPlacementChange ;
+    tx:affects tx:managedIsolationBenchmark, tx:managedLimaTransport, tx:managedWarmPlacement, tx:repositoryOntologies ;
+    rdfs:comment "Add a repeatable local benchmark and validate its logs before comparing modes. Link the pool guide to supervisor configuration, isolation requirements, cache verification, cleanup, drain and recovery instructions. Update both graphs and record the merge of PR 590." ;
+    tx:verification "Sixteen ordinary local VM tests, Clippy and three Python tests including overlapping batch timing passed. On Apple Silicon with Lima 2.3.0, 20 tasks each ran in fresh VMs, fresh containers, warm processes, serial worktrees and two parallel worktree slots. All 100 output digests matched and all 24 guest directories were gone after teardown. Prepared worktree batches took 24.76 seconds with one slot and 10.65 seconds with two, yielding 0.81 and 1.88 tasks per second. The synthetic task measurements exclude model latency. Host load and package preparation varied." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/de0ba8b96f076ea8fc7dbca0b2e6a18f2c3beb69/crates/agent-localvm/src/lima/benchmark.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f86d88a5d55cab6b0b68f8a7bfea251084c6b72/qa/test_warm_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/6b0e371e0db882523d0b5b1563f7007607bd1cda/docs/managed-services/warm-capacity.md> .
+
+tx:separateSharedCostsFromTaskLatency a tx:Decision ;
+    rdfs:label "Report shared setup and cleanup separately from per-task latency" ;
+    tx:recordedIn tx:managedIsolationBenchmarkChange ;
+    tx:affects tx:managedIsolationBenchmark ;
+    rdfs:comment "Guest boot and preparation recur at different rates across isolation modes. Retain shared costs for amortized comparisons and report warm batch wall time separately because two tasks can overlap. Require matching outputs before comparing costs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0f86d88a5d55cab6b0b68f8a7bfea251084c6b72/qa/warm_benchmark.py> .
