@@ -4370,3 +4370,23 @@ tx:inspectRegisteredSignerBeforeRevocation a tx:Decision ;
     rdfs:comment "A registration lookup cannot atomically check retained or active workers and revoke grants that can release leases. Keep lookup read-only. Verify identity and reconcile outstanding work before the issuer revokes project grants." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/ed72c645350f3ca6dd012c5d890a82da70132be9/crates/cli/README.md> .
+
+tx:history tx:includes tx:cloudflareWriteBudgetChange .
+
+tx:cloudflareWriteBudgetChange a tx:PullRequest ;
+    rdfs:label "feat(ops): report Cloudflare SQL write budgets and bursts" ;
+    tx:number 613 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/613> ;
+    tx:workItem "cf-cost-alerts" ;
+    tx:affects tx:cloudflareWriteBudget, tx:cloudflareSites, tx:repositoryOntologies ;
+    rdfs:comment "Add an operator monitor for account allowance thresholds, projected usage, project write bursts and stale samples. Correlate recent writes with publication windows and deduplicate alert output locally. Document external scheduling and notification handling. Reconcile PR 599 and update both graphs." ;
+    tx:verification "Seven unit tests passed, covering idle projects, delayed projections, alert rearming and malformed state. Two read-only Dev samples took 615 and 301 ms and returned 2954 bytes each. The second produced no new alerts. No billing data was accessed and no outbound notifications were sent." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6803844f7393954b0cf827c1591a2daef5bcc6d2/deploy/cloudflare/tests/test_write_budget.py>,
+        <https://github.com/Epiphytic/tixology/blob/6803844f7393954b0cf827c1591a2daef5bcc6d2/deploy/cloudflare/write-budget.md> .
+
+tx:separateAccountWriteEstimate a tx:Decision ;
+    rdfs:label "Estimate overage at account scope and attribute bursts to a project" ;
+    tx:recordedIn tx:cloudflareWriteBudgetChange ;
+    tx:affects tx:cloudflareWriteBudget ;
+    rdfs:comment "Project rows are a subset of account usage. Counting them again would overstate consumption. Keep project rates separate and identify overage as an estimate based on the configured cycle and allowance." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6803844f7393954b0cf827c1591a2daef5bcc6d2/deploy/cloudflare/write_budget.py> .
