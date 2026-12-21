@@ -4276,13 +4276,15 @@ tx:preflightPriorityVersions a tx:Decision ;
 
 tx:history tx:includes tx:phaseRelease1460AfterAuthorityRepair .
 
-tx:phaseRelease1460AfterAuthorityRepair a tx:Change ;
-    rdfs:label "Prepare a second v1.46.0 qualification after the authority fixture repair" ;
+tx:phaseRelease1460AfterAuthorityRepair a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.46.0 after claim fixture repair" ;
+    tx:number 597 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/597> ;
     tx:supersedes tx:phaseRelease1460 ;
     tx:follows tx:isolatedAuthorityClaimFixtures, tx:elasticGuestControlsChange, tx:instanceSimulatorChange, tx:queueEditingUsabilityChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Regenerate the v1.46.0 notes after release run 50705347595 reported eight authority test failures and a separate Codex 0.177.4 timeout. No v1.46.0 tag or release assets had been published. Include the fixture repair, worker image and simulator controls, signed instance simulation and queue editing commands. Record the merge of PR 596 and link the new candidate to the release contract." ;
-    tx:verification "All 13 generated entries match the first-parent commits since v1.45.0 through c1065a11. The full authority suite passed 198 tests on PR 595 and 640 CLI tests passed on PR 596. The earlier Codex native job timed out after 30 seconds on a synthetic worker prompt. The fixture repair addresses the authority failures only." ;
+    tx:verification "At b9b06043, phase.validate returned v1.46.0 and eight repository ontology tests passed. All 13 generated entries match the first-parent commits since v1.45.0 through c1065a11. The full authority suite passed 198 tests on PR 595 and 640 CLI tests passed on PR 596. The earlier Codex native job timed out after 30 seconds on a synthetic worker prompt. The fixture repair addresses the authority failures only." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463881891>,
         <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463882255>,
         <https://github.com/Epiphytic/tixology/blob/1a0ccb0cf26446669fca9a60472ea2b6b6f30dcd/releases/v1.46.0.md>,
