@@ -4252,7 +4252,9 @@ tx:history tx:includes tx:queueEditingUsabilityChange .
 
 tx:queueEditingUsabilityChange a tx:PullRequest ;
     rdfs:label "feat(cli): discover phases, compare prerequisites and edit queue priorities" ;
-    tx:number 596 ; tx:state "open" ;
+    tx:number 596 ; tx:state "merged" ;
+    tx:mergeCommit commit:c1065a1133ce5c62e37d84079e7ce6c03c8a06d3 ;
+    tx:mergedAt "2026-12-21T02:04:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/596> ;
     tx:workItem "finding-d44678337c70094d987f85b681593d72c10172e7dd33b651d30a70d6c8cd70b6" ;
     tx:follows tx:phaseRelease1460 ;
@@ -4271,3 +4273,17 @@ tx:preflightPriorityVersions a tx:Decision ;
     tx:affects tx:cliQueueEditing, tx:taskPriority ;
     rdfs:comment "A failed read prevents all writes. A later version conflict stops the remaining requests. Keep successful changes visible so the operator can inspect the queue and retry only the outstanding IDs." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/96839dbe9b7ee29540a7f2e72be20bbbf00f0cdb/crates/cli/src/task_commands.rs> .
+
+tx:history tx:includes tx:phaseRelease1460AfterAuthorityRepair .
+
+tx:phaseRelease1460AfterAuthorityRepair a tx:Change ;
+    rdfs:label "Prepare a second v1.46.0 qualification after the authority fixture repair" ;
+    tx:supersedes tx:phaseRelease1460 ;
+    tx:follows tx:isolatedAuthorityClaimFixtures, tx:elasticGuestControlsChange, tx:instanceSimulatorChange, tx:queueEditingUsabilityChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Regenerate the v1.46.0 notes after release run 50705347595 reported eight authority test failures and a separate Codex 0.177.4 timeout. No v1.46.0 tag or release assets had been published. Include the fixture repair, worker image and simulator controls, signed instance simulation and queue editing commands. Record the merge of PR 596 and link the new candidate to the release contract." ;
+    tx:verification "All 13 generated entries match the first-parent commits since v1.45.0 through c1065a11. The full authority suite passed 198 tests on PR 595 and 640 CLI tests passed on PR 596. The earlier Codex native job timed out after 30 seconds on a synthetic worker prompt. The fixture repair addresses the authority failures only." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463881891>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463882255>,
+        <https://github.com/Epiphytic/tixology/blob/1a0ccb0cf26446669fca9a60472ea2b6b6f30dcd/releases/v1.46.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.45.0...c1065a1133ce5c62e37d84079e7ce6c03c8a06d3> .
