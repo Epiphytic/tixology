@@ -45,7 +45,7 @@ tx:linkedOntologyIntake a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/migrations/0063_linked_claim_context.sql> ;
     tx:partOf tx:currentOntologyIntake ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/crates/domain/tests/authority/rdf_linked_intake.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/4fe8535bfe757b18c2056019a27fff918a4be58c/crates/domain/tests/authority/rdf_linked_intake.rs>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/codex_first_prompt.py>,
         <https://github.com/Epiphytic/tixology/blob/0b15cfc86474dd512b91eba53209df89b131b789/qa/rdf_linked_intake.py> .
