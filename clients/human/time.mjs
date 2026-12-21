@@ -62,6 +62,7 @@ export class TimeBudget {
         id TEXT, occurrence INTEGER, project TEXT, start INTEGER, end INTEGER,
         state TEXT, expiry INTEGER, PRIMARY KEY(id,occurrence)
       );
+      CREATE TABLE IF NOT EXISTS awards(id TEXT PRIMARY KEY,task TEXT NOT NULL,state TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS busy_end ON slots(end);
     `)
   }
@@ -201,11 +202,52 @@ export class TimeBudget {
   commit(id, slot) {
     return this.#reserve(id, slot, 0)
   }
-  #reserve(id, input, ttl) {
+  beginAward(id, slot, task, expires) {
+    return this.#reserve(id, slot, 0, { task, expires })
+  }
+  award(id) {
+    const row = this.#db
+      .prepare('SELECT task,state FROM awards WHERE id=?')
+      .get(label(id))
+    return row && { task: JSON.parse(row.task), state: row.state }
+  }
+  settleAward(id, outcome) {
+    requireValid(['claimed', 'refused'].includes(outcome))
+    return this.#transaction(() => {
+      const row = this.award(id)
+      requireValid(row && (row.state === 'unknown' || row.state === outcome))
+      if (row.state === 'unknown') {
+        this.#db
+          .prepare('UPDATE awards SET state=? WHERE id=?')
+          .run(outcome, id)
+        if (outcome === 'refused')
+          requireValid(
+            this.#db
+              .prepare(
+                "UPDATE slots SET state='cancelled' WHERE id=? AND state='committed'",
+              )
+              .run('award/' + id).changes === 1,
+          )
+      }
+      return { state: outcome }
+    })
+  }
+
+  #reserve(id, input, ttl, award) {
     const slot = taskSlot(input)
     const { start, end, project } = slot
-    const key = 'task/' + label(id)
+    const key = (award ? 'award/' : 'task/') + label(id)
     return this.#transaction((now) => {
+      if (award) {
+        const existing = this.award(id)
+        if (existing) {
+          requireValid(
+            JSON.stringify(existing.task) === JSON.stringify(award.task),
+          )
+          return { state: existing.state }
+        }
+        if (award.expires <= now) return { state: 'expired' }
+      }
       const old = this.#db.prepare('SELECT * FROM slots WHERE id=?').get(key)
       if (old) {
         if (old.state === 'cancelled' && old.project === null)
@@ -239,6 +281,12 @@ export class TimeBudget {
           state,
           ttl ? Math.min(now + ttl, start) : null,
         )
+      if (award) {
+        this.#db
+          .prepare("INSERT INTO awards VALUES(?,?,'unknown')")
+          .run(id, JSON.stringify(award.task))
+        return { state: 'reserved' }
+      }
       return { state }
     })
   }

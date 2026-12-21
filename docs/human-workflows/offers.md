@@ -20,3 +20,27 @@ belonging to the same person. The controller must recheck the recipient,
 grant, exact offer, version and consent at award time. A lost reply requires
 an authoritative lookup. A missing or stale read does not prove a claim
 failed.
+
+## Recovery contract
+
+Use `award(user, offer)` with an active confirmed offer and synchronous
+authorization and approval checks. The project key for time allocation is
+the JSON pair of canonical origin and project ID. The local ledger reserves
+the exact interval and journals the task and operation in one transaction.
+Only the task reference with its expected version and the opaque offer ID
+cross the project claim boundary. The project adapter must atomically
+check that version, the same identity, current grants, external gates and
+exclusive task ownership. It must fence the operation ID across retries.
+An ordinary unversioned claim is insufficient.
+
+A definitive refusal frees the time in the same transaction that records
+the refusal. A lost reply keeps the reservation and records unknown.
+After restart, use `recover(user, offerId)` with the same private ledger
+and authenticated controller to query the authoritative operation result.
+Use refused only for a settled negative result that cannot later commit.
+Never turn silence into a second claim. A successful claim retains its
+reserved interval. The ledger contains no project signing material.
+
+Run `node --test clients/human/award.test.mjs`. Project claim and lookup
+are simulated in these races. The tests use separate SQLite connections
+for HIDs on one person's device ledger and separate ledgers across people.
