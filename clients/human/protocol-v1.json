@@ -1,0 +1,460 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "capabilities",
+      "request": {
+        "version": 1,
+        "operation_id": "caps",
+        "method": "capabilities",
+        "params": {}
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "caps",
+        "result": {
+          "kind": "observation",
+          "data": {
+            "methods": [
+              "capabilities",
+              "sync",
+              "availability",
+              "recommend",
+              "checkin",
+              "scope",
+              "notifications",
+              "capture",
+              "claim",
+              "update",
+              "delegate",
+              "decision_request",
+              "confirm_checkin"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "recommendation is a suggestion",
+      "request": {
+        "version": 1,
+        "operation_id": "suggest",
+        "method": "recommend",
+        "params": {
+          "limit": 1
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "suggest",
+        "result": {
+          "kind": "suggestion",
+          "data": {
+            "items": []
+          }
+        }
+      }
+    },
+    {
+      "name": "check-in is a suggestion",
+      "request": {
+        "version": 1,
+        "operation_id": "check-in",
+        "method": "checkin",
+        "params": {
+          "text": "Discuss next steps."
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "check-in",
+        "result": {
+          "kind": "suggestion",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "read needs authorization",
+      "request": {
+        "version": 1,
+        "operation_id": "restricted",
+        "method": "scope",
+        "params": {
+          "task": "ticket-1"
+        }
+      },
+      "authorized": false,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "restricted",
+        "error": {
+          "code": "forbidden"
+        }
+      }
+    },
+    {
+      "name": "capture without consent",
+      "request": {
+        "version": 1,
+        "operation_id": "capture",
+        "method": "capture",
+        "params": {
+          "title": "Fixture"
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "capture",
+        "error": {
+          "code": "consent_required"
+        }
+      }
+    },
+    {
+      "name": "capture with consent",
+      "request": {
+        "version": 1,
+        "operation_id": "capture",
+        "method": "capture",
+        "params": {
+          "title": "Fixture"
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "capture",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      },
+      "intent_sha256": "9f43d4f8901073cc6e654c900d42e2afccca02c261cb8879090e67c82e5c7ae3"
+    },
+    {
+      "name": "exact capture retry",
+      "request": {
+        "version": 1,
+        "operation_id": "capture",
+        "method": "capture",
+        "params": {
+          "title": "Fixture"
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "capture",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "changed capture conflicts",
+      "request": {
+        "version": 1,
+        "operation_id": "capture",
+        "method": "capture",
+        "params": {
+          "title": "Changed fixture"
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "capture",
+        "error": {
+          "code": "conflict"
+        }
+      }
+    },
+    {
+      "name": "confirm check-in without consent",
+      "request": {
+        "version": 1,
+        "operation_id": "confirm",
+        "method": "confirm_checkin",
+        "params": {
+          "preview": "preview-1"
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "confirm",
+        "error": {
+          "code": "consent_required"
+        }
+      }
+    },
+    {
+      "name": "confirm check-in with consent",
+      "request": {
+        "version": 1,
+        "operation_id": "confirm",
+        "method": "confirm_checkin",
+        "params": {
+          "preview": "preview-1"
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "confirm",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "update rejects unknown parameter",
+      "request": {
+        "version": 1,
+        "operation_id": "extra",
+        "method": "update",
+        "params": {
+          "task": "ticket-1",
+          "expected_version": 1,
+          "title": "Fixture",
+          "consent": true
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "extra",
+        "error": {
+          "code": "invalid_request"
+        }
+      }
+    },
+    {
+      "name": "reject unknown method",
+      "request": {
+        "version": 1,
+        "operation_id": "unsupported",
+        "method": "pay",
+        "params": {}
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "unsupported",
+        "error": {
+          "code": "unsupported_method"
+        }
+      }
+    },
+    {
+      "name": "reject later protocol",
+      "request": {
+        "version": 2,
+        "operation_id": "version",
+        "method": "capabilities",
+        "params": {}
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "version",
+        "error": {
+          "code": "unsupported_version"
+        }
+      }
+    },
+    {
+      "name": "sync valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-sync",
+        "method": "sync",
+        "params": {
+          "cursor": "cursor-5"
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-sync",
+        "result": {
+          "kind": "observation",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "availability valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-availability",
+        "method": "availability",
+        "params": {}
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-availability",
+        "result": {
+          "kind": "observation",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "scope valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-scope",
+        "method": "scope",
+        "params": {
+          "task": "ticket-1"
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-scope",
+        "result": {
+          "kind": "observation",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "notifications valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-notifications",
+        "method": "notifications",
+        "params": {
+          "cursor": "cursor-5"
+        }
+      },
+      "authorized": true,
+      "consent": false,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-notifications",
+        "result": {
+          "kind": "observation",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "claim valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-claim",
+        "method": "claim",
+        "params": {
+          "task": "ticket-1",
+          "expected_version": 1
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-claim",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "update valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-update",
+        "method": "update",
+        "params": {
+          "task": "ticket-1",
+          "expected_version": 1,
+          "title": "Revised"
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-update",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      },
+      "intent_sha256": "f53fa3a0eab70ef5bdcf8cda906deb21380f6de1aa891e9fd6566d16cb0a9b40"
+    },
+    {
+      "name": "delegate valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-delegate",
+        "method": "delegate",
+        "params": {
+          "task": "ticket-1",
+          "recipient": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "grant": "branch-grant"
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-delegate",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      }
+    },
+    {
+      "name": "decision_request valid frame",
+      "request": {
+        "version": 1,
+        "operation_id": "valid-decision-request",
+        "method": "decision_request",
+        "params": {
+          "task": "ticket-1",
+          "prompt": "Choose a review window."
+        }
+      },
+      "authorized": true,
+      "consent": true,
+      "expect": {
+        "version": 1,
+        "operation_id": "valid-decision-request",
+        "result": {
+          "kind": "accepted",
+          "data": {}
+        }
+      }
+    }
+  ]
+}

@@ -139,9 +139,64 @@ fn explicit_submission_releases_and_fences_claim_then_independent_closeout_compl
     let closeout = json!({"handoff_operation_id":"submit-1","operation_id":"close-1",
                           "artifact_head":HEAD,"merge_commit":MERGE,"evidence":"Verified merge tree and checks"});
     request(&p, 3, "closeout", closeout.clone(), 403);
+    p.check(
+        1,
+        "POST",
+        &format!("{TASK}/human-condition/withdrawal"),
+        Some(json!({"revision":1})),
+        200,
+    );
+    let denied = request(&p, 4, "closeout", closeout.clone(), 409);
+    assert_eq!(denied["error"], "task awaits an external human condition");
+    assert_eq!(p.check(4, "GET", REVIEW, None, 200)["state"], "accepted");
+    assert!(
+        p.check(4, "GET", &format!("{TASK}/revision/effective"), None, 200)["completion"].is_null()
+    );
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let authority = tixology_identity::human_condition::Authority {
+        condition: "11".repeat(32),
+        audience: "22".repeat(32),
+        challenge: "33".repeat(32),
+        issuer: pubkey(6),
+        revision: 2,
+        valid_from: now - 10,
+        valid_until: now + 600,
+    };
+    p.check(
+        1,
+        "POST",
+        &format!("{TASK}/human-condition/policy"),
+        Some(json!(authority)),
+        200,
+    );
+    let proof = tixology_identity::human_condition::sign_condition(
+        &common::key(6),
+        &authority,
+        now + 60,
+        now,
+    )
+    .unwrap();
+    p.check(
+        1,
+        "POST",
+        &format!("{TASK}/human-condition/receipts"),
+        Some(json!({"operation":"release-closeout","proof":String::from_utf8(proof).unwrap()})),
+        200,
+    );
     let completed = request(&p, 4, "closeout", closeout.clone(), 200);
     assert_eq!(completed["state"], "completed");
     assert_eq!(completed["merge_commit"], MERGE);
+    p.check(
+        1,
+        "POST",
+        &format!("{TASK}/human-condition/withdrawal"),
+        Some(json!({"revision":3})),
+        200,
+    );
     assert_eq!(request(&p, 4, "closeout", closeout, 200), completed);
     assert_eq!(
         p.check(2, "GET", &format!("{TASK}/status"), None, 200)["status"],

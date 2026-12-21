@@ -42,7 +42,14 @@ pub(crate) enum QueueCommand {
 #[derive(Subcommand)]
 pub(crate) enum SubagentCommand {
     New(NewAgent),
-    Revoke { key: String },
+    /// Revoke grants you provisioned to this signer in the selected project
+    #[command(
+        after_long_help = "For site-wide revocation, use tix authority revoke. To look up a registered worktree's public key, run tix credentials workspace --workspace PATH --origin URL --project ID. Reconcile retained or active work before revoking. This command leaves local credentials intact."
+    )]
+    Revoke {
+        /// Public key of the provisioned signer
+        key: String,
+    },
 }
 
 #[derive(Args)]

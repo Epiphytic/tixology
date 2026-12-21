@@ -24,6 +24,10 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
 
 tx:cliHttpRecovery a tx:Capability ;
+    rdfs:comment "For an exact route-not-found HTTP 404 on a workflow dispatch GET for ready, explanations, blocked tasks or why, identify the workflow-role-preview requirement. Suggest phase status and phase inventory for inspection. Neither determines role eligibility. Outside a signing session, authority status reads the public deployment origin without loading a signer and suggests checking that origin on HTTP 404." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "Explain which signing authority a rejected plan or acceptance requires. For unavailable phase destinations suggest listing or appending. Distinguish phase IDs from task IDs and explain how to include completed dependencies." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     rdfs:comment "Only the designated latest-history probe recognizes the exact legacy numeric cursor HTTP 400 reply within 256 bytes as a compatibility signal. Omit a permanent failure event for that signal. Preserve raw request errors, unrelated failures and any denial during the forward scan. When a task path lookup fails after an ID miss, show both diagnostics and return the lookup failure exit code." ;
@@ -131,6 +135,11 @@ tx:executionTraces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> .
 
 tx:gitScopedIdentities a tx:Capability ;
+    rdfs:comment "Use credentials workspace --workspace PATH at a registered linked checkout root with an explicit origin and project or a signing session target. Reject pending enrollment and scope mismatches. Return the public registration without opening the worker key or revoking grants. Distinguish issuer revocation in one project from deployment revocation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "When Git administrative directory creation time is unavailable, explicit linked worktree enrollment atomically installs a random 32-byte generation in tixology-worktree-enrollment. Concurrent enrollments use the same winning marker. On Unix require an owner-matched regular file with mode 0600 and reject symlinks. Workspace and signer lookups never create markers. Reusing a path, device and inode cannot recover an old enrollment without its generation." ;
     rdfs:comment "Preserve existing creation-time bindings and keep marked bindings stable if creation time later becomes available. Without creation time or a marker, deny linked worktree signing and retain the inventory entry until replacement or removal. Stop legacy workers, reconcile pending work, revoke the old identity from the primary checkout and verify fresh enrollment before reuse." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config/worktree_generation.rs> ;
@@ -789,6 +798,10 @@ tx:signingProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:workerCredentialLifecycle a tx:Capability ;
+    rdfs:comment "Inside a signing session credentials gc exits successfully for hooks and reports zero removed, skipped true, reason signing_session and a next action to run outside the session. Group cleanup failures by kind, stage and known reason with suggested actions. Accept older reports without a reason. Keep references out of grouped warnings." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "Report pending cleanup counts without printing identifiers in the warning. Outside signing sessions, credentials cleanup-status reads the last sweep time and pending references with their failure stages. Enroll linked worktrees outside the signing session." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs> ;
@@ -974,6 +987,10 @@ tx:supervisorSetupGuide a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
 tx:cliQueueEditing a tx:Capability ;
+    rdfs:comment "Use ready --limit with 1 through 100 to display the first matching entries in server order on the returned page. The limit leaves the server scan, workflow claims and expiry alerts unchanged. Ordinary ready returns an array. For explanations use .tasks[].task. Continue ordinary reads with --after and the last displayed path. Phase list accepts --json and emits JSON by default. Follow .next_after for more readable phase IDs. Blocker readable_tasks values are visible IDs and an empty list can reflect limited access." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/phase_register.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_dispatch.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs> ;
     rdfs:label "Discover phases, create and accept tasks and edit priorities" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:taskPriority, tx:phaseStatusSnapshot, tx:scopedGraphDependencies, tx:signingSession, tx:cliHttpRecovery,
@@ -988,7 +1005,62 @@ tx:cliQueueEditing a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/landed_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/queue_usability.py> .
 
+tx:humanDaemonHarness a tx:Capability ;
+    rdfs:label "Connect a conversational client to a local human daemon over MCP" ;
+    tx:partOf tx:localHumanDaemon ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/harness.md> ;
+    rdfs:comment "Expose one stdio MCP tool, tix_hid, for version 1 frames. Authenticate the local device with a signed challenge. Delegate project authority and consent to the controller. Report an unavailable controller before challenge completion and preserve uncertainty after possible dispatch. Permit an optional degraded fallback only for recommendations." ;
+    rdfs:comment "Use a separate event store per binding. Suppress routine interruptions during quiet hours and prioritize urgent events. Record a pending wake before contacting the agent. Reconcile uncertain wakes by decision ID before retrying. Durable recovery requires controller-provided storage and duplicate prevention at the wake endpoint." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/harness.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/daemon.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/harness.test.mjs> .
+
+tx:humanPlannerBrowser a tx:Capability ;
+    rdfs:label "Pair a browser with a local human daemon and review a personal plan" ;
+    tx:partOf tx:localHumanDaemon ;
+    rdfs:seeAlso tx:humanDaemonHarness, tx:privateHumanSessionPlanning, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/web.md> ;
+    rdfs:comment "Serve one controller on loopback. Require matching Host and Origin for JSON API posts and limit the body to 32 KiB. After controller authorization, recheck the two-minute pairing deadline and 16-session limit before consuming the single-use code. Keep the browser session token in memory for up to 30 minutes. Check controller authority before and after calls and invalidate access at sign-out or revocation. Keep project credentials and signing keys outside the page. Render project text as data. Focus the main region after successful updates and label item controls with their headings. Preserve the unsaved capture title and destination across views in the same session. Disable selectors and capture submission on stale data." ;
+    rdfs:comment "In the disposable planner, Today refreshes suggestions after capacity changes and checks the selected task and version before starting, deferring or delegating. Inbox retries the same capture operation and destination while the page stays open. Scoping creates a next action and leaves the outcome open. Only approval releases the simulated decision gate. Calendar protects imported time and checks versions and overlaps before moving a reservation. Cancellation releases time and completion closes the task." ;
+    rdfs:comment "The demonstration uses separate browser and conversational device keys on an authenticated local socket with simulated origins and project records. Refresh to see changes from another device. No production project transport, live agent launch or external calendar mutation is provided." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/web.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/web/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/web/app.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/web/style.css>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/planner.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/demo.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/demo.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/planner.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/human_browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/human_views.mjs> .
+
+tx:localHumanDaemon a tx:Capability ;
+    rdfs:seeAlso tx:humanPlannerBrowser ;
+    rdfs:seeAlso tx:humanDaemonHarness ;
+    rdfs:label "Authenticate local device requests and recover interrupted effects" ;
+    tx:partOf tx:humanDaemonProtocol ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/daemon.md> ;
+    rdfs:comment "Serve one unlocked profile through an owner-only Unix socket. Verify the enrolled Ed25519 device signature over a fresh challenge, alias and frame. Keep local authentication separate from remote grant checks. Require the controller to supply the binding, authorization, consent and effect adapters. Limit connections to 16 concurrent requests with a five-second deadline and bound sync responses to 256 items." ;
+    rdfs:comment "Keep an exclusive SQLite journal in a private directory. Reserve an operation before consuming consent and commit the pending entry before dispatch. Limit unresolved entries to 10,000. Keep settled receipts available across restarts. Reconcile pending operations without repeating effects. Recover a stale socket only after confirming refusal and the same socket identity." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/daemon.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/daemon.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/profile-daemon.mjs> .
+
+tx:humanDaemonProtocol a tx:Capability ;
+    rdfs:seeAlso tx:localHumanDaemon ;
+    rdfs:label "Dispatch versioned human daemon requests under controller authority" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:privateHumanWorkspace, tx:humanDaemonCustody, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/protocol.md> ;
+    rdfs:comment "Accept a version 1 request with an operation ID, supported method and typed parameters. Bound requests to 32 KiB and result data to 24 KiB. Reject unknown fields or unsupported versions and return typed errors without backend details. The trusted controller supplies the authenticated binding and checks current authorization before receipt lookup." ;
+    rdfs:comment "Keep observations and suggestions read-only. Require independent consent for a new effect tied to the binding, operation ID and normalized intent. Reserve before dispatch. Return the prior settled outcome on matching retries, reject changed intent and reconcile pending operations without reissuing them. Report outcome_unknown when settlement remains uncertain. The Rust memory journal is process-local. Restart recovery requires persistent atomic journal and adapter support." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol/journal.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/protocol.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/protocol-v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/protocol.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol/tests.rs> .
+
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:humanDaemonProtocol ;
     rdfs:seeAlso tx:cliQueueEditing ;
     rdfs:seeAlso tx:supervisorSetupGuide ;
     rdfs:comment "The read command and its visible aliases show and get prefer exact IDs, then resolve a readable canonical task path or unique leaf. Scan at most 32 pages of 100 records and recheck the selected task. Use exact IDs for changes. Accept renew and report aliases, explicit JSON flags for queue reads and a tasks queue selector for watches. Keep task and branch status filters separate from queue notifications." ;

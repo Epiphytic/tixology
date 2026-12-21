@@ -3709,3 +3709,6 @@ mod managed_commands;
 
 #[path = "authority/managed_status.rs"]
 mod managed_status;
+
+#[path = "authority/planning_maturity.rs"]
+mod planning_maturity;

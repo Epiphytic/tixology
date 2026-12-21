@@ -107,3 +107,36 @@ SQLite stores and uses a manual clock. It never contacts a cloud service.
 4. Drain before deleting. After a lost delete reply, reopen and look up the
    exact operation before settling costs. The simulator cannot establish
    real provider identity, egress restrictions or billing behavior.
+
+## Qualify simulated capacity without a provider
+
+After caching the locked dependencies, run the test offline. On macOS
+the following command also denies network access to subprocesses.
+
+```sh
+CARGO_NET_OFFLINE=true sandbox-exec -p '(version 1) (allow default) (deny network*)' \
+  cargo test --locked --manifest-path crates/agent-cloud/Cargo.toml \
+  --test simulator bounded_burst_survives_restart_and_returns_to_zero -- --nocapture
+```
+
+Start with empty stores. Admit one cold allocation and reuse capacity at
+the provider ledger without another create or budget reservation. Run a
+synthetic local edit in a separate process and verify the artifact using
+an independent review key. Admit a second constrained instance. The third
+reservation must fail at the configured ceiling of two. Lose a delete
+reply and reopen all three stores. Reconcile using the same operation key.
+Confirm the other instance remains active until expiry. Drain to zero and
+check the final costs. A delayed cancellation must settle without usage.
+
+Three local runs measured 73.04–75.93 ms for cold creation and enrollment,
+5.57–5.66 ms for warm reservation, 12.92–13.37 ms for edit and review
+and 15.68–16.64 ms for restart reconciliation. Total time was
+564.88–581.18 ms. Peak reservations were two infrastructure and six model
+microdollars. Both estimates remain held after deletion until the
+fixture reports its actuals. The final simulated charge was two infrastructure and zero
+model microdollars. No real resources or money were used.
+
+Warm reservation measures ledger reuse only. The shell process runs on
+the test machine. These results cannot establish VM isolation, network
+policy, model quality, live billing or physical disk deletion. Leave live
+provisioning disabled until separate provider qualification.

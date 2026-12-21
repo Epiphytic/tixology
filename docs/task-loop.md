@@ -164,6 +164,11 @@ tix blocked --stage build --phase release
 tix why csv --stage integration --phase release
 ```
 
+Stage reads need both `--stage` and `--phase` on a server that provides
+workflow dispatch. On a standard server use `tix phase status release`
+for counts or `tix list --phase release --json` for the unfinished inventory.
+Neither command establishes eligibility for a specific workflow role.
+
 Each explanation gives the role, node version, effective work revision,
 observed time, next action, and active lease deadline when available. The
 `eligible` field describes a fresh acquisition. The `resumable` field
@@ -295,7 +300,19 @@ Workers can discover credentials for their current tix in the claim context. [Sc
 
 ## Inspect phase status
 
-Run `tix phase status PHASE` for a signed JSON snapshot. The report shows
+Use `tix phase list` to match a registered ID to its canonical path.
+The command emits JSON by default. Follow a nonempty `.next_after` with
+`tix phase list --after ID`. Only register a new phase when you intend to
+change the project. Registration needs both an ID and a non-root task path.
+
+```sh
+tix phase list | jq -r '.items[] | [.id, .path] | @tsv'
+tix phase register release --path /task/release/
+tix phase status release
+```
+
+If registration reports a conflict, inspect the existing ID and path
+before retrying. Run `tix phase status PHASE` for a signed JSON snapshot. The report shows
 ready, blocked and active counts for build, review and integration, with
 phase-local slots where a schedule policy sets capacity. Readiness reflects
 the caller's eligibility. Claims still recheck current authorization and capacity.
