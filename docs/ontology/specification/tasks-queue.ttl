@@ -276,6 +276,8 @@ tx:phaseAcceptanceGates a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/phase_acceptance.rs> .
 
 tx:taskPriority a tx:Capability ;
+    rdfs:comment "A migrated task retains priority 100 and outranks an otherwise eligible task at the new default 10 even when the newer task sorts first by path." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/b8f45cacc9d98ae44cb9ac426458b1e44aa2e7fd/crates/domain/tests/authority.rs> ;
     rdfs:comment "For each candidate, follow unsatisfied depends_on edges in reverse through readable open tix. Sum the assigned priorities of distinct direct and transitive dependents once each, excluding the candidate even on cycles. Effective priority is the greater of the assigned value and this checked 64-bit sum. A graph snapshot allows 10,000 visible open edges and 200,000 edge visits. Exceeding either bound returns HTTP 503. Within an eligible group, assigned 255 ranks first regardless of downstream totals. Other tix rank by descending effective priority. A dependent assigned 255 contributes its numeric value only." ;
     rdfs:seeAlso tx:boundedPhaseScheduling, tx:dispatchEligibilityExplanation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_priority.rs>,
