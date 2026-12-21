@@ -53,7 +53,7 @@ function reachable(root, edges) {
   return seen.size - 1
 }
 
-export function rank(tasks, capacity, policy, now = 0) {
+export function rank(tasks, capacity, policy, now = 0, budget) {
   if (!valid(capacity.stress ?? 0) || (capacity.stress ?? 0) > 10)
     throw Error('Invalid ranking inputs')
   const selected = [],
@@ -82,7 +82,11 @@ export function rank(tasks, capacity, policy, now = 0) {
   }
   for (const task of tasks) {
     const p = Object.hasOwn(policy, task.project) ? policy[task.project] : null
-    const reason = filter(task, capacity, p)
+    let reason = filter(task, capacity, p)
+    if (!reason && task.cost && budget) {
+      const fit = budget.check({ ...task.cost, at: task.cost.at ?? now })
+      if (fit.fits !== true) reason = fit.reason || 'budget'
+    }
     if (reason) {
       deferred.push({ task, reason })
       continue
