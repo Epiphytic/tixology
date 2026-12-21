@@ -1330,3 +1330,21 @@ tx:requireMinimumIsolation a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/environment.rs>,
         <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/src/execution_capabilities/eligibility.rs>,
         <https://github.com/Epiphytic/tixology/blob/6e2351bea7eebe5ee1c6f54d887da7e88afaca56/docs/managed-services/pool.md> .
+
+tx:history tx:includes tx:sampledReadyQueueAlertsChange .
+
+tx:sampledReadyQueueAlertsChange a tx:Change ;
+    rdfs:label "Observe stalled queue dependencies with a read-only local watcher" ;
+    tx:workItem "plan-f67505c2e8c58ad448d80a2896844b0957aebb239bdfcc5fe8e4adb4f330f75b" ;
+    tx:affects tx:sampledReadyQueueAlerts, tx:queue, tx:repositoryOntologies ;
+    rdfs:comment "Add an optional observer for repeatedly eligible work with downstream dependents. Document the limits of sampling, operator callbacks and loopback advice. Update both graphs and record the merge of PR 599." ;
+    tx:verification "Ten tests passed at e3187296, including a loopback HTTP fixture and historical MS-06 replay. The single historical observation established a baseline and could not detect the original stall. Tests used a fixture writer. No live model call or Tix write was made." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/test_watcher.py>,
+        <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/README.md> .
+
+tx:separateWatcherAdviceFromAuthority a tx:Decision ;
+    rdfs:label "Keep sampled evidence and local model advice separate from corrective authority" ;
+    tx:recordedIn tx:sampledReadyQueueAlertsChange ;
+    tx:affects tx:sampledReadyQueueAlerts ;
+    rdfs:comment "Polling cannot prove continuous readiness between observations. A long acceptance age alone cannot establish a stall. Require repeated evidence and leave any corrective operation with a separately authorized operator." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/watcher.py> .
