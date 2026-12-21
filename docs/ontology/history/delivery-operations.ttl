@@ -4250,8 +4250,10 @@ tx:isolatedAuthorityClaimFixtures a tx:PullRequest ;
 
 tx:history tx:includes tx:queueEditingUsabilityChange .
 
-tx:queueEditingUsabilityChange a tx:Change ;
-    rdfs:label "Simplify phase discovery, queue editing and signing diagnostics" ;
+tx:queueEditingUsabilityChange a tx:PullRequest ;
+    rdfs:label "feat(cli): discover phases, compare prerequisites and edit queue priorities" ;
+    tx:number 596 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/596> ;
     tx:workItem "finding-d44678337c70094d987f85b681593d72c10172e7dd33b651d30a70d6c8cd70b6" ;
     tx:follows tx:phaseRelease1460 ;
     tx:affects tx:cliQueueEditing, tx:cli, tx:scopedGraphDependencies, tx:phaseStatusSnapshot, tx:taskPriority, tx:signingSession, tx:cliHttpRecovery, tx:repositoryOntologies ;
