@@ -1,5 +1,6 @@
 pub mod code_graph;
 pub mod human_custody;
+pub mod human_protocol;
 pub mod human_sync;
 pub mod human_workspace;
 pub mod markdown;
