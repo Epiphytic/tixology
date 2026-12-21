@@ -127,3 +127,103 @@ against one protected task. It checks winning receipt replay and the
 eligibility of the same-host follow-up and the separate reviewer.
 On macOS ARM64 the two concurrent claims took 77.0 ms on native SQLite
 and 17.9 ms on local workerd. These times include request signing.
+
+## Qualify two disposable Dev hosts
+
+Use an empty, separately bootstrapped project. Do not change the policy
+of a project with live leases or protected workflows. The following
+procedure uses trusted NAT and two independent guest OS accounts. Network
+isolation between adversarial tenants is outside this test.
+
+1. Create two Ubuntu 24.04 aarch64 guests with no mounts, no SSH agent
+   forwarding, one CPU and 1024 MiB each. Use dedicated unprivileged
+   accounts `tixbuild` and `tixreview`. Enable lingering in each guest and
+   check `loginctl show-user "$USER" -p Linger` as the service user.
+   Verify the supervisor can create namespaces. In the tested guests the
+   privileged provisioner could create a network namespace. The service
+   users could not create unprivileged user namespaces. Do not advertise
+   that capability to workloads.
+2. Verify the actual installed runtime and digests. Generate a distinct
+   host key and two fresh session identities inside each guest. Export
+   only public keys. Use a separate operator key for offline enrollment.
+   Keep the two parent directories private, canonical and under operator
+   control, outside the guests. Protect the anchor independently of the
+   checkpoint. The output directory and anchor file must be new.
+3. Build the helper in a trusted checkout and run it with the enrollment
+   secret supplied only to the create process. Pin the operator public
+   key from independent configuration. Verify before installation and
+   after every restart. On incomplete creation, stop and inspect the
+   records. Never overwrite or regenerate an existing authority anchor
+   from the bundle.
+
+```sh
+cargo build --locked --manifest-path crates/agent-host/Cargo.toml --example qualification
+q=crates/agent-host/target/debug/examples/qualification
+TIXOLOGY_SECRET_KEY="$enrollment_secret" "$q" create "$project" codex 0.178.0 \
+  "$build_pub" "$review_pub" "$bundle" "$anchor"
+"$q" verify "$project" "$operator_pub" "$bundle" "$anchor"
+```
+
+4. Transfer only the matching `ms06-build/lifecycle-policy.json` or
+   `ms06-review/lifecycle-policy.json` into the corresponding private
+   service root. Follow [listener installation](agentd.md). Initialize
+   lifecycle state before starting. Wait for socket readiness after
+   start. The operator checks the external anchor. The daemon reads only
+   its own policy.
+5. Confirm revision zero and an empty queue. Using the deployment epoch
+   outside the worker accounts, install a version 1 eligibility policy
+   with expected revision zero and one mandatory label field
+   `project.host`, matching any of `ms06-build` and `ms06-review`.
+   A delegated project grant alone cannot administer this policy.
+   Create two ordinary assignments per role, each with its role's exact
+   host requirement. Issue independent expiring nondelegable read and
+   claim grants for the host and sessions on their own role subtree.
+   Add write for sessions recording evidence. Attest each session using
+   the actual enrolled worker, branch and host label.
+
+```sh
+tix eligibility-policy register-session "$session" --worker "$worker" \
+  --branch "$branch" --policy-revision 1 --ttl-seconds 2400 \
+  --capabilities "{\\"project.host\\":\\"$host\\"}"
+```
+
+6. Confirm each identity sees only its two assignments. Refuse cross-role
+   claims. Start a bounded transient user service with `systemd-run --user`
+   and exit the launching shell. Have it notify the listener, claim,
+   create and test one local artifact, post its digest and generation in
+   a signed comment and complete. Transfer only the artifact to the
+   independent review guest. Recompute its expected result and digest,
+   record one signed decision and complete the review task. A missing
+   reviewer leaves work waiting. Never substitute the builder.
+7. Interrupt a claim on the second task before writing the artifact.
+   Stop the worker and reconcile the outstanding generation. Restart
+   the listener. Pause and stop with the [recovery companion](agentd.md).
+   In the disposable guest only, supervise an intentionally unhealthy
+   candidate that reports recovery format 1 but exits before serving.
+   Require a rollback record, unchanged prior digest and no pending swap.
+   Start and resume, verify the anchor, revoke the interrupted attestation
+   and check that the old token cannot renew or complete. Run the second
+   assignment with a fresh session and require a different opaque generation.
+8. Compare each digest, signer and single comment against project readback.
+   Revoke all attestations and temporary grants. Prove each retired signer
+   receives HTTP 403. Disable and uninstall both services, check for
+   remaining processes and dirty work, verify guest identities and remove
+   only those guests. See [migration](migration.md) before any pool transfer.
+
+### Recorded Dev run
+
+Tix evidence 3659 and 3661 records the isolated preflight and execution.
+Both guests ran Codex 0.178.0 for version verification. The assignments
+used deterministic Python 3.12.3 workers under systemd. No model was called.
+The reviewer checked the artifact independently on a separate ordinary
+task. Protected tasks do not support native detached review. The launching
+SSH connections closed while work ran. This did not test a network outage.
+
+| Assignment | Build ms | Review ms | Matching digest prefix |
+|---|---:|---:|---|
+| 1 | 1498.1 | 1773.7 | f4ccd05b3271 |
+| 2 | 1458.1 | 636.0 | 877a87990410 |
+
+The four tasks completed with one signed result each. Both stale writes
+failed. All seven temporary signers lost read access. Both VMs were
+deleted. The shared policy and retained pool were unchanged.
