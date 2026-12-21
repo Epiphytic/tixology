@@ -98,11 +98,13 @@ reservation takes the slot after pickup, the supervisor holds the claim for
 reconciliation. Check custody before retrying. Run reconciliation regularly
 so idle time and drain decisions reflect completed cleanup.
 
-Before a downgrade, stop admission, set both warm limits to zero and finish
-all active assignments and drains with verified disposal. Keep the ledger
-and its matching supervisor together for recovery. Older supervisors cannot
-read a placement-enabled registry. Never edit out the placement state or
-restore an older snapshot over live assignments.
+Enabling placement is a one-way change for that ledger. Setting both warm
+limits to zero stops admission and allows draining. The ledger stays versioned
+even after every assignment finishes and every disposal is verified. Keep
+the ledger and its matching supervisor together for recovery. If an older
+supervisor is required, finish and verify the drain first, then enroll fresh
+capacity under a separate ledger and identity. Never remove placement state
+or restore an older snapshot over live assignments.
 
 ## Control an enrolled host
 
