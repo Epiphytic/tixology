@@ -752,3 +752,18 @@ tx:privateHumanWorkspaceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/4fee96bb42f05cd52afcbad50b22e9915a39c0b3/clients/human/time.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/ccf967c7a9ea09757615fe688f3fa436ecab3c57/crates/cli/src/human_sync/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/ccf967c7a9ea09757615fe688f3fa436ecab3c57/docs/human-workflows/sync.md#fixture-profile> .
+
+tx:history tx:includes tx:privateHumanSessionPlanningChange .
+
+tx:privateHumanSessionPlanningChange a tx:Change ;
+    rdfs:label "Plan human work from private capacity, deadlines and project allocations" ;
+    tx:workItem "hw-checkin", "hw-urgency", "hw-rank", "hw-plan" ;
+    tx:follows tx:privateHumanWorkspaceChange ;
+    tx:affects tx:privateHumanSessionPlanning, tx:privateCapacityCheckIn, tx:privateDeadlineEstimates, tx:privateWorkingSetRank, tx:privateHumanTimeBudget, tx:repositoryOntologies ;
+    rdfs:comment "Review private capacity changes, propagate deadlines to prerequisites and rank feasible tasks before proposing a session. Separate local consent, time reservations and authorized claims. Document the controller responsibilities and update both graphs." ;
+    tx:verification "At 340bba1c all 30 tests passed, six each for check-ins, urgency, ranking, sessions and time reservations. The documented 90-minute profile selected three slots across two projects at each size. Ten measured plans after warm-up yielded medians of 0.29, 1.55 and 15.09 ms for 100, 1,000 and 10,000 tasks respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/checkin.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/urgency.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/rank.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/session.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/docs/human-workflows/session.md> .
