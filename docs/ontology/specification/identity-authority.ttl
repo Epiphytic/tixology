@@ -328,7 +328,7 @@ tx:humanConditionGate a tx:Capability ;
     tx:partOf tx:opaqueHumanCondition ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/gates.md> ;
-    rdfs:comment "Consume a matching proof and release its prerequisite atomically under the current destination policy. Other readiness checks still apply. Exact retries recover the historical receipt even after withdrawal. A newer withdrawal blocks claims, renewal and completion while preserving surrender. Read current state separately and require a fresh challenge to reopen." ;
+    rdfs:comment "Consume a matching proof and release its prerequisite atomically under the current destination policy. Other readiness checks still apply. Exact retries recover the historical receipt even after withdrawal. A newer withdrawal blocks claims, renewal and completion while preserving surrender. Read current state separately and require a fresh challenge to reopen. For waiting or withdrawn gates, migration 0134 blocks older ordinary SQL for lease acquisition, extension, replacement and task completion. Shortening and surrender remain available. Drain stale writers because arbitrary workflow role effects fall outside these triggers. Any gate or unknown gate count blocks in-place service downgrade." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/human_condition_gate.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
@@ -351,7 +351,7 @@ tx:privateHouseholdAward a tx:Capability ;
     tx:partOf tx:privateHouseholdOffers ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
         tx:privateHumanTimeBudget, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/offers.md> ;
-    rdfs:comment "Check active offer, consent and authorization before reserving the exact interval. Send only the versioned task and operation ID to the project adapter. At startup recover unresolved operations from the private ledger under current authority. Keep the interval on success or uncertainty. A definitive refusal releases it. An optional atomic fence can prevent a late commit. Tests simulate the remote project adapter." ;
+    rdfs:comment "Check active offer, consent and authorization before reserving the exact interval. Send only the versioned task and operation ID to the project adapter. At startup recover unresolved operations from the private ledger under current authority. Keep the interval on success or uncertainty. A definitive refusal releases it. An optional atomic fence can prevent a late commit. Resolve all pending awards before downgrading the controller. Tests simulate the remote project adapter." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/award.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/clients/human/time.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/award.test.mjs>,
