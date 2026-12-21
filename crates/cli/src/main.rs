@@ -2104,7 +2104,7 @@ fn parse_hint(error: &clap::Error) -> Option<&'static str> {
         }
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "worktree" => {
             Some(
-                "In a linked Git worktree, run tix init --worktree --task ID to enroll it. Run tix credentials workspace to inspect its binding.",
+                "Run tix credentials workspace in the linked Git worktree to inspect its binding. To enroll it for a task, run tix init --worktree --task ID there from an operator shell outside a signing session. See tix init --help for other scopes.",
             )
         }
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "closeout" => {
@@ -2147,8 +2147,11 @@ fn worktree_parse_error_points_to_setup_and_credentials_without_running_them() {
     let error = cli_matches(["tix", "worktree"].map(Into::into).into()).unwrap_err();
     assert_eq!(error.exit_code(), 2);
     let hint = parse_hint(&error).expect("worktree discovery hint");
-    assert!(hint.contains("tix init --worktree --task ID"));
-    assert!(hint.contains("tix credentials workspace"));
+    let inspect = hint.find("tix credentials workspace").unwrap();
+    let enroll = hint.find("tix init --worktree --task ID").unwrap();
+    assert!(inspect < enroll);
+    assert!(hint.contains("operator shell outside a signing session"));
+    assert!(hint.contains("tix init --help"));
 }
 
 fn main() -> ExitCode {
