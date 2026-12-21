@@ -482,6 +482,13 @@ fn scoped_row_mut<'a>(data: &'a mut Data, intent: &Intent) -> Result<&'a mut All
         .ok_or(Error::State)
 }
 
+impl Authorization {
+    /// Stable token for the signed operation, suitable for a correlated spend hold.
+    pub fn operation_key(&self) -> Result<String> {
+        operation_key(self)
+    }
+}
+
 fn operation_key(auth: &Authorization) -> Result<String> {
     Ok(hex::encode(digest(
         b"tixology/agent-provider/operation/v1\0",

@@ -35,7 +35,7 @@ fn owned(instance: &Instance, create: &Create) -> bool {
         && instance.placement == create.placement
 }
 
-fn deletion(create: &Create, id: &str) -> Lookup {
+pub(super) fn deletion(create: &Create, id: &str) -> Lookup {
     let digest = Sha256::new()
         .chain_update(b"tixology/elastic/simulator-delete/v1\0")
         .chain_update(create.token.as_bytes())

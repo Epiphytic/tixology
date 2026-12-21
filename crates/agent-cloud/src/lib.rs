@@ -2,6 +2,7 @@
 
 pub mod budget;
 mod evidence;
+pub mod simulator;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -108,7 +109,8 @@ fn identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Placement {
     pub account: String,
     pub image: String,
@@ -161,7 +163,8 @@ pub struct Lookup {
     pub operation: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Create {
     pub owner: Fence,
     pub placement: Placement,

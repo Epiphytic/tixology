@@ -257,7 +257,7 @@ fn storage(error: rusqlite::Error) -> BudgetError {
     }
 }
 
-fn check_path(path: &Path) -> Result<()> {
+pub(super) fn check_path(path: &Path) -> Result<()> {
     let parent = path.parent().ok_or(BudgetError::Storage)?;
     let details = parent.metadata().map_err(|_| BudgetError::Storage)?;
     if !path.is_absolute()
@@ -271,7 +271,7 @@ fn check_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn check_file(details: &fs::Metadata) -> Result<()> {
+pub(super) fn check_file(details: &fs::Metadata) -> Result<()> {
     if !details.is_file()
         || details.nlink() != 1
         || details.mode() & 0o077 != 0
@@ -542,6 +542,53 @@ impl BudgetLedger {
             state.check_admission_capacity(MAX_BODY)?;
             Ok(create)
         })
+    }
+
+    pub(super) fn authorize_simulator_create(&mut self, create: &Create, now: u64) -> Result<()> {
+        self.mutate_at(now, |state, policy, observed| {
+            let status = state.status(observed)?;
+            if state.killed
+                || status.infra_micros > policy.daily_infra_micros
+                || status.model_micros > policy.daily_model_micros
+            {
+                return Err(BudgetError::Killed);
+            }
+            let entry = state
+                .entries
+                .get_mut(&create.token)
+                .ok_or(BudgetError::Conflict)?;
+            if entry.terminal
+                || entry.sweeping
+                || entry.expired(policy, observed)
+                || observed >= policy.definition.provision_until_ms
+                || entry.create(policy)? != *create
+            {
+                return Err(BudgetError::Conflict);
+            }
+            entry.dispatched = true;
+            Ok(())
+        })
+    }
+
+    pub(super) fn simulator_cleanup_operation(create: &Create, id: &str) -> String {
+        sweep::deletion(create, id).operation
+    }
+
+    pub(super) fn authorizes_simulator_cleanup(
+        &self,
+        create: &Create,
+        id: &str,
+        operation: &str,
+    ) -> Result<bool> {
+        let state = read(&self.connection, &self.policy)?;
+        let Some(entry) = state.entries.get(&create.token) else {
+            return Ok(false);
+        };
+        Ok(entry.sweeping
+            && !entry.terminal
+            && entry.create(&self.policy)? == *create
+            && entry.instance_id.as_deref() == Some(id)
+            && Self::simulator_cleanup_operation(create, id) == operation)
     }
 
     /// Each terminal accounting dimension is immutable and may be reconciled
