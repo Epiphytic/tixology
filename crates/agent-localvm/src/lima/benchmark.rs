@@ -146,17 +146,23 @@ struct BenchGuest {
     id: String,
     root: PathBuf,
     lookup: Lookup,
+    launch_attempted: bool,
 }
 
 impl BenchGuest {
     fn new(host: &Host, index: u32) -> (Self, f64, String) {
-        let root = tempfile::Builder::new()
+        let temp = tempfile::Builder::new()
             .prefix("tb")
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in("/private/tmp")
-            .unwrap()
-            .keep();
-        let lima = Lima::open(host.binary.clone(), root.clone(), host.username.clone()).unwrap();
+            .unwrap();
+        let lima = Lima::open(
+            host.binary.clone(),
+            temp.path().to_owned(),
+            host.username.clone(),
+        )
+        .unwrap();
+        let root = temp.keep();
         let owner = Fence {
             project: "bench".into(),
             provider: "lima".into(),
@@ -180,6 +186,7 @@ impl BenchGuest {
             id,
             root,
             lookup,
+            launch_attempted: false,
         };
         eprintln!("benchmark disposable Lima state {}", guest.root.display());
         let version = guest.lima.run(&["--version"], long_deadline()).unwrap();
@@ -200,6 +207,7 @@ impl BenchGuest {
         let started = Instant::now();
         // The regular adapter returns under the five-second provider budget.
         // Observe the same ownership record until Lima reports ready.
+        guest.launch_attempted = true;
         let _ = guest.lima.create(
             &Boot {
                 host: "bench",
@@ -307,6 +315,10 @@ printf '%s\n' "$total"
 impl Drop for BenchGuest {
     fn drop(&mut self) {
         if !self.root.exists() {
+            return;
+        }
+        if !self.launch_attempted {
+            let _ = fs::remove_dir_all(&self.root);
             return;
         }
         let Some(stamp) = self.lima.instance_stamp(&self.id) else {
@@ -431,6 +443,7 @@ git --version
 stage=runner-rootfs
 dir=$(mktemp -d /tmp/tix-bench-image.XXXXXXXX)
 root="$dir/root"
+umask 022
 mkdir -p "$root/bin" "$root/usr/local/libexec"
 cp /usr/bin/busybox "$root/bin/"
 for app in sh find mkdir rmdir rm env cp cat sha256sum df awk ls; do ln -s busybox "$root/bin/$app"; done
@@ -454,7 +467,7 @@ git -C "$dir/seed" -c user.name=Fixture -c user.email=fixture@example.invalid co
 git -C "$dir/seed" push -q "$root/fixture.git" HEAD:refs/heads/main
 git -C "$dir/seed" rev-parse HEAD >"$root/fixture-revision"
 stage=archive
-tar -C "$root" -cf "$dir/rootfs.tar" .
+tar -C "$root" --owner=0 --group=0 --numeric-owner -cf "$dir/rootfs.tar" .
 stage=import
 podman import --change 'CMD ["/bin/tix-init","-P"]' --change 'STOPSIGNAL SIGINT' "$dir/rootfs.tar" tix-benchmark </dev/null
 stage=setup-cleanup
@@ -576,6 +589,7 @@ fn warm_sample(
     mode: &str,
     index: u32,
     worker: u8,
+    reused: bool,
 ) {
     let before = guest.meters();
     let input = payload(index);
@@ -608,6 +622,7 @@ fn warm_sample(
         )
         .expect("warm assignment failed or cleanup could not be verified");
     let finished = Instant::now();
+    let after = guest.meters();
     let replay = guest.lima.exec_warm_assignment(
         &guest.lookup,
         token,
@@ -634,9 +649,9 @@ fn warm_sample(
             running: ms(settled.duration_since(started)),
             cleanup: ms(finished.duration_since(settled)),
         },
-        (before, guest.meters()),
+        (before, after),
         verified(&output, &input),
-        true,
+        reused,
     );
 }
 
@@ -693,19 +708,29 @@ fn fresh_sample(guest: &BenchGuest, fixture: &Prepared, index: u32) {
         },
         (before, guest.meters()),
         result,
-        true,
+        false,
     );
 }
 
 fn container_arm(host: &Host, mode: &str, start: u32, count: u32) {
     let (mut guest, boot_ms, version) = BenchGuest::new(host, start);
     let fixture = prepare(host, &guest, mode, boot_ms, &version);
+    let teardown;
     if mode == "container" {
         for index in start..start + count {
             fresh_sample(&guest, &fixture, index);
         }
+        teardown = Instant::now();
     } else {
-        let slots = if mode == "worktree" { 2 } else { 1 };
+        let slots = if mode == "worktree" {
+            std::env::var("TIX_TEST_BENCH_SLOTS").map_or(2, |v| v.parse().unwrap())
+        } else {
+            1
+        };
+        assert!(
+            (1..=2).contains(&slots),
+            "worktree benchmark slots must be 1 or 2"
+        );
         let launch = Instant::now();
         let runners: Vec<_> = (0..slots)
             .map(|number| {
@@ -729,16 +754,25 @@ fn container_arm(host: &Host, mode: &str, start: u32, count: u32) {
             json!({"schema":SAMPLE_SCHEMA,"kind":"warmup","mode":mode,"startup_ms":ms(launch.elapsed()),"slots":slots})
         );
         let batch_start = Instant::now();
-        for batch in (start..start + count)
+        for (round, batch) in (start..start + count)
             .collect::<Vec<_>>()
             .chunks(slots as usize)
+            .enumerate()
         {
             thread::scope(|scope| {
                 for (worker, &index) in batch.iter().enumerate() {
                     let (token, container) = &runners[worker];
                     let guest = &guest;
                     scope.spawn(move || {
-                        warm_sample(guest, token, container, mode, index, worker as u8 + 1)
+                        warm_sample(
+                            guest,
+                            token,
+                            container,
+                            mode,
+                            index,
+                            worker as u8 + 1,
+                            round > 0,
+                        )
                     });
                 }
             });
@@ -747,6 +781,7 @@ fn container_arm(host: &Host, mode: &str, start: u32, count: u32) {
             "{}",
             json!({"schema":SAMPLE_SCHEMA,"kind":"batch","mode":mode,"elapsed_ms":ms(batch_start.elapsed()),"count":count,"slots":slots})
         );
+        teardown = Instant::now();
         for (token, container) in runners {
             guest
                 .lima
@@ -770,11 +805,10 @@ fn container_arm(host: &Host, mode: &str, start: u32, count: u32) {
         std::str::from_utf8(&volumes).unwrap().trim().is_empty(),
         "stranded fixture volume"
     );
-    let started = Instant::now();
     guest.finish();
     println!(
         "{}",
-        json!({"schema":SAMPLE_SCHEMA,"kind":"teardown","mode":mode,"cleanup_ms":ms(started.elapsed())})
+        json!({"schema":SAMPLE_SCHEMA,"kind":"teardown","mode":mode,"cleanup_ms":ms(teardown.elapsed())})
     );
 }
 
