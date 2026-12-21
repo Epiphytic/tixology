@@ -128,11 +128,12 @@ reply and reopen all three stores. Reconcile using the same operation key.
 Confirm the other instance remains active until expiry. Drain to zero and
 check the final costs. A delayed cancellation must settle without usage.
 
-Three local runs measured 75.38–85.16 ms for cold creation and enrollment,
-12.21–14.12 ms for warm reservation, 13.02–14.69 ms for edit and review
-and 17.56–18.52 ms for restart reconciliation. Total time was
-584.82–631.69 ms. Peak reservations were two infrastructure and six model
-microdollars. The final simulated charge was two infrastructure and zero
+Three local runs measured 73.04–75.93 ms for cold creation and enrollment,
+5.57–5.66 ms for warm reservation, 12.92–13.37 ms for edit and review
+and 15.68–16.64 ms for restart reconciliation. Total time was
+564.88–581.18 ms. Peak reservations were two infrastructure and six model
+microdollars. Both estimates remain held after deletion until the
+fixture reports its actuals. The final simulated charge was two infrastructure and zero
 model microdollars. No real resources or money were used.
 
 Warm reservation measures ledger reuse only. The shell process runs on
