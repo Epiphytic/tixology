@@ -120,7 +120,10 @@ export async function dispatch(input, controller) {
         if (!journal.reserve(key, intent)) return fail('unavailable')
         let allowed = false
         try {
-          allowed = controller.consent(request, intent, binding, key) === true
+          if (controller.consent(request, intent, binding, key) === true) {
+            journal.start?.()
+            allowed = true
+          }
         } finally {
           if (!allowed) journal.release(key, intent)
         }
