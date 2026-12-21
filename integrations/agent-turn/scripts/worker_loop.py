@@ -390,7 +390,9 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
         protocols = claim_protocols(binary)
     if recovery:
         return recover_review(binary, directory, recovery, preflight, launch, hook, protocols)
-    if gate and not gate.ready(launched):
+    # Only an explicit supervisor start may resume prior Stop checkpoints
+    # or settle armed handoffs. Automatic respawns wait for reconciliation.
+    if gate and not gate.allow_recovery and not gate.ready(launched):
         return pool_rollout.RESTART
     for retained in sorted(directory.glob("claim-*/binding.json")):
         if reconcile:

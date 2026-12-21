@@ -128,8 +128,8 @@ directory private and remove stale receipts after the assignment ends.
 On a dedicated, clean worker checkout, add `--resume-stop-once` to the usual
 `agent-launch.py --loop PRIVATE_STATE_DIRECTORY -- HOST ...` command. Use the
 same private state directory, enrolled signer and worktree when restarting
-the supervisor. Use a fresh host command. The loop waits in `claim-next --wait`
-without running a model while no work is available.
+the supervisor. Use a fresh host command. Ordinary loops use `claim-next --wait`.
+[Managed pools](#pool-updates) poll for work. Both wait without running a model.
 
 Before a restartable Stop, commit the work on the assigned branch and send
 checkpoint notes to `python3 "$TIXOLOGY_TURN_HOOK" prepare-checkpoint` on stdin.

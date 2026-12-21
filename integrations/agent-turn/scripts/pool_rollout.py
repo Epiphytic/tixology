@@ -125,6 +125,7 @@ class Fingerprint:
 class Gate:
     def __init__(self, loop, binary):
         self.loop = loop
+        self.allow_recovery = os.getenv("TIXOLOGY_POOL_INITIAL") == "1"
         self.generation, self.initial = os.environ[GENERATION].split(":")
         self.fingerprint = Fingerprint(binary)
 
@@ -201,7 +202,12 @@ def terminate(child):
 def watch(child, loop):
     # Keep the launcher's normal cancellation and signal forwarding.
     while child.poll() is None:
-        if taint(loop) == "immediate":
+        try:
+            mode = taint(loop)
+        except (ValueError, OSError):
+            terminate(child)
+            raise
+        if mode == "immediate":
             terminate(child)
             return RESTART
         time.sleep(INTERVAL)
@@ -219,6 +225,7 @@ def supervise(loop, binary, launch, limit=None):
     if sys.version_info < (3, 11):
         raise ValueError("managed pools require Python 3.11 or newer")
     with lock(loop, "supervisor"):
+        first = True
         fingerprint = Fingerprint(binary)
         while True:
             generation = uuid.uuid4().hex
@@ -232,6 +239,8 @@ def supervise(loop, binary, launch, limit=None):
             env = dict(os.environ, **{GENERATION: generation + ":" + initial})
             if limit is not None:
                 env["TIXOLOGY_POOL_REMAINING"] = str(limit)
+            env["TIXOLOGY_POOL_INITIAL"] = "1" if first else "0"
+            first = False
             result = launch(env)
             if result != RESTART:
                 return result

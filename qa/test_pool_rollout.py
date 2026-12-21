@@ -157,6 +157,32 @@ class PoolRollout(unittest.TestCase):
             (state / "pending.json").write_text("fixture")
             self.wait(loop, "start", 2)
 
+    def test_invalid_taint_stops_group(self):
+        roll.write(self.root, ".pool-taint", "invalid")
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"],
+                                 process_group=0)
+        try:
+            with self.assertRaises(ValueError):
+                roll.watch(child, self.root)
+            self.assertIsNotNone(child.poll())
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_resume_authority_only_on_first_start(self):
+        def launch(env):
+            with unittest.mock.patch.dict(os.environ, env):
+                gate = roll.Gate(self.root, self.binary)
+                if not hasattr(self, "restarted"):
+                    self.assertTrue(gate.allow_recovery)
+                    self.restarted = True
+                    roll.request(self.root, "immediate")
+                    return roll.RESTART
+                self.assertFalse(gate.allow_recovery)
+                return 0
+        import unittest.mock
+        self.assertEqual(roll.supervise(self.root, self.binary, launch), 0)
+
     def test_invalid_record_fails_closed(self):
         roll.write(self.root, ".pool-taint", None)
         with self.assertRaises(ValueError):
