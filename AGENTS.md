@@ -75,17 +75,26 @@ At each hourly check, compare signed receipts and actual worker activity with th
 
 Use only Tix to track epics, phases, and tasks for this repository. Use the native Tix ID from `ready` or the claim for subsequent commands.
 
-The repository Turtle files remain the reviewed source for its ontologies. After merging a graph update, publish the changed file to dev and compare a Turtle export with the source graph. Reuse `/spec/repository/` sources `specification` and `vocabulary`. An intentional replacement of a reviewed specification requires an explicit conflict policy. Use `history-<12-character-merge-sha>` for each changed history snapshot. Follow the [repository history publication procedure](docs/ontology/README.md#publish-and-read-repository-history).
-
-Use the local deployment identity to run the graph publisher after a merge that changes the Turtle files. Run it inside an existing no-prompt signing session in the configured repository. Supply the dev origin, project, and full merge SHA. The command checks the remote main revision, imports changed content, and compares each signed export with the Git graph. Keep the publication pending on any failed readback.
-
-Before activating a staged canonical specification, verify that workers reading
-repository intake have agent-turn 0.11.0 with the on-demand reader installed.
+Keep the reviewed Turtle files and PR history in Git for every change.
+Use one trusted Dev coordinator for publication. After each main merge,
+at phase close and at least hourly while a publication is pending, run
+the [batch procedure](docs/ontology/README.md#batch-dev-publication).
+Use a complete clone with a current publisher. Fetch main first.
 
 ```sh
-tix session run --no-prompt -- uv run --script deploy/cloudflare/publish_ontology.py \
-  --origin "$DEV_ORIGIN" --project "$DEV_PROJECT" --revision "$MERGE_SHA"
+git fetch origin main
+tix session run --no-prompt -- python3 -B deploy/cloudflare/ontology_batch.py tick \
+  --origin https://tix.dev.epiphytic.org --project tixology
 ```
+
+Use `flush` for an urgent correction or a phase ending without release notes.
+Use `status` to compare the receipt to remote main without graph writes.
+Reuse `/spec/repository/` sources `specification` and `vocabulary`.
+Use an explicit conflict policy for reviewed replacements. Compare the
+Turtle export to the reviewed graph when investigating a readback mismatch. The coordinator must
+keep failed readbacks pending and reconcile before announcing a revision.
+Verify agent-turn 0.11.0 or later with the on-demand reader before activating
+a staged specification. Keep deployment credentials off hosted CI.
 
 ## Deploy to dev for testing
 
