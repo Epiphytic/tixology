@@ -332,6 +332,9 @@ impl Ledger {
     /// Fence further reservations before physical removal. Retain the tombstone.
     pub fn retire_environment(&mut self, id: &str, generation: [u8; 32]) -> Result<()> {
         self.mutate_environments(|_, data, tx| {
+            if data.placement.is_managed(id) {
+                return Err(Error::State);
+            }
             let Some(env) = data.environments.get_mut(id) else {
                 return if retired_generation(tx, id)?.as_deref() == Some(generation.as_slice()) {
                     Ok(())

@@ -151,6 +151,7 @@ pub enum RecycleReason {
     IdleLimit,
     Scale,
     Incompatible,
+    ConsumedVm,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -255,7 +256,15 @@ impl Registry {
         let mut reasons = BTreeMap::new();
         let mut healthy = Vec::new();
         for (id, record) in &self.placement.records {
-            if let Some(reason) = record.drain.or_else(|| record.hard_limit(limits, now)) {
+            let terminal = self
+                .consumed_vms
+                .contains(id)
+                .then_some(RecycleReason::ConsumedVm);
+            if let Some(reason) = record
+                .drain
+                .or(terminal)
+                .or_else(|| record.hard_limit(limits, now))
+            {
                 reasons.insert(id.clone(), reason);
             } else if !quarantined(self, id) {
                 healthy.push((
@@ -677,15 +686,24 @@ impl Ledger {
     ) -> Result<()> {
         let data = self.read_environments()?;
         data.placement.policy(now)?;
+        if !data.environments.contains_key(id) {
+            return self.mutate_environments(|_, _, tx| {
+                if super::retired_generation(tx, id)?.as_deref() == Some(generation.as_slice()) {
+                    Ok(())
+                } else {
+                    Err(Error::State)
+                }
+            });
+        }
         if data
             .environments
             .get(id)
             .is_none_or(|env| env.generation != generation)
-            || !data
+            || data
                 .placement
                 .records
                 .get(id)
-                .is_some_and(|record| record.drain.is_some())
+                .is_none_or(|record| record.drain.is_none())
             || busy_mask(&data, id)? != 0
         {
             return Err(Error::State);
@@ -695,11 +713,11 @@ impl Ledger {
         }
         self.mutate_environments(|_, data, _| {
             data.placement.policy(now)?;
-            if !data
+            if data
                 .placement
                 .records
                 .get(id)
-                .is_some_and(|record| record.drain.is_some())
+                .is_none_or(|record| record.drain.is_none())
                 || busy_mask(data, id)? != 0
             {
                 return Err(Error::State);
