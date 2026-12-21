@@ -128,8 +128,8 @@ directory private and remove stale receipts after the assignment ends.
 On a dedicated, clean worker checkout, add `--resume-stop-once` to the usual
 `agent-launch.py --loop PRIVATE_STATE_DIRECTORY -- HOST ...` command. Use the
 same private state directory, enrolled signer and worktree when restarting
-the supervisor. Use a fresh host command. The loop waits in `claim-next --wait`
-without running a model while no work is available.
+the supervisor. Use a fresh host command. Ordinary loops use `claim-next --wait`.
+[Managed pools](#pool-updates) poll for work. Both wait without running a model.
 
 Before a restartable Stop, commit the work on the assigned branch and send
 checkpoint notes to `python3 "$TIXOLOGY_TURN_HOOK" prepare-checkpoint` on stdin.
@@ -1101,3 +1101,40 @@ search rules. Do not use partial results as proof of absence.
 Use [dashboard-invite](skills/dashboard-invite/SKILL.md) when the requesting
 user asks for a dashboard link. An approved chat host must supply a dedicated
 private delivery channel. See the [host contract](../../docs/workflow/browser-dashboard-design.md#private-invitation-delivery).
+
+## Pool updates
+
+Use Python 3.11 or later. New launches with `agent-launch.py --loop` under
+`build-pool/<slot>/loop` or `native-pool/<slot>/loop` are managed automatically.
+For another private absolute loop path add `--managed-pool`. Start older workers
+once with the new launcher after they finish. Held native launches and explicit
+reconciliation commands stay bound to their original authorization.
+
+A change in CLI bytes, launcher scripts, manifest or staged Codex release
+requests a drain before the next claim. The supervisor keeps the signing
+session and starts a fresh worker with the original arguments. Signer and
+release checks still apply. A ticket already admitted (including a pending
+claim request) finishes first. Idle workers check for updates every quarter
+second and poll for work every 15 seconds. A ticket limit applies across
+restarts. Exhausted or failed workers exit. No new slots are provisioned.
+
+Set PLUGIN to the installed agent-turn directory. Request a drain for one
+slot or every existing slot in a pool. A request acknowledges the taint,
+not completion. A fresh generation consumes all requests pending at startup.
+
+```sh
+pool="$HOME/.local/state/tixology/build-pool"
+python3 "$PLUGIN/scripts/pool_rollout.py" drain "$pool"
+python3 "$PLUGIN/scripts/pool_rollout.py" drain "$pool/slot-1/loop"
+```
+
+For an emergency only, replace `drain` with `immediate`. This sends TERM to
+the supervised worker process group, escalates to KILL after one second and
+counts interrupted work against the limit. It cannot revoke a remote claim.
+New claims pause while a binding or `.pool-claiming` remains. Stop the
+supervisor, inspect signed Tix status, the worktree, exit receipt and outbox
+with the enrolled signer. Use the existing Stop or review recovery command
+where applicable. An interrupted claim request may have succeeded without a
+local binding. Confirm its disposition with the coordinator before moving
+the marker and any settled state into private evidence outside the loop.
+Restart with the original enrollment. Never discard an unresolved binding.

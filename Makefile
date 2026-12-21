@@ -35,6 +35,7 @@ unit-tests:
 	python3 qa/agent_activity.py
 	python3 qa/test_command_activity.py
 	python3 -m unittest discover -s qa -p test_phased_worker.py
+	python3 -B qa/test_pool_rollout.py
 	python3 qa/git_activity.py
 	python3 -m unittest discover -s qa -p test_workflow_witness.py
 	python3 -m unittest discover -s qa -p test_workflow_working_role_schema.py

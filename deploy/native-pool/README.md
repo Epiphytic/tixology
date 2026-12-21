@@ -239,3 +239,11 @@ The test uses a local fake executor and a fake claim command.
 python3 -B qa/test_native_pool_held_wrapper.py --source "$SOURCE_ONLY_POOL" \
   --plugin "$DISPOSABLE_AGENT_TURN" -v
 ```
+
+## Worker updates
+
+Ordinary native-pool slots use the [managed pool launcher](../../integrations/agent-turn/README.md#pool-updates)
+with Python 3.11 or newer. To drain all running managed slots manually run
+`python3 "$PLUGIN/scripts/pool_rollout.py" drain "$POOL_ROOT"`.
+A held provider launch still requires fresh authorization. An update never
+replays the one-use launch descriptor or extends the ticket limit.

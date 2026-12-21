@@ -11,7 +11,7 @@ For a mixed queue with operator or recovery work, start one isolated worker
 per authorized leaf tix. Use this block once per slot in a fresh Bash process.
 Set `TASK` to the tix ID. Set `PLUGIN` to the absolute directory two levels
 above this skill directory. Use a reviewed Git revision for `BASE` (default
-`origin/main`). Install Git, jq, Python 3, tix and Codex first. Verify the
+`origin/main`). Install Git, jq, Python 3.11 or newer, tix and Codex first. Verify the
 installed worker hooks in Codex. Do not run inside another signing session.
 
 ```bash
@@ -53,7 +53,7 @@ case ${POOL_MODE:-fresh} in
     cd "$slot/work"
     [[ $(git branch --show-current) = "$branch" && $(git rev-parse HEAD) = "$base" ]]
     [[ -d "$slot/loop" && ! -L "$slot/loop" ]]
-    contents=$(ls -A "$slot/loop")
+    contents=$(find "$slot/loop" -mindepth 1 -maxdepth 1 ! -name .pool-admission.lock ! -name .pool-supervisor.lock -print)
     changes=$(git status --porcelain)
     [[ -z $contents && -z $changes ]]
     ;;
@@ -96,7 +96,7 @@ recent test result or a worktree change for this generation. A wait, PID
 or heartbeat alone does not prove progress. Stop on repeated failures.
 
 If the first preflight failed before a claim, check the signed status.
-Confirm that the supervisor exited and the loop directory is empty.
+Confirm that the supervisor exited and the loop contains at most the two pool lock files.
 Set `POOL_MODE=retry-preflight` and repeat the full block with the same
 `PLUGIN`, `TASK` and `BASE`. Keep the original enrollment.
 
@@ -375,3 +375,17 @@ evidence. Record the reviewed commit and test result in a signed comment if
 a proposal would otherwise replace requirements. After an approval attempt,
 check the actual settled outcome and resulting revision, then read it back.
 Record an apply failure independently from a rejection or stale decision.
+
+## Restart pool workers
+
+Managed build-pool and native-pool loops drain automatically on update.
+For operator maintenance run the following from outside the worker.
+
+```sh
+python3 "$PLUGIN/scripts/pool_rollout.py" drain "$slot/loop"
+```
+
+Pass the pool root to drain every slot. Only use `immediate` for an emergency.
+It stops the worker process group and can leave an interrupted claim.
+Keep all evidence and reconcile signed status with the original signer before
+resuming. See [pool updates](../../README.md#pool-updates) for recovery.

@@ -77,6 +77,7 @@ fields. These manifests ship in agent-turn 0.27.0.
 | Direct host startup | The installed hooks return empty output objects without activation, including with inherited legacy selectors. | The supervisor supplies a private launch receipt plus the binding, intake and optional trace selectors. |
 | agent-launch.py | An explicit call to this wrapper can select a workspace identity and open a signing session before there is a binding. | An attached launch can load signed intake for an existing claim. Loop mode starts the supervisor and delegates the assigned launch. |
 | worker_loop.py | The launcher imports this module. It is a supervisor entry, outside the host hook path. | The loop waits for a claim, builds its bound context, starts a host and verifies the result. |
+| pool_rollout.py | The operator requests a drain or immediate restart for private slots. | The supervisor starts a new worker on update and guards admission across restarts. |
 | phased-worker.sh | Run this provisioning command from the configured operator checkout. | It creates a scoped signer and writes the identity pointer before assignment. |
 | role_standby.py | Start this supervisor explicitly with a private role plan. | It opens role-specific sessions, waits for work, retains claims and launches assigned workers. |
 | attended-recovery.py | Run this recovery command with evidence for a specific retained claim. | It checks the binding, revision and artifact, then reconciles through the signer for that claim. |
