@@ -769,3 +769,28 @@ tx:privateHumanSessionPlanningChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/rank.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/clients/human/session.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/340bba1cb91f62f84a66080c213fbcc6eb92e51d/docs/human-workflows/session.md> .
+
+tx:history tx:includes tx:privateHumanLinksChange .
+
+tx:privateHumanLinksChange a tx:Change ;
+    rdfs:label "Inspect private dependencies and evaluate personal planning constraints" ;
+    tx:workItem "hw-overlay", "hw-partial", "hw-attest", "hw-offer", "hw-feedback", "hw-money", "hw-evaluate" ;
+    tx:follows tx:humanPlannerBrowserChange ;
+    tx:affects tx:privateDependencyOverlay, tx:opaqueHumanCondition, tx:privateHouseholdOffers, tx:privateTaskFeedback, tx:privateAffordability, tx:privatePolicyEvaluation, tx:privateWorkingSetRank, tx:privateHumanWorkspace, tx:privateHumanSessionPlanning, tx:authority, tx:repositoryOntologies ;
+    rdfs:comment "Keep cross-project dependencies local unless explicitly shared. Withhold recommendations under incomplete visibility. Verify opaque condition statements, preview revocable household offers and account for private feedback and cumulative spending. Add synthetic policy comparisons and update both graphs." ;
+    tx:verification "At b6823172 all 64 Node tests passed in ten consecutive runs. Six identity library tests and native and WebAssembly Clippy passed. The synthetic evaluation took 19.72 ms for six policies over 30 mornings each with 24 candidates and six blocked dependents per day. No policy overlapped protected time or selected unaffordable work. Relief missed the fewest deadlines at 107 and obligations unlocked the most dependents at 66. These results describe the fixture only." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/clients/human/links.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/crates/identity/src/human_condition/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/clients/human/offers.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/clients/human/feedback.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/clients/human/money.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/clients/human/evaluation.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/docs/human-workflows/evaluation.md> .
+
+tx:stableHumanConditionReplay a tx:Decision ;
+    rdfs:label "Retain condition consumption across proof renewal and issuer rotation" ;
+    tx:recordedIn tx:privateHumanLinksChange ;
+    tx:affects tx:opaqueHumanCondition ;
+    rdfs:comment "A replacement proof can outlive the original expiry. Identify the intended operation by condition, audience and challenge so a new signature or revision cannot reset its consumption record." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/crates/identity/src/human_condition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/docs/human-workflows/conditions.md> .
