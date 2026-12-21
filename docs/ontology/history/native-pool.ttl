@@ -3501,3 +3501,27 @@ tx:distinguishInstalledAndCandidateRecovery a tx:Decision ;
     tx:recordedIn tx:retainedPoolSourceQualificationChange ;
     tx:affects tx:recoverExpiredReassignedNativeCheckout ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_expired_reassignment.py> .
+
+tx:history tx:includes tx:managedPoolUpdateChange .
+
+tx:managedPoolUpdateChange a tx:Change ;
+    rdfs:label "Drain and restart managed workers on update" ;
+    tx:workItem "pool-update-taints" ;
+    tx:follows tx:phaseRelease1471 ;
+    tx:affects tx:managedPoolUpdate, tx:supervisedWorkerLoop, tx:nativePoolQuickStart, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Add automatic update detection, slot and pool drain requests, emergency interruption and ticket accounting across restarts to agent-turn 0.34.0. Document enrollment, preflight retry and interrupted claim recovery. Register the launcher in the operating inventory and the rollout tests in unit-tests. Reconcile the merge of PR 621 and the v1.47.1 release in both graphs." ;
+    tx:verification "Ten pool rollout tests passed, including explicit checkpoint recovery authority and group shutdown on an invalid restart request. The launcher inventory check passed after registering the new entry point. The retained admission suite passed 23 tests with three skipped. With a disposable 0.34.0 marketplace plugin the two launcher cases verified delivery before restart with distinct worker PIDs and a retained binding without delivery after interrupting a TERM-resistant host at its ticket limit." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/qa/test_assignment_inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/Makefile> .
+
+tx:preserveInterruptedPoolClaim a tx:Decision ;
+    rdfs:label "Reserve claim admission before issuing a managed pool request" ;
+    tx:recordedIn tx:managedPoolUpdateChange ;
+    tx:affects tx:managedPoolUpdate, tx:supervisedWorkerLoop ;
+    rdfs:comment "A claim can succeed remotely before the local binding exists. Preserve the pending marker and evidence after interruption so a replacement worker cannot silently make a second claim. Reconcile signed status with the enrolled identity." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/integrations/agent-turn/scripts/pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/integrations/agent-turn/README.md#pool-updates> .

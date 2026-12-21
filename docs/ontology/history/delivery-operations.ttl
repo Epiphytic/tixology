@@ -4471,12 +4471,16 @@ tx:history tx:includes tx:phaseRelease1471 .
 
 tx:phaseRelease1471 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.47.1" ;
-    tx:number 621 ; tx:state "open" ;
+    tx:number 621 ; tx:state "merged" ;
+    tx:mergeCommit commit:bfe646421038e5fb54904e41bc109bc51f17e0ff ;
+    tx:mergedAt "2026-12-21T12:07:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/621> ;
     tx:follows tx:phaseRelease1470AfterConformanceRepair, tx:workerProfileCleanupDiagnosticChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare the v1.47.1 patch candidate for scoped worker credential cleanup diagnostics. Reconcile the merge of PR 620 and link the generated notes to the release contract." ;
-    tx:verification "Prepare phase release run 50796441095 succeeded at 5945b57a. At 37b8625b phase.validate returned v1.47.1 and PR 621. The notes match the single first-parent commit since v1.47.0." ;
+    tx:verification "Prepare phase release run 50796441095 succeeded at 5945b57a. At 37b8625b phase.validate returned v1.47.1 and PR 621. The notes match the single first-parent commit since v1.47.0. Release CLI run 50797121760 succeeded at bfe64642. GitHub published v1.47.1 at 2026-12-21T14:45:14Z. The tag points to the merge. Release assets include four platform binaries, the agent-turn package and the macOS Developer ID archive." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50796441095>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50797121760>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.47.1>,
         <https://github.com/Epiphytic/tixology/blob/37b8625b32be486c6fe2259c4276106171cd4a70/releases/v1.47.1.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.47.0...5945b57aa252f944fbdc2776a5615ce210a66f8d> .
