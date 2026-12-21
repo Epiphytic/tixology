@@ -143,6 +143,7 @@ struct AssignmentInput {
     digest: String,
     engine: String,
     model: String,
+    provider_port: u16,
     prompt: String,
 }
 
@@ -160,6 +161,7 @@ fn execute_assignment(port: &str) -> Result<serde_json::Value, Diagnostic> {
     let args = [input.engine, port.to_owned(), input.prompt];
     let probe = parse(&args).ok_or(Diagnostic("assignment_input", "invalid_launch"))?;
     if input.generation == 0
+        || input.provider_port != probe.port
         || input.model != probe.model
         || input.digest.len() != 64
         || !input
@@ -189,7 +191,7 @@ fn execute_assignment(port: &str) -> Result<serde_json::Value, Diagnostic> {
     }
     Ok(serde_json::json!({
         "generation": input.generation, "digest": input.digest, "engine": probe.name,
-        "model": probe.model, "pid": pid, "startup":{"session":startup},
+        "model": probe.model, "provider_port": probe.port, "pid": pid, "startup":{"session":startup},
         "completion":{"session":completed.session_id,"turn":completed.turn_id},
         "handoff":{"session":completed.session_id,"turn":completed.turn_id,"status":"completed"}
     }))
