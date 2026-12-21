@@ -145,3 +145,22 @@ returned handoff and raw output digest for `recover_warm_cleanup` and
 `release_warm_after_cleanup`. For terminal abandonment, obtain independent
 operator and host signatures and call `abandon_warm_guest` only with the
 exact guest lookup. The provider retires the guest after verified disposal.
+
+## Pick up a warm assignment
+
+Call `pickup_warm` with the ready ticket, the trusted requirements and the
+provider ledger. The pool checks the queue order and host grant before it
+checks for a compatible warm slot. A cold or prepared provisioning offer
+does not authorize a task claim. Finish provisioning and enroll the
+environment before retrying pickup.
+
+Store the token-free `WarmPlacement` with the coordinator's recovery data.
+Call `reserve` with the accepted pool claim and its signed brief. The provider
+rechecks the exact slot, fingerprint, resources and limits. If that slot is
+no longer available, the pool holds the claim for reconciliation. Use the
+original work ID and the stored placement after a restart.
+
+Obtain the operator's cleanup approval for the exact reservation. Call
+`execute` with the live authority and the approved brief. Release capacity
+only through the signed cleanup procedure. Read the placement plan for the
+selected reason, cache state and queue delay.

@@ -141,3 +141,47 @@ fn concurrent_pickups_stay_within_host_budget_and_scale_to_zero() {
     assert_eq!(pool.status(NOW + 1).unwrap().installed, 0);
     assert_eq!(pool.available(NOW + 1).unwrap().slots, 8);
 }
+
+#[test]
+fn environment_preflight_respects_queue_and_leaves_rejected_ticket_unclaimed() {
+    let fixture = Fixture::new();
+    let mut pool = fixture.create();
+    pool.scale(1, NOW).unwrap();
+    let first = fixture.ticket(&mut pool, "first", IdentityMode::Pooled, NOW);
+    let second = fixture.ticket(&mut pool, "second", IdentityMode::Pooled, NOW);
+    let mut broker = common::FixtureBroker {
+        now: NOW,
+        uncertain: false,
+    };
+    assert!(matches!(
+        fixture.place(&second, "second", 2, |placement, view| {
+            pool.pickup_with_preflight(&second, placement, view, &mut broker, |_, _| {
+                panic!("out of order")
+            })
+        }),
+        Err(Error::Fairness)
+    ));
+    assert!(matches!(
+        fixture.place(&first, "first", 1, |placement, view| {
+            pool.pickup_with_preflight(&first, placement, view, &mut broker, |_, now| {
+                assert_eq!(now, NOW);
+                Err(Error::Placement)
+            })
+        }),
+        Err(Error::Placement)
+    ));
+    let status = pool.status(NOW).unwrap();
+    assert_eq!(
+        (status.waiting, status.idle, status.busy, status.held),
+        (2, 1, 0, 0)
+    );
+    let picked = fixture
+        .pickup(&mut pool, &first, "first", 1, NOW, false)
+        .unwrap();
+    pool.require_launchable(&picked.binding, NOW).unwrap();
+    pool.hold_custody(&picked.binding, NOW).unwrap();
+    assert!(matches!(
+        pool.require_launchable(&picked.binding, NOW),
+        Err(Error::Held)
+    ));
+}

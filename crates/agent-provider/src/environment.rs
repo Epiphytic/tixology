@@ -78,6 +78,7 @@ pub(crate) struct Receipt {
 }
 
 #[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Registry {
     environments: std::collections::BTreeMap<String, Environment>,
     environment_receipts: Vec<Receipt>,
@@ -88,9 +89,15 @@ pub(crate) struct Registry {
     consumed_vms: std::collections::BTreeSet<String>,
     #[serde(default)]
     lock_domains: std::collections::BTreeMap<String, u16>,
+    #[serde(default, skip_serializing_if = "placement::State::is_unconfigured")]
+    placement: placement::State,
 }
 
 impl Registry {
+    pub(crate) fn placement_configured(&self) -> bool {
+        !self.placement.is_unconfigured()
+    }
+
     fn allocate_lock_domain(&mut self, environment: &str) -> Result<u16> {
         if let Some(&domain) = self.lock_domains.get(environment) {
             return Ok(domain);
@@ -130,6 +137,8 @@ impl Registry {
             .retain(|id| self.environments.contains_key(id));
         self.lock_domains
             .retain(|id, _| self.environments.contains_key(id));
+        self.placement
+            .retain(|id| self.environments.contains_key(id));
         for receipt in self
             .environment_receipts
             .iter()
@@ -227,90 +236,11 @@ impl Ledger {
         request: &EnvironmentReservation,
         mode: EnvironmentUse,
     ) -> Result<EnvironmentLease> {
-        if !id(&request.assignment) || request.assignment_generation == [0; 32] {
-            return Err(Error::Invalid);
-        }
         self.mutate_environments(|_, data, tx| {
-            let env = data
-                .environments
-                .get(&request.environment)
-                .ok_or(Error::State)?;
-            if env.retired
-                || env.generation != request.environment_generation
-                || env.compatibility != request.compatibility
-            {
+            if data.placement.is_managed(&request.environment) {
                 return Err(Error::State);
             }
-            let released: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM released_environment_assignments
-                 WHERE assignment=?1 AND generation=?2)",
-                    params![request.assignment, request.assignment_generation.as_slice()],
-                    |row| row.get(0),
-                )
-                .map_err(sql)?;
-            if released {
-                return Err(Error::Replay);
-            }
-            if data.environment_receipts.iter().any(|receipt| {
-                !receipt.released
-                    && receipt.lease.environment == env.id
-                    && receipt
-                        .cleanup
-                        .as_ref()
-                        .is_some_and(|custody| custody.abandoning.is_some())
-            }) {
-                return Err(Error::State);
-            }
-            let mut occupied = 0_u64;
-            for receipt in &data.environment_receipts {
-                let lease = &receipt.lease;
-                if lease.assignment == request.assignment {
-                    if lease.assignment_generation == request.assignment_generation {
-                        return if lease.environment == request.environment && receipt.mode == mode {
-                            Ok(lease.clone())
-                        } else {
-                            Err(Error::State)
-                        };
-                    }
-                    return Err(Error::Capacity);
-                }
-                if lease.environment == env.id {
-                    occupied |= 1_u64
-                        .checked_shl(u32::from(lease.slot))
-                        .ok_or(Error::Storage)?;
-                }
-            }
-            if data.consumed_vms.contains(&env.id)
-                || (mode == EnvironmentUse::Vm && !data.unused.contains(&env.id))
-            {
-                return Err(Error::State);
-            }
-            if matches!(mode, EnvironmentUse::Vm | EnvironmentUse::Process) && env.slots != 1 {
-                return Err(Error::Invalid);
-            }
-            let slot = (!occupied).trailing_zeros() as u16;
-            if slot >= env.slots || data.environment_receipts.len() >= MAX_RECEIPTS {
-                return Err(Error::Capacity);
-            }
-            let lease = EnvironmentLease {
-                environment: env.id.clone(),
-                environment_generation: env.generation,
-                assignment: request.assignment.clone(),
-                assignment_generation: request.assignment_generation,
-                slot,
-            };
-            data.unused.remove(&env.id);
-            if mode == EnvironmentUse::Vm {
-                data.consumed_vms.insert(env.id.clone());
-            }
-            data.environment_receipts.push(Receipt {
-                lease: lease.clone(),
-                released: false,
-                mode,
-                cleanup: None,
-            });
-            Ok(lease)
+            reserve_record(data, tx, request, mode)
         })
     }
 
@@ -407,6 +337,9 @@ impl Ledger {
     /// Fence further reservations before physical removal. Retain the tombstone.
     pub fn retire_environment(&mut self, id: &str, generation: [u8; 32]) -> Result<()> {
         self.mutate_environments(|_, data, tx| {
+            if data.placement.is_managed(id) {
+                return Err(Error::State);
+            }
             let Some(env) = data.environments.get_mut(id) else {
                 return if retired_generation(tx, id)?.as_deref() == Some(generation.as_slice()) {
                     Ok(())
@@ -432,3 +365,97 @@ impl Ledger {
 
 mod cleanup;
 pub use cleanup::*;
+
+mod placement;
+pub use placement::*;
+
+fn reserve_record(
+    data: &mut Registry,
+    tx: &Transaction<'_>,
+    request: &EnvironmentReservation,
+    mode: EnvironmentUse,
+) -> Result<EnvironmentLease> {
+    if !id(&request.assignment) || request.assignment_generation == [0; 32] {
+        return Err(Error::Invalid);
+    }
+    let env = data
+        .environments
+        .get(&request.environment)
+        .ok_or(Error::State)?;
+    if env.retired
+        || env.generation != request.environment_generation
+        || env.compatibility != request.compatibility
+    {
+        return Err(Error::State);
+    }
+    let released: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM released_environment_assignments
+                 WHERE assignment=?1 AND generation=?2)",
+            params![request.assignment, request.assignment_generation.as_slice()],
+            |row| row.get(0),
+        )
+        .map_err(sql)?;
+    if released {
+        return Err(Error::Replay);
+    }
+    if data.environment_receipts.iter().any(|receipt| {
+        !receipt.released
+            && receipt.lease.environment == env.id
+            && receipt
+                .cleanup
+                .as_ref()
+                .is_some_and(|custody| custody.abandoning.is_some())
+    }) {
+        return Err(Error::State);
+    }
+    let mut occupied = 0_u64;
+    for receipt in &data.environment_receipts {
+        let lease = &receipt.lease;
+        if lease.assignment == request.assignment {
+            if lease.assignment_generation == request.assignment_generation {
+                return if lease.environment == request.environment && receipt.mode == mode {
+                    Ok(lease.clone())
+                } else {
+                    Err(Error::State)
+                };
+            }
+            return Err(Error::Capacity);
+        }
+        if lease.environment == env.id {
+            occupied |= 1_u64
+                .checked_shl(u32::from(lease.slot))
+                .ok_or(Error::Storage)?;
+        }
+    }
+    if data.consumed_vms.contains(&env.id)
+        || (mode == EnvironmentUse::Vm && !data.unused.contains(&env.id))
+    {
+        return Err(Error::State);
+    }
+    if matches!(mode, EnvironmentUse::Vm | EnvironmentUse::Process) && env.slots != 1 {
+        return Err(Error::Invalid);
+    }
+    let slot = (!occupied).trailing_zeros() as u16;
+    if slot >= env.slots || data.environment_receipts.len() >= MAX_RECEIPTS {
+        return Err(Error::Capacity);
+    }
+    let lease = EnvironmentLease {
+        environment: env.id.clone(),
+        environment_generation: env.generation,
+        assignment: request.assignment.clone(),
+        assignment_generation: request.assignment_generation,
+        slot,
+    };
+    data.unused.remove(&env.id);
+    if mode == EnvironmentUse::Vm {
+        data.consumed_vms.insert(env.id.clone());
+    }
+    data.environment_receipts.push(Receipt {
+        lease: lease.clone(),
+        released: false,
+        mode,
+        cleanup: None,
+    });
+    Ok(lease)
+}

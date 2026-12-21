@@ -226,7 +226,7 @@ impl Ledger {
         registry.archive(&tx)?;
         let output = action(&self.policy, &mut registry, &tx)?;
         registry.archive(&tx)?;
-        let body = serde_json::to_vec(&registry).map_err(|_| Error::Storage)?;
+        let body = encode_environments(&registry)?;
         if body.len() > MAX_BODY {
             return Err(Error::Capacity);
         }
@@ -433,6 +433,47 @@ fn load(connection: &Connection, policy: &Policy) -> Result<Data> {
     serde_json::from_slice(&body).map_err(|_| Error::Storage)
 }
 
+const PLACEMENT_REGISTRY_VERSION: u8 = 1;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct VersionedRegistry<T> {
+    registry_version: u8,
+    registry: T,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RegistryWire {
+    Versioned(VersionedRegistry<crate::environment::Registry>),
+    Legacy(crate::environment::Registry),
+}
+
+fn encode_environments(registry: &crate::environment::Registry) -> Result<Vec<u8>> {
+    // Older readers require the top-level environment and receipt fields.
+    // Removing them when placement is enabled fences their write path.
+    if registry.placement_configured() {
+        serde_json::to_vec(&VersionedRegistry {
+            registry_version: PLACEMENT_REGISTRY_VERSION,
+            registry,
+        })
+    } else {
+        serde_json::to_vec(registry)
+    }
+    .map_err(|_| Error::Storage)
+}
+
+fn decode_environments(body: &[u8]) -> Result<crate::environment::Registry> {
+    match serde_json::from_slice(body).map_err(|_| Error::Storage)? {
+        RegistryWire::Versioned(VersionedRegistry {
+            registry_version: PLACEMENT_REGISTRY_VERSION,
+            registry,
+        }) if registry.placement_configured() => Ok(registry),
+        RegistryWire::Legacy(registry) if !registry.placement_configured() => Ok(registry),
+        _ => Err(Error::Storage),
+    }
+}
+
 fn environments(connection: &Connection) -> Result<crate::environment::Registry> {
     use rusqlite::OptionalExtension;
     let present: bool = connection.query_row(
@@ -449,7 +490,7 @@ fn environments(connection: &Connection) -> Result<crate::environment::Registry>
         .map(|body| body.ok_or(Error::Storage)).transpose()?;
     body.map_or_else(
         || Ok(crate::environment::Registry::default()),
-        |body| serde_json::from_slice(&body).map_err(|_| Error::Storage),
+        |body| decode_environments(&body),
     )
 }
 

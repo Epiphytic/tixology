@@ -214,5 +214,7 @@ fn usage(isolation: Isolation) -> EnvironmentUse {
     }
 }
 
+mod placement;
 mod warm;
+pub use placement::{WarmPickup, WarmPlacement, pickup_warm};
 pub use warm::{WarmCompletion, WarmHandoff, WarmStartup, WarmTurn};

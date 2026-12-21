@@ -183,3 +183,30 @@ fn recovery_forwards_the_complete_optional_journal_fence() {
         ])
     );
 }
+
+#[test]
+fn placement_status_dry_run_is_a_read_only_local_probe() {
+    let (code, plan) = cli(&[
+        "placement-status",
+        "--ledger",
+        "/private/environment.sqlite",
+        "--provider-policy",
+        "/private/provider.json",
+        "--dry-run",
+    ])
+    .execute()
+    .unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(plan["helper"], "tix-agent-status");
+    assert_eq!(
+        plan["args"],
+        json!([
+            "placement",
+            "--ledger",
+            "/private/environment.sqlite",
+            "--provider-policy",
+            "/private/provider.json"
+        ])
+    );
+    assert_eq!(plan["signed_input"], false);
+}

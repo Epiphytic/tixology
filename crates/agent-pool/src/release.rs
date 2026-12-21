@@ -95,6 +95,28 @@ impl<A: DurableAuthority> Pool<A> {
         Ok(())
     }
 
+    /// Check exact active custody before launching deferred environment work.
+    pub fn require_launchable(&self, binding: &Binding, now: u64) -> Result<()> {
+        self.clock(now)?;
+        if self.poisoned || self.snapshot.state.migration.is_some() {
+            return Err(Error::Held);
+        }
+        let index = self.index(binding)?;
+        let lease = self.snapshot.state.slots[index]
+            .custody
+            .as_ref()
+            .ok_or(Error::Held)?;
+        if lease.phase != Phase::Busy
+            || binding
+                .claim
+                .as_ref()
+                .is_none_or(|claim| claim.expires_ms <= now)
+        {
+            return Err(Error::Held);
+        }
+        Ok(())
+    }
+
     /// Join the live accepted pool claim to an exact provider reservation.
     /// The operator signs the returned binding before the provider pins it.
     pub fn environment_cleanup_binding(

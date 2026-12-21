@@ -104,6 +104,15 @@ enum Action {
     Persist(Local),
     /// List daemon listeners and current local state.
     List(Local),
+    /// Read local environment placement status without changing provider state.
+    PlacementStatus {
+        /// Absolute path to the private provider SQLite ledger.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Absolute path to the pinned provider policy JSON.
+        #[arg(long)]
+        provider_policy: PathBuf,
+    },
     /// List shared status through the reader policy.
     ListShared(Shared),
     /// Start the exact service in the user manager.
@@ -306,6 +315,20 @@ impl Action {
             }),
             Self::Persist(local) => Plan::local("persist", DAEMON, local, "enable"),
             Self::List(local) => Plan::local("list", DAEMON, local, "status"),
+            Self::PlacementStatus {
+                ledger,
+                provider_policy,
+            } => Ok(Plan::helper(
+                "placement-status",
+                "tix-agent-status",
+                vec![
+                    "placement".into(),
+                    "--ledger".into(),
+                    path_arg(ledger)?,
+                    "--provider-policy".into(),
+                    path_arg(provider_policy)?,
+                ],
+            )),
             Self::ListShared(shared) => {
                 Plan::scoped("list-shared", "tix-agent-status", shared, "list")
             }

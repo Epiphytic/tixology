@@ -21,6 +21,8 @@ use tixology_agent_host::{
 };
 use tixology_identity::managed_authority::{SignedRequest, valid_principal};
 
+pub use tixology_agent_host::placement::{Placement, ReadyView};
+
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]

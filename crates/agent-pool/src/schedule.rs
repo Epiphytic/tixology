@@ -159,7 +159,23 @@ impl<A: DurableAuthority> Pool<A> {
         if self.snapshot.state.migration.is_some() {
             return Err(Error::Held);
         }
-        self.pickup_reserved(ticket, placement, view, broker)
+        self.pickup_with_preflight(ticket, placement, view, broker, |_, _| Ok(()))
+    }
+
+    /// Check local environment capacity after queue and host eligibility, and
+    /// before a registry admission or broker claim. The check is advisory.
+    pub fn pickup_with_preflight(
+        &mut self,
+        ticket: &Ticket,
+        placement: &Placement<'_>,
+        view: &ReadyView<'_>,
+        broker: &mut impl Broker,
+        preflight: impl FnOnce(&str, u64) -> Result<()>,
+    ) -> Result<Pickup> {
+        if self.snapshot.state.migration.is_some() {
+            return Err(Error::Held);
+        }
+        self.pickup_inner(ticket, placement, view, broker, preflight)
     }
 
     pub(crate) fn pickup_reserved(
@@ -168,6 +184,17 @@ impl<A: DurableAuthority> Pool<A> {
         placement: &Placement<'_>,
         view: &ReadyView<'_>,
         broker: &mut impl Broker,
+    ) -> Result<Pickup> {
+        self.pickup_inner(ticket, placement, view, broker, |_, _| Ok(()))
+    }
+
+    fn pickup_inner(
+        &mut self,
+        ticket: &Ticket,
+        placement: &Placement<'_>,
+        view: &ReadyView<'_>,
+        broker: &mut impl Broker,
+        preflight: impl FnOnce(&str, u64) -> Result<()>,
     ) -> Result<Pickup> {
         let state = &self.snapshot.state;
         let policy = &state.policy;
@@ -223,6 +250,7 @@ impl<A: DurableAuthority> Pool<A> {
         placement
             .assess(&self.registry, view, initial)
             .map_err(|_| Error::Placement)?;
+        preflight(&host, initial.now_ms)?;
         let mut requirement = placement.requirement.clone();
         if matches!(placement.affinity, Affinity::Dedicated(_)) {
             requirement.budget = self

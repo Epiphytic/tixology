@@ -297,3 +297,150 @@ fn unsafe_policy_and_role_fail_before_broker_or_daemon() {
     assert!(f.requests().is_empty());
     assert!(!f.dir.join("daemon-calls").exists());
 }
+
+#[test]
+fn placement_reads_the_pinned_provider_without_disclosing_policy() {
+    use tixology_agent_provider::{
+        EnvironmentCompatibility, EnvironmentSpec, EnvironmentUse, Feature, Kind, Ledger,
+        PlacementLimits, PlacementProfile, PlacementRequest, PlacementResources, Policy, Provider,
+    };
+
+    let fixture = Fixture::new("reader");
+    let provider = Policy {
+        project: "placement-fixture".into(),
+        operator: REPORTER.into(),
+        generation: 1,
+        providers: [(
+            "private-provider".into(),
+            Provider {
+                kind: Kind::Managed,
+                definition: [23; 32],
+                features: [Feature::Create, Feature::Destroy].into(),
+                capabilities: ["private-capability".into()].into(),
+                max_concurrency: 1,
+                max_cost: 10,
+                unit_cost: 1,
+            },
+        )]
+        .into(),
+        statics: vec![],
+    };
+    let db = fixture.dir.join("provider-ledger");
+    let config = fixture.dir.join("provider.json");
+    write_json(&config, &serde_json::to_value(&provider).unwrap());
+    let mut ledger = Ledger::create(&db, &provider).unwrap();
+    let now = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap();
+    ledger
+        .configure_placement(
+            PlacementLimits {
+                min_warm: 1,
+                max_warm: 2,
+                max_tasks: 10,
+                max_age_ms: 60_000,
+                max_idle_ms: 60_000,
+            },
+            now - 1,
+        )
+        .unwrap();
+    let compatibility = EnvironmentCompatibility {
+        project: provider.project.clone(),
+        trust_domain: "private-trust".into(),
+        image: [1; 32],
+        engine: "codex".into(),
+        platform: "arm64".into(),
+        toolchain: [2; 32],
+        policy: [3; 32],
+        dependencies: [4; 32],
+    };
+    let warm = ledger
+        .register_environment(EnvironmentSpec {
+            id: "private-environment".into(),
+            compatibility: compatibility.clone(),
+            slots: 2,
+        })
+        .unwrap();
+    let resources = PlacementResources {
+        cpu_millis: 500,
+        memory_mib: 512,
+        disk_mib: 1024,
+    };
+    ledger
+        .enroll_placement_environment(
+            &warm.id,
+            warm.generation,
+            PlacementProfile {
+                host: "private-host".into(),
+                mode: EnvironmentUse::Worktree,
+                resources,
+                cost: 0,
+                ready_ms: 1,
+                cache_hit: true,
+                expires_at_ms: now + 60_000,
+            },
+            now,
+        )
+        .unwrap();
+    let request = PlacementRequest {
+        compatibility,
+        mode: EnvironmentUse::Worktree,
+        resources,
+        assignment: "private-assignment".into(),
+        assignment_generation: [5; 32],
+        queued_at_ms: now - 25,
+    };
+    let plan = ledger.plan_placement(&request, &[], now).unwrap();
+    ledger
+        .reserve_placement(&request, &plan.choice.unwrap(), now)
+        .unwrap();
+    drop(ledger);
+    let saved = fs::read(&db).unwrap();
+    let run = || {
+        Command::new(CLI)
+            .arg("placement")
+            .arg("--ledger")
+            .arg(&db)
+            .arg("--provider-policy")
+            .arg(&config)
+            .output()
+            .unwrap()
+    };
+    let good = run();
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    let body = String::from_utf8(good.stdout).unwrap();
+    let status: Value = serde_json::from_str(&body).unwrap();
+    for (key, value) in [
+        ("warm", 1),
+        ("idle", 0),
+        ("busy_slots", 1),
+        ("free_slots", 1),
+        ("cleanup_pending", 0),
+        ("cache_hits", 1),
+    ] {
+        assert_eq!(status[key], value, "wrong {key}");
+    }
+    assert_eq!(status["last"]["reason"], "warm_idle");
+    assert_eq!(status["last"]["cache_hit"], true);
+    assert_eq!(status["last"]["queue_delay_ms"], 25);
+    assert!(!body.contains(REPORTER));
+    assert!(!body.contains("private-"));
+    assert!(!body.contains("placement-fixture"));
+    assert_eq!(fs::read(&db).unwrap(), saved);
+
+    let mut wrong = provider;
+    wrong.generation += 1;
+    write_json(&config, &serde_json::to_value(&wrong).unwrap());
+    let denied = run();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    assert_eq!(fs::read(&db).unwrap(), saved);
+}

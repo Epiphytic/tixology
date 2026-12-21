@@ -24,7 +24,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tixology_agent_host::{ControlAction, ObservedState};
-use tixology_agent_pool::{Binding, Identity, IdentityMode};
+use tixology_agent_pool::{Binding, Identity, IdentityMode, Pool};
 use tixology_agent_services::{Callback, CallbackClaim};
 use tixology_agent_supervisor::{
     CommandState, Dispatch, Event, EventKind, Phase, Supervisor, Tick,
@@ -212,6 +212,145 @@ fn intake(root: &Path) {
     assert_eq!(supervisor.pending().unwrap().len(), 1);
 }
 
+fn pickup_warm_fixture(
+    root: &Path,
+    pool: &mut Pool<hosts::Authority>,
+    broker: &mut ClaimBroker<'_>,
+) -> tixology_agent_pool::Pickup {
+    use tixology_agent_environment::{Isolation, pickup_warm};
+    use tixology_agent_provider as provider;
+    let now = broker.now;
+    let policy = provider::Policy {
+        project: PROJECT.into(),
+        operator: actor(INFRASTRUCTURE),
+        generation: 1,
+        providers: [(
+            "warm".into(),
+            provider::Provider {
+                kind: provider::Kind::Static,
+                definition: [1; 32],
+                features: Default::default(),
+                capabilities: Default::default(),
+                max_concurrency: 2,
+                max_cost: 0,
+                unit_cost: 0,
+            },
+        )]
+        .into(),
+        statics: vec![],
+    };
+    let mut ledger = provider::Ledger::create(&root.join("placement"), &policy).unwrap();
+    ledger
+        .configure_placement(
+            provider::PlacementLimits {
+                min_warm: 0,
+                max_warm: 2,
+                max_tasks: 10,
+                max_age_ms: 60_000,
+                max_idle_ms: 20_000,
+            },
+            now,
+        )
+        .unwrap();
+    let compatibility = provider::EnvironmentCompatibility {
+        project: PROJECT.into(),
+        trust_domain: "fixture".into(),
+        image: [1; 32],
+        engine: "codex".into(),
+        platform: "linux-x64".into(),
+        toolchain: [2; 32],
+        policy: [3; 32],
+        dependencies: [4; 32],
+    };
+    let resources = provider::PlacementResources {
+        cpu_millis: 2_000,
+        memory_mib: 2_048,
+        disk_mib: 2_048,
+    };
+    let env = ledger
+        .register_environment(provider::EnvironmentSpec {
+            id: "warm-env".into(),
+            compatibility: compatibility.clone(),
+            slots: 2,
+        })
+        .unwrap();
+    let request = provider::PlacementRequest {
+        compatibility,
+        mode: provider::EnvironmentUse::Worktree,
+        resources,
+        assignment: String::new(),
+        assignment_generation: [0; 32],
+        queued_at_ms: now - 1,
+    };
+    BUILD_HOST.pickup_using(
+        pool,
+        broker,
+        "build",
+        BUILDER,
+        IdentityMode::Pooled,
+        |pool, ticket, placement, view, broker| {
+            assert!(matches!(
+                pickup_warm(
+                    pool,
+                    ticket,
+                    placement,
+                    view,
+                    broker,
+                    &ledger,
+                    request.clone(),
+                    Isolation::Worktree,
+                    &[]
+                ),
+                Err(tixology_agent_pool::Error::Placement)
+            ));
+            assert!(!root.join("claims/build").exists());
+            ledger
+                .enroll_placement_environment(
+                    &env.id,
+                    env.generation,
+                    provider::PlacementProfile {
+                        host: view.host.into(),
+                        mode: request.mode,
+                        resources,
+                        cost: 0,
+                        ready_ms: now,
+                        cache_hit: true,
+                        expires_at_ms: now + 10_000,
+                    },
+                    now,
+                )
+                .unwrap();
+            let selected = pickup_warm(
+                pool,
+                ticket,
+                placement,
+                view,
+                broker,
+                &ledger,
+                request,
+                Isolation::Worktree,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(
+                load::<String>(&root.join("claims/build")),
+                ticket.operation_id()
+            );
+            assert!(
+                matches!(&selected.plan().choice, Some(provider::PlacementChoice::Warm {
+                environment, slot: 0, ..
+            }) if environment == &env.id)
+            );
+            let checkpoint = root.join("warm-placement.json");
+            once(&checkpoint, selected.placement());
+            let recovered = load::<tixology_agent_environment::WarmPlacement>(&checkpoint);
+            assert!(recovered.binding() == &selected.pickup.binding);
+            assert_eq!(recovered.plan(), selected.plan());
+            selected.pickup
+        },
+    )
+}
+
 fn build(root: &Path) {
     let now = NOW + 100;
     let mut ledger = BUILD_HOST.recover(root, now);
@@ -248,13 +387,7 @@ fn build(root: &Path) {
         )
         .binding;
     assert_eq!(named.identity, Identity::Named("supervisor".into()));
-    let pickup = BUILD_HOST.pickup(
-        &mut pool,
-        &mut broker,
-        "build",
-        BUILDER,
-        IdentityMode::Pooled,
-    );
+    let pickup = pickup_warm_fixture(root, &mut pool, &mut broker);
     let builder = &pickup.binding;
     assert_eq!(builder.identity, Identity::Pooled(builder.slot));
     assert_ne!(builder.slot, named.slot);

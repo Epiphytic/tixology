@@ -72,6 +72,40 @@ the count. Both apply the complete file. Compare the accepted revision and
 IDs from `effective-config` with live `list` output. Check assignments before
 removing a listener. Scaling changes local listeners only.
 
+## Check local warm capacity
+
+On a supervisor with placement enabled, use the private installation above.
+Point it at the existing provider ledger and its matching mode 0600 provider
+policy. Both paths must be absolute. The listener configuration and remote
+status reader policy serve different purposes.
+
+```sh
+"$bin/tix" agent placement-status \
+  --ledger "$ledger" --provider-policy "$provider_policy" | jq .result
+```
+
+This local query leaves assignments and capacity unchanged. Check
+`last.reason`, `last.queue_delay_ms` and `last.cache_hit` together. Before the
+first observation, `last` is null. The cumulative `cache_hits` counts reported
+hits. A free slot can still fail the next ticket's resource, isolation or
+compatibility checks. Use `below_min` to spot a warm capacity shortfall and
+`cleanup_pending` and `draining` to investigate stalled turnover. Verify the
+exact generation and cleanup evidence before retiring capacity.
+
+A failed preflight leaves the queue head in place. Supply compatible capacity
+or resolve that ticket through the normal queue controls. If a concurrent
+reservation takes the slot after pickup, the supervisor holds the claim for
+reconciliation. Check custody before retrying. Run reconciliation regularly
+so idle time and drain decisions reflect completed cleanup.
+
+Enabling placement is a one-way change for that ledger. Setting both warm
+limits to zero stops admission and allows draining. The ledger stays versioned
+even after every assignment finishes and every disposal is verified. Keep
+the ledger and its matching supervisor together for recovery. If an older
+supervisor is required, finish and verify the drain first, then enroll fresh
+capacity under a separate ledger and identity. Never remove placement state
+or restore an older snapshot over live assignments.
+
 ## Control an enrolled host
 
 Obtain separate signed controls from the lifecycle operator. Bind each to the

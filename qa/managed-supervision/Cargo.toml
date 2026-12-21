@@ -14,6 +14,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 tixology = { path = "../.." }
+tixology-agent-environment = { path = "../../crates/agent-environment" }
+tixology-agent-provider = { path = "../../crates/agent-provider" }
 tixology-agent-host = { path = "../../crates/agent-host" }
 tixology-agent-journal = { path = "../../crates/agent-journal" }
 tixology-agent-pool = { path = "../../crates/agent-pool" }

@@ -18,7 +18,7 @@ use tixology_agent_host::{
 };
 use tixology_agent_pool::{
     Anchor, Binding, Broker, Candidate, DurableAuthority, Error, IdentityMode, ModelBudget, Pickup,
-    Policy, Pool, Proof, ProofKind, Result, SignedProof,
+    Policy, Pool, Proof, ProofKind, Result, SignedProof, Ticket,
 };
 use tixology_workflow::managed_events::digest;
 
@@ -237,6 +237,34 @@ impl Host {
         signer: u8,
         identity: IdentityMode,
     ) -> Pickup {
+        self.pickup_using(
+            pool,
+            broker,
+            task,
+            signer,
+            identity,
+            |pool, ticket, placement, view, broker| {
+                pool.pickup(ticket, placement, view, broker).unwrap()
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn pickup_using<T>(
+        self,
+        pool: &mut Pool<Authority>,
+        broker: &mut ClaimBroker<'_>,
+        task: &str,
+        signer: u8,
+        identity: IdentityMode,
+        claim: impl FnOnce(
+            &mut Pool<Authority>,
+            &Ticket,
+            &Placement<'_>,
+            &ReadyView<'_>,
+            &mut ClaimBroker<'_>,
+        ) -> T,
+    ) -> T {
         let now = broker.now;
         let ticket = pool
             .enqueue(
@@ -305,7 +333,7 @@ impl Host {
             capabilities: &serde_json::from_value(labels).unwrap(),
             exact: &exact,
         };
-        pool.pickup(&ticket, &placement, &view, broker).unwrap()
+        claim(pool, &ticket, &placement, &view, broker)
     }
 
     pub fn settle(self, pool: &mut Pool<Authority>, binding: &Binding, now: u64) {

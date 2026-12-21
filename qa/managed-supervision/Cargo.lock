@@ -52,6 +52,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
 name = "chacha20"
 version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -488,6 +494,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "nix"
+version = "0.31.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -868,6 +886,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology-agent-adapters"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tixology-identity",
+]
+
+[[package]]
+name = "tixology-agent-cache"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
+name = "tixology-agent-capture"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tixology-workflow",
+ "unicode-width",
+]
+
+[[package]]
+name = "tixology-agent-environment"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tixology",
+ "tixology-agent-adapters",
+ "tixology-agent-cache",
+ "tixology-agent-localvm",
+ "tixology-agent-pool",
+ "tixology-agent-provider",
+ "tixology-agent-session",
+]
+
+[[package]]
 name = "tixology-agent-host"
 version = "0.1.0"
 dependencies = [
@@ -888,6 +958,19 @@ dependencies = [
  "serde_json",
  "sha2",
  "tixology-workflow",
+]
+
+[[package]]
+name = "tixology-agent-localvm"
+version = "0.1.0"
+dependencies = [
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tixology-agent-provider",
 ]
 
 [[package]]
@@ -937,6 +1020,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology-agent-session"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+ "tixology",
+ "tixology-agent-adapters",
+ "tixology-agent-capture",
+ "tixology-agent-transport",
+ "tixology-identity",
+ "tixology-workflow",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "tixology-agent-supervisor"
 version = "0.1.0"
 dependencies = [
@@ -952,6 +1056,17 @@ dependencies = [
  "tixology-agent-host",
  "tixology-identity",
  "tixology-workflow",
+]
+
+[[package]]
+name = "tixology-agent-transport"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -981,9 +1096,11 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tixology",
+ "tixology-agent-environment",
  "tixology-agent-host",
  "tixology-agent-journal",
  "tixology-agent-pool",
+ "tixology-agent-provider",
  "tixology-agent-services",
  "tixology-agent-supervisor",
  "tixology-identity",
@@ -1013,6 +1130,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-width"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "url"

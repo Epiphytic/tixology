@@ -33,33 +33,7 @@ pub(crate) struct Policy {
 
 impl Policy {
     pub(crate) fn load(path: &Path) -> Result<(Self, PathBuf)> {
-        let directory = path
-            .parent()
-            .filter(|_| path.is_absolute())
-            .ok_or_else(|| invalid("policy must use an absolute path"))?;
-        if directory.canonicalize()?.as_os_str() != directory.as_os_str() {
-            return Err(invalid("policy directory must use its exact path"));
-        }
-        for ancestor in directory.ancestors() {
-            let metadata = fs::symlink_metadata(ancestor)?;
-            if !metadata.is_dir() || !trusted_owner(metadata.uid()) || metadata.mode() & 0o022 != 0
-            {
-                return Err(invalid("unsafe policy directory ancestry"));
-            }
-        }
-        let file = open_regular(path)?;
-        let metadata = file.metadata()?;
-        if metadata.uid() != uid()
-            || metadata.nlink() != 1
-            || metadata.mode() & 0o7777 != 0o600
-            || metadata.len() > 8192
-        {
-            return Err(invalid(
-                "policy must be a user-owned mode 0600 file within the size limit",
-            ));
-        }
-        let mut policy: Self =
-            serde_json::from_reader(file.take(8193)).map_err(|_| invalid("invalid policy JSON"))?;
+        let (mut policy, directory): (Self, _) = load_private(path, 8192)?;
         policy.validate()?;
         policy.origin = policy.origin.trim_end_matches('/').to_owned();
         policy.tix = policy.tix.canonicalize()?;
@@ -71,7 +45,7 @@ impl Policy {
         {
             return Err(invalid("unsafe Tix CLI executable"));
         }
-        Ok((policy, directory.to_owned()))
+        Ok((policy, directory))
     }
 
     fn validate(&self) -> Result<()> {
@@ -166,4 +140,37 @@ pub(crate) fn trusted_owner(owner: u32) -> bool {
 pub(crate) fn uid() -> u32 {
     // SAFETY: geteuid has no arguments or memory preconditions.
     unsafe { libc::geteuid() }
+}
+
+pub(crate) fn load_private<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    limit: u64,
+) -> Result<(T, PathBuf)> {
+    let directory = path
+        .parent()
+        .filter(|_| path.is_absolute())
+        .ok_or_else(|| invalid("policy must use an absolute path"))?;
+    if directory.canonicalize()?.as_os_str() != directory.as_os_str() {
+        return Err(invalid("policy directory must use its exact path"));
+    }
+    for ancestor in directory.ancestors() {
+        let metadata = fs::symlink_metadata(ancestor)?;
+        if !metadata.is_dir() || !trusted_owner(metadata.uid()) || metadata.mode() & 0o022 != 0 {
+            return Err(invalid("unsafe policy directory ancestry"));
+        }
+    }
+    let file = open_regular(path)?;
+    let metadata = file.metadata()?;
+    if metadata.uid() != uid()
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o7777 != 0o600
+        || metadata.len() > limit
+    {
+        return Err(invalid(
+            "policy must be a user-owned mode 0600 file within the size limit",
+        ));
+    }
+    let policy = serde_json::from_reader(file.take(limit + 1))
+        .map_err(|_| invalid("invalid policy JSON"))?;
+    Ok((policy, directory.to_owned()))
 }
