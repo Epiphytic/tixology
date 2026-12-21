@@ -1340,13 +1340,15 @@ tx:distinguishSimulatorDispatchAndSettlement a tx:Decision ;
 
 tx:history tx:includes tx:offlineSimulatorQualificationChange .
 
-tx:offlineSimulatorQualificationChange a tx:Change ;
-    rdfs:label "Qualify signed offline simulator bursts and restart recovery" ;
+tx:offlineSimulatorQualificationChange a tx:PullRequest ;
+    rdfs:label "test(cloud): qualify simulated burst capacity and failure recovery" ;
+    tx:number 610 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/610> ;
     tx:workItem "finding-7a99c74c990c0fa693bf25c14ce4136df22704b61e707f5d467e1597716bd498" ;
     tx:follows tx:instanceSimulatorChange ;
     tx:affects tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:managedCloudInstances, tx:managedCapacityProviders, tx:repositoryOntologies ;
     rdfs:comment "Exercise signed enrollment, compatible reuse, bounded expansion, independent review of a synthetic local edit, lost deletion replies, expiry, cost settlement and revocation. Verify cancellation with zero final costs. Reconcile PR 599 and update both graphs. Runtime behavior is unchanged." ;
-    tx:verification "With network access denied, 27 agent-cloud tests passed and three were skipped. Clippy passed for all targets. The offline burst reached two active instances and settled at zero active, two infrastructure microdollars and zero model microdollars. Across three runs, cold creation and enrollment took 73.04–75.93 ms, warm ledger reservation alone 5.57–5.66 ms, local edit and review 12.92–13.37 ms and restart reconciliation 15.68–16.64 ms. Total time was 564.88–581.18 ms. The estimated two infrastructure and six model microdollars remained held after deletion until settlement. No live cloud or model service participated." ;
+    tx:verification "With network access denied, 27 agent-cloud tests passed and three were skipped. Clippy passed for all targets. The synthetic edit failed as expected when env_clear was removed and passed when it was restored. The offline burst reached two active instances and settled at zero active, two infrastructure microdollars and zero model microdollars. Across three runs, cold creation and enrollment took 73.04–75.93 ms, warm ledger reservation alone 5.57–5.66 ms, local edit and review 12.92–13.37 ms and restart reconciliation 15.68–16.64 ms. Total time was 564.88–581.18 ms. The estimated two infrastructure and six model microdollars remained held after deletion until settlement. No live cloud or model service participated." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/08bdbf62f54f1a9b7662b4ff9a6b8afcfd2cb9d8/crates/agent-cloud/tests/simulator.rs>,
         <https://github.com/Epiphytic/tixology/blob/08bdbf62f54f1a9b7662b4ff9a6b8afcfd2cb9d8/crates/agent-cloud/tests/simulator/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/4d2a13878ee8e712a8a544a566a79b4a1149d516/crates/agent-cloud/README.md#qualify-simulated-capacity-without-a-provider> .
