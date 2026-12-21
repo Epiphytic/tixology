@@ -108,6 +108,7 @@ See the [qualification procedure](../../docs/managed-services/adapters.md).
    Finish activity delivery and revoke the assignment grant. Stop all
    assignment processes. Keep the supervisor outside the container.
 3. If the controller stopped after settlement, read the durable result.
+   Use the operator-signed settlement with `recover_warm_cleanup`.
    Verify the same guest, container, slot, generation, isolation mode,
    assignment digest and output digest before resuming cleanup. Do not
    run the agent again. Preserve unexpected files. Keep the slot on hold
@@ -121,3 +122,17 @@ See the [qualification procedure](../../docs/managed-services/adapters.md).
    cleanup proofs. Release of the environment alone does not clear the
    pool claim. After an interruption, reconcile each ledger separately.
    An identical completed cleanup returns `AlreadyReleased`.
+
+Use `release_never_started_environment` only when both signers can prove
+that no assignment started, the grant is revoked, activity is settled and
+no resources remain. Once startup enters the protected execution path,
+missing output requires investigation. Never invent an output digest to
+release the slot.
+
+The workspace check requires an empty work directory. Export and settle
+changes before the runner returns. The supervisor may remove only the
+expected private home, temporary directory and empty working directory.
+If a controller stops during removal, resume only with the same cleanup
+intent. An expired guest cannot return to service. To retire a guest with
+an obsolete container profile, inspect the exact operation and container
+identity and verify removal before disposing of the guest.
