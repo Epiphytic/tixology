@@ -14,6 +14,7 @@ function setup() {
     consent: () => true,
     journal: {
       lookup: (k) => records.get(k),
+      release: (k) => records.delete(k),
       reserve: (k, intent) => {
         if (records.has(k)) return false
         records.set(k, { intent })
@@ -81,4 +82,43 @@ test('consent uses a versioned normalized typed intent and a separate operation 
     .digest('hex')
   c.consent = (r, d) => r.operation_id === 'capture' && d === digest
   assert.equal((await dispatch(req, c)).result.kind, 'accepted')
+})
+
+test('reserve before consent and serialize pending retries', async () => {
+  const c = setup()
+  const req = {
+    version: 1,
+    operation_id: 'job',
+    method: 'capture',
+    params: { title: 'a' },
+  }
+  let uses = 0
+  c.consent = () => {
+    uses++
+    return true
+  }
+  const full = { ...c, journal: { ...c.journal, reserve: () => false } }
+  assert.equal((await dispatch(req, full)).error.code, 'unavailable')
+  assert.equal(uses, 0)
+  let queries = 0
+  c.reconcile = () => {
+    queries++
+    return {}
+  }
+  c.perform = async () => {
+    await new Promise((r) => setTimeout(r, 10))
+    return { error: 'conflict' }
+  }
+  const [a, b] = await Promise.all([dispatch(req, c), dispatch(req, c)])
+  assert.equal(queries, 0)
+  assert.equal(a.error.code, 'conflict')
+  assert.equal(b.error.code, 'outcome_unknown')
+  assert.deepEqual(await dispatch(req, c), a)
+  assert.equal(uses, 1)
+  assert.equal(
+    (await dispatch(req, { ...c, binding: '' })).error.code,
+    'unauthenticated',
+  )
+  assert.deepEqual(await dispatch(req, { ...c, binding: 'other' }), a)
+  assert.equal(uses, 2)
 })

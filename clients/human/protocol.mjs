@@ -40,19 +40,18 @@ const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const bounded = (v) =>
   object(v) && Buffer.byteLength(JSON.stringify(v)) <= 24576
 
+const live = new WeakMap()
 export async function dispatch(input, controller) {
   const operation_id = id(input?.operation_id) ? input.operation_id : null
   const reply = { version: 1, operation_id }
   const fail = (code) => ({ ...reply, error: { code } })
   let uncertain = false
   try {
-    if (!controller?.binding || typeof controller.binding !== 'string')
-      return fail('unauthenticated')
     if (
       !operation_id ||
       !Number.isSafeInteger(input.version) ||
       typeof input.method !== 'string' ||
-      !object(input.params) ||
+      input.version < 0 ||
       Object.keys(input).length !== 4 ||
       Buffer.byteLength(JSON.stringify(input)) > 32768
     )
@@ -60,6 +59,7 @@ export async function dispatch(input, controller) {
     if (input.version !== 1) return fail('unsupported_version')
     const { method, params } = input
     if (!Object.hasOwn(schemas, method)) return fail('unsupported_method')
+    if (!object(params)) return fail('invalid_request')
     const [kind, required, optional = {}] = schemas[method]
     const typed = {}
     for (const [name, test] of Object.entries({ ...required, ...optional })) {
@@ -75,6 +75,8 @@ export async function dispatch(input, controller) {
       method,
       params: Object.freeze(typed),
     })
+    if (!controller?.binding || typeof controller.binding !== 'string')
+      return fail('unauthenticated')
     const { binding, journal } = controller
     if ((await controller.authorized(request)) !== true)
       return fail('forbidden')
@@ -106,19 +108,39 @@ export async function dispatch(input, controller) {
       .digest('hex')
     const existing = journal.lookup(key)
     if (existing && existing.intent !== intent) return fail('conflict')
-    if (existing?.data) return result(structuredClone(existing.data))
-    if (!existing) {
-      if (controller.consent(request, intent) !== true)
-        return fail('consent_required')
-      if (!journal.reserve(key, intent)) return fail('unavailable')
+    const settled = (data) =>
+      data.error ? fail(data.error) : result(structuredClone(data))
+    if (existing?.data) return settled(existing.data)
+    if (!live.has(journal)) live.set(journal, new Set())
+    const inflight = live.get(journal)
+    if (inflight.has(key)) return fail('outcome_unknown')
+    inflight.add(key)
+    try {
+      if (!existing) {
+        if (!journal.reserve(key, intent)) return fail('unavailable')
+        let allowed = false
+        try {
+          allowed = controller.consent(request, intent, binding, key) === true
+        } finally {
+          if (!allowed) journal.release(key, intent)
+        }
+        if (!allowed) return fail('consent_required')
+      }
+      uncertain = true
+      const data = existing
+        ? await controller.reconcile(request)
+        : await controller.perform(request)
+      if (
+        !bounded(data) ||
+        (Object.hasOwn(data, 'error') &&
+          !['conflict', 'invalid_request', 'forbidden'].includes(data.error))
+      )
+        return fail('outcome_unknown')
+      journal.finish(key, intent, structuredClone(data))
+      return settled(data)
+    } finally {
+      inflight.delete(key)
     }
-    uncertain = true
-    const data = existing
-      ? await controller.reconcile(request)
-      : await controller.perform(request)
-    if (!bounded(data)) return fail('outcome_unknown')
-    journal.finish(key, intent, structuredClone(data))
-    return result(data)
   } catch {
     return fail(uncertain ? 'outcome_unknown' : 'unavailable')
   }
