@@ -188,13 +188,32 @@ fn provider_ledger_enrollment_is_exact_and_once_only() {
         .is_err()
     );
     let authorized = auth(&hex::encode(challenge.challenge.nonce), Action::Enroll);
-    assert_eq!(
-        enroll(&mut ledger, &authorized, &pins, &challenge, &reply, 14)
-            .unwrap()
-            .phase,
-        Phase::Enrolled
-    );
+    let competing = issue(&pins, &controller, 12, 54).unwrap();
+    let competing_reply = answer(&pins, &competing, &key(2), 13).unwrap();
+    let competing_auth = auth(&hex::encode(competing.challenge.nonce), Action::Enroll);
     drop(ledger);
+    let barrier = std::sync::Barrier::new(2);
+    let attempt =
+        |authorization: &Authorization, challenge: &SignedChallenge, response: &SignedReadiness| {
+            let mut ledger = Ledger::open(&db, &policy).unwrap();
+            barrier.wait();
+            enroll(&mut ledger, authorization, &pins, challenge, response, 14)
+        };
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| attempt(&authorized, &challenge, &reply));
+        let second = attempt(&competing_auth, &competing, &competing_reply);
+        let attempts = [first.join().unwrap(), second];
+        let successful: Vec<_> = attempts
+            .into_iter()
+            .filter_map(|attempt| attempt.ok())
+            .collect();
+        assert_eq!(
+            successful.len(),
+            1,
+            "single initial enrollment atomically consumed"
+        );
+        assert_eq!(successful[0].phase, Phase::Enrolled);
+    });
     let mut ledger = Ledger::open(&db, &policy).unwrap();
     assert!(enroll(&mut ledger, &authorized, &pins, &challenge, &reply, 15).is_err());
     let later = issue(&pins, &controller, 16, 55).unwrap();
@@ -209,5 +228,16 @@ fn provider_ledger_enrollment_is_exact_and_once_only() {
             18
         )
         .is_err()
+    );
+    assert!(
+        ledger
+            .enroll_initial(
+                &auth(&hex::encode(later.challenge.nonce), Action::Enroll),
+                18,
+                &later_reply.enrollment,
+                &later_reply.enrollment_proof
+            )
+            .is_err(),
+        "provider bootstrap must not renew an already consumed initial enrollment"
     );
 }

@@ -254,14 +254,10 @@ pub fn enroll(
     now: u64,
 ) -> Result<Allocation> {
     verify(pins, challenge, response, now)?;
-    if auth.intent.nonce != hex::encode(challenge.challenge.nonce) {
+    if auth.intent.nonce != hex::encode(challenge.challenge.nonce)
+        || auth.grant.grant.issuer != pins.controller
+    {
         return Err(Error::Authority);
     }
-    let row = ledger
-        .allocation(&pins.fence.shortage)?
-        .ok_or(Error::Authority)?;
-    if row.phase != tixology_agent_provider::Phase::Created || row.fence != pins.fence {
-        return Err(Error::Authority);
-    }
-    Ok(ledger.enroll(auth, now, &response.enrollment, &response.enrollment_proof)?)
+    Ok(ledger.enroll_initial(auth, now, &response.enrollment, &response.enrollment_proof)?)
 }
