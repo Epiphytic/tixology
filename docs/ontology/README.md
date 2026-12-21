@@ -76,6 +76,60 @@ The publisher keeps the direct `history-<12-character-merge-sha>` binding when t
 
 After an interrupted publication, run the same command with the same reviewed revision. The publisher checks existing shard contents before it reuses them. If a statement or a connected group of blank nodes exceeds the limits for one shard, publication fails before any shard upload. Keep access to the reader for each published format when you change the publisher version.
 
+### Stable history packing
+
+New sharded history snapshots assign each ground statement or connected blank-node
+component to one of 16 deterministic buckets. Unchanged buckets retain their
+signed shard names across snapshots, so the publisher can reuse their committed
+data. It writes the new immutable manifest after confirming the shards it
+references. An existing manifest keeps its original layout. The publisher
+checks the signed reconstruction if that layout differs from its current plan.
+When bucket packing would exceed the 64-shard ceiling, the publisher uses the
+earlier bounded packing algorithm.
+
+The first snapshot using this layout may require more signed imports and
+reuse fewer shards from earlier snapshots. Even a history just above the
+direct limit can use 16 nonempty buckets. Later small changes can reuse the
+unaffected buckets. The layout applies to snapshots that already require
+sharding. Direct history, vocabulary and specification keep their existing
+publication paths.
+
+The [offline profile](../../qa/rdf_incremental_profile.py) compares logical SQL
+row operations on disposable SQLite and local workerd. Build the CLI and run it
+from the repository root with the local Git commit to profile.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml
+for host in native workerd; do
+  PYTHONPATH=qa:crates/native/scripts uv run --offline --with rdflib==7.4.0 \
+    python -B qa/rdf_incremental_profile.py "$host" --revision e22f80c1 \
+    --cli crates/cli/target/debug/tix
+done
+```
+
+The profile records SQL operations by stage, CLI input bytes submitted for actual
+imports, and elapsed seconds including local host startup and signed verification.
+These local measurements track RDF work independently of runtime bookkeeping
+and Cloudflare billing.
+
+Example results for the 4,350,831-byte history closure at `e22f80c1`.
+Each cell shows legacy packing followed by stable packing. The one-statement
+change includes an interruption before the manifest and recovery of the same
+publication.
+
+| Host | History operation | RDF row operations | Signed imports | Seconds |
+| --- | --- | ---: | ---: | ---: |
+| Native SQLite | Full publish | 86,537 → 86,733 | 5 → 17 | 33.884 → 33.798 |
+| Native SQLite | Unchanged retry | 0 → 0 | 0 → 0 | 12.133 → 10.817 |
+| Native SQLite | One-statement change | 21,738 → 5,710 | 2 → 2 | 31.741 → 26.098 |
+| Local workerd | Full publish | 86,523 → 86,721 | 5 → 17 | 17.699 → 18.300 |
+| Local workerd | Unchanged retry | 0 → 0 | 0 → 0 | 10.560 → 9.539 |
+| Local workerd | One-statement change | 21,735 → 5,710 | 2 → 2 | 22.391 → 19.688 |
+
+The one-statement change submitted 1,042,809 bytes with legacy packing and
+294,766 bytes with stable packing on both hosts. The vocabulary and
+specification runs measure their existing full-source replacement costs.
+
 ### Recover a pending history snapshot
 
 If main moved after an interrupted history publication, use the full commit SHA from the pending publication. Fetch main from origin into a complete clone. Run the recovery command in the signing session for that publication.

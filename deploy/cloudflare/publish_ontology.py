@@ -30,6 +30,7 @@ HISTORY_V1 = "urn:tixology:repository-history:v1:"
 MANIFEST = URIRef(HISTORY_V1 + "manifest")
 DESCRIPTOR = URIRef(HISTORY_V1 + "descriptor")
 MAX_SHARDS = 64
+HISTORY_BUCKETS = 16
 MAX_RAW_BYTES = 64 * 1024 * 1024
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 MAIN_REF = "refs/heads/main"
@@ -166,9 +167,14 @@ def read_history(source, export):
     return direct if manifest is None else reconstruct(source, manifest, export)
 
 
-def pack_shards(graph, fits):
+class HistoryShardLimit(ValueError):
+    pass
+
+
+def pack_shard_groups(groups, fits, limit=MAX_SHARDS):
     # Use complete blank-node components as the indivisible packing unit.
-    groups = sorted(components(graph), key=graph_bytes)
+    if limit < 1:
+        raise HistoryShardLimit("history snapshot exceeds the shard limit")
     pending = [groups]
     shards = []
     while pending:
@@ -188,8 +194,39 @@ def pack_shards(graph, fits):
             raise ValueError("a history statement or blank-node component does not fit the publication limits")
         middle = len(group) // 2
         pending.extend((group[middle:], group[:middle]))
-        if len(shards) + len(pending) > MAX_SHARDS:
-            raise ValueError("history snapshot exceeds the shard limit")
+        if len(shards) + len(pending) > limit:
+            raise HistoryShardLimit("history snapshot exceeds the shard limit")
+    return shards
+
+
+def pack_shards(graph, fits):
+    return pack_shard_groups(sorted(components(graph), key=graph_bytes), fits)
+
+
+def pack_incremental_history(graph, fits):
+    # Stable buckets keep unrelated shards byte-identical between commits.
+    # Sort blank components by canonical content, rather than parser labels.
+    buckets = [[] for _ in range(HISTORY_BUCKETS)]
+    for group in components(graph):
+        if len(group) == 1 and not any(blank_terms(group[0])):
+            raw = statement(group[0])
+        else:
+            component = Graph()
+            for triple in group:
+                component.add(triple)
+            raw = canonical_graph_bytes(component)
+        bucket = hashlib.sha256(raw).digest()[0] % HISTORY_BUCKETS
+        buckets[bucket].append((raw, group))
+
+    shards = []
+    for bucket in buckets:
+        if bucket:
+            groups = [group for _, group in sorted(bucket, key=lambda item: item[0])]
+            try:
+                shards.extend(pack_shard_groups(groups, fits, MAX_SHARDS - len(shards)))
+            except HistoryShardLimit:
+                # Keep the bounded legacy packing when the buckets need too many shards.
+                return pack_shards(graph, fits)
     return shards
 
 
@@ -212,7 +249,7 @@ def publish_history(raw, source, publisher):
     if not expected:
         raise ValueError("empty history snapshot does not fit the direct publication limits")
 
-    shards = pack_shards(expected, publisher.fits)
+    shards = pack_incremental_history(expected, publisher.fits)
     original = canonical_graph_bytes(expected)
     descriptor = json.dumps([source, len(expected), digest(original), [[sha, count] for sha, _, count in shards]],
                             separators=(",", ":"))
@@ -223,9 +260,17 @@ def publish_history(raw, source, publisher):
     members = {shard_source(sha): part for sha, part, _ in shards}
     if reconstruct(source, data, members.get) != original:
         raise ValueError("planned history snapshot does not match the reviewed graph")
-    planned = {name: publisher.prepare(HISTORY, name, part) for name, part in members.items()}
     packed_manifest = publisher.prepare(HISTORY, binding, data)
 
+    if manifest is not None and manifest.sha256 != packed_manifest.sha256:
+        # Existing v1 manifests are immutable, including their shard layout.
+        # Verify their signed reconstruction against the reviewed graph.
+        committed = history.check()
+        if committed.manifest is None or history.download(committed) != original:
+            raise ValueError("immutable history snapshot differs from the publication plan")
+        return "verified"
+
+    planned = {name: publisher.prepare(HISTORY, name, part) for name, part in members.items()}
     result = "verified"
     if manifest is None:
         for name, part in members.items():

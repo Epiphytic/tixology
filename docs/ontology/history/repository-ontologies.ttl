@@ -733,3 +733,26 @@ tx:retainReviewedGraphsBetweenDevImports a tx:Decision ;
     rdfs:comment "For eight equal full imports at an estimated 295000 row writes each, one publication reduces estimated writes from 2360000 to 295000 before readback, backfill or incremental reuse. Keep intermediate revisions recoverable through history backfill and require signed readback before reporting success." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/461bd653957bdb681284bbf43e77f128b2e9923f/deploy/cloudflare/ontology_batch.py>,
         <https://github.com/Epiphytic/tixology/blob/461bd653957bdb681284bbf43e77f128b2e9923f/docs/ontology/README.md#batch-dev-publication> .
+
+tx:history tx:includes tx:stableHistoryPackingChange .
+
+tx:stableHistoryPackingChange a tx:PullRequest ;
+    rdfs:label "perf(ops): reuse unchanged signed history shards across publications" ;
+    tx:number 614 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/614> ;
+    tx:workItem "cf-cost-incremental" ;
+    tx:follows tx:repositoryHistoryPublicationCapacityChange ;
+    tx:affects tx:repositoryHistorySnapshots, tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies ;
+    rdfs:comment "Group history components by stable content before splitting large snapshots. Reconstruct existing signed layouts on mismatch without replacing them. Add tests for small changes and legacy replay and an offline profile that separates RDF operations from runtime bookkeeping. Keep direct history, vocabulary and specification publication unchanged. Reconcile PR 599 and update both graphs." ;
+    tx:verification "All 41 publisher tests passed. The local profile at e22f80c1 added one statement and interrupted publication before the manifest. With recovery, RDF row operations fell from 21738 to 5710 on SQLite and from 21735 to 5710 on workerd. Submitted bytes fell from 1042809 to 294766 on both hosts. Unchanged retry made zero imports and zero RDF writes. These counts measure local operations and exclude billing." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/deploy/cloudflare/tests/test_publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/qa/rdf_incremental_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/docs/ontology/README.md#stable-history-packing> .
+
+tx:preferStableHistoryBuckets a tx:Decision ;
+    rdfs:label "Accept higher initial import counts to reuse unaffected history shards" ;
+    tx:recordedIn tx:stableHistoryPackingChange ;
+    tx:affects tx:repositoryHistorySnapshots ;
+    rdfs:comment "The first full snapshot rose from five to seventeen signed imports on both hosts. Stable grouping keeps a small edit from changing unrelated buckets. Preserve the earlier packing algorithm for the shard limit and verify historical pins by graph content when layouts differ." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/deploy/cloudflare/publish_ontology.py>,
+        <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/docs/ontology/README.md#stable-history-packing> .
