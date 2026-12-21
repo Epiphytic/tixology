@@ -59,7 +59,7 @@ function child({ id, title, kind }, path) {
     },
   }
 }
-export function preview(graph, draft) {
+export function preview(graph, draft, now = Date.now()) {
   const { origin, project, nodes, edges } = graph
   check(graph.complete === true && origin && project)
   const parent = nodes.find((n) => n.id === draft.parent)
@@ -75,13 +75,20 @@ export function preview(graph, draft) {
   if (decision === 'defer') {
     check(
       typeof draft.until === 'string' &&
-        Number.isFinite(Date.parse(draft.until)) &&
-        /Z$/.test(draft.until),
+        /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(draft.until) &&
+        Date.parse(draft.until) > now &&
+        new Date(draft.until).toISOString() ===
+          draft.until.replace('Z', '.000Z'),
     )
     record.until = draft.until
   }
   if (decision === 'delegate') {
-    check(typeof draft.principal === 'string' && draft.principal.trim())
+    check(
+      typeof draft.principal === 'string' &&
+        draft.principal.trim() &&
+        draft.principal.length <= 512 &&
+        !/[\u0000-\u001f]/.test(draft.principal),
+    )
     record.principal = draft.principal
   }
   let items = []
@@ -97,6 +104,11 @@ export function preview(graph, draft) {
   for (const outcome of children.filter(
     (n) => n.document.planning_maturity.kind === 'outcome',
   )) {
+    if (
+      outcome.id.length > 122 ||
+      [...nodes, ...children].some((n) => n.id === outcome.id + '-scope')
+    )
+      throw Error('Choose a shorter or distinct scope ID')
     const scope = child(
       {
         id: outcome.id + '-scope',

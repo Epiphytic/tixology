@@ -106,7 +106,7 @@ test('defer, abandon, delegate, direct work and subsequent scoping stay explicit
     if (decision === 'defer') input.until = '2027-01-10T12:00:00Z'
     if (decision === 'execute')
       input.action = { id: 'call', title: 'Call mover' }
-    const result = approve(preview(graph, input), graph)
+    const result = approve(preview(graph, input, Date.UTC(2026, 0)), graph)
     assert.equal(result.nodes[0].document.scoping_decision.decision, decision)
     assert.equal(result.nodes[0].status, 'open')
     assert.equal(result.nodes[0].document.planning_maturity.kind, 'outcome')
@@ -117,4 +117,32 @@ test('defer, abandon, delegate, direct work and subsequent scoping stay explicit
   }
   assert.throws(() => preview(graph, { decision: 'delegate', parent: 'p' }))
   assert.throws(() => preview(graph, { decision: 'execute', parent: 'p' }))
+})
+
+test('reject invalid deferrals, unbounded delegates and scope ID collisions', () => {
+  const defer = (until) =>
+    preview(graph, { parent: 'p', decision: 'defer', until }, Date.UTC(2026, 0))
+  for (const until of [
+    '2027-02-31T00:00:00Z',
+    'Jan 10 2027 12:00 Z',
+    '2025-01-01T00:00:00Z',
+  ])
+    assert.throws(() => defer(until))
+  assert.throws(() =>
+    preview(graph, { parent: 'p', decision: 'delegate', principal: 'a\nb' }),
+  )
+  assert.throws(() =>
+    preview(graph, {
+      parent: 'p',
+      decision: 'delegate',
+      principal: 'x'.repeat(513),
+    }),
+  )
+  for (const id of ['x'.repeat(123), 'pack-scope']) {
+    const children = [
+      ...draft.children,
+      { id, title: 'Another', kind: 'outcome' },
+    ]
+    assert.throws(() => preview(graph, { ...draft, children }), /scope ID/)
+  }
 })
