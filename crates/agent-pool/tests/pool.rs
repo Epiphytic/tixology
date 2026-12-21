@@ -175,7 +175,13 @@ fn environment_preflight_respects_queue_and_leaves_rejected_ticket_unclaimed() {
         (status.waiting, status.idle, status.busy, status.held),
         (2, 1, 0, 0)
     );
-    fixture
+    let picked = fixture
         .pickup(&mut pool, &first, "first", 1, NOW, false)
         .unwrap();
+    pool.require_launchable(&picked.binding, NOW).unwrap();
+    pool.hold_custody(&picked.binding, NOW).unwrap();
+    assert!(matches!(
+        pool.require_launchable(&picked.binding, NOW),
+        Err(Error::Held)
+    ));
 }
