@@ -57,3 +57,32 @@ Run the offline release profile with:
 cargo test --locked --release --manifest-path crates/agent-cloud/Cargo.toml \
   profile_64_cloud_reconciliations -- --ignored --nocapture
 ```
+
+## Qualify a development worker without a provider account
+
+The [isolated worker procedure](../../docs/managed-services/elastic-worker.md)
+boots an ARM64 guest locally. Its provisioning principal, region, costs and
+expiry are simulator inputs only. The controller must verify the image
+before sending any work. Separate model access remains disabled.
+
+The simulator uses a private `BudgetLedger` in addition to the capacity
+ledger. Example policy in [budget tests](tests/budget.rs) allows two machines,
+a 30 minute maximum lifetime, five idle minutes and daily ceilings of USD 10
+for infrastructure and USD 20 for model use. Values use integer millionths
+of a dollar. The policy pins `simulator`, `dev-simulator`, the approved
+region, machine types and image, the provisioner and the `egress-none`
+capability. Each request has a separate guest public key.
+
+Reserve both costs before dispatch. Reuse the same token for reconciliation
+after a timeout. Keep the budget file and guard under a trusted private
+directory. A new process can reopen it under the same policy and call
+`sweep` after a controller crash. The sweep inspects the immutable token and
+checks the exact instance, fence and placement before attempting deletion.
+An undrained or ambiguous instance retains capacity. Unsettled costs carry
+across UTC midnight. A kill switch stops new admission. Continue reconciling
+until evidence proves terminal state and final costs are available.
+
+No recurring sweeper is installed by these tests. Deploying a live adapter
+requires a separate reviewed development identity, provider-enforced expiry,
+spending policy, egress rules and independently scheduled monitoring. The
+example ceilings grant no permission to spend.
