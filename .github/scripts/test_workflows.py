@@ -148,6 +148,25 @@ esac
                          ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
                           "--all-targets", "--features", "rdf"])
 
+    def test_pr_smoke_checks_nested_qa_and_provider_consumers(self):
+        for package in ("provider-conformance", "managed-supervision", "managed-workflows"):
+            manifest = f"qa/{package}/Cargo.toml"
+            for path in (manifest, f"qa/{package}/Cargo.lock", f"qa/{package}/tests/check.rs"):
+                self.assertEqual(select([path])["rust"], manifest)
+        for provider in ("cloud", "kubernetes", "localvm", "terraform", "provider"):
+            manifest = f"crates/agent-{provider}/Cargo.toml"
+            self.assertEqual(select([manifest])["rust"].split(),
+                             [manifest, "qa/provider-conformance/Cargo.toml"])
+        self.assertIn("qa/provider-conformance/Cargo.toml",
+                      select(["crates/identity/Cargo.toml"])["rust"].split())
+        self.assertIn("--all-features", rust_command("qa/provider-conformance/Cargo.toml"))
+        for path in ("crates/agent-cloud/src/lib.rs", "crates/agent-cloud/Cargo.lock"):
+            self.assertEqual(select([path])["rust"].split(),
+                             ["crates/agent-cloud/Cargo.toml", "qa/provider-conformance/Cargo.toml"])
+        workflow = (WORKFLOWS / "phase-checks.yml").read_text()
+        for filename in ("Cargo.toml", "Cargo.lock"):
+            self.assertIn(f"'qa/**/{filename}'", workflow)
+
     def test_pr_smoke_checks_preview_workflow_and_cli_targets(self):
         for crate in ("workflow", "cli"):
             with self.subTest(crate=crate):

@@ -10,6 +10,11 @@ import sys
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ROOT_RUST = {"Cargo.toml", "Cargo.lock", "build.rs", "rust-toolchain", "rust-toolchain.toml"}
 CRATE_INPUTS = {"Cargo.toml", "Cargo.lock"}
+PROVIDER_SUITE = "qa/provider-conformance/Cargo.toml"
+PROVIDER_INPUTS = {
+    "agent-cloud", "agent-kubernetes", "agent-localvm", "agent-terraform",
+    "agent-provider", "identity",
+}
 PLUGIN_TESTS = {
     "qa/agent_turn.py", "qa/test_phased_worker.py", "qa/test_stop_supervisor.py",
     "qa/test_host_lifecycle.py", "qa/native_host_lifecycle.py", "qa/host_lifecycle_service.py",
@@ -27,8 +32,14 @@ def select(paths):
             crates.add("Cargo.toml")
         elif path.startswith("migrations/") and path.endswith(".sql"):
             crates.add("Cargo.toml" if parts[-1] == "0001_initial.sql" else "crates/domain/Cargo.toml")
-        elif path.startswith("qa/") and (path.endswith(".rs") or path[3:] in CRATE_INPUTS):
-            crates.add("qa/Cargo.toml")
+        elif path.startswith("qa/") and (path.endswith(".rs") or parts[-1] in CRATE_INPUTS):
+            # A nested QA package has an independent dependency lock.
+            if len(parts) >= 3 and (REPO_ROOT / "qa" / parts[1] / "Cargo.toml").is_file():
+                if not re.fullmatch(r"[a-zA-Z0-9_-]+", parts[1]):
+                    raise ValueError(f"invalid QA package directory {parts[1]!r}")
+                crates.add(f"qa/{parts[1]}/Cargo.toml")
+            else:
+                crates.add("qa/Cargo.toml")
         elif (len(parts) >= 3 and parts[0] == "crates"
               and (path.endswith(".rs") or (len(parts) == 3 and parts[-1] in CRATE_INPUTS)
                    or path.startswith("crates/workflow/packages/"))):
@@ -36,6 +47,8 @@ def select(paths):
             if not re.fullmatch(r"[a-zA-Z0-9_-]+", crate):
                 raise ValueError(f"invalid crate directory {crate!r}")
             crates.add(f"crates/{crate}/Cargo.toml")
+            if crate in PROVIDER_INPUTS:
+                crates.add(PROVIDER_SUITE)
 
     release = any(path.startswith(".github/") for path in paths)
     plugin = any(path.startswith("integrations/agent-turn/") or path in PLUGIN_TESTS for path in paths)
@@ -48,6 +61,8 @@ def select(paths):
 
 def rust_command(manifest):
     args = ["cargo", "check", "--locked", "--manifest-path", manifest]
+    if manifest == PROVIDER_SUITE:
+        return [*args, "--all-targets", "--all-features"]
     if manifest == "crates/worker/Cargo.toml":
         return [*args, "--target", "wasm32-unknown-unknown"]
     if manifest == "Cargo.toml":

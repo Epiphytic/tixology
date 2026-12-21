@@ -29,6 +29,8 @@ on:
       - 'qa/**/*.rs'
       - 'qa/Cargo.toml'
       - 'qa/Cargo.lock'
+      - 'qa/**/Cargo.toml'
+      - 'qa/**/Cargo.lock'
       - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation.md'
       - 'docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/**'
 
