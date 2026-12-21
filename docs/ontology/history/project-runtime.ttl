@@ -1155,7 +1155,9 @@ tx:history tx:includes tx:managedWarmAssignmentsChange .
 
 tx:managedWarmAssignmentsChange a tx:PullRequest ;
     rdfs:label "feat(agents): run fresh Codex and OpenCode sessions on trusted warm slots" ;
-    tx:number 588 ; tx:state "open" ;
+    tx:number 588 ; tx:state "merged" ;
+    tx:mergeCommit commit:11087b26e986c59eead9d17afbde730fe0f2abc6 ;
+    tx:mergedAt "2026-12-21T00:22:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/588> ;
     tx:workItem "plan-e4bd15596b3c0bc000cd595955c825dfbbbaa5e3514547f0845ea3bb742f799d" ;
     tx:follows tx:assignmentWorkspacesChange, tx:managedModelSessionsChange ;
@@ -1180,3 +1182,27 @@ tx:retainUnsettledWarmSlot a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b2c3bf8975e64979963d5022b7f299c0dbcc7f26/crates/agent-environment/src/reservation/warm.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2c3bf8975e64979963d5022b7f299c0dbcc7f26/crates/agent-localvm/src/lima/warm.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2c3bf8975e64979963d5022b7f299c0dbcc7f26/crates/agent-session/src/authority.rs> .
+
+tx:history tx:includes tx:managedWarmCleanupChange .
+
+tx:managedWarmCleanupChange a tx:Change ;
+    rdfs:label "Verify settlement and cleanup before warm slot reuse" ;
+    tx:workItem "plan-f098c19f14bf32cdd98d44d25595250bacb7f5dd1491805ac83a2b0098266247" ;
+    tx:follows tx:managedWarmAssignmentsChange ;
+    tx:affects tx:managedWarmCleanup, tx:managedWarmAssignments, tx:managedEnvironmentRegistry, tx:managedAgentPool, tx:managedLimaTransport, tx:repositoryOntologies ;
+    rdfs:comment "Bind the accepted pool claim to the provider reservation. Require verified recovery of settled output and two signatures for provider release. Add a separate path for work that never started. Update both graphs and record the merge of PR 588." ;
+    tx:verification "The 94.32 second Lima test covered orphan processes, dirty workspace quarantine, retirement of an exact legacy container and repeat recovery of settled output. A separate 74.08 second native run at b28c37fd exercised both Codex and OpenCode." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5d8e89d59abdedfbefababdb287d7fb5193ae661/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b28c37fdc650e42876f2004c45ec5d6dc0070b21/crates/agent-localvm/src/lima.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a458fcbce22b0c75c0c2c49dc3d7ab446fe3e50d/crates/agent-provider/tests/provider.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a458fcbce22b0c75c0c2c49dc3d7ab446fe3e50d/crates/agent-pool/tests/durability.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a458fcbce22b0c75c0c2c49dc3d7ab446fe3e50d/crates/agent-environment/src/reservation/warm/composed.rs> .
+
+tx:separateWarmCleanupAndRelease a tx:Decision ;
+    rdfs:label "Separate recovery of settled output from release of capacity" ;
+    tx:recordedIn tx:managedWarmCleanupChange ;
+    tx:affects tx:managedWarmCleanup, tx:managedEnvironmentRegistry, tx:managedAgentPool ;
+    rdfs:comment "The operator can authorize recovery of a known result without repeating delivery. Require separate host evidence before reuse. Preserve custody if execution started and its output is uncertain. Keep the pool and provider release receipts independent." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a458fcbce22b0c75c0c2c49dc3d7ab446fe3e50d/crates/agent-provider/src/environment/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a458fcbce22b0c75c0c2c49dc3d7ab446fe3e50d/crates/agent-pool/src/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/a458fcbce22b0c75c0c2c49dc3d7ab446fe3e50d/crates/agent-localvm/src/lima/warm.rs> .
