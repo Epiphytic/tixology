@@ -1043,8 +1043,10 @@ tx:managedAgentInventoryAndRefreshCheck a tx:PullRequest ;
 
 tx:history tx:includes tx:providerConformanceLockRepair .
 
-tx:providerConformanceLockRepair a tx:Change ;
-    rdfs:label "Refresh the provider conformance lockfile after cloud adapter dependency changes" ;
+tx:providerConformanceLockRepair a tx:PullRequest ;
+    rdfs:label "fix(ci): check provider conformance dependencies before phase release" ;
+    tx:number 598 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/598> ;
     tx:workItem "finding-408459f0835baa65eb8ad7b1fab343050c76e45bd528928f1d6190a18ed2ae40" ;
     tx:follows tx:phaseRelease1460AfterAuthorityRepair ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:release, tx:repositoryOntologies ;
