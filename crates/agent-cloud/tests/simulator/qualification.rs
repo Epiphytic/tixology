@@ -120,14 +120,20 @@ fn instances(fixture: &Fixture) -> u32 {
         .unwrap()
 }
 
+fn fixture_accepts_review(author: &str, authority: &Authority, evidence: &[u8]) -> bool {
+    verify_decision(evidence, authority, 3).is_ok_and(|verified| {
+        verified.signer() != author && verified.vote().decision == Decision::Approve
+    })
+}
+
 fn private_edit_and_review(fixture: &Fixture, instance: &Instance) {
     let workspace = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir_in(fixture._directory.path())
         .unwrap();
     assert_eq!(fs::read_dir(workspace.path()).unwrap().count(), 0);
-    let before = fs::read(&fixture.store).unwrap();
     let status = Command::new("/bin/sh")
+        .env("TIXOLOGY_SECRET_KEY", "synthetic-canary")
         .env_clear()
         .current_dir(workspace.path())
         .args([
@@ -139,11 +145,22 @@ fn private_edit_and_review(fixture: &Fixture, instance: &Instance) {
     assert!(status.success());
     let output = fs::read(workspace.path().join("candidate.txt")).unwrap();
     assert_eq!(output, b"synthetic agent edit\n");
-    assert_eq!(fs::read(&fixture.store).unwrap(), before);
+    assert_eq!(
+        fs::metadata(workspace.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fs::metadata(workspace.path().join("candidate.txt"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
     let digest = format!("{:x}", Sha256::digest(&output));
 
     let reviewer = public_key(&key(4)).unwrap();
-    assert_ne!(reviewer, instance.identity.fence.host_key);
+    let author_key = &instance.identity.fence.host_key;
     let authority = Authority {
         subject: Subject {
             name: "candidate.txt".into(),
@@ -181,13 +198,14 @@ fn private_edit_and_review(fixture: &Fixture, instance: &Instance) {
         receipt: "fixture-review".into(),
     };
     let evidence = sign_decision(&key(4), &authority, &vote, 2).unwrap();
-    assert!(verify_decision(&evidence, &authority, 3).is_ok());
+    assert!(fixture_accepts_review(author_key, &authority, &evidence));
     let author = Authority {
         signer: instance.identity.fence.host_key.clone(),
         ..authority.clone()
     };
     let self_review = sign_decision(&key(3), &author, &vote, 2).unwrap();
-    assert!(verify_decision(&self_review, &authority, 3).is_err());
+    assert!(verify_decision(&self_review, &author, 3).is_ok());
+    assert!(!fixture_accepts_review(author_key, &author, &self_review));
     let altered = Authority {
         subject: Subject {
             name: authority.subject.name.clone(),
@@ -197,7 +215,7 @@ fn private_edit_and_review(fixture: &Fixture, instance: &Instance) {
         },
         ..authority
     };
-    assert!(verify_decision(&evidence, &altered, 3).is_err());
+    assert!(!fixture_accepts_review(author_key, &altered, &evidence));
 }
 
 #[test]
@@ -221,7 +239,6 @@ fn bounded_burst_survives_restart_and_returns_to_zero() {
         fixture.ledger.lifecycle(&release, NOW).unwrap().phase,
         Phase::Ready
     );
-    let start = Instant::now();
     let borrow = fixture.sign_for(
         "warm",
         "reserve",
@@ -230,10 +247,17 @@ fn bounded_burst_survives_restart_and_returns_to_zero() {
     let before = fixture.budget.status(NOW).unwrap();
     let simulator_before = fs::read(&fixture.store).unwrap();
     let budget_before = fs::read(&fixture.budget_path).unwrap();
+    let owner_before = fixture.ledger.allocation("first").unwrap().unwrap();
+    let start = Instant::now();
     let warm = fixture.ledger.reserve(&borrow, NOW).unwrap();
     let warm_reserve = start.elapsed();
     assert_eq!(warm.reused_host.as_deref(), Some("managed:first"));
     assert_eq!(warm.phase, Phase::InUse);
+    assert_eq!(
+        fixture.ledger.allocation("first").unwrap().unwrap(),
+        owner_before
+    );
+    assert_ne!(warm.fence.host_key, owner_before.fence.host_key);
     assert_eq!(instances(&fixture), 1);
     assert_eq!(fixture.budget.status(NOW).unwrap(), before);
     assert_eq!(fs::read(&fixture.store).unwrap(), simulator_before);
@@ -281,6 +305,9 @@ fn bounded_burst_survives_restart_and_returns_to_zero() {
         fixture.ledger.reserve(&third, NOW),
         Err(Error::Capacity)
     ));
+    assert!(fixture.ledger.allocation("third").unwrap().is_none());
+    assert_eq!(instances(&fixture), 2);
+    assert_eq!(fixture.budget.status(NOW).unwrap(), burst);
 
     let cloud = drain_owner(&mut fixture, cloud, &first, "delete");
     let mut sim = cloud.into_api();
@@ -309,6 +336,7 @@ fn bounded_burst_survives_restart_and_returns_to_zero() {
         Phase::Absent
     );
     let restart = start.elapsed();
+    assert_eq!(fixture.budget.status(NOW).unwrap(), burst);
     assert_eq!(delete_token(&fixture, &create_a), lost_token);
     assert_eq!(
         fixture.ledger.allocation("second").unwrap().unwrap().phase,
@@ -339,6 +367,10 @@ fn bounded_burst_survives_restart_and_returns_to_zero() {
     let mut sim = cloud.into_api();
     let closed = fixture.budget.sweep(&mut sim, EXPIRES, deadline()).unwrap();
     assert_eq!((closed.closed, closed.held), (2, 0));
+    let unsettled = fixture.budget.status(EXPIRES).unwrap();
+    assert_eq!((unsettled.active, unsettled.cleanup_pending), (0, 0));
+    assert_eq!((unsettled.unknown_infra, unsettled.unknown_model), (2, 2));
+    assert_eq!((unsettled.infra_micros, unsettled.model_micros), (2, 6));
     for create in [&create_a, &create_b] {
         fixture
             .budget

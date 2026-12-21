@@ -344,6 +344,10 @@ fn durable_cancellation_fences_delayed_execution_and_releases_spend_after_proof(
     );
     let resolved = f.budget.sweep(&mut sim, EXPIRES, deadline()).unwrap();
     assert_eq!((resolved.held, resolved.closed), (0, 1));
+    let unsettled = f.budget.status(EXPIRES).unwrap();
+    assert_eq!((unsettled.active, unsettled.cleanup_pending), (0, 0));
+    assert_eq!((unsettled.unknown_infra, unsettled.unknown_model), (1, 1));
+    assert_eq!((unsettled.infra_micros, unsettled.model_micros), (1, 3));
     f.budget
         .record_costs(
             &create.token,
