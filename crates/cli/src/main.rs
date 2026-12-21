@@ -919,7 +919,11 @@ enum AuthorityCommand {
     /// Manage a reference across all projects in a cold-root deployment
     #[command(subcommand)]
     Secrets(claim_commands::SecretAdmin),
-    /// Print the live deployment's cold root and current epoch
+    /// Print the live deployment’s cold root and current epoch without a signing key
+    #[command(
+        after_long_help = "Example: tix authority status --origin https://tix.example
+Use the public deployment origin or select a configured --site. This is a site-wide read."
+    )]
     Status,
     /// Authorize an epoch using the cold root
     Epoch {
@@ -936,7 +940,10 @@ enum AuthorityCommand {
     },
     /// Issue a deployment grant from JSON in a file or on standard input (-)
     Grant { file: std::path::PathBuf },
-    /// Revoke a key and its delegation lineage
+    /// Revoke a key and its delegation lineage across the deployment
+    #[command(
+        after_long_help = "Use tix subagent revoke KEY for grants you provisioned to a signer in one project. Run site-wide revocation in an operator shell outside tix session run."
+    )]
     Revoke {
         key: String,
         /// Sign this revocation with the site's cold root
@@ -2486,22 +2493,29 @@ fn run(
             "run tix init --worktree from the linked checkout in an operator shell outside the signing session",
         ));
     }
-    if inherited_session
-        && (matches!(
-            options.command,
-            Command::Session(session::Control::Run { .. })
-                | Command::Key(_)
-                | Command::Init(_)
-                | Command::Setup(_)
-                | Command::Authority(_)
-                | Command::Login
-                | Command::Logout
-                | Command::Subagent(agent::SubagentCommand::New(_))
-        ) || matches!(&options.command, Command::Secrets(claim_commands::SecretsCommand::Runtime(cmd)) if !cmd.allowed_in_signing_session()))
-    {
-        return Err(input_error(
-            "this command cannot run inside a signing session",
-        ));
+    if inherited_session {
+        let blocked = match &options.command {
+            Command::Session(session::Control::Run { .. }) => Some("session run"),
+            Command::Key(_) => Some("key"),
+            Command::Init(_) => Some("init"),
+            Command::Setup(_) => Some("setup"),
+            Command::Authority(AuthorityCommand::Status) => Some("authority status"),
+            Command::Authority(_) => Some("authority"),
+            Command::Login => Some("login"),
+            Command::Logout => Some("logout"),
+            Command::Subagent(agent::SubagentCommand::New(_)) => Some("subagent new"),
+            Command::Secrets(claim_commands::SecretsCommand::Runtime(command))
+                if !command.allowed_in_signing_session() =>
+            {
+                Some("secrets")
+            }
+            _ => None,
+        };
+        if let Some(command) = blocked {
+            return Err(input_error(format!(
+                "Open a separate operator terminal outside tix session run and run tix {command} there."
+            )));
+        }
     }
     if matches!(
         options.command,
@@ -2509,7 +2523,7 @@ fn run(
     ) {
         println!(
             "{}",
-            serde_json::json!({"removed": if session::active() { 0 } else { lifecycle::collect(true)? }})
+            serde_json::json!({"removed": lifecycle::collect_explicit()?})
         );
         return Ok(());
     }
@@ -2520,11 +2534,15 @@ fn run(
         let report = lifecycle::cleanup_status()?;
         return writeln!(io::stdout().lock(), "{report}").map_err(failure);
     }
+    if let Command::Credentials(lifecycle::Command::Workspace { workspace }) = &options.command {
+        return scope_config::print_workspace(&options, workspace.as_deref());
+    }
     if matches!(
         options.command,
-        Command::Credentials(lifecycle::Command::Workspace)
+        Command::Authority(AuthorityCommand::Status)
     ) {
-        return scope_config::print_workspace(&options);
+        let origin = authority_status_origin(&options)?;
+        return run_authority(AuthorityCommand::Status, &origin, None, None);
     }
     if matches!(
         options.command,
@@ -2983,6 +3001,26 @@ fn run(
             ready_limit,
         )
     }
+}
+
+fn authority_status_origin(options: &Options) -> std::result::Result<String, CliError> {
+    if let Some(name) = &options.site {
+        let site = setup::SiteConfig::load(name)?;
+        if let Some(origin) = options.origin.as_deref()
+            && canonical_origin(origin).map_err(input_error)?.0 != site.origin
+        {
+            return Err(input_error(
+                "--origin must match the selected site's configured origin",
+            ));
+        }
+        return Ok(site.origin);
+    }
+    if let Some(origin) = &options.origin {
+        return Ok(origin.clone());
+    }
+    init::trace_target()?.0.ok_or_else(|| input_error(
+        "Choose the public deployment origin with tix authority status --origin URL or select a configured --site."
+    ))
 }
 
 fn run_authority(

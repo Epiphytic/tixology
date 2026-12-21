@@ -28,7 +28,11 @@ pub(crate) enum Command {
     /// Show which credential records the last sweep could not clean up
     CleanupStatus,
     /// Print the current worktree’s registered public signer and target
-    Workspace,
+    Workspace {
+        /// Inspect a separately registered linked checkout without loading its key
+        #[arg(long, value_name = "PATH")]
+        workspace: Option<PathBuf>,
+    },
     /// Diagnose the checkout’s public signing binding before starting a signing session
     Binding,
     Attach {
@@ -728,6 +732,13 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
     Ok(removed)
 }
 
+pub(crate) fn collect_explicit() -> Result<usize> {
+    if crate::session::active() {
+        return Err(input_error(cleanup::OUTSIDE));
+    }
+    collect(true)
+}
+
 pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
     if crate::session::active() {
         return Err(input_error(cleanup::OUTSIDE));
@@ -763,8 +774,8 @@ fn sweep(
                 count += 1;
                 false
             }
-            Err(_) => {
-                pending.push(Pending::lease(name));
+            Err(error) => {
+                pending.push(Pending::lease(name).with_error(&error));
                 true
             }
         }
@@ -779,15 +790,16 @@ fn sweep(
             return true;
         }
         let cleanup = (|| {
-            if !worker_abandoned(worker, time).map_err(|_| Stage::WorkerInspection)? {
+            if !worker_abandoned(worker, time).map_err(|error| (Stage::WorkerInspection, error))? {
                 return Ok(false);
             }
             if let Some(worktree) = &worker.worktree {
                 worktree
                     .remove_registration(name, &worker.public_key)
-                    .map_err(|_| Stage::WorktreeRegistration)?;
+                    .map_err(|error| (Stage::WorktreeRegistration, error))?;
             }
-            delete_worker(name, &worker.public_key).map_err(|_| Stage::WorkerRemoval)?;
+            delete_worker(name, &worker.public_key)
+                .map_err(|error| (Stage::WorkerRemoval, error))?;
             Ok(true)
         })();
         match cleanup {
@@ -796,8 +808,8 @@ fn sweep(
                 count += 1;
                 false
             }
-            Err(stage) => {
-                pending.push(Pending::worker(name, stage));
+            Err((stage, error)) => {
+                pending.push(Pending::worker(name, stage).with_error(&error));
                 true
             }
         }
