@@ -713,8 +713,10 @@ tx:codeSearchCoarseChangeTimeChange a tx:PullRequest ;
 
 tx:history tx:includes tx:stableHistoryPackingChange .
 
-tx:stableHistoryPackingChange a tx:Change ;
-    rdfs:label "Reuse immutable history shards across reviewed revisions" ;
+tx:stableHistoryPackingChange a tx:PullRequest ;
+    rdfs:label "perf(ops): reuse unchanged signed history shards across publications" ;
+    tx:number 614 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/614> ;
     tx:workItem "cf-cost-incremental" ;
     tx:follows tx:repositoryHistoryPublicationCapacityChange ;
     tx:affects tx:repositoryHistorySnapshots, tx:repositoryOntologyChecksumPublication, tx:repositoryOntologies ;
