@@ -4233,8 +4233,10 @@ tx:phaseRelease1460 a tx:PullRequest ;
 
 tx:history tx:includes tx:isolatedAuthorityClaimFixtures .
 
-tx:isolatedAuthorityClaimFixtures a tx:Change ;
-    rdfs:label "Isolate authority claims from the migrated legacy fixture" ;
+tx:isolatedAuthorityClaimFixtures a tx:PullRequest ;
+    rdfs:label "test(domain): isolate claim targets while preserving migrated priorities" ;
+    tx:number 595 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/595> ;
     tx:workItem "finding-36f974981f168c62d6f868e8ac278ad81d3664dcb12c56cb8b3dd129b162fbbb" ;
     tx:follows tx:phaseRelease1460, tx:downstreamPriorityChange ;
     tx:affects tx:taskPriority, tx:beadsImports, tx:importConflicts, tx:linkedOntologyIntake, tx:release, tx:repositoryOntologies ;
