@@ -1214,8 +1214,10 @@ tx:separateWarmCleanupAndRelease a tx:Decision ;
 
 tx:history tx:includes tx:managedWarmPlacementChange .
 
-tx:managedWarmPlacementChange a tx:Change ;
-    rdfs:label "Plan warm capacity for the selected pool host and inspect local placement" ;
+tx:managedWarmPlacementChange a tx:PullRequest ;
+    rdfs:label "feat(agents): prefer compatible warm slots and drain spent capacity" ;
+    tx:number 590 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/590> ;
     tx:workItem "plan-35f09aea4ceab3dbf8013680ed823cb7f0675572c7d5ff5fa9f5e83e3167bfc7" ;
     tx:follows tx:managedWarmCleanupChange ;
     tx:affects tx:managedWarmPlacement, tx:managedAgentPool, tx:managedEnvironmentRegistry, tx:managedHostPlacement, tx:managedHostStatus, tx:repositoryOntologies ;
