@@ -45,10 +45,75 @@ impl Pending {
     }
 }
 
-pub(super) fn warning(count: usize) -> Option<String> {
-    (count > 0).then(|| format!(
-        "Credential cleanup pending for {count} records. Run tix credentials cleanup-status for details or tix credentials gc to retry."
-    ))
+#[derive(Serialize)]
+pub(super) struct Group {
+    kind: Kind,
+    stage: Stage,
+    count: usize,
+    next_action: &'static str,
+}
+
+pub(super) const OUTSIDE: &str = "Open a separate terminal outside tix session run and run tix credentials cleanup-status there. Run tix credentials gc there to retry cleanup.";
+
+pub(super) fn groups(pending: &[Pending]) -> Vec<Group> {
+    [
+        (
+            Kind::Lease,
+            Stage::LeaseRemoval,
+            "Retry removal of expired leases.",
+        ),
+        (
+            Kind::Worker,
+            Stage::WorkerInspection,
+            "Retry inspection of managed worktrees.",
+        ),
+        (
+            Kind::Worker,
+            Stage::WorktreeRegistration,
+            "Check the local worktree registration before retrying.",
+        ),
+        (
+            Kind::Worker,
+            Stage::WorkerRemoval,
+            "Retry removal of abandoned worktree signers.",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(kind, stage, next_action)| {
+        let count = pending
+            .iter()
+            .filter(|record| record.kind == kind && record.stage == stage)
+            .count();
+        (count > 0).then_some(Group {
+            kind,
+            stage,
+            count,
+            next_action,
+        })
+    })
+    .collect()
+}
+
+pub(super) fn warning(pending: &[Pending]) -> Option<String> {
+    let counts = groups(pending)
+        .into_iter()
+        .map(|group| {
+            let label = match group.stage {
+                Stage::LeaseRemoval => "lease removal",
+                Stage::WorkerInspection => "worker inspection",
+                Stage::WorktreeRegistration => "worktree registration",
+                Stage::WorkerRemoval => "worker removal",
+            };
+            format!("{label}: {}", group.count)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    (!pending.is_empty()).then(|| {
+        format!(
+            "Credential cleanup pending for {} records ({counts}). {OUTSIDE}",
+            pending.len()
+        )
+    })
 }
 
 pub(super) fn read_inventory(path: &Path) -> Result<Inventory> {
@@ -76,4 +141,27 @@ pub(super) fn read_inventory(path: &Path) -> Result<Inventory> {
         ));
     }
     serde_json::from_slice(&bytes).map_err(failure)
+}
+
+#[test]
+fn cleanup_groups_safe_stages_without_references() {
+    let pending = [
+        Pending::lease("never-print-reference"),
+        Pending::lease("another-reference"),
+        Pending::worker("never-print-worker", Stage::WorkerInspection),
+    ];
+    let summary = serde_json::to_value(groups(&pending)).unwrap();
+    assert_eq!(summary.as_array().unwrap().len(), 2);
+    assert_eq!(summary[0]["kind"], "lease");
+    assert_eq!(summary[0]["count"], 2);
+    assert_eq!(summary[1]["stage"], "worker_inspection");
+    assert!(
+        !serde_json::to_string(&summary)
+            .unwrap()
+            .contains("never-print")
+    );
+    let warning = warning(&pending).unwrap();
+    assert!(warning.contains("lease removal: 2"));
+    assert!(warning.contains("outside"));
+    assert!(!warning.contains("never-print"));
 }

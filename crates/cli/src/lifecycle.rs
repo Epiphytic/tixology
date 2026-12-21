@@ -29,6 +29,8 @@ pub(crate) enum Command {
     CleanupStatus,
     /// Print the current worktree’s registered public signer and target
     Workspace,
+    /// Diagnose the checkout’s public signing binding before starting a signing session
+    Binding,
     Attach {
         #[arg(long)]
         pid: u32,
@@ -717,7 +719,7 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
             return Ok((0, None));
         }
         let removed = sweep(inv, time, keystore::delete_lease, keystore::delete_worker);
-        Ok((removed, cleanup::warning(inv.cleanup_pending.len())))
+        Ok((removed, cleanup::warning(&inv.cleanup_pending)))
     })?;
     let (removed, warning) = sweep_result.unwrap_or_default();
     if let Some(warning) = warning {
@@ -728,9 +730,7 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
 
 pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
     if crate::session::active() {
-        return Err(input_error(
-            "run tix credentials cleanup-status outside the signing session",
-        ));
+        return Err(input_error(cleanup::OUTSIDE));
     }
     let path = inventory_path().ok_or_else(|| {
         input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
@@ -738,7 +738,9 @@ pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
     let data = cleanup::read_inventory(&path)?;
     Ok(serde_json::json!({
         "last_sweep": (data.last_sweep > 0).then_some(data.last_sweep),
-        "pending": data.cleanup_pending
+        "pending": data.cleanup_pending,
+        "summary": cleanup::groups(&data.cleanup_pending),
+        "next_action": (!data.cleanup_pending.is_empty()).then_some(cleanup::OUTSIDE)
     }))
 }
 
@@ -1091,7 +1093,7 @@ mod worktree_tests {
                 Pending::worker("bad-registration", Stage::WorktreeRegistration),
             ]
         );
-        let warning = cleanup::warning(inventory.cleanup_pending.len()).unwrap();
+        let warning = cleanup::warning(&inventory.cleanup_pending).unwrap();
         assert_eq!(warning.lines().count(), 1);
         assert!(warning.contains("4 records"));
         assert!(!warning.contains("bad-"));

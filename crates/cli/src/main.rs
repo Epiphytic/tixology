@@ -2471,6 +2471,12 @@ fn run(
     ) {
         return scope_config::print_workspace(&options);
     }
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::Binding)
+    ) {
+        return scope_config::print_binding_diagnostic(&options);
+    }
     if starting_session && init::has_env_credentials() {
         return Err(input_error(
             "signing session requires a native Nostr profile",
