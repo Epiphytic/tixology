@@ -82,3 +82,23 @@ replace the entire extension. Changed estimates reject unsupported extension
 versions and unknown keys. Unrelated edits preserve existing opaque data.
 These estimates do not change eligibility, priority, deadlines enforced by
 other workflows or the ticket's top-level skill requirements.
+
+## Visibility and rollout
+
+Every authorized ticket reader can see the entire extension. A writer
+declares the provenance of the estimates. It is possible to import a
+previously observed value, so the importer preserves this declaration.
+Tix cannot verify the source or determine whether a number describes a
+person. Use only task-level values. When the amount or currency is unknown,
+set the entire monetary field to `null` or omit it.
+
+Deploy support across all writers before relying on validation. Older
+servers reject this field in typed proposals and may accept unvalidated
+values in direct document writes. The version 1 key set is fixed. Future
+keys require a new version. New writes require either a legacy ticket
+document without a schema version or `ticket_schema_version: 1`. Existing
+unrecognized values can remain unchanged under their original schema.
+
+A Beads import that replaces a task document also replaces its estimates.
+If the incoming document omits them, local estimates disappear. Keep the
+authoritative values in the source when using replacement imports.

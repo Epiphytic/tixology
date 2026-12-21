@@ -113,3 +113,27 @@ fn human_work_preserves_legacy_and_checks_tags_and_setup() {
         assert!(!accepted(bad));
     }
 }
+
+#[test]
+fn human_work_cannot_be_hidden_by_schema_changes() {
+    let document = json!({"human_work":base()});
+    let hidden = json!({"ticket_schema_version":2,"human_work":base()});
+    assert!(human_work::validate(&hidden, None).is_err());
+    assert!(human_work::validate(&hidden, Some(&document)).is_err());
+    assert!(human_work::validate(&hidden, Some(&hidden)).is_ok());
+    assert!(validate_patch(&document, hidden.as_object().unwrap()).is_err());
+    assert!(validate_patch(&hidden, document.as_object().unwrap()).is_err());
+}
+
+#[test]
+fn human_work_unknown_bounds_do_not_turn_into_zero() {
+    let mut work = base();
+    work["minimum_session_minutes"] = json!(20);
+    work["duration_minutes"] = Value::Null;
+    work["earliest_start"] = json!("2027-01-01T12:00:00Z");
+    work["soft_deadline"] = Value::Null;
+    work["hard_deadline"] = Value::Null;
+    assert!(accepted(work.clone()));
+    work["hard_deadline"] = json!("2027-01-01T11:00:00Z");
+    assert!(!accepted(work));
+}

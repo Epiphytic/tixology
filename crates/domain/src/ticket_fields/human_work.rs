@@ -201,12 +201,20 @@ impl HumanWork {
 }
 
 pub(crate) fn validate(document: &Value, previous: Option<&Value>) -> Result<(), Failure> {
-    if document.get(FIELD) != previous.and_then(|old| old.get(FIELD))
-        && document
-            .get(FIELD)
-            .is_some_and(|v| HumanWork::parse(v).is_none())
-    {
-        return Err(Failure::bad_request("invalid human_work v1 task estimates"));
+    let Some(value) = document.get(FIELD) else {
+        return Ok(());
+    };
+    if previous.is_some_and(|old| {
+        old.get(FIELD) == Some(value) && old.get(VERSION_KEY) == document.get(VERSION_KEY)
+    }) {
+        return Ok(());
     }
-    Ok(())
+    if matches!(schema(document), Schema::Unsupported(_)) {
+        return Err(Failure::bad_request(
+            "unsupported ticket schema version for human_work",
+        ));
+    }
+    HumanWork::parse(value)
+        .map(|_| ())
+        .ok_or_else(|| Failure::bad_request("invalid human_work v1 task estimates"))
 }
