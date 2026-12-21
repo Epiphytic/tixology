@@ -334,9 +334,9 @@ impl Fixture {
     }
 }
 
-struct FixtureBroker {
-    now: u64,
-    uncertain: bool,
+pub struct FixtureBroker {
+    pub now: u64,
+    pub uncertain: bool,
 }
 impl Broker for FixtureBroker {
     fn live(&mut self, _: &str) -> LiveView {
