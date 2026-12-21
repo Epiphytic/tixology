@@ -500,6 +500,8 @@ tx:managedHostPlacement a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/claim_eligibility.py> .
 
 tx:managedStaticHosts a tx:Capability ;
+    rdfs:seeAlso tx:staticHostQualification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/qualification.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/static.rs> ;
     rdfs:seeAlso tx:managedAgentPool ;
     rdfs:seeAlso tx:managedHostPlacement ;
@@ -1127,3 +1129,14 @@ tx:manifestMirrorCheckpoint a tx:Capability ;
     rdfs:comment "Under /registry/mirror/checkpoint/ the origin administrator registers a publisher-signed checkpoint for an existing local root. New statements must agree with local revocation. Export and import carry metadata only under the same directional grants and route limits as the bundle. Verify the publisher, selector and digest at the receiver. Reject a signed time more than five seconds ahead.\n\nCommit each new sequence and immutable receipt together. Require increasing sequence and nondecreasing signed time. Return HTTP 409 for stale or conflicting new statements. While the latest checkpoint is active, an exact older retry returns its original receipt without changing the latest status. At the origin this also works after local revocation while a signed withdrawal is pending. It cannot restore export.\n\nScoped status reports the latest receipt, payload presence and age from the signed time. An absent checkpoint gives unknown freshness unless the local original is withdrawn. Active state becomes stale at 30 seconds. Replay does not refresh it. Staleness alone permits scoped reads and gives no diagnosis of connectivity.\n\nA verified withdrawal is terminal even before payload delivery. Return HTTP 410 for subsequent authorized data reads, imports, exports and active checkpoints. An identical withdrawal returns its first receipt. Preserve archived bytes and expose the original admission receipt through /registry/mirror/receipt under separate mirror read authority." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>, <https://github.com/Epiphytic/tixology/blob/main/migrations/0106_manifest_registry_checkpoint.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>, <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>, <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:staticHostQualification a tx:Capability ;
+    rdfs:label "Create and verify offline enrollment for two disposable Linux hosts" ;
+    tx:partOf tx:managedStaticHosts ;
+    rdfs:seeAlso tx:managedHostPlacement, tx:localAgentRecovery, tx:attestedClaimEligibility,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#qualify-two-disposable-dev-hosts> ;
+    rdfs:comment "Use separate build and review keys and dedicated accounts. Create one signed enrollment per host and a signed checkpoint in a new private directory. Publish the external anchor last and refuse overwrite. On reopen, require the expected project and operator, the independently retained anchor, an exact revision-two checkpoint and matching policies for two ready first-generation hosts. Reject duplicate keys, swapped policies, foreign ownership, linked files and nonprivate records." ;
+    rdfs:comment "The Dev procedure uses an empty project with role-specific ordinary assignments. Check the installed runtime and guest image separately. Interrupt work, test rollback, revoke the old session, deny stale writes and resume with a fresh generation. Check the artifact independently on the review guest. Remove temporary grants and both guests after verification." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/qualification.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/examples/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#recorded-dev-run> .

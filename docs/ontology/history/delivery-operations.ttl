@@ -4296,7 +4296,9 @@ tx:history tx:includes tx:phaseRelease1460AfterProviderLockRepair .
 
 tx:phaseRelease1460AfterProviderLockRepair a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.46.0 with locked provider conformance" ;
-    tx:number 599 ; tx:state "open" ;
+    tx:number 599 ; tx:state "merged" ;
+    tx:mergeCommit commit:e22f80c10233ec0f0b65a08aadd1ba8092ac6b8c ;
+    tx:mergedAt "2026-12-21T03:59:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/599> ;
     tx:supersedes tx:phaseRelease1460AfterAuthorityRepair ;
     tx:follows tx:providerConformanceLockRepair ;
