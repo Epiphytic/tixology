@@ -448,7 +448,17 @@ tx:projectEligibilityPolicy a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/eligibility_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/src/execution_capabilities/eligibility.rs> .
 
+tx:personalEstimatePrivacy a tx:Capability ;
+    rdfs:label "Keep personal estimates local until a selected revision is confirmed" ;
+    tx:partOf tx:sharedHumanWorkEstimates ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/privacy.md> ;
+    rdfs:comment "Use one in-memory estimate map per unlocked profile, keyed by origin, project and task. Planning reads local overrides without enumerating them in JSON. Export, notification, search, log and prompt views copy the original shared task. Clearing the profile invalidates overrides and pending previews." ;
+    rdfs:comment "Preview only explicitly selected ratings. Require a single-use preview matching the task identity, version, current shared estimates and private ratings. Refuse unsupported schemas or existing estimates with other provenance. Confirmation returns the expected version and estimated human_work for a separately authorized revision. It sends no request." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/estimates.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/estimates.test.mjs> .
+
 tx:sharedHumanWorkEstimates a tx:Capability ;
+    rdfs:seeAlso tx:personalEstimatePrivacy ;
     rdfs:label "Validate shared task estimates for human and agent work" ;
     tx:partOf tx:typedTicketFields ;
     rdfs:seeAlso tx:beadsImports, tx:atomicPhasePlans, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/fields.md> ;
