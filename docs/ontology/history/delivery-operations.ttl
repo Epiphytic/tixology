@@ -4484,3 +4484,17 @@ tx:phaseRelease1471 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/releases/tag/v1.47.1>,
         <https://github.com/Epiphytic/tixology/blob/37b8625b32be486c6fe2259c4276106171cd4a70/releases/v1.47.1.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.47.0...5945b57aa252f944fbdc2776a5615ce210a66f8d> .
+
+tx:history tx:includes tx:phaseRelease1480 .
+
+tx:phaseRelease1480 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.48.0" ;
+    tx:number 623 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/623> ;
+    tx:follows tx:phaseRelease1471, tx:managedPoolUpdateChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.48.0 release candidate for managed worker pool updates. Record the merge of PR 622 and link the generated notes to the release contract." ;
+    tx:verification "Prepare phase release run 50888894110 succeeded at b885b9b3. At f898c285 phase.validate returned v1.48.0 and PR 623. The notes match the single first-parent commit since v1.47.1." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50888894110>,
+        <https://github.com/Epiphytic/tixology/blob/f898c285c09ff972d57ba215f9a075082b74f0f1/releases/v1.48.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.47.1...b885b9b3bf8db9a4153c732bb2a304ea089dbceb> .

@@ -3506,7 +3506,9 @@ tx:history tx:includes tx:managedPoolUpdateChange .
 
 tx:managedPoolUpdateChange a tx:PullRequest ;
     rdfs:label "feat(agents): drain and restart worker pools on update" ;
-    tx:number 622 ; tx:state "open" ;
+    tx:number 622 ; tx:state "merged" ;
+    tx:mergeCommit commit:b885b9b3bf8db9a4153c732bb2a304ea089dbceb ;
+    tx:mergedAt "2026-12-21T20:12:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/622> ;
     tx:workItem "pool-update-taints" ;
     tx:follows tx:phaseRelease1471 ;
