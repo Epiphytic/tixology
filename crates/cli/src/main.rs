@@ -2521,10 +2521,7 @@ fn run(
         options.command,
         Command::Credentials(lifecycle::Command::Gc)
     ) {
-        println!(
-            "{}",
-            serde_json::json!({"removed": lifecycle::collect_explicit()?})
-        );
+        println!("{}", lifecycle::collect_explicit()?);
         return Ok(());
     }
     if matches!(

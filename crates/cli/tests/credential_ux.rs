@@ -7,16 +7,30 @@ fn cli() -> Command {
 }
 
 #[test]
-fn gc_in_signing_session_exits_unsuccessfully_with_an_operator_step() {
+fn gc_in_signing_session_reports_a_skipped_sweep_without_breaking_hooks() {
     let output = cli()
         .env("TIXOLOGY_SESSION_SOCKET", "/fixture/nonexistent.sock")
         .args(["credentials", "gc"])
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let error = String::from_utf8(output.stderr).unwrap();
-    assert!(error.contains("separate terminal") && error.contains("tix credentials gc"));
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["removed"], 0);
+    assert_eq!(report["skipped"], true);
+    assert_eq!(report["reason"], "signing_session");
+    let next_action = report["next_action"].as_str().unwrap();
+    assert!(
+        next_action.contains("separate terminal") && next_action.contains("tix credentials gc")
+    );
+
+    let help = cli()
+        .args(["credentials", "gc", "--help"])
+        .output()
+        .unwrap();
+    assert!(help.status.success());
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("outside tix session run") && help.contains("skipped: true"));
 }
 
 #[test]

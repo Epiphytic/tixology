@@ -24,6 +24,9 @@ const MAX_MANAGED_LEASE_AHEAD: i64 = 3600 + 60;
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Remove expired credentials and abandoned worktree signers
+    #[command(
+        after_long_help = "Run cleanup in a separate terminal outside tix session run. Inside a signing session, cleanup is skipped and the command exits successfully with skipped: true in its JSON report."
+    )]
     Gc,
     /// Show which credential records the last sweep could not clean up
     CleanupStatus,
@@ -732,11 +735,16 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
     Ok(removed)
 }
 
-pub(crate) fn collect_explicit() -> Result<usize> {
+pub(crate) fn collect_explicit() -> Result<serde_json::Value> {
     if crate::session::active() {
-        return Err(input_error(cleanup::OUTSIDE));
+        return Ok(serde_json::json!({
+            "removed": 0,
+            "skipped": true,
+            "reason": "signing_session",
+            "next_action": cleanup::OUTSIDE
+        }));
     }
-    collect(true)
+    Ok(serde_json::json!({"removed": collect(true)?}))
 }
 
 pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
