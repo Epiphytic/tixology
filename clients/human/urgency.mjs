@@ -12,7 +12,7 @@ function subtract(intervals, end, duration) {
     if (intervals[mid][0] < end) lo = mid + 1
     else hi = mid
   }
-  if (!duration) return end
+  if (!duration) return Number.isFinite(end) ? end : null
   for (let i = lo - 1; i >= 0; i--) {
     const [start, finish] = intervals[i]
     const cursor = Math.min(end, finish)

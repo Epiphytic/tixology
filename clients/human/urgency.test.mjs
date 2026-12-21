@@ -96,3 +96,11 @@ test('a missed deadline on one branch does not invalidate a later sibling', () =
   assert.equal(results.get('due').impossible, true)
   assert.equal(results.get('later').impossible, false)
 })
+test('empty milestone before an impossible shift has no finite start', () => {
+  const result = latestStarts(
+    [task('m', 0), task('a', 500, ['m'], { hard: close(0) })],
+    week,
+    day(0),
+  )
+  assert.equal(result.get('m').hard, null)
+})

@@ -134,3 +134,33 @@ test('SQLite defaults survive restart, raw conversation and overrides do not', a
     [defaults],
   )
 })
+
+test('ambiguous durations and qualifiers require structured correction', () => {
+  const { c } = fixture()
+  for (const s of [
+    '1.5 hours',
+    '15-30 minutes',
+    'four hours low energy',
+    'barely focused',
+    'no spending limit',
+    '90 mins focused',
+  ])
+    assert.throws(() => c.suggest(s))
+  assert.throws(() => new CheckIn(new Map()).current(), /defaults/)
+})
+test('corrections, default changes and clock rollback preserve active limits', () => {
+  const { c, advance } = fixture()
+  c.accept(c.suggest('low energy, no spending'))
+  advance(-60000)
+  assert.equal(c.current().focus, 2)
+  assert.equal(c.current().minutes, 45)
+  advance(60000)
+  const p = c.suggest({ social: 1 })
+  advance(240000)
+  c.accept(p)
+  assert.equal(c.current().minutes, 41)
+  c.defaults({ ...defaults, minutes: 90 })
+  assert.equal(c.current().capMinor, 0)
+  advance(41 * 60000)
+  assert.equal(c.current().minutes, 90)
+})
