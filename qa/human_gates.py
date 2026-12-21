@@ -1,4 +1,5 @@
 """Run the isolated external-condition fixture against SQLite and local workerd."""
+from argparse import ArgumentParser
 from contextlib import closing
 import os
 import sqlite3
@@ -12,11 +13,17 @@ from run import ROOT, native, suite_worker
 
 
 def invoke(environment, source, destination, recovery, test):
-    subprocess.run([
+    result = subprocess.run([
         "cargo", "test", "--locked", "--manifest-path", ROOT / "qa/Cargo.toml",
-        "--test", "human_gates", "--", test, "--exact", "--nocapture",
+        "--test", "human_gates", "--", "--ignored", "--exact", test,
     ], env={**environment, "TIXOLOGY_TEST_URL": destination,
-            "TIXOLOGY_TEST_SECOND_URL": source or "", "TIXOLOGY_GATE_RECOVERY": str(recovery)}, check=True)
+            "TIXOLOGY_TEST_SECOND_URL": source or "", "TIXOLOGY_GATE_RECOVERY": str(recovery)},
+       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    lines = result.stdout.splitlines()
+    if "running 1 test" not in lines or f"test {test} ... ok" not in lines:
+        raise RuntimeError(f"expected exactly one passing human gate test: {test}")
 
 
 def check_stale_sql(state):
@@ -77,6 +84,11 @@ def check_stale_sql(state):
 
 
 def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--host", choices=("native", "worker"), help="run only this host (default: both)")
+    args = parser.parse_args()
+    hosts = {"native": ("SQLite", native), "worker": ("workerd", suite_worker())}
+    selected = [hosts[args.host]] if args.host else hosts.values()
     environment = {name: value for name, value in os.environ.items() if not name.startswith("TIXOLOGY_")}
     with TemporaryDirectory(prefix="human-gates-") as temporary:
         root = Path(temporary)
@@ -88,7 +100,7 @@ def main():
             npm_config_offline="true",
         )
         with patch.dict(os.environ, environment, clear=True):
-            for label, host in (("SQLite", native), ("workerd", suite_worker())):
+            for label, host in selected:
                 with TemporaryDirectory(dir=root) as source_state, TemporaryDirectory(dir=root) as destination_state:
                     recovery = root / f"{label}-recovery.json"
                     with host(source_state) as source, host(destination_state) as destination:
