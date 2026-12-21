@@ -96,6 +96,28 @@ impl NeverStartedCleanup {
     }
 }
 
+/// Terminal retirement of an exact guest after an uncertain execution.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbandonedEnvironment {
+    pub binding: CleanupBinding,
+    pub grant_revoked: bool,
+    pub activity_settled: bool,
+    pub residual_authority_removed: bool,
+    pub guest_owner: crate::Fence,
+}
+
+impl AbandonedEnvironment {
+    pub fn request(&self, signer: &str) -> Result<Request> {
+        Ok(Request {
+            actor: signer.into(),
+            permission: Permission::Lifecycle,
+            grant_digest: self.binding.scope()?,
+            envelope_digest: digest(b"tixology/environment/abandon-cleanup/v1\0", self)?,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CleanupOutcome {
     Released,
@@ -108,6 +130,8 @@ pub(super) struct Custody {
     /// Marks the one authorized execution attempt before the runtime call.
     #[serde(default)]
     pub(super) started: bool,
+    #[serde(default)]
+    pub(super) abandoning: Option<crate::Fence>,
     #[serde(default)]
     pub(super) settled_output: Option<[u8; 32]>,
 }
@@ -204,7 +228,9 @@ impl Ledger {
                 .ok_or(Error::State)?;
             match &receipt.cleanup {
                 Some(custody)
-                    if custody.binding == *binding && custody.settled_output.is_none() =>
+                    if custody.binding == *binding
+                        && custody.abandoning.is_none()
+                        && custody.settled_output.is_none() =>
                 {
                     Ok(())
                 }
@@ -213,6 +239,7 @@ impl Ledger {
                     receipt.cleanup = Some(Custody {
                         binding: binding.clone(),
                         started: false,
+                        abandoning: None,
                         settled_output: None,
                     });
                     Ok(())
@@ -241,6 +268,7 @@ impl Ledger {
                 .and_then(|receipt| receipt.cleanup.as_mut())
                 .filter(|custody| {
                     !custody.started
+                        && custody.abandoning.is_none()
                         && custody.settled_output.is_none()
                         && custody.binding.host == claim.host
                         && custody.binding.task == claim.task
@@ -281,6 +309,7 @@ impl Ledger {
             .and_then(|receipt| receipt.cleanup.as_ref())
             .is_some_and(|custody| {
                 custody.binding == *binding
+                    && custody.abandoning.is_none()
                     && custody.started
                     && custody
                         .settled_output
@@ -340,6 +369,7 @@ impl Ledger {
                         && receipt.lease == binding.lease
                         && receipt.cleanup.as_ref().is_some_and(|custody| {
                             custody.binding == *binding
+                                && custody.abandoning.is_none()
                                 && !custody.started
                                 && custody.settled_output.is_none()
                         })
@@ -394,7 +424,9 @@ impl Ledger {
                 .iter_mut()
                 .find(|receipt| !receipt.released && receipt.lease == binding.lease)
                 .and_then(|receipt| receipt.cleanup.as_mut())
-                .filter(|custody| custody.binding == *binding && custody.started)
+                .filter(|custody| {
+                    custody.binding == *binding && custody.abandoning.is_none() && custody.started
+                })
                 .ok_or(Error::State)?;
             if custody.settled_output != Some(evidence.output_sha256) {
                 return Err(Error::State);
@@ -417,6 +449,96 @@ impl Ledger {
             tx.execute(
                 "INSERT INTO settled_environment_cleanup VALUES (?1)",
                 params![digest.as_slice()],
+            )
+            .map_err(sql)?;
+            Ok(CleanupOutcome::Released)
+        })
+    }
+    /// Quarantine all capacity for this generation, even when the disposal
+    /// check is inconclusive. Release and retirement share one transaction.
+    /// The check must verify disposal of the exact owned runtime and overlay.
+    pub fn abandon_environment(
+        &mut self,
+        evidence: &AbandonedEnvironment,
+        operator: &SignedRequest,
+        host: &SignedRequest,
+        verify_disposed: impl FnOnce() -> bool,
+    ) -> Result<CleanupOutcome> {
+        let binding = &evidence.binding;
+        binding.check(&self.policy.project, &self.policy.operator)?;
+        if !evidence.grant_revoked
+            || !evidence.activity_settled
+            || !evidence.residual_authority_removed
+            || evidence.guest_owner.project != binding.project
+            || evidence.guest_owner.generation == 0
+        {
+            return Err(Error::Authority);
+        }
+        let request = evidence.request(&self.policy.operator)?;
+        let digest = request.envelope_digest;
+        verify(operator, request)?;
+        verify(host, evidence.request(&binding.host_signer)?)?;
+        let guard = self.lock_active_environment(&binding.lease)?;
+        let (done, sibling) = self.mutate_environments(|_, registry, tx| {
+            if already_settled(tx, digest)? {
+                return Ok((true, false));
+            }
+            if guard.is_none() {
+                return Err(Error::State);
+            }
+            let sibling = registry.environment_receipts.iter().any(|receipt| {
+                !receipt.released
+                    && receipt.lease.environment == binding.lease.environment
+                    && receipt.lease != binding.lease
+            });
+            let custody = registry
+                .environment_receipts
+                .iter_mut()
+                .find(|receipt| !receipt.released && receipt.lease == binding.lease)
+                .and_then(|receipt| receipt.cleanup.as_mut())
+                .filter(|custody| custody.binding == *binding && custody.started)
+                .ok_or(Error::State)?;
+            if custody
+                .abandoning
+                .as_ref()
+                .is_some_and(|owner| *owner != evidence.guest_owner)
+            {
+                return Err(Error::State);
+            }
+            custody.abandoning = Some(evidence.guest_owner.clone());
+            Ok((false, sibling))
+        })?;
+        if done {
+            return Ok(CleanupOutcome::AlreadyReleased);
+        }
+        if sibling {
+            return Err(Error::Busy);
+        }
+        if !verify_disposed() {
+            return Err(Error::Unknown);
+        }
+        self.mutate_environments(|_, registry, tx| {
+            let receipt = registry
+                .environment_receipts
+                .iter_mut()
+                .find(|receipt| {
+                    !receipt.released
+                        && receipt.lease == binding.lease
+                        && receipt.cleanup.as_ref().is_some_and(|custody| {
+                            custody.abandoning.as_ref() == Some(&evidence.guest_owner)
+                        })
+                })
+                .ok_or(Error::State)?;
+            let guest = registry
+                .environments
+                .get_mut(&binding.lease.environment)
+                .filter(|guest| guest.generation == binding.lease.environment_generation)
+                .ok_or(Error::State)?;
+            guest.retired = true;
+            receipt.released = true;
+            tx.execute(
+                "INSERT INTO settled_environment_cleanup VALUES (?1)",
+                [digest.as_slice()],
             )
             .map_err(sql)?;
             Ok(CleanupOutcome::Released)

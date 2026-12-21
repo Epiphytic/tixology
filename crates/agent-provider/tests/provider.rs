@@ -1284,3 +1284,154 @@ fn exact_environment_cleanup_rejects_unsafe_evidence_and_recovers_after_restart(
         Err(Error::Replay)
     ));
 }
+
+#[test]
+fn terminal_abandonment_retires_the_guest_only_after_verified_disposal() {
+    use std::os::unix::fs::PermissionsExt;
+    let policy = policy();
+    let dir = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let path = dir.path().canonicalize().unwrap().join("abandon.db");
+    let mut ledger = Ledger::create(&path, &policy).unwrap();
+    let compatibility = EnvironmentCompatibility {
+        project: policy.project.clone(),
+        trust_domain: "trusted".into(),
+        image: [1; 32],
+        engine: "codex".into(),
+        platform: "arm64".into(),
+        toolchain: [2; 32],
+        policy: [3; 32],
+        dependencies: [4; 32],
+    };
+    let spec = EnvironmentSpec {
+        id: "guest".into(),
+        compatibility: compatibility.clone(),
+        slots: 2,
+    };
+    let env = ledger.register_environment(spec.clone()).unwrap();
+    let request = EnvironmentReservation {
+        environment: env.id,
+        environment_generation: env.generation,
+        compatibility,
+        assignment: "job".into(),
+        assignment_generation: [5; 32],
+    };
+    let lease = ledger
+        .reserve_environment_for(&request, EnvironmentUse::Worktree)
+        .unwrap();
+    let other = EnvironmentReservation {
+        assignment: "other".into(),
+        assignment_generation: [7; 32],
+        ..request.clone()
+    };
+    let sibling = ledger
+        .reserve_environment_for(&other, EnvironmentUse::Worktree)
+        .unwrap();
+    let host = public_key(&key(2)).unwrap();
+    let binding = CleanupBinding {
+        project: policy.project.clone(),
+        lease: lease.clone(),
+        mode: EnvironmentUse::Worktree,
+        host: "host".into(),
+        host_generation: 4,
+        host_signer: host.clone(),
+        task: "ticket".into(),
+        claim_id: "a".repeat(64),
+        claim_generation: "b".repeat(64),
+    };
+    let enrollment = sign_request(&key(1), binding.request(&policy.operator).unwrap()).unwrap();
+    ledger
+        .bind_environment_cleanup(&binding, &enrollment)
+        .unwrap();
+    let claim = EnvironmentClaim {
+        host: &binding.host,
+        task: &binding.task,
+        claim_id: &binding.claim_id,
+        generation: &binding.claim_generation,
+    };
+    ledger
+        .with_bound_environment_claim(&lease, EnvironmentUse::Worktree, claim, || ())
+        .unwrap();
+    let evidence = AbandonedEnvironment {
+        binding,
+        grant_revoked: true,
+        activity_settled: true,
+        residual_authority_removed: true,
+        guest_owner: Fence {
+            project: policy.project.clone(),
+            provider: "cloud".into(),
+            generation: 1,
+            shortage: "guest".into(),
+            definition: [1; 32],
+            token: [2; 32],
+            host_key: "host".into(),
+        },
+    };
+    let operator_proof =
+        sign_request(&key(1), evidence.request(&policy.operator).unwrap()).unwrap();
+    let host_proof = sign_request(&key(2), evidence.request(&host).unwrap()).unwrap();
+    assert!(
+        ledger
+            .abandon_environment(&evidence, &operator_proof, &host_proof, || panic!(
+                "sibling still holds guest custody"
+            ))
+            .is_err()
+    );
+    assert!(matches!(
+        ledger.reserve_environment_for(
+            &EnvironmentReservation {
+                assignment: "before-disposal".into(),
+                assignment_generation: [14; 32],
+                ..request.clone()
+            },
+            EnvironmentUse::Worktree
+        ),
+        Err(Error::State)
+    ));
+    assert!(ledger.release_environment(&sibling).unwrap());
+    let wrong_signer = sign_request(
+        &key(3),
+        evidence.request(&public_key(&key(3)).unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        ledger
+            .abandon_environment(&evidence, &operator_proof, &wrong_signer, || panic!(
+                "wrong host"
+            ))
+            .is_err()
+    );
+    assert!(matches!(
+        ledger.abandon_environment(&evidence, &operator_proof, &host_proof, || false),
+        Err(Error::Unknown)
+    ));
+    drop(ledger);
+    let mut ledger = Ledger::open(&path, &policy).unwrap();
+    let fresh = EnvironmentReservation {
+        assignment: "fresh".into(),
+        assignment_generation: [8; 32],
+        ..other
+    };
+    assert!(matches!(
+        ledger.reserve_environment_for(&fresh, EnvironmentUse::Worktree),
+        Err(Error::State)
+    ));
+    assert_eq!(
+        ledger
+            .abandon_environment(&evidence, &operator_proof, &host_proof, || true)
+            .unwrap(),
+        CleanupOutcome::Released
+    );
+    assert!(ledger.environment("guest").unwrap().is_none());
+    assert!(ledger.register_environment(spec).is_err());
+    assert_eq!(
+        ledger
+            .abandon_environment(&evidence, &operator_proof, &host_proof, || panic!(
+                "terminal effect replayed"
+            ))
+            .unwrap(),
+        CleanupOutcome::AlreadyReleased
+    );
+}

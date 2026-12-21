@@ -136,3 +136,12 @@ If a controller stops during removal, resume only with the same cleanup
 intent. An expired guest cannot return to service. To retire a guest with
 an obsolete container profile, inspect the exact operation and container
 identity and verify removal before disposing of the guest.
+
+For an accepted pool assignment, use `pooled_warm_binding` to obtain
+the exact cleanup binding, then pass its operator approval to
+`execute_pooled_warm`. The execution gate compares the task, path, signer,
+grant, claim ID and generation with the Tix authority binding. Keep the
+returned handoff and raw output digest for `recover_warm_cleanup` and
+`release_warm_after_cleanup`. For terminal abandonment, obtain independent
+operator and host signatures and call `abandon_warm_guest` only with the
+exact guest lookup. The provider retires the guest after verified disposal.

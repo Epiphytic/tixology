@@ -141,3 +141,13 @@ host can prove revocation, activity settlement and resource absence in a
 never-started cleanup request. If a recorded attempt has uncertain output,
 hold custody for reconciliation. Ordinary release remains available for
 prior reservations without a cleanup pin.
+
+An attempted assignment with uncertain output can be abandoned only after
+the operator and host sign its exact claim and guest owner. Abandonment
+quarantines the entire guest before checking its disposal. No new
+reservations are admitted while disposal is uncertain. A verified disposal
+retires the guest generation and releases the assignment in one transaction.
+An absent response cannot prove disposal. Other live reservations on the
+guest must settle before terminal retirement. If several simultaneous
+attempts remain uncertain, hold the guest for manual reconciliation of
+all affected leases.

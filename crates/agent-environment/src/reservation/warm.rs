@@ -43,10 +43,13 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tixology_agent_adapters::{Engine, Gate, SignedBrief};
-use tixology_agent_localvm::{Key, Lima, Lookup, WarmAssignment, WarmIsolation};
+use tixology_agent_localvm::{
+    Evidence, Hypervisor, Key, Lima, Lookup, Query, WarmAssignment, WarmIsolation,
+};
+use tixology_agent_pool::{Binding, DurableAuthority, Pool};
 use tixology_agent_provider::{
-    CleanupBinding, CleanupOutcome, CleanupSettlement, EnvironmentClaim, Ledger, SignedCleanup,
-    SignedRequest,
+    AbandonedEnvironment, CleanupBinding, CleanupOutcome, CleanupSettlement, EnvironmentClaim,
+    Ledger, SignedCleanup, SignedRequest,
 };
 use tixology_agent_session::TixAuthority;
 
@@ -136,6 +139,58 @@ impl ReservedAssignment {
         hash.update(self.lease.environment_generation);
         hash.update(self.lease.slot.to_be_bytes());
         format!("warm-{:x}", hash.finalize())
+    }
+
+    /// Derive the exact provider cleanup pin for an accepted pool assignment.
+    /// Obtain operator approval over its request before dispatching.
+    pub fn pooled_warm_binding<A: DurableAuthority>(
+        &self,
+        pool: &Pool<A>,
+        binding: &Binding,
+        authority: &TixAuthority,
+    ) -> tixology_agent_pool::Result<CleanupBinding> {
+        let pin = authority.binding();
+        let accepted = binding
+            .claim
+            .as_ref()
+            .ok_or(tixology_agent_pool::Error::Held)?;
+        if !matches!(self.isolation, Isolation::Process | Isolation::Worktree)
+            || binding.project != pin.project
+            || binding.task != pin.task
+            || binding.exact.path != pin.task_path
+            || binding.exact.signer != pin.signer
+            || binding.exact.grant != pin.grant
+            || accepted.id != pin.claim_id
+            || accepted.generation != pin.lease_generation
+        {
+            return Err(tixology_agent_pool::Error::Held);
+        }
+        pool.environment_cleanup_binding(binding, &self.lease, super::usage(self.isolation))
+    }
+
+    /// Pin an accepted pool claim from its operator approval and execute the
+    /// one permitted warm attempt. Use the returned handoff for cleanup.
+    #[allow(clippy::too_many_arguments)]
+    pub fn execute_pooled_warm<A: DurableAuthority>(
+        &self,
+        pool: &Pool<A>,
+        binding: &Binding,
+        approval: &SignedRequest,
+        ledger: &mut Ledger,
+        lima: &mut Lima,
+        lookup: &Lookup,
+        authority: &mut TixAuthority,
+        brief: &SignedBrief,
+        deadline: Instant,
+        settle: impl FnOnce(&WarmCompletion) -> bool,
+    ) -> Option<WarmCompletion> {
+        let exact = self.pooled_warm_binding(pool, binding, authority).ok()?;
+        if exact.host != lookup.host {
+            return None;
+        }
+        pool.bind_provider_cleanup(ledger, binding, &self.lease, exact.mode, approval)
+            .ok()?;
+        self.execute_warm(ledger, lima, lookup, authority, brief, deadline, settle)
     }
 
     /// Use the signed brief request's envelope digest as the reservation's
@@ -399,6 +454,35 @@ impl ReservedAssignment {
                 deadline,
                 |observed| stored == observed && verify_settled(observed),
             )
+        })
+    }
+    /// Retire, without reuse, the exact guest after an uncertain execution.
+    /// A missing or unverifiable Lima observation is not disposal evidence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn abandon_warm_guest(
+        &self,
+        ledger: &mut Ledger,
+        lima: &mut Lima,
+        lookup: &Lookup,
+        evidence: &AbandonedEnvironment,
+        operator: &SignedRequest,
+        host: &SignedRequest,
+        deadline: Instant,
+    ) -> tixology_agent_provider::Result<CleanupOutcome> {
+        let binding = &evidence.binding;
+        if binding.lease != self.lease
+            || binding.mode != super::usage(self.isolation)
+            || binding.host != lookup.host
+            || evidence.guest_owner != lookup.owner
+            || lookup.owner.project != self.request.compatibility.project
+            || !matches!(&lookup.key, Key::Guest(id) if *id == self.lease.environment)
+            || lookup.query != Query::Settle
+        {
+            return Err(tixology_agent_provider::Error::State);
+        }
+        ledger.abandon_environment(evidence, operator, host, || {
+            lima.lookup(lookup, deadline)
+                .is_some_and(|seen| seen.lookup == *lookup && seen.evidence == Evidence::Disposed)
         })
     }
 }

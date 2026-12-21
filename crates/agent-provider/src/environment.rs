@@ -252,6 +252,16 @@ impl Ledger {
             if released {
                 return Err(Error::Replay);
             }
+            if data.environment_receipts.iter().any(|receipt| {
+                !receipt.released
+                    && receipt.lease.environment == env.id
+                    && receipt
+                        .cleanup
+                        .as_ref()
+                        .is_some_and(|custody| custody.abandoning.is_some())
+            }) {
+                return Err(Error::State);
+            }
             let mut occupied = 0_u64;
             for receipt in &data.environment_receipts {
                 let lease = &receipt.lease;

@@ -8,6 +8,7 @@ publish = false
 tixology = { path = "../..", default-features = false }
 tempfile = "3"
 tixology-agent-provider = { path = "../agent-provider" }
+tixology-agent-pool = { path = "../agent-pool" }
 tixology-agent-cache = { path = "../agent-cache" }
 tixology-agent-localvm = { path = "../agent-localvm" }
 sha2 = "0.10"
