@@ -4220,7 +4220,9 @@ tx:history tx:includes tx:phaseRelease1460 .
 
 tx:phaseRelease1460 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.46.0" ;
-    tx:number 592 ; tx:state "open" ;
+    tx:number 592 ; tx:state "merged" ;
+    tx:mergeCommit commit:601b6b0c2344aa5562e22ca18f0db64c86206ffc ;
+    tx:mergedAt "2026-12-21T01:07:31Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/592> ;
     tx:follows tx:phaseRelease1450AfterEnrollmentRecovery, tx:downstreamPriorityChange, tx:managedIsolationBenchmarkChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -4228,3 +4230,18 @@ tx:phaseRelease1460 a tx:PullRequest ;
     tx:verification "phase.validate returned v1.46.0 and eight commits. All eight entries match the merged changes from PRs 584 through 591 since v1.45.0 through e8b57ba8." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/a031174b3ef4918bb038936c133a6d9f314fcba1/releases/v1.46.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.45.0...e8b57ba8888e310520f9f1303fa72ad7ac6e23da> .
+
+tx:history tx:includes tx:isolatedAuthorityClaimFixtures .
+
+tx:isolatedAuthorityClaimFixtures a tx:PullRequest ;
+    rdfs:label "test(domain): isolate claim targets while preserving migrated priorities" ;
+    tx:number 595 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/595> ;
+    tx:workItem "finding-36f974981f168c62d6f868e8ac278ad81d3664dcb12c56cb8b3dd129b162fbbb" ;
+    tx:follows tx:phaseRelease1460, tx:downstreamPriorityChange ;
+    tx:affects tx:taskPriority, tx:beadsImports, tx:importConflicts, tx:linkedOntologyIntake, tx:release, tx:repositoryOntologies ;
+    rdfs:comment "Run the imported completion and seven linked intake tests with the full migration chain and no competing legacy task. Assert that claim-next leased the exact imported task before testing completion. Preserve the legacy row for other fixtures and leave production queue ranking unchanged. Record the merge of PR 592 and update verification links in the specification." ;
+    tx:verification "Reproduced eight authority failures from the unit test job of release run 50705347595. All 16 targeted tests and the optimized suite of 197 passed after the fixture repair. A separate new regression passed and confirmed that the migrated priority 100 wins over a lexically earlier task with the new default 10." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50705347595/job/156463881891>,
+        <https://github.com/Epiphytic/tixology/blob/b8f45cacc9d98ae44cb9ac426458b1e44aa2e7fd/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4fe8535bfe757b18c2056019a27fff918a4be58c/crates/domain/tests/authority/rdf_linked_intake.rs> .
