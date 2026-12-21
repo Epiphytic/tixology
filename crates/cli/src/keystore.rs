@@ -52,6 +52,14 @@ pub(crate) fn profile_name(name: &str) -> Result<&str, CliError> {
     Ok(name)
 }
 
+pub(crate) fn profile_error_prefix(name: &str) -> String {
+    format!("signing profile {name}: ")
+}
+
+pub(crate) fn profile_error(name: &str, error: &str) -> CliError {
+    input_error(format!("{}{error}", profile_error_prefix(name)))
+}
+
 pub(crate) fn load(name: &str) -> Result<Zeroizing<String>, CliError> {
     load_in(name, None)
 }
@@ -100,7 +108,7 @@ pub(crate) fn find(
             }
         }
     }
-    .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+    .map_err(|error| profile_error(name, error))?;
     let Some(secret) = stored else {
         return Ok(None);
     };
@@ -193,7 +201,7 @@ fn store(
             }
         }
     }
-    .map_err(|error| input_error(format!("signing profile {name}: {error}")))?;
+    .map_err(|error| profile_error(name, error))?;
     Ok(public)
 }
 
