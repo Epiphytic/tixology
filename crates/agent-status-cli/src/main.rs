@@ -27,7 +27,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 struct Cli {
     /// Absolute path to the private host status policy
     #[arg(long)]
-    policy: PathBuf,
+    policy: Option<PathBuf>,
     /// Time limit per Tix request
     #[arg(long, default_value_t = 5000, value_parser = clap::value_parser!(u64).range(100..=10000))]
     timeout_ms: u64,
@@ -37,6 +37,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Read local provider placement metrics without writing ledger state.
+    Placement {
+        /// Absolute path to the private provider SQLite ledger.
+        #[arg(long)]
+        ledger: PathBuf,
+        /// Absolute path to a private JSON file containing the pinned provider policy.
+        #[arg(long)]
+        provider_policy: PathBuf,
+    },
     /// List status records matching the pinned host and reader
     List,
     /// Read the latest broker status
@@ -76,7 +85,23 @@ fn main() -> ExitCode {
 }
 
 fn execute(cli: Cli) -> Result<bool> {
-    let (policy, directory) = Policy::load(&cli.policy)?;
+    if let Action::Placement {
+        ledger,
+        provider_policy,
+    } = &cli.action
+    {
+        if cli.policy.is_some() {
+            return Err(invalid(
+                "placement uses --provider-policy instead of --policy",
+            ));
+        }
+        return placement(ledger, provider_policy);
+    }
+    let path = cli
+        .policy
+        .as_deref()
+        .ok_or_else(|| invalid("missing --policy"))?;
+    let (policy, directory) = Policy::load(path)?;
     let actor = match &cli.action {
         Action::Report => Actor::Reporter,
         _ => Actor::Reader,
@@ -88,6 +113,7 @@ fn execute(cli: Cli) -> Result<bool> {
     let policy = &broker.policy;
     let route = policy.host_route();
     match cli.action {
+        Action::Placement { .. } => unreachable!("placement uses local provider state"),
         Action::List => print(&HostList::parse(&broker.get(&policy.route())?, policy)?)?,
         Action::Get => print(&Projection::parse(&broker.get(&route)?, policy, None)?)?,
         Action::Refresh { follow } => {
@@ -154,6 +180,17 @@ fn execute(cli: Cli) -> Result<bool> {
             print(&receipt)?;
         }
     }
+    Ok(true)
+}
+
+fn placement(ledger: &std::path::Path, provider_policy: &std::path::Path) -> Result<bool> {
+    let (policy, _) = policy::load_private(provider_policy, 64 * 1024)?;
+    let ledger = tixology_agent_provider::Ledger::open(ledger, &policy)
+        .map_err(|_| invalid("could not read the provider ledger with its pinned policy"))?;
+    let status = ledger
+        .placement_status(now_ms()?)
+        .map_err(|_| invalid("could not read local placement status"))?;
+    print(&status)?;
     Ok(true)
 }
 
