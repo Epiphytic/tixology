@@ -63,7 +63,10 @@ impl ManagedSession {
     ) -> Result<Self> {
         let transport = native::NativeTransport::new(
             config.binding.plugin_sources.clone(),
-            config.binding.claude_loopback,
+            config
+                .binding
+                .opencode_loopback
+                .or(config.binding.claude_loopback),
         );
         let authority = TixAuthority::new(config, assignment)?;
         Ok(Self {

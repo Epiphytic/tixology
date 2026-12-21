@@ -54,9 +54,14 @@ impl Fixture {
                     Engine::Sol => SOL_MODEL,
                     Engine::Codex => "gpt-6.2",
                     Engine::Claude => "claude-fixture",
+                    Engine::OpenCode => "fixture",
                 }
                 .into(),
-                plugins: BTreeSet::from(["tix@epiphytic".into()]),
+                plugins: if engine == Engine::OpenCode {
+                    BTreeSet::new()
+                } else {
+                    BTreeSet::from(["tix@epiphytic".into()])
+                },
                 startup_timeout_ms: 100,
                 turn_timeout_ms: 1_000,
             },
@@ -169,7 +174,7 @@ impl Transport for Native {
 
 #[test]
 fn each_native_engine_gates_fifo_input_on_correlated_completion() {
-    for engine in [Engine::Codex, Engine::Sol, Engine::Claude] {
+    for engine in [Engine::Codex, Engine::Sol, Engine::Claude, Engine::OpenCode] {
         let fixture = Fixture::new(engine);
         let mut queue = fixture.create();
         let mut authority = fixture.authority();
@@ -514,3 +519,18 @@ fn brief_uses_exact_claim_digest_and_separate_payload_bounds() {
 }
 
 mod retirement;
+
+#[test]
+fn opencode_pin_round_trips_and_rejects_plugins() {
+    let engine: Engine = serde_json::from_str("\"opencode\"").unwrap();
+    assert_eq!(serde_json::to_string(&engine).unwrap(), "\"opencode\"");
+    let mut fixture = Fixture::new(engine);
+    assert!(Queue::create(&fixture.queue, &fixture.assignment).is_ok());
+    fixture
+        .assignment
+        .launch
+        .plugins
+        .insert("fixture@local".into());
+    let directory = tempfile::tempdir().unwrap();
+    assert!(Queue::create(&directory.path().join("opencode"), &fixture.assignment).is_err());
+}

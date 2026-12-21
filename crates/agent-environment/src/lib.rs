@@ -8,7 +8,7 @@ use std::{
 };
 pub use tixology::execution_capabilities::environment::Isolation;
 mod reservation;
-pub use reservation::ReservedAssignment;
+pub use reservation::{ReservedAssignment, WarmCompletion, WarmHandoff, WarmStartup, WarmTurn};
 
 #[derive(Clone, Copy, Debug)]
 pub enum LocalWorkspace {

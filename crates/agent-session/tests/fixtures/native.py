@@ -8,6 +8,29 @@ assert not any(key.startswith("TIXOLOGY_") for key in os.environ)
 assert not any("private marker" in arg for arg in sys.argv)
 assert Path(os.environ["HOME"]) != Path.cwd()
 Path("launched").touch()
+if sys.argv[1:] == ["acp"]:
+    config = json.loads(os.environ["OPENCODE_CONFIG_CONTENT"])
+    session = "fixture-" + Path(os.environ["HOME"]).parent.name
+    for line in sys.stdin:
+        message = json.loads(line)
+        method = message["method"]
+        if method == "initialize":
+            result = {"protocolVersion": 1, "agentInfo": {"name": "OpenCode"}}
+        elif method == "session/new":
+            assert Path(message["params"]["cwd"]) == Path.cwd()
+            assert message["params"]["mcpServers"] == []
+            result = {"sessionId": session, "configOptions": [
+                {"id": "model", "currentValue": config["model"]}]}
+        elif method == "session/prompt":
+            assert message["params"]["sessionId"] == session
+            with Path("prompts.jsonl").open("a") as prompts:
+                prompts.write(json.dumps(message["params"]["prompt"]) + "\n")
+            result = {"stopReason": "end_turn"}
+        else:
+            raise AssertionError(method)
+        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    sys.exit(0)
+
 turn = 0
 installed = False
 for line in sys.stdin:

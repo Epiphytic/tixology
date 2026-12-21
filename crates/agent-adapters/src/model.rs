@@ -15,6 +15,8 @@ pub enum Engine {
     Codex,
     Sol,
     Claude,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -62,6 +64,7 @@ impl Assignment {
             })
             || !(1..=120_000).contains(&launch.startup_timeout_ms)
             || !(1..=1_800_000).contains(&launch.turn_timeout_ms)
+            || (launch.engine == Engine::OpenCode && !launch.plugins.is_empty())
             || (launch.engine == Engine::Sol && launch.model != SOL_MODEL)
         {
             return Err(Error::Invalid);

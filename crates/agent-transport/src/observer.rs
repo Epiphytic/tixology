@@ -98,6 +98,7 @@ impl Observations {
 pub(crate) fn outgoing_prompt(engine: Engine, frame: &Value) -> bool {
     match engine {
         Engine::Claude => frame["type"] == "user",
+        Engine::OpenCode => frame["method"] == "session/prompt",
         Engine::Codex | Engine::Sol => frame["method"] == "turn/start",
     }
 }
@@ -106,6 +107,20 @@ pub(crate) fn observe(engine: Engine, frame: &Value, mut emit: impl FnMut(Observ
     match engine {
         Engine::Codex | Engine::Sol => emit(codex(frame)),
         Engine::Claude => claude(frame, emit),
+        Engine::OpenCode => {
+            let update = frame["params"]["update"]["sessionUpdate"].as_str();
+            emit(match update {
+                Some("agent_message_chunk" | "agent_thought_chunk" | "plan") => {
+                    Observation::Assistant
+                }
+                Some("tool_call" | "tool_call_update") => Observation::Tool,
+                Some("user_message_chunk" | "usage_update" | "session_info_update") => {
+                    Observation::Lifecycle
+                }
+                None if frame["result"]["stopReason"].is_string() => Observation::Lifecycle,
+                _ => Observation::Unknown,
+            });
+        }
     }
 }
 

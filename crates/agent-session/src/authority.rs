@@ -9,7 +9,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tixology_agent_adapters::{Assignment, Authority, AuthorityDenied, Gate};
+use tixology_agent_adapters::{Assignment, Authority, AuthorityDenied, Engine, Gate};
 use zeroize::Zeroizing;
 
 use crate::{Error, Loopback, PluginSources, Result, process};
@@ -34,6 +34,9 @@ pub struct ClaimBinding {
     pub brief_sha256: String,
     pub plugin_sources: PluginSources,
     pub claude_loopback: Loopback,
+    /// Signed opt-in for the local OpenCode provider fixture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode_loopback: Loopback,
     /// A fresh signed assignment with this pin requires a consumed recovery handoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_from: Option<[u8; 32]>,
@@ -98,6 +101,7 @@ impl ClaimBinding {
                 .keys()
                 .ne(assignment.launch.plugins.iter())
             || self.digest()? != assignment.authority_digest
+            || !self.valid_engine_endpoint(assignment)
             || self
                 .claude_loopback
                 .is_some_and(|address| !address.ip().is_loopback() || address.port() == 0)
@@ -105,6 +109,18 @@ impl ClaimBinding {
             return Err(Error::Pin);
         }
         Ok(())
+    }
+
+    fn valid_engine_endpoint(&self, assignment: &Assignment) -> bool {
+        if assignment.launch.engine == Engine::OpenCode {
+            assignment.launch.plugins.is_empty()
+                && self.claude_loopback.is_none()
+                && self
+                    .opencode_loopback
+                    .is_some_and(|endpoint| endpoint.ip().is_loopback() && endpoint.port() != 0)
+        } else {
+            self.opencode_loopback.is_none()
+        }
     }
 
     pub(crate) fn check_brief(&self, body: &str) -> Result<()> {
@@ -252,6 +268,68 @@ impl TixAuthority {
         serde_json::from_slice(&self.call(&["request", "GET", route])?).map_err(|_| AuthorityDenied)
     }
 
+    fn require_unprotected(&self) -> std::result::Result<(), AuthorityDenied> {
+        let binding = self.binding();
+        let readiness = self.call(&[
+            "secrets",
+            "claim-readiness",
+            &binding.task,
+            "--generation",
+            &binding.lease_generation,
+            "--revision",
+            &binding.revision.to_string(),
+        ])?;
+        if serde_json::from_slice::<Value>(&readiness).map_err(|_| AuthorityDenied)?
+            != json!({"status":"not_required"})
+        {
+            return Err(AuthorityDenied);
+        }
+        Ok(())
+    }
+
+    /// The exact endpoint covered by this authority binding.
+    pub fn warm_endpoint(&self) -> Option<std::net::SocketAddrV4> {
+        match self.assignment.launch.engine {
+            Engine::Codex => self.binding().claude_loopback,
+            Engine::OpenCode => self.binding().opencode_loopback,
+            _ => None,
+        }
+    }
+
+    /// Verify an operator-signed brief and live unprotected custody without
+    /// passing the broker or its capability to the assignment runner.
+    pub fn authorize_warm(
+        &mut self,
+        brief: &tixology_agent_adapters::SignedBrief,
+        gate: Gate,
+    ) -> std::result::Result<(), AuthorityDenied> {
+        let assignment = brief.brief.assignment.clone();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| AuthorityDenied)?;
+        if now.as_millis() >= u128::from(brief.brief.expires_at_ms)
+            || brief.authorization.request != brief.brief.request().map_err(|_| AuthorityDenied)?
+            || brief.authorization.verify().is_err()
+            || !assignment.launch.plugins.is_empty()
+            || !matches!(assignment.launch.engine, Engine::Codex | Engine::OpenCode)
+            || match assignment.launch.engine {
+                Engine::Codex => self.binding().claude_loopback.is_none(),
+                Engine::OpenCode => self.binding().opencode_loopback.is_none(),
+                _ => true,
+            }
+        {
+            return Err(AuthorityDenied);
+        }
+        self.binding()
+            .check_brief(&brief.brief.tix_brief)
+            .map_err(|_| AuthorityDenied)?;
+        self.authorize(&assignment, gate)?;
+        if assignment.launch.engine != Engine::OpenCode {
+            self.require_unprotected()?;
+        }
+        Ok(())
+    }
+
     fn check_enrollment(&self, enrollment: &Value) -> std::result::Result<(), AuthorityDenied> {
         let pin = self.binding();
         let grant = &enrollment["grant"];
@@ -319,6 +397,9 @@ impl Authority for TixAuthority {
                 .is_none_or(|expiry| expiry <= now)
         {
             return Err(AuthorityDenied);
+        }
+        if assignment.launch.engine == Engine::OpenCode {
+            self.require_unprotected()?;
         }
         if matches!(gate, Gate::Bootstrap) {
             let brief = self.get(&format!("{base}/execution-brief"))?;

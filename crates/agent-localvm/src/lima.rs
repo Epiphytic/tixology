@@ -209,10 +209,39 @@ impl Lima {
     }
 
     fn run(&self, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
+        self.run_with_input(args, None, deadline)
+    }
+
+    fn run_with_input(
+        &self,
+        args: &[&str],
+        input: Option<&[u8]>,
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let stdin = if let Some(input) = input {
+            let mut source = tempfile::tempfile_in(&self.root).ok()?;
+            source.write_all(input).ok()?;
+            std::io::Seek::rewind(&mut source).ok()?;
+            Stdio::from(source)
+        } else {
+            Stdio::null()
+        };
+        self.run_with_stdin(args, stdin, deadline)
+    }
+
+    fn run_with_stdin(&self, args: &[&str], stdin: Stdio, deadline: Instant) -> Option<Vec<u8>> {
         if Instant::now() >= deadline {
             return None;
         }
         let mut stdout = tempfile::tempfile_in(&self.root).ok()?;
+        let stderr = if cfg!(test) && std::env::var_os("TIX_TEST_WARM_DEBUG").is_some() {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        };
         let mut child = Command::new(&self.binary)
             .env_clear()
             .env("HOME", self.root.join("home"))
@@ -220,9 +249,9 @@ impl Lima {
             .env("USER", &self.username)
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .args(args)
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(stdout.try_clone().ok()?)
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .ok()?;
         loop {
@@ -232,7 +261,7 @@ impl Lima {
                 }
                 break;
             }
-            if Instant::now() >= deadline {
+            if Instant::now() >= deadline || stdout.metadata().ok()?.len() > 1_048_576 {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
@@ -702,7 +731,27 @@ fn recovers_real_owned_guest_after_controller_restart() {
             )
             .expect("install Podman and BusyBox");
         let image = restarted.run(&["shell", "--workdir", "/tmp", name, "--", "sh", "-ec",
-            "mkdir -p /tmp/tix-rootfs/bin; cp /usr/bin/busybox /tmp/tix-rootfs/bin/; tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD [\"/bin/busybox\",\"sleep\",\"600\"]' - tix-probe"
+            r#"mkdir -p /tmp/tix-rootfs/bin /tmp/tix-rootfs/usr/local/libexec
+cp /usr/bin/busybox /tmp/tix-rootfs/bin/
+for app in sh find mkdir rm env; do ln -s busybox /tmp/tix-rootfs/bin/$app; done
+cat > /tmp/tix-rootfs/usr/local/libexec/tix-assignment <<'RUNNER'
+#!/bin/sh
+set -eu
+[ ! -e marker ] && [ ! -e "$HOME/marker" ]
+for shared in /tmp /run /dev/shm; do
+    if (printf x >"$shared/pollution") 2>/dev/null; then exit 76; fi
+done
+read -r input
+if [ "$input" = orphan ]; then
+    /bin/busybox sleep 30 </dev/null >/dev/null 2>&1 &
+fi
+printf '%s:%s:%s
+' "$1" "$2" "$input"
+printf x >marker
+printf x >"$HOME/marker"
+RUNNER
+chmod +x /tmp/tix-rootfs/usr/local/libexec/tix-assignment
+tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sleep","600"]' - tix-probe"#
         ], deadline()).expect("import pinned local fixture image");
         let image = String::from_utf8(image).unwrap();
         let container = restarted
@@ -769,6 +818,235 @@ fn recovers_real_owned_guest_after_controller_restart() {
             first.join().unwrap();
         });
 
+        let warm = restarted
+            .start_warm_container(&lookup, "warm", image.trim(), 2, deadline())
+            .expect("start warm runner");
+        for (generation, grade, label) in [
+            (1, WarmIsolation::Process, "process"),
+            (2, WarmIsolation::Worktree, "worktree"),
+        ] {
+            let digest = format!("{generation:064x}");
+            let output = driver()
+                .exec_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    WarmAssignment {
+                        generation,
+                        digest: &digest,
+                        isolation: grade,
+                    },
+                    b"private fixture
+",
+                    deadline(),
+                )
+                .expect("warm assignment completes with exact receipt");
+            assert_eq!(
+                String::from_utf8(output).unwrap(),
+                format!(
+                    "{digest}:{label}:private fixture
+"
+                )
+            );
+        }
+        assert!(
+            driver()
+                .exec_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    WarmAssignment {
+                        generation: 1,
+                        digest: &format!("{:064x}", 1),
+                        isolation: WarmIsolation::Process
+                    },
+                    b"replay
+",
+                    deadline(),
+                )
+                .is_none()
+        );
+
+        let digest = format!("{:064x}", 3);
+        assert!(
+            driver()
+                .exec_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    WarmAssignment {
+                        generation: 3,
+                        digest: &digest,
+                        isolation: WarmIsolation::Process
+                    },
+                    b"orphan
+",
+                    deadline(),
+                )
+                .is_none()
+        );
+        restarted
+            .podman(
+                name,
+                &[
+                    "exec",
+                    &warm.id,
+                    "/bin/busybox",
+                    "test",
+                    "-f",
+                    &format!("/workspace/assignment-{digest}/work/marker"),
+                ],
+                deadline(),
+            )
+            .expect("uncertain output preserved");
+        assert!(
+            driver()
+                .exec_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    WarmAssignment {
+                        generation: 4,
+                        digest: &format!("{:064x}", 4),
+                        isolation: WarmIsolation::Process
+                    },
+                    b"next
+",
+                    deadline(),
+                )
+                .is_none()
+        );
+        restarted
+            .remove_container(&lookup, "warm", &warm, deadline())
+            .expect("remove warm runner");
+        if let Some(tar) = std::env::var_os("TIX_TEST_WARM_ROOTFS") {
+            let tar = PathBuf::from(tar).canonicalize().unwrap();
+            assert!(tar.is_file());
+            let source = File::open(tar).unwrap();
+            let image = restarted
+                .run_with_stdin(
+                    &[
+                        "shell",
+                        "--workdir",
+                        "/tmp",
+                        name,
+                        "--",
+                        "podman",
+                        "import",
+                        "--change",
+                        "CMD [\"/usr/local/libexec/tix-fixture-init\"]",
+                        "-",
+                        "tix-native-warm-fixture",
+                    ],
+                    Stdio::from(source),
+                    deadline(),
+                )
+                .expect("stream local native test rootfs into disposable guest");
+            let image = std::str::from_utf8(&image).unwrap().trim();
+            let native = restarted
+                .start_warm_container(&lookup, "native-warm", image, 2, deadline())
+                .expect("start native warm runner");
+            let mut pids = std::collections::BTreeSet::new();
+            let mut sessions = std::collections::BTreeSet::new();
+            for (index, tag) in ["codex-1", "codex-2", "opencode-1", "opencode-2"]
+                .into_iter()
+                .enumerate()
+            {
+                let generation = index as u64 + 1;
+                let digest = format!("{generation:064x}");
+                let engine = tag.split_once('-').unwrap().0;
+                let model = if engine == "codex" {
+                    "gpt-6.2"
+                } else {
+                    "synthetic"
+                };
+                let port = 41_371;
+                let input = serde_json::to_vec(&serde_json::json!({
+                    "generation": generation, "digest": digest, "engine": engine,
+                    "model": model, "prompt": format!("warm-ticket-{tag}"), "provider_port": port
+                }))
+                .unwrap();
+                let output = driver()
+                    .exec_warm_assignment(
+                        &lookup,
+                        "native-warm",
+                        &native,
+                        WarmAssignment {
+                            generation,
+                            digest: &digest,
+                            isolation: WarmIsolation::Worktree,
+                        },
+                        &input,
+                        deadline(),
+                    )
+                    .unwrap_or_else(|| {
+                        if std::env::var_os("TIX_TEST_WARM_DEBUG").is_some() {
+                            if let Some(processes) = restarted.podman(
+                                name,
+                                &["top", &native.id, "pid", "comm", "state"],
+                                deadline(),
+                            ) {
+                                eprintln!(
+                                    "native fixture {tag} remaining processes:\n{}",
+                                    String::from_utf8_lossy(&processes)
+                                );
+                            }
+                            let workspace = format!("/workspace/assignment-{digest}");
+                            let present = restarted
+                                .podman(
+                                    name,
+                                    &[
+                                        "exec",
+                                        &native.id,
+                                        "/bin/sh",
+                                        "-c",
+                                        "test -d \"$1\"",
+                                        "probe",
+                                        &workspace,
+                                    ],
+                                    deadline(),
+                                )
+                                .is_some();
+                            eprintln!("native fixture {tag} workspace preserved: {present}");
+                        }
+                        panic!("native warm runner failed for {tag}");
+                    });
+                let receipt: Value =
+                    serde_json::from_slice(&output).expect("valid fixture receipt");
+                assert!(
+                    receipt["engine"].as_str() == Some(engine)
+                        && receipt["model"].as_str() == Some(model)
+                        && receipt["digest"].as_str() == Some(digest.as_str())
+                        && receipt["generation"].as_u64() == Some(generation)
+                        && receipt["provider_port"].as_u64() == Some(port),
+                    "assignment receipt pins match",
+                );
+                let pid = receipt["pid"]
+                    .as_u64()
+                    .filter(|pid| *pid != 0)
+                    .expect("positive fixture PID");
+                assert!(pids.insert(pid), "fresh fixture process");
+                let session = receipt["startup"]["session"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                    .expect("fixture session");
+                assert!(sessions.insert(session.to_owned()), "fresh fixture session");
+                assert!(
+                    receipt["completion"]["turn"]
+                        .as_str()
+                        .is_some_and(|text| !text.is_empty())
+                        && receipt["completion"]["session"].as_str() == Some(session)
+                        && receipt["handoff"]["session"].as_str() == Some(session)
+                        && receipt["completion"]["turn"] == receipt["handoff"]["turn"]
+                        && receipt["handoff"]["status"] == "completed",
+                    "fixture handoff matches completed turn",
+                );
+                eprintln!("native warm fixture {tag} succeeded");
+            }
+            restarted
+                .remove_container(&lookup, "native-warm", &native, deadline())
+                .expect("remove native warm fixture");
+        }
         // Expire the test guest without waiting for the fixture's long deadline.
         let record = restarted.record_dir(name).join("owner.json");
         let mut expired = restarted.owner(name).unwrap();
@@ -883,6 +1161,7 @@ pub struct Container {
     pub id: String,
     pub running: bool,
     limits: Option<WorkspaceLimits>,
+    warm: bool,
 }
 
 impl Lima {
@@ -933,7 +1212,12 @@ impl Lima {
                 WorkspaceLimits::new(guest.isolation.memory_mib, guest.isolation.vcpus, slots)
             })
             .filter(|limits| limits.inspect_matches(info));
+        let warm = info["Config"]["Labels"]["org.tixology.warm"] == "true"
+            && info["HostConfig"]["ReadonlyRootfs"] == true
+            && info["HostConfig"]["IpcMode"] == "none"
+            && limits.is_some();
         Some(Container {
+            warm,
             id: id.to_owned(),
             running: info["State"]["Running"].as_bool()?,
             limits,
@@ -949,7 +1233,7 @@ impl Lima {
         image: &str,
         deadline: Instant,
     ) -> Option<Container> {
-        self.start_container_inner(guest, token, image, deadline, None)
+        self.start_container_inner(guest, token, image, deadline, (None, false))
     }
 
     /// Start a container with a fresh writable, bounded workspace in memory.
@@ -961,7 +1245,19 @@ impl Lima {
         slots: u32,
         deadline: Instant,
     ) -> Option<Container> {
-        self.start_container_inner(guest, token, image, deadline, Some(slots))
+        self.start_container_inner(guest, token, image, deadline, (Some(slots), false))
+    }
+
+    /// Start a reviewed warm runner with only its assignment tmpfs writable.
+    pub fn start_warm_container(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        image: &str,
+        slots: u32,
+        deadline: Instant,
+    ) -> Option<Container> {
+        self.start_container_inner(guest, token, image, deadline, (Some(slots), true))
     }
 
     fn start_container_inner(
@@ -970,8 +1266,9 @@ impl Lima {
         token: &str,
         image: &str,
         deadline: Instant,
-        slots: Option<u32>,
+        profile: (Option<u32>, bool),
     ) -> Option<Container> {
+        let (slots, warm) = profile;
         let _lock = self.lock()?;
         let hash = image.strip_prefix("sha256:")?;
         if hash.len() != 64
@@ -1041,6 +1338,14 @@ impl Lima {
             slots_label = format!("org.tixology.slots={slots}");
             arguments.extend(["--tmpfs", &workspace, "--label", &slots_label]);
         }
+        if warm {
+            arguments.extend([
+                "--read-only-tmpfs=false",
+                "--ipc=none",
+                "--label",
+                "org.tixology.warm=true",
+            ]);
+        }
         arguments.push(image);
         let _ = self.podman(id, &arguments, deadline);
         let container = self.inspect_owned_container(&guest, token, deadline)?;
@@ -1060,7 +1365,7 @@ impl Lima {
         if reported.strip_prefix("sha256:").unwrap_or(reported) != hash {
             return None;
         }
-        if container.limits != limits {
+        if container.limits != limits || container.warm != warm {
             return None;
         }
         if !container.running {
@@ -1110,8 +1415,17 @@ impl Lima {
         let current = self.inspect_owned_container(&guest, token, deadline)?;
         if !current.running
             || current.id != expected.id
+            || current.warm
             || current.limits.is_none()
             || current.limits != expected.limits
+        {
+            return None;
+        }
+        let _container = self.container_exec_lock(&guest.identity.id, &current.id)?;
+        if self
+            .record_dir(&guest.identity.id)
+            .join(format!("warm-{}.json", current.id))
+            .exists()
         {
             return None;
         }
@@ -1152,7 +1466,16 @@ impl Lima {
             )?;
         }
         self.podman(&guest.identity.id, &["rm", &current.id], deadline)?;
-        Some(())
+        let record = self.record_dir(&guest.identity.id);
+        for extension in ["json", "lock"] {
+            let path = record.join(format!("warm-{}.{extension}", current.id));
+            match fs::remove_file(path) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(_) => return None,
+            }
+        }
+        File::open(record).ok()?.sync_all().ok()
     }
 }
 
@@ -1229,3 +1552,6 @@ fn independent_exec_locks_compose_and_exclude_teardown() {
     assert!(driver.exec_lock().is_none());
     drop(write);
 }
+
+mod warm;
+pub use warm::{WarmAssignment, WarmIsolation};

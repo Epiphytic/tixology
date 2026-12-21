@@ -8,6 +8,7 @@ mod claude;
 mod codex;
 mod launch;
 mod observer;
+mod opencode;
 mod process;
 mod wire;
 
@@ -15,6 +16,7 @@ pub use process::ProcessIdentity;
 
 use claude::Claude;
 use codex::Codex;
+use opencode::OpenCode;
 use serde_json::Value;
 use wire::{Budget, Wire};
 
@@ -25,6 +27,7 @@ pub enum Engine {
     Codex,
     Sol,
     Claude,
+    OpenCode,
 }
 
 /// Pinned native launch policy. The process inherits no caller environment.
@@ -128,6 +131,7 @@ pub struct Session {
 enum Native {
     Codex(Codex),
     Claude(Claude),
+    OpenCode(OpenCode),
 }
 
 impl Session {
@@ -143,6 +147,10 @@ impl Session {
     fn start_inner(launch: &Launch, observer: Option<Observer>) -> Result<Self> {
         let (mut command, manifests) = launch::prepare(launch)?;
         let mut native = match launch.engine {
+            Engine::OpenCode => {
+                OpenCode::command(&mut command, launch)?;
+                Native::OpenCode(OpenCode::default())
+            }
             Engine::Claude => Native::Claude(Claude::command(&mut command, launch)?),
             Engine::Codex | Engine::Sol => {
                 Codex::command(&mut command);
@@ -153,6 +161,7 @@ impl Session {
         let mut budget = Budget::new(launch.startup_timeout);
         let startup = match &mut native {
             Native::Codex(codex) => codex.start(&mut wire, &mut budget, launch, &manifests)?,
+            Native::OpenCode(opencode) => opencode.start(&mut wire, &mut budget, launch)?,
             Native::Claude(claude) => claude.start(&mut wire, &mut budget, &launch.home)?,
         };
         wire.mark_ready();
@@ -198,6 +207,12 @@ impl Session {
                     prompt,
                 )
             }
+            Native::OpenCode(opencode) => opencode.submit(
+                &mut self.wire,
+                &mut budget,
+                &self.startup.session_id,
+                prompt,
+            ),
             Native::Claude(claude) => claude.submit(&mut self.wire, &mut budget, prompt),
         };
         let turn_id = match reply {
@@ -226,6 +241,12 @@ impl Session {
         }
         let reply = match &mut self.native {
             Native::Codex(codex) => codex.wait(
+                &mut self.wire,
+                &mut budget,
+                &accepted.session_id,
+                &accepted.turn_id,
+            ),
+            Native::OpenCode(opencode) => opencode.wait(
                 &mut self.wire,
                 &mut budget,
                 &accepted.session_id,
