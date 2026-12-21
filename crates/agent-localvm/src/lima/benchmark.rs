@@ -42,8 +42,10 @@ fn ms(elapsed: Duration) -> f64 {
 const WORKLOAD: &str = r#"
 set -eu
 umask 077
-[ -z "$(ls -A "$HOME")" ] && [ -z "$(ls -A "$TMPDIR")" ]
-[ ! -e ticket.input ] && [ ! -e ticket.effect ]
+[ -z "$(ls -A "$HOME")" ]
+[ -z "$(ls -A "$TMPDIR")" ]
+[ ! -e ticket.input ]
+[ ! -e ticket.effect ]
 cat >ticket.input
 for copy in 1 2 3 4 5 6 7 8; do cat ticket.input; done >ticket.effect
 df -Pk . | awk 'NR == 2 {printf "%.0f\n", $3 * 1024}' >"$TMPDIR/disk"
