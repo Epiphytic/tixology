@@ -1088,13 +1088,15 @@ tx:keepColdArchiveRecoveryLocal a tx:Decision ;
 
 tx:history tx:includes tx:phase147GateConformanceChange .
 
-tx:phase147GateConformanceChange a tx:Change ;
-    rdfs:label "Repair schema replay and isolate human condition gate conformance" ;
+tx:phase147GateConformanceChange a tx:PullRequest ;
+    rdfs:label "fix(qa): isolate two-host gate tests and restore historical schemas" ;
+    tx:number 618 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/618> ;
     tx:workItem "phase-147-conformance" ;
     tx:follows tx:phaseRelease1470, tx:privateHumanLinksChange ;
     tx:affects tx:migrations, tx:humanConditionGate, tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
     rdfs:comment "Release run 50761098955 failed at e26ea5aa before tagging v1.47.0. Remove migration 0134 guards and tables from four disposable rewind fixtures before replay. Run the two stateful human condition tests explicitly under the dedicated native and Worker conformance targets because they require two independent hosts and a destination restart. Reconcile PR 617 and update both graphs." ;
-    tx:verification "Sixteen schema tests and 33 workflow tests passed. Native SQLite and local workerd each passed both exact gate tests and the stale SQL checks. These checks qualify the fixtures only." ;
+    tx:verification "Sixteen schema tests and 33 workflow tests passed. Native SQLite and local workerd each passed both exact gate tests and the stale SQL checks. The full local workerd upgrade suite also passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50761098955>,
         <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/qa/test_workflow_working_role_schema.py>,
         <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/Makefile>,
