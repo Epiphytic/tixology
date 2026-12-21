@@ -74,6 +74,7 @@ pub mod ticket_fields;
 mod ticket_list;
 pub use secrets::SecretTransport;
 pub use tixology_identity::SecretBinding;
+mod human_condition_gate;
 mod role_preflight;
 #[cfg(test)]
 mod role_preflight_tests;
@@ -308,6 +309,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0131_managed_task_status.sql"),
     include_str!("../../../migrations/0132_task_turn_tail.sql"),
     include_str!("../../../migrations/0133_scoped_secret_recipients.sql"),
+    include_str!("../../../migrations/0134_human_condition_gates.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1233,6 +1235,25 @@ fn dispatch_route(
                 .resolve_task(id)
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "human-condition"]) if req.route == path => {
+            return operation
+                .read_human_condition(id, false)
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["tasks", id, "human-condition", "audit"]) if req.route == path => {
+            return operation
+                .read_human_condition(id, true)
+                .map(|body| Reply { status: 200, body });
+        }
+        (
+            "POST",
+            [
+                "tasks",
+                _,
+                "human-condition",
+                "policy" | "withdrawal" | "receipts",
+            ],
+        ) if req.route == path => false,
         ("GET", ["tasks", id, "status"]) => {
             let include_latest =
                 req.route.strip_prefix(path) == Some(tixology::TASK_STATUS_LATEST_COMMAND_QUERY);
@@ -1943,6 +1964,11 @@ fn dispatch_route(
         ["tasks", id, "workflow", "budget", "findings"] => operation.record_budget_finding(id),
         #[cfg(feature = "workflow-role-preview")]
         ["tasks", id, "workflow", "budget", "retention"] => operation.record_budget_retention(id),
+        ["tasks", id, "human-condition", "policy"] => operation.change_human_condition(id, false),
+        ["tasks", id, "human-condition", "withdrawal"] => {
+            operation.change_human_condition(id, true)
+        }
+        ["tasks", id, "human-condition", "receipts"] => operation.deliver_human_condition(id),
         ["tasks", "claim-next"] => operation.claim_next(),
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),

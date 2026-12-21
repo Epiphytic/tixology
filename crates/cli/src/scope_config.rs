@@ -628,7 +628,47 @@ pub(crate) fn print_binding_diagnostic(options: &Options) -> Result<()> {
     writeln!(std::io::stdout().lock(), "{report}").map_err(failure)
 }
 
-pub(crate) fn print_workspace(options: &Options) -> Result<()> {
+fn registered_workspace(workspace: &Path, origin: &str, project: &str) -> Result<Binding> {
+    canonical_origin(origin).map_err(input_error)?;
+    validate_id(project).map_err(input_error)?;
+    let path = workspace.canonicalize().map_err(failure)?;
+    let unbound = || input_error("expected the root of a registered linked Git worktree");
+    let checkout = Checkout::discover(&path)?.ok_or_else(unbound)?;
+    if !checkout.is_linked() || checkout.worktree_root() != path {
+        return Err(unbound());
+    }
+    let registration = checkout.worktree_binding()?.ok_or_else(unbound)?;
+    match fs::symlink_metadata(registration.with_extension("pending.json")) {
+        Ok(_) => {
+            return Err(input_error(
+                "worktree enrollment is pending. Reconcile enrollment in an operator shell before looking up the signer.",
+            ));
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(failure(error)),
+    }
+    let binding = Binding::read(&registration)?.ok_or_else(unbound)?;
+    if !lifecycle::is_worktree_profile(&binding.profile) || binding.checkout_root.is_some() {
+        return Err(input_error(
+            "linked worktree registration does not identify a managed worktree signer",
+        ));
+    }
+    binding.check_selected_target(Some(origin), Some(project))?;
+    Ok(binding)
+}
+
+pub(crate) fn print_workspace(options: &Options, workspace: Option<&Path>) -> Result<()> {
+    if let Some(workspace) = workspace {
+        let (Some(origin), Some(project)) = (options.origin.as_deref(), options.project.as_deref())
+        else {
+            return Err(input_error(
+                "tix credentials workspace --workspace PATH requires --origin and --project or the target inherited from the signing session",
+            ));
+        };
+        let binding = registered_workspace(workspace, origin, project)?;
+        return writeln!(std::io::stdout().lock(), "{}", public_reference(&binding))
+            .map_err(failure);
+    }
     if options.site.is_some()
         || options.profile.is_some()
         || options.identity_file.is_some()
