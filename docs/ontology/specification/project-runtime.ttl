@@ -666,9 +666,10 @@ tx:managedGuestBootstrap a tx:Capability ;
 
 tx:managedInstanceSimulator a tx:Capability ;
     rdfs:label "Exercise signed instance operations through a private SQLite simulator" ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/README.md#run-the-isolated-instance-api> ;
     tx:partOf tx:managedCloudInstances ;
     rdfs:seeAlso tx:managedSimulatorBudget, tx:managedGuestBootstrap, tx:managedCapacityProviders ;
-    rdfs:comment "Use a dedicated local access key with matching provider and budget ledgers. Bind the store to the provider incarnation and the original budget database. Require the exact pending signed create and matching spend reservation before dispatch. Accept enrolled use only for the same resource under a current, uncancelled allocation in use. Refuse resize." ;
+    rdfs:comment "Use a private 32-byte access key with matching provider and budget ledgers. Advance the manual clock forward and use the signed create operation key as the budget token. Bind the store to the provider incarnation and the original budget database. Require the exact pending signed create and matching spend reservation before dispatch. Accept enrolled use only for the same resource under a current, uncancelled allocation in use. Refuse resize." ;
     rdfs:comment "Persist a delayed create or lost create or delete reply for offline recovery tests. Reconcile by exact token after restart. A kill switch blocks new dispatch while previously accepted operations can still settle. Confirming cancellation in the simulator prevents a queued delivery. Reconcile any instance already created and require its exact drained identity and an authorized deletion or matching sweep operation before removal." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/simulator.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/simulator/store.rs>,

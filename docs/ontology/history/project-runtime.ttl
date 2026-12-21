@@ -1314,15 +1314,18 @@ tx:reserveSimulatorSettlementSpace a tx:Decision ;
 
 tx:history tx:includes tx:instanceSimulatorChange .
 
-tx:instanceSimulatorChange a tx:Change ;
-    rdfs:label "Simulate signed instance operations and reconcile delayed effects" ;
+tx:instanceSimulatorChange a tx:PullRequest ;
+    rdfs:label "feat(agents): exercise signed instance operations on an isolated simulator" ;
+    tx:number 594 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/594> ;
     tx:workItem "plan-e7b581e463333c594771ddefc074a9b56e9ef04649b5a5a8c7d060302e50e3ee" ;
     tx:follows tx:elasticGuestControlsChange ;
     tx:verification "The 26 agent-cloud tests, provider tests and Clippy passed. The release profile profile_32_signed_simulator_lifecycles completed 32 signed offline lifecycles in 7.710 seconds." ;
     tx:affects tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:managedCloudInstances, tx:managedCapacityProviders, tx:repositoryOntologies ;
-    rdfs:comment "Add a private SQLite transport for offline cloud instance operations. Check the committed provider operation and budget before dispatch. Add delayed creation, cancellation and lost reply scenarios and update both graphs." ;
+    rdfs:comment "Add a private SQLite transport for offline cloud instance operations. Check the committed provider operation and budget before dispatch. Add delayed creation, cancellation and lost reply scenarios. Document local setup, dispatch, reconciliation and the limits of offline testing. Update both graphs." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-cloud/tests/simulator.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-provider/src/store.rs> .
+        <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bcfcbb50ac370e7d264472bfb8add77dfc376d59/crates/agent-cloud/README.md#run-the-isolated-instance-api> .
 
 tx:distinguishSimulatorDispatchAndSettlement a tx:Decision ;
     rdfs:label "Reconcile previously accepted operations after admission stops" ;
