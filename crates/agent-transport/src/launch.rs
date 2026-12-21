@@ -73,7 +73,7 @@ pub(crate) fn prepare(launch: &Launch) -> Result<(Command, Vec<PathBuf>)> {
             command
                 .env("ANTHROPIC_BASE_URL", origin)
                 .env("ANTHROPIC_API_KEY", "tix-loopback-fixture");
-        } else {
+        } else if launch.engine != Engine::OpenCode {
             let mut config = OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -88,6 +88,11 @@ pub(crate) fn prepare(launch: &Launch) -> Result<(Command, Vec<PathBuf>)> {
 }
 
 fn verify(launch: &Launch) -> Result<Vec<PathBuf>> {
+    if launch.engine == Engine::OpenCode
+        && (launch.loopback.is_none() || !launch.plugins.is_empty())
+    {
+        return Err(Error::InvalidLaunch);
+    }
     if !identifier(&launch.model)
         || launch.model.contains('@')
         || (launch.engine == Engine::Sol && launch.model != "gpt-6.2-sol")

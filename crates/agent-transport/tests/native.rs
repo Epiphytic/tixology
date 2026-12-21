@@ -56,6 +56,7 @@ impl Fixture {
             Engine::Codex => (CODEX_MODEL, "fixture@local"),
             Engine::Sol => (SOL_MODEL, "fixture@local"),
             Engine::Claude => (CLAUDE_MODEL, "fixture@inline"),
+            Engine::OpenCode => unreachable!("uses its own ACP fixture"),
         };
         Launch {
             engine,
