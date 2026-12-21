@@ -88,6 +88,11 @@ Codex can refresh a Git marketplace when another session starts. This
 can remove files that an active session still needs. A live hook cannot
 select an update if Codex removes its entry point first.
 
+The installer uses the existing local copy of the Git marketplace for
+its hook check and interactive review. Use Python 3.11 or later for
+these installer operations. If the installer cannot verify the
+marketplace path, it reports that hook readiness is unknown.
+
 To protect plain Codex launches, you can select a local copy of the
 verified hook marketplace. This setting applies to one Codex home.
 Use Python 3.11 or later and install `lsof`. Use a standard Git marketplace
@@ -400,7 +405,8 @@ settings to prevent native refresh of the canonical cache. Open
 process and start through the enrolled launcher.
 
 For supported invocations, the launcher presents the existing canonical Git
-checkout as a local marketplace within the process. This prevents native
+checkout as a local marketplace within the process. This also applies to
+an installed canonical plugin before you stage the first release. This prevents native
 discovery from refreshing that Git source and replacing its existing cache
 while older sessions use it. The configured marketplace source stays
 unchanged. An operator pin or customized source pauses fresh selection.
@@ -426,12 +432,14 @@ python3 -B -m unittest discover -s qa -p test_codex_release_launch.py
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_native.py
 ```
 
-The native fixture uses the installed Codex CLI with a loopback model. It moves the
-fixture's canonical Git source forward, verifies that the original cache
-stays byte-identical, and uses only the fixture's local trust. It checks
-fresh hook completion and pinned exact resume after a simulated stable successor
-becomes pending. In one run the native checks for waiting and reviewed trust
-took 103.26 and 58.80 ms, respectively.
+The native fixture uses the installed Codex CLI with a loopback model.
+It moves the canonical Git source forward while an agent-turn 0.29.0
+session runs. It checks the original hook receipts and cache bytes
+after the installer check and a second launch. It checks fresh hook
+completion and pinned exact resume after a successor becomes pending.
+The fixture also runs a native marketplace upgrade during an alias
+turn. It checks that the alias hooks complete and the alias files stay
+the same. The fixture uses only its local trust.
 
 ## Installer and release qualification
 

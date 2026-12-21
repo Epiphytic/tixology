@@ -33,7 +33,7 @@ PYTHON
 }
 
 codex_hook_status() {
-    codex_path_check "$1" "$2" <<'PYTHON'
+    codex_path_check "$@" 3<&0 <<'PYTHON'
 from collections import Counter
 import json
 import select
@@ -43,9 +43,28 @@ import sys
 import time
 
 
-def list_hooks(cwd):
+def marketplace_options():
+    configured = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        text = (configured / "config.toml").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    import tomllib
+
+    source = tomllib.loads(text).get("marketplaces", {}).get("tixology", {})
+    if source.get("source_type") != "git":
+        return []
+    checkout = configured.resolve(strict=True) / ".tmp/marketplaces/tixology"
+    manifest = checkout / ".agents/plugins/marketplace.json"
+    if manifest.resolve(strict=True) != manifest or json.loads(manifest.read_bytes())["name"] != "tixology":
+        raise ValueError("Cannot verify the existing Codex marketplace checkout")
+    return ["-c", 'marketplaces.tixology.source_type="local"',
+            "-c", "marketplaces.tixology.source=" + json.dumps(str(checkout))]
+
+
+def list_hooks(cwd, options):
     with subprocess.Popen(
-        ["codex", "app-server", "--listen", "stdio://"],
+        ["codex", *options, "app-server", "--listen", "stdio://"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -84,10 +103,16 @@ def list_hooks(cwd):
             server.kill()
 
 
-strict, installed = sys.argv[1:]
+strict, installed, *operation = sys.argv[1:]
 try:
+    options = marketplace_options()
+    if operation == ["review"]:
+        args = ["codex", *options]
+        if options:
+            args.append("--no-daemon")
+        sys.exit(subprocess.call(args, stdin=3, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}))
     cwd = os.getcwd()
-    entries = list_hooks(cwd)
+    entries = list_hooks(cwd, options)
     if len(entries) != 1 or Path(entries[0]["cwd"]).resolve() != Path(cwd):
         raise ValueError("Unexpected Codex working directory")
     entry = entries[0]
@@ -143,7 +168,7 @@ try:
             waiting.append(f"{event} ({status})")
         elif strict == "yes" and status != "trusted":
             raise ValueError("Unexpected plugin hook trust status")
-except (OSError, ValueError, KeyError, TypeError, AttributeError):
+except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError, TimeoutError, RuntimeError):
     sys.exit(1)
 
 if waiting:
@@ -176,7 +201,7 @@ codex_readiness() {
     if [[ "$status" == 2 && "$review" == yes ]]; then
         if [[ -t 0 && -t 1 ]]; then
             printf 'Opening Codex. Open /hooks to review agent-turn@tixology. Exit Codex to check the result.\n'
-            if PYTHONDONTWRITEBYTECODE=1 codex; then
+            if codex_hook_status "$strict" "$installed" review; then
                 status=0
                 codex_hook_status "$strict" "$installed" || status=$?
             else

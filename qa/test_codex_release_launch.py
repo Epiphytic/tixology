@@ -135,6 +135,24 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.registry.cancel.assert_called_once_with(self.home, self.reference)
         self.registry.reject.assert_not_called()
 
+    def test_git_marketplace_is_guarded_before_first_release_is_staged(self):
+        (self.home / "tixology-releases").rmdir()
+        (self.home / "plugins/cache/tixology/agent-turn/0.29.0").mkdir(parents=True)
+        checkout = self.home / ".tmp/marketplaces/tixology"
+        manifest = checkout / ".agents/plugins/marketplace.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"name":"tixology"}')
+        config = self.home / "config.toml"
+        original = ('[marketplaces.tixology]\nsource_type = "git"\n'
+                    'source = "https://github.com/Epiphytic/tixology.git"\n')
+        config.write_text(original)
+        override = ("-c", 'marketplaces.tixology.source_type="local"',
+                    "-c", "marketplaces.tixology.source=" + json.dumps(str(checkout)))
+        self.assertEqual(self.choose(["exec", "test"]).command, ["codex", *override, "exec", "test"])
+        self.assertEqual(self.choose(["test"]).command, ["codex", *override, "--no-daemon", "test"])
+        self.assertEqual(config.read_text(), original)
+        self.registry.reserve.assert_not_called()
+
     def test_unsupported_and_retained_context_do_not_reserve(self):
         for args, allowed in ((["--profile", "operator"], True),
                               (["app-server"], True),

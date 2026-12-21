@@ -234,13 +234,16 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
                 or env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
                 or not (home / "tixology-releases").is_dir()):
             raise ValueError("release pin requires a fresh managed Codex launch")
-    if not (home / "tixology-releases").is_dir() or env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
+    if env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"):
+        return original
+    staged = (home / "tixology-releases").is_dir()
+    if not staged and not (home / "plugins/cache/tixology/agent-turn").is_dir():
         return original
     eligible, exact, interactive = mode(command[1:])
     if not exact and (not eligible or env.get(REFERENCE)):
         return original
-    registry = registry or release_registry()
-    receipt = registry.session_receipt(home, exact) if exact else None
+    registry = (registry or release_registry()) if staged else None
+    receipt = registry.session_receipt(home, exact) if registry and exact else None
     if receipt and not eligible:
         raise ValueError("use the recorded Codex release without configuration overrides for exact resume")
     if not eligible:
@@ -252,12 +255,14 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
     if pinned and pin is not None:
         raise ValueError("release pin conflicts with the configured marketplace")
     if pinned and not receipt:
-        if not exact and allow_fresh:
+        if staged and not exact and allow_fresh:
             print("tix: Hold staged Codex release: operator marketplace pin, customized source, or disabled plugin.",
                   file=sys.stderr)
         return original
-    result = Launch([command[0], *hold_options, *command[1:]], child_env, home, flags=hold_options)
-    if (exact and not receipt) or not (exact or allow_fresh):
+    local = ("--no-daemon",) if interactive and "--no-daemon" not in command else ()
+    fallback = (*hold_options, *local) if hold_options else ()
+    result = Launch([command[0], *fallback, *command[1:]], child_env, home, flags=fallback)
+    if not registry or (exact and not receipt) or not (exact or allow_fresh):
         return result
     follow = bool(receipt and not pinned and env.get("TIXOLOGY_CODEX_PIN") != "1" and allow_fresh)
     while True:
@@ -273,7 +278,6 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
                 if receipt:
                     raise ValueError("the recorded Codex release is unavailable")
                 return result
-            local = ("--no-daemon",) if interactive and "--no-daemon" not in command else ()
             flags = (*hold_options, *selection.options, *local)
             reviewed = Launch([command[0], *flags, *command[1:]],
                               {**child_env, HOST_VERSION: host_version, "PYTHONDONTWRITEBYTECODE": "1"},
