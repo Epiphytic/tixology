@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Project, nonce, pubkey};
+use common::{Project, assert_loopback, nonce, pubkey};
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tixology_identity::hid_audit::{EditTarget, RequestProof, RootPin, verify_ticket_title_edit};
@@ -9,6 +9,7 @@ use tixology_identity::hid_audit::{EditTarget, RequestProof, RootPin, verify_tic
 fn signed_title_edit_distinguishes_human_actor_and_daemon_retry() {
     let project = Project::new();
     let (origin, project_id) = project.0.split_once("/projects/").unwrap();
+    assert_loopback(origin);
     let root_signer = pubkey(1);
     let human = pubkey(2);
     let daemon = pubkey(3);
@@ -16,6 +17,17 @@ fn signed_title_edit_distinguishes_human_actor_and_daemon_retry() {
         origin,
         project: project_id,
         grant_id: "root-task",
+        branch: "/task/",
+        actions: &[
+            "read",
+            "write",
+            "claim",
+            "suggest",
+            "approve",
+            "secrets-manage",
+        ],
+        expires_at: None,
+        delegable: true,
         principal: &root_signer,
         represented_human: &human,
     };
@@ -110,6 +122,34 @@ fn signed_title_edit_distinguishes_human_actor_and_daemon_retry() {
     assert!(verify_ticket_title_edit(&root, &outside, &chain, &request).is_err());
     assert!(verify_ticket_title_edit(&root, &target, &chain[..1], &request).is_err());
     let fake_human = pubkey(4);
+    for wrong_pin in [
+        RootPin {
+            origin: "http://127.0.0.1:1",
+            ..root
+        },
+        RootPin {
+            project: "another-project",
+            ..root
+        },
+        RootPin {
+            branch: "/task/other/",
+            ..root
+        },
+        RootPin {
+            actions: &["read"],
+            ..root
+        },
+        RootPin {
+            expires_at: Some(request.observed_at),
+            ..root
+        },
+        RootPin {
+            delegable: false,
+            ..root
+        },
+    ] {
+        assert!(verify_ticket_title_edit(&wrong_pin, &target, &chain, &request).is_err());
+    }
     let wrong_human = RootPin {
         represented_human: &fake_human,
         ..root
@@ -205,12 +245,24 @@ fn signed_title_edit_distinguishes_human_actor_and_daemon_retry() {
 fn a_human_who_holds_the_root_can_delegate_without_self_issuing() {
     let project = Project::new();
     let (origin, project_id) = project.0.split_once("/projects/").unwrap();
+    assert_loopback(origin);
     let human = pubkey(1);
     let device = pubkey(2);
     let root = RootPin {
         origin,
         project: project_id,
         grant_id: "root-task",
+        branch: "/task/",
+        actions: &[
+            "read",
+            "write",
+            "claim",
+            "suggest",
+            "approve",
+            "secrets-manage",
+        ],
+        expires_at: None,
+        delegable: true,
         principal: &human,
         represented_human: &human,
     };

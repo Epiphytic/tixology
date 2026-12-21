@@ -2,7 +2,7 @@
 
 A HID signs an edit with its own device key. A direct edit uses the human’s
 signing key through the human-controlled signer. Review starts with an
-independently established origin, project, task-root grant and principal,
+independently established origin, project, task-root grant and its principal, branch, actions, expiry and delegation flag,
 represented human public key, and the ticket’s canonical path and ID.
 The human’s private key stays in the signing environment. The audit verifier
 takes no private keys and does not sign or send requests.
@@ -13,7 +13,8 @@ The Rust API `tixology_identity::hid_audit::verify_ticket_title_edit` accepts
 a trusted root and ticket target, original signed grant issuance requests
 in parent-to-child order, and the captured signed edit request. Each capture
 contains the original Authorization header, exact body bytes as UTF-8, and
-the observation time recorded by the trusted capture path. Supply the
+a server-side receive time recorded through a trusted capture path. Never use
+a timestamp provided by the requesting device. Supply the
 authoritative ticket path from the project. A path entered by the requesting
 agent provides no trustworthy scope evidence.
 
@@ -48,7 +49,8 @@ lack a server-signed audit receipt that binds the actor, event ID, outcome,
 and server-selected grant. The verified intent proves request signatures
 and the presented chain. The authenticated HTTP exchange and readback support
 the observed outcome. An independent offline reviewer cannot infer acceptance
-or current grant validity from the signed requests alone.
+or current grant validity from the signed requests alone. The verifier cannot
+check server-side grant or signing-key revocations offline.
 
 Preserve failed-authentication and permission-denied outcomes separately
 from successful edits. After a connection loss or conflict, check the ticket

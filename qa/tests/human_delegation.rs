@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Project, nonce, pubkey};
+use common::{Project, assert_loopback, nonce, pubkey};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -317,13 +317,4 @@ fn revocation_is_independent_per_origin() {
     read_inside(&second, DESKTOP, 200);
     second.check(HUMAN, "POST", "/grants/desktop/revoke", None, 200);
     read_inside(&second, DESKTOP, 404);
-}
-
-fn assert_loopback(origin: &str) {
-    assert!(
-        origin
-            .strip_prefix("http://127.0.0.1:")
-            .is_some_and(|port| port.parse::<u16>().is_ok()),
-        "use a disposable loopback HTTP origin"
-    );
 }

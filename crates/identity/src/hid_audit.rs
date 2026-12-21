@@ -9,6 +9,10 @@ pub struct RootPin<'a> {
     pub origin: &'a str,
     pub project: &'a str,
     pub grant_id: &'a str,
+    pub branch: &'a str,
+    pub actions: &'a [&'a str],
+    pub expires_at: Option<i64>,
+    pub delegable: bool,
     pub principal: &'a str,
     pub represented_human: &'a str,
 }
@@ -19,7 +23,8 @@ pub struct EditTarget<'a> {
     pub canonical_path: &'a str,
 }
 
-/// Exact request bytes and the observation time from the trusted capture path.
+/// Exact request bytes and server-side receive time from a trusted capture path.
+/// Never substitute a timestamp reported by the requesting device.
 /// Store privately. The authorization header may still be accepted online.
 pub struct RequestProof {
     pub authorization: String,
@@ -141,13 +146,22 @@ pub fn verify_ticket_title_edit(
         .map_err(|_| Error::Target)?;
     let verified_edit = check_signature(edit, &url, "PATCH")?;
     let mut holder = root.principal.to_owned();
-    let mut actions = TASK_ACTIONS
+    if !task_path(root.branch)
+        || root.actions.is_empty()
+        || root.actions.iter().enumerate().any(|(index, action)| {
+            !TASK_ACTIONS.contains(action) || root.actions[..index].contains(action)
+        })
+    {
+        return Err(Error::Grant);
+    }
+    let mut actions = root
+        .actions
         .iter()
         .map(|action| (*action).to_owned())
         .collect::<Vec<_>>();
-    let mut can_delegate = true;
-    let mut scope = "/task/".to_owned();
-    let mut expiry = None;
+    let mut can_delegate = root.delegable;
+    let mut scope = root.branch.to_owned();
+    let mut expiry = root.expires_at;
     let mut grant_ids = vec![root.grant_id.to_owned()];
     let mut grant_event_ids = Vec::with_capacity(lineage.len());
     let mut previous_observation = None;
@@ -170,9 +184,13 @@ pub fn verify_ticket_title_edit(
             || !child.branch.starts_with(&scope)
             || child.tree.as_deref().is_some_and(|tree| tree != "task")
             || child.actions.is_empty()
-            || child.actions.iter().enumerate().any(|(index, action)| {
-                !actions.contains(action) || child.actions[..index].contains(action)
-            })
+            || child
+                .actions
+                .iter()
+                .enumerate()
+                .any(|(action_index, action)| {
+                    !actions.contains(action) || child.actions[..action_index].contains(action)
+                })
             || child_expiry.is_some_and(|until| proof.observed_at >= until)
             || expiry
                 .zip(child_expiry)
