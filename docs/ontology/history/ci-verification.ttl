@@ -1090,7 +1090,9 @@ tx:history tx:includes tx:phase147GateConformanceChange .
 
 tx:phase147GateConformanceChange a tx:PullRequest ;
     rdfs:label "fix(qa): isolate two-host gate tests and restore historical schemas" ;
-    tx:number 618 ; tx:state "open" ;
+    tx:number 618 ; tx:state "merged" ;
+    tx:mergeCommit commit:dceb4437b1454047513272a1b1f68d66ed074cbd ;
+    tx:mergedAt "2026-12-21T09:46:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/618> ;
     tx:workItem "phase-147-conformance" ;
     tx:follows tx:phaseRelease1470, tx:privateHumanLinksChange ;

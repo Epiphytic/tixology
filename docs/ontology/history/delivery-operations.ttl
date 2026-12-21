@@ -4430,3 +4430,19 @@ tx:phaseRelease1470 a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50760428812>,
         <https://github.com/Epiphytic/tixology/blob/a8be8a259a5966bdb191c733fb6c37934d08e713/releases/v1.47.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.46.0...7ec0e387c5e7e8791ad67569f4353bbf2ba8086c> .
+
+tx:history tx:includes tx:phaseRelease1470AfterConformanceRepair .
+
+tx:phaseRelease1470AfterConformanceRepair a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.47.0" ;
+    tx:number 619 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/619> ;
+    tx:supersedes tx:phaseRelease1470 ;
+    tx:follows tx:phase147GateConformanceChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "The first v1.47.0 release run failed before tagging. Refresh the comparison and notes to include the first candidate and the schema replay and human gate conformance repair. Reconcile PR 618 and link the replacement candidate to the release contract." ;
+    tx:verification "Prepare phase release run 50773365171 succeeded at dceb4437. At 1b1f0cd5 phase.validate returned v1.47.0 and PR 619. The notes match all 19 first-parent commits since v1.46.0 through dceb4437." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50761098955>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50773365171>,
+        <https://github.com/Epiphytic/tixology/blob/1b1f0cd51eaf89015677a5f626cea0e8df54127e/releases/v1.47.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.46.0...dceb4437b1454047513272a1b1f68d66ed074cbd> .
