@@ -681,6 +681,12 @@ ordinary queue, continue with the last displayed task path and the same
 filters. Use .path for the ordinary array or .tasks[].task.path with --explain.
   tix ready --limit 10 --after /task/example/
 
+Stage queues require a workflow-role-preview server and --phase ID.
+  tix ready --stage build --phase release
+On a standard server, inspect the phase or list its readable tickets.
+  tix phase status release
+  tix list --phase release --json
+
 Select by the local platform or supply explicit public labels.
   tix ready --discover-worker-capabilities
   tix ready --worker-capabilities '{"host.os":"macos"}'

@@ -292,3 +292,23 @@ fn ux_ready_why_and_phase_help_describe_distinct_output_and_paging() {
         }
     }
 }
+
+#[test]
+fn ux_stage_help_explains_preview_requirement_and_standard_phase_reads() {
+    let missing = Options::try_parse_from(["tix", "ready", "--stage", "build"])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(missing.contains("--phase"));
+    let help = Options::try_parse_from(["tix", "ready", "--help"])
+        .err()
+        .unwrap()
+        .to_string();
+    for hint in [
+        "workflow-role-preview",
+        "tix phase status release",
+        "tix list --phase release --json",
+    ] {
+        assert!(help.contains(hint), "missing {hint}");
+    }
+}
