@@ -647,3 +647,44 @@ fn other_simulator_identity_never_receives_budget_traffic() {
     assert_eq!(ledger.status(1).unwrap().active, 0);
     assert_eq!((sim.creates, sim.deletes), (0, 0));
 }
+
+#[test]
+fn initialization_refuses_old_sidecars_without_consuming_the_database_path() {
+    let (root, db) = test_db();
+    let policy = policy();
+    let sidecar = db.with_extension("db-wal");
+    std::fs::write(&sidecar, b"unclaimed WAL").unwrap();
+    assert!(matches!(
+        BudgetLedger::create(&db, &policy),
+        Err(BudgetError::Storage)
+    ));
+    assert!(!db.exists());
+    assert_eq!(std::fs::read(&sidecar).unwrap(), b"unclaimed WAL");
+    std::fs::remove_file(sidecar).unwrap();
+
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            start.wait();
+            BudgetLedger::create(&db, &policy).is_ok()
+        });
+        start.wait();
+        let second = BudgetLedger::create(&db, &policy).is_ok();
+        assert_ne!(first.join().unwrap(), second);
+    });
+    assert_eq!(
+        BudgetLedger::open(&db, &policy)
+            .unwrap()
+            .status(1)
+            .unwrap()
+            .active,
+        0
+    );
+    assert!(std::fs::read_dir(root.path()).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".budget-init-")
+    }));
+}

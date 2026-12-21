@@ -13,5 +13,4 @@ rusqlite = { version = "0.40", features = ["bundled"] }
 libc = "0.2"
 thiserror = "2"
 tixology-identity = { path = "../identity", default-features = false }
-[dev-dependencies]
 tempfile = "3"

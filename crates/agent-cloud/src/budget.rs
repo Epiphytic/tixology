@@ -2,13 +2,13 @@
 //!
 //! A ledger retains its terminal tokens as replay tombstones. Each ledger can
 //! admit at most 16,384 distinct tokens and stores at most 16 MiB of state.
-//! An interrupted initial creation leaves an unusable path for operator
-//! inspection instead of silently initializing over possible prior state.
+//! Initial SQLite state is built privately and published without replacing
+//! an existing ledger or inheriting sidecars from another database.
 
 use std::{
     collections::BTreeMap,
     fs::{self, File, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -295,14 +295,24 @@ impl BudgetLedger {
     pub fn create(path: &Path, policy: &BudgetPolicy) -> Result<Self> {
         let digest = policy.digest()?;
         check_path(path)?;
-        OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(path)
+        let parent = path.parent().ok_or(BudgetError::Storage)?;
+        let name = path.file_name().ok_or(BudgetError::Storage)?;
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut sidecar = name.to_owned();
+            sidecar.push(suffix);
+            match parent.join(sidecar).symlink_metadata() {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                _ => return Err(BudgetError::Storage),
+            }
+        }
+        let staging_dir = tempfile::Builder::new()
+            .prefix(".budget-init-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(parent)
             .map_err(|_| BudgetError::Storage)?;
-        let mut ledger = Self::connect(path, policy)?;
+        let staging = tempfile::NamedTempFile::new_in(staging_dir.path())
+            .map_err(|_| BudgetError::Storage)?;
+        let mut ledger = Self::connect(staging.path(), policy)?;
         ledger
             .connection
             .pragma_update(None, "journal_mode", "WAL")
@@ -323,7 +333,28 @@ impl BudgetLedger {
         )
         .map_err(storage)?;
         tx.commit().map_err(storage)?;
-        Ok(ledger)
+        let checkpoint_busy: i32 = ledger
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(storage)?;
+        if checkpoint_busy != 0 {
+            return Err(BudgetError::Busy);
+        }
+        ledger
+            .connection
+            .close()
+            .map_err(|(_, error)| storage(error))?;
+        staging
+            .as_file()
+            .sync_all()
+            .map_err(|_| BudgetError::Storage)?;
+        staging
+            .persist_noclobber(path)
+            .map_err(|_| BudgetError::Storage)?;
+        File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| BudgetError::Storage)?;
+        Self::open(path, policy)
     }
 
     pub fn open(path: &Path, policy: &BudgetPolicy) -> Result<Self> {
