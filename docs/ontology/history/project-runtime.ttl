@@ -1311,3 +1311,22 @@ tx:reserveSimulatorSettlementSpace a tx:Decision ;
     tx:affects tx:managedSimulatorBudget ;
     rdfs:comment "A reservation can grow when the instance identifier and final costs arrive. Check the largest remaining serialized state at admission so an accepted launch can still settle at the storage limit." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/addb52c468316a31c50394741e76a2d51173ffda/crates/agent-cloud/src/budget.rs> .
+
+tx:history tx:includes tx:instanceSimulatorChange .
+
+tx:instanceSimulatorChange a tx:Change ;
+    rdfs:label "Simulate signed instance operations and reconcile delayed effects" ;
+    tx:workItem "plan-e7b581e463333c594771ddefc074a9b56e9ef04649b5a5a8c7d060302e50e3ee" ;
+    tx:follows tx:elasticGuestControlsChange ;
+    tx:verification "The 26 agent-cloud tests, provider tests and Clippy passed. The release profile profile_32_signed_simulator_lifecycles completed 32 signed offline lifecycles in 7.710 seconds." ;
+    tx:affects tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:managedCloudInstances, tx:managedCapacityProviders, tx:repositoryOntologies ;
+    rdfs:comment "Add a private SQLite transport for offline cloud instance operations. Check the committed provider operation and budget before dispatch. Add delayed creation, cancellation and lost reply scenarios and update both graphs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-cloud/tests/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-provider/src/store.rs> .
+
+tx:distinguishSimulatorDispatchAndSettlement a tx:Decision ;
+    rdfs:label "Reconcile previously accepted operations after admission stops" ;
+    tx:recordedIn tx:instanceSimulatorChange ;
+    tx:affects tx:managedInstanceSimulator, tx:managedSimulatorBudget ;
+    rdfs:comment "Stopping dispatch cannot establish whether a previously queued request ran. Preserve the accepted token and distinguish durable cancellation from an instance that arrived late. Keep the latter visible for drain and exact cleanup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5249f9178dcf8c23e0e1794839ed9a417827909c/crates/agent-cloud/src/simulator.rs> .

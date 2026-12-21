@@ -664,7 +664,21 @@ tx:managedGuestBootstrap a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-bootstrap/tests/bootstrap.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-bootstrap/tests/cli.rs> .
 
+tx:managedInstanceSimulator a tx:Capability ;
+    rdfs:label "Exercise signed instance operations through a private SQLite simulator" ;
+    tx:partOf tx:managedCloudInstances ;
+    rdfs:seeAlso tx:managedSimulatorBudget, tx:managedGuestBootstrap, tx:managedCapacityProviders ;
+    rdfs:comment "Use a dedicated local access key with matching provider and budget ledgers. Bind the store to the provider incarnation and the original budget database. Require the exact pending signed create and matching spend reservation before dispatch. Accept enrolled use only for the same resource under a current, uncancelled allocation in use. Refuse resize." ;
+    rdfs:comment "Persist a delayed create or lost create or delete reply for offline recovery tests. Reconcile by exact token after restart. A kill switch blocks new dispatch while previously accepted operations can still settle. Confirming cancellation in the simulator prevents a queued delivery. Reconcile any instance already created and require its exact drained identity and an authorized deletion or matching sweep operation before removal." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/simulator/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/operations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/simulator.rs> .
+
 tx:managedSimulatorBudget a tx:Capability ;
+    rdfs:seeAlso tx:managedInstanceSimulator ;
     rdfs:label "Limit simulated launches and reconcile expired instances" ;
     tx:partOf tx:managedCloudInstances ;
     rdfs:comment "Initialize SQLite in private staging, checkpoint and sync before publication, reject existing database sidecars and never overwrite an existing ledger. Retain terminal tokens for replay checks. Limit each ledger to 16,384 distinct tokens and 16 MiB of serialized state. Before admission reserve space for maximum remaining instance identifiers, timestamps and cost settlements." ;
@@ -678,6 +692,7 @@ tx:managedSimulatorBudget a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/budget.rs> .
 
 tx:managedCloudInstances a tx:Capability ;
+    rdfs:seeAlso tx:managedInstanceSimulator ;
     rdfs:seeAlso tx:managedSimulatorBudget, tx:managedGuestBootstrap ;
     rdfs:comment "Cloud reservation rejects a size outside the approved machine set. If a caller reserves directly through the ledger, provisioning still rejects that size before dispatch. The unused reservation remains cancellable." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/provider-conformance/tests/matrix/optional.rs> ;
