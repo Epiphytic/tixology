@@ -247,15 +247,57 @@ impl Record {
 }
 
 impl Registry {
+    fn drain_reasons(
+        &self,
+        limits: PlacementLimits,
+        now: u64,
+    ) -> Result<BTreeMap<String, RecycleReason>> {
+        let mut reasons = BTreeMap::new();
+        let mut healthy = Vec::new();
+        for (id, record) in &self.placement.records {
+            if let Some(reason) = record.drain.or_else(|| record.hard_limit(limits, now)) {
+                reasons.insert(id.clone(), reason);
+            } else if !quarantined(self, id) {
+                healthy.push((
+                    busy_mask(self, id)? != 0,
+                    record.idle_since,
+                    record.created,
+                    id,
+                ));
+            }
+        }
+        healthy.sort_unstable();
+        let mut staying = healthy.len();
+        for (busy, idle_since, _, id) in healthy {
+            let reason = if staying > usize::from(limits.max_warm) {
+                Some(RecycleReason::Scale)
+            } else if staying > usize::from(limits.min_warm)
+                && !busy
+                && idle_since.is_some_and(|idle| now - idle >= limits.max_idle_ms)
+            {
+                Some(RecycleReason::IdleLimit)
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                staying -= 1;
+                reasons.insert(id.clone(), reason);
+            }
+        }
+        Ok(reasons)
+    }
+
     fn warm_choice(
         &self,
         request: &PlacementRequest,
         limits: PlacementLimits,
         now: u64,
+        host: Option<&str>,
     ) -> Result<Option<(PlacementChoice, bool)>> {
         if limits.max_warm == 0 {
             return Ok(None);
         }
+        let excluded = self.drain_reasons(limits, now)?;
         let mut best = None;
         for (id, record) in &self.placement.records {
             let env = self.environments.get(id).ok_or(Error::Storage)?;
@@ -263,8 +305,8 @@ impl Registry {
                 || env.retired
                 || record.profile.mode != request.mode
                 || !record.profile.resources.satisfies(request.resources)
-                || record.drain.is_some()
-                || record.hard_limit(limits, now).is_some()
+                || host.is_some_and(|host| host != record.profile.host)
+                || excluded.contains_key(id)
                 || quarantined(self, id)
                 || self.consumed_vms.contains(id)
             {
@@ -386,6 +428,30 @@ impl Ledger {
         offers: &[PlacementOffer],
         now: u64,
     ) -> Result<PlacementPlan> {
+        self.plan_placement_filtered(request, offers, now, None)
+    }
+
+    /// Constrain preview to the pool's enrolled host before comparing ranks.
+    pub fn plan_placement_on_host(
+        &self,
+        request: &PlacementRequest,
+        offers: &[PlacementOffer],
+        now: u64,
+        host: &str,
+    ) -> Result<PlacementPlan> {
+        if !id(host) {
+            return Err(Error::Invalid);
+        }
+        self.plan_placement_filtered(request, offers, now, Some(host))
+    }
+
+    fn plan_placement_filtered(
+        &self,
+        request: &PlacementRequest,
+        offers: &[PlacementOffer],
+        now: u64,
+        host: Option<&str>,
+    ) -> Result<PlacementPlan> {
         if request.compatibility.project != self.policy.project
             || request.mode == EnvironmentUse::Legacy
             || !request.resources.valid()
@@ -406,7 +472,7 @@ impl Ledger {
             return Ok(result(None, PlacementReason::Disabled, false));
         }
         if let Some((choice @ PlacementChoice::Warm { reason, .. }, hit)) =
-            data.warm_choice(request, limits, now)?
+            data.warm_choice(request, limits, now, host)?
         {
             return Ok(result(Some(choice), reason, hit));
         }
@@ -417,6 +483,7 @@ impl Ledger {
             .iter()
             .filter(|offer| {
                 id(&offer.host)
+                    && host.is_none_or(|host| host == offer.host)
                     && offer.compatibility == request.compatibility
                     && offer.mode == request.mode
                     && offer.resources.satisfies(request.resources)
@@ -491,7 +558,7 @@ impl Ledger {
                 return Ok(lease.clone());
             }
             let (live, cache_hit) = data
-                .warm_choice(request, limits, now)?
+                .warm_choice(request, limits, now, Some(host))?
                 .ok_or(Error::Capacity)?;
             if live != *choice {
                 return Err(Error::State);
@@ -565,61 +632,34 @@ impl Ledger {
     pub fn reconcile_placement(&mut self, now: u64) -> Result<Vec<PlacementDrain>> {
         self.mutate_environments(|_, data, _| {
             let limits = data.placement.policy(now)?;
-            let mut ids = data.placement.records.keys().cloned().collect::<Vec<_>>();
-            let occupancy = ids
-                .iter()
-                .map(|id| Ok((id.clone(), busy_mask(data, id)?)))
-                .collect::<Result<BTreeMap<_, _>>>()?;
-            ids.sort_by_key(|id| {
-                (
-                    occupancy[id] != 0,
-                    data.placement.records[id].created,
-                    id.clone(),
-                )
-            });
-            let record_count = data
+            let observed = data
                 .placement
                 .records
-                .values()
-                .filter(|row| row.drain.is_none())
-                .count();
-            let mut staying = record_count;
-            let mut result = Vec::new();
-            for id in ids {
-                let drained = occupancy[&id] == 0;
-                let record = data.placement.records.get_mut(&id).ok_or(Error::Storage)?;
-                if drained {
+                .keys()
+                .map(|id| Ok((id.clone(), busy_mask(data, id)? == 0)))
+                .collect::<Result<BTreeMap<_, _>>>()?;
+            for (id, drained) in &observed {
+                let record = data.placement.records.get_mut(id).ok_or(Error::Storage)?;
+                if *drained {
                     record.idle_since.get_or_insert(now);
                 } else {
                     record.idle_since = None;
                 }
-                if record.drain.is_none() {
-                    record.drain = record.hard_limit(limits, now).or_else(|| {
-                        if staying > usize::from(limits.max_warm) {
-                            Some(RecycleReason::Scale)
-                        } else if staying > usize::from(limits.min_warm)
-                            && record
-                                .idle_since
-                                .is_some_and(|idle| now - idle >= limits.max_idle_ms)
-                        {
-                            Some(RecycleReason::IdleLimit)
-                        } else {
-                            None
-                        }
-                    });
-                    if record.drain.is_some() {
-                        staying -= 1;
-                    }
-                }
-                if let Some(reason) = record.drain {
-                    let generation = data.environments.get(&id).ok_or(Error::Storage)?.generation;
-                    result.push(PlacementDrain {
-                        environment: id,
-                        generation,
-                        reason,
-                        drained,
-                    });
-                }
+            }
+            let mut result = Vec::new();
+            for (id, reason) in data.drain_reasons(limits, now)? {
+                let generation = data.environments.get(&id).ok_or(Error::Storage)?.generation;
+                data.placement
+                    .records
+                    .get_mut(&id)
+                    .ok_or(Error::Storage)?
+                    .drain = Some(reason);
+                result.push(PlacementDrain {
+                    drained: observed[&id],
+                    environment: id,
+                    generation,
+                    reason,
+                });
             }
             data.placement.clock = now;
             Ok(result)
@@ -684,7 +724,8 @@ impl Ledger {
             cache_hits: data.placement.cache_hits,
             ..PlacementStatus::default()
         };
-        for (id, record) in &data.placement.records {
+        let drains = data.drain_reasons(limits, now)?;
+        for id in data.placement.records.keys() {
             let env = data.environments.get(id).ok_or(Error::Storage)?;
             let busy = busy_mask(&data, id)?.count_ones();
             status.busy_slots += busy;
@@ -700,11 +741,7 @@ impl Ledger {
                             .is_some_and(|custody| custody.started)
                 })
                 .count() as u32;
-            if limits.max_warm == 0
-                || record.drain.is_some()
-                || record.hard_limit(limits, now).is_some()
-                || quarantined(&data, id)
-            {
+            if drains.contains_key(id) || quarantined(&data, id) {
                 status.draining += 1;
             } else if !data.consumed_vms.contains(id) {
                 status.warm += 1;
