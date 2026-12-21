@@ -4455,7 +4455,9 @@ tx:history tx:includes tx:workerProfileCleanupDiagnosticChange .
 
 tx:workerProfileCleanupDiagnosticChange a tx:PullRequest ;
     rdfs:label "fix(cli): recognize scoped worker credential cleanup errors" ;
-    tx:number 620 ; tx:state "open" ;
+    tx:number 620 ; tx:state "merged" ;
+    tx:mergeCommit commit:5945b57aa252f944fbdc2776a5615ce210a66f8d ;
+    tx:mergedAt "2026-12-21T12:03:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/620> ;
     tx:workItem "ux-keychain-profile-diagnostics" ;
     tx:follows tx:workerCleanupReasonCompatibilityChange, tx:phaseRelease1470AfterConformanceRepair ;
@@ -4464,3 +4466,17 @@ tx:workerProfileCleanupDiagnosticChange a tx:PullRequest ;
     tx:verification "The CLI run passed 336 tests with 21 ignored. Clippy passed. The regression cleanup_classifies_only_matching_worker_removal_profile_errors covers Keychain denial, unavailable Secret Service, other profiles, extra private text, inspection and lease removal." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/4b0dcc69a51c9751dea8c1c031cdf5e93ffc2db0/crates/cli/src/keystore.rs>,
         <https://github.com/Epiphytic/tixology/blob/4b0dcc69a51c9751dea8c1c031cdf5e93ffc2db0/crates/cli/src/lifecycle/cleanup.rs> .
+
+tx:history tx:includes tx:phaseRelease1471 .
+
+tx:phaseRelease1471 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.47.1" ;
+    tx:number 621 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/621> ;
+    tx:follows tx:phaseRelease1470AfterConformanceRepair, tx:workerProfileCleanupDiagnosticChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.47.1 patch candidate for scoped worker credential cleanup diagnostics. Reconcile the merge of PR 620 and link the generated notes to the release contract." ;
+    tx:verification "Prepare phase release run 50796441095 succeeded at 5945b57a. At 37b8625b phase.validate returned v1.47.1 and PR 621. The notes match the single first-parent commit since v1.47.0." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50796441095>,
+        <https://github.com/Epiphytic/tixology/blob/37b8625b32be486c6fe2259c4276106171cd4a70/releases/v1.47.1.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.47.0...5945b57aa252f944fbdc2776a5615ce210a66f8d> .
