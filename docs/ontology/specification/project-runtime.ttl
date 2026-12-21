@@ -667,6 +667,8 @@ tx:managedGuestBootstrap a tx:Capability ;
 tx:managedSimulatorBudget a tx:Capability ;
     rdfs:label "Limit simulated launches and reconcile expired instances" ;
     tx:partOf tx:managedCloudInstances ;
+    rdfs:comment "Initialize SQLite in private staging, checkpoint and sync before publication, reject existing database sidecars and never overwrite an existing ledger. Retain terminal tokens for replay checks. Limit each ledger to 16,384 distinct tokens and 16 MiB of serialized state. Before admission reserve space for maximum remaining instance identifiers, timestamps and cost settlements." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/budget.rs> ;
     rdfs:comment "Use a durable SQLite ledger for the dev-simulator account with egress disabled and resizing forbidden. Require the pinned owner and policy. Enforce concurrent capacity, daily infrastructure and model budgets, a per-launch model limit and a kill switch before launch. Activity can refresh the idle deadline only within the absolute lifetime." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/README.md#qualify-a-development-worker-without-a-provider-account> ;
     rdfs:comment "Check the simulator adapter policy digest before launch or sweep. Keep the provisioner separate from each guest key. Reserve both costs before dispatch and recheck limits, expiry and the kill switch at dispatch. Reconcile an existing token without issuing a second create. Carry unsettled costs across UTC midnight and accept actual costs only after terminal evidence. Preserve late overages." ;
