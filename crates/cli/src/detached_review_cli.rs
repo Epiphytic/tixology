@@ -19,29 +19,43 @@ pub(crate) enum Command {
         operation_id: Option<String>,
     },
     /// Complete an independently accepted detached handoff
-    Closeout(Closeout),
+    Closeout(CloseoutArgs),
 }
 
 #[derive(Args)]
-pub(crate) struct Closeout {
+pub(crate) struct CloseoutArgs {
     id: String,
+    /// Verify the reviewed commit is an ancestor of this local Git ref or has its exact tree.
+    /// Choose a trusted integration ref (e.g. origin/main). Retry with the same commit.
+    #[arg(long, value_name = "REF")]
+    landed: Option<String>,
     /// Exact accepted handoff operation ID from review inspect
-    #[arg(long)]
-    handoff_operation_id: String,
+    #[arg(required_unless_present = "landed", conflicts_with = "landed", long)]
+    handoff_operation_id: Option<String>,
     /// Distinct operation ID retained for signed receipt readback
-    #[arg(long)]
-    operation_id: String,
+    #[arg(required_unless_present = "landed", conflicts_with = "landed", long)]
+    operation_id: Option<String>,
     /// Exact accepted and effective work revision
-    #[arg(long, value_parser = clap::value_parser!(i64).range(1..=9_007_199_254_740_991))]
-    revision: i64,
+    #[arg(required_unless_present = "landed", conflicts_with = "landed", long, value_parser = clap::value_parser!(i64).range(1..=9_007_199_254_740_991))]
+    revision: Option<i64>,
     /// Exact reviewed artifact commit
-    #[arg(long, value_parser = commit)]
-    artifact_head: String,
+    #[arg(required_unless_present = "landed", conflicts_with = "landed", long, value_parser = commit)]
+    artifact_head: Option<String>,
     /// Commit containing the reviewed work
-    #[arg(long, value_parser = commit)]
-    merge_commit: String,
+    #[arg(required_unless_present = "landed", conflicts_with = "landed", long, value_parser = commit)]
+    merge_commit: Option<String>,
     /// Evidence that the accepted work landed
-    #[arg(long)]
+    #[arg(required_unless_present = "landed", conflicts_with = "landed", long)]
+    evidence: Option<String>,
+}
+
+struct Closeout {
+    id: String,
+    handoff_operation_id: String,
+    operation_id: String,
+    revision: i64,
+    artifact_head: String,
+    merge_commit: String,
     evidence: String,
 }
 
@@ -81,7 +95,30 @@ impl Command {
                 let actor = credentials
                     .working_principal(project)
                     .map_err(input_error)?;
-                args.close(&actor, send)?
+                validate_id(&args.id).map_err(input_error)?;
+                let missing = || input_error("specify --landed REF or all manual closeout flags");
+                if let Some(reference) = args.landed {
+                    let current = send(get(format!("/tasks/{}/detached-review", args.id)))?.ok()?;
+                    let resolved = Closeout::landed(
+                        &args.id,
+                        &reference,
+                        &current,
+                        std::path::Path::new("."),
+                    )?;
+                    resolved.validate()?;
+                    resolved.close_current(&actor, current, send)?
+                } else {
+                    Closeout {
+                        id: args.id,
+                        handoff_operation_id: args.handoff_operation_id.ok_or_else(missing)?,
+                        operation_id: args.operation_id.ok_or_else(missing)?,
+                        revision: args.revision.ok_or_else(missing)?,
+                        artifact_head: args.artifact_head.ok_or_else(missing)?,
+                        merge_commit: args.merge_commit.ok_or_else(missing)?,
+                        evidence: args.evidence.ok_or_else(missing)?,
+                    }
+                    .close(&actor, send)?
+                }
             }
         };
         print(&value)
@@ -89,6 +126,89 @@ impl Command {
 }
 
 impl Closeout {
+    fn landed(
+        id: &str,
+        reference: &str,
+        review: &Value,
+        repo: &std::path::Path,
+    ) -> Result<Self, CliError> {
+        use sha2::{Digest, Sha256};
+        let invalid = || {
+            input_error(
+                "inspect the accepted handoff and its exact revision with tix review inspect",
+            )
+        };
+        let revision = review["revision"]
+            .as_i64()
+            .filter(|r| (1..=9_007_199_254_740_991).contains(r))
+            .ok_or_else(invalid)?;
+        let handoff = review["handoff_operation_id"]
+            .as_str()
+            .ok_or_else(invalid)?;
+        let artifact =
+            commit(review["artifact_head"].as_str().ok_or_else(invalid)?).map_err(input_error)?;
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .current_dir(repo)
+                .env("GIT_NO_REPLACE_OBJECTS", "1")
+                .env("GIT_NO_LAZY_FETCH", "1")
+                .env("GIT_GRAFT_FILE", "/dev/null")
+                .args(["-c", "advice.graftFileDeprecated=false"])
+                .args(args)
+                .output()
+                .map_err(|_| input_error("cannot run local Git for landing verification"))
+        };
+        let resolve = |spec: &str| {
+            let out = git(&["rev-parse", "--verify", "--end-of-options", spec])?;
+            if !out.status.success() || !out.stderr.is_empty() {
+                return Err(input_error(
+                    "fetch the reviewed commit and specify an unambiguous local landing ref",
+                ));
+            }
+            commit(String::from_utf8_lossy(&out.stdout).trim()).map_err(input_error)
+        };
+        if reference.trim().is_empty() || resolve(&format!("{artifact}^{{commit}}"))? != artifact {
+            return Err(invalid());
+        }
+        let landing = resolve(&format!("{reference}^{{commit}}"))?;
+        // Prefer the tree proof so deepening a shallow checkout cannot change retry evidence.
+        let relation = if resolve(&format!("{artifact}^{{tree}}"))?
+            == resolve(&format!("{landing}^{{tree}}"))?
+        {
+            "identical tree"
+        } else if git(&["merge-base", "--is-ancestor", &artifact, &landing])?
+            .status
+            .success()
+        {
+            "ancestor"
+        } else {
+            return Err(input_error(
+                "cannot verify landing by ancestry or exact tree equality",
+            ));
+        };
+        let digest = Sha256::digest(
+            json!([
+                "landed-v1",
+                id,
+                handoff,
+                revision,
+                artifact,
+                landing,
+                relation
+            ])
+            .to_string(),
+        );
+        Ok(Self {
+            id: id.into(),
+            handoff_operation_id: handoff.into(),
+            revision,
+            operation_id: hex::encode(digest),
+            evidence: format!("Local Git verified {artifact} at {landing} ({relation})"),
+            artifact_head: artifact,
+            merge_commit: landing,
+        })
+    }
+
     fn validate(&self) -> Result<(), CliError> {
         for id in [&self.id, &self.handoff_operation_id, &self.operation_id] {
             validate_id(id).map_err(input_error)?;
@@ -130,13 +250,24 @@ impl Closeout {
     ) -> Result<Value, CliError> {
         self.validate()?;
         let base = format!("/tasks/{}/detached-review", self.id);
+        let current = send(get(base))?.ok()?;
+        self.close_current(actor, current, send)
+    }
+
+    fn close_current(
+        &self,
+        actor: &str,
+        current: Value,
+        mut send: impl FnMut(Request) -> Result<Reply, CliError>,
+    ) -> Result<Value, CliError> {
+        let base = format!("/tasks/{}/detached-review", self.id);
         let recover = || {
             unknown_outcome(format!(
                 "inspect the exact closeout receipt with tix review inspect {} --operation-id {} using the same signer before retrying",
                 self.id, self.operation_id
             ))
         };
-        let current = send(get(&base))?.ok()?;
+
         if current["protocol"] != "detached-review-v1"
             || current["supported"] != true
             || !self.matches_artifact(&current)
@@ -220,3 +351,6 @@ impl Closeout {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod landed_tests;
