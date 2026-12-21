@@ -153,6 +153,15 @@ class CodexReleaseLaunch(unittest.TestCase):
         self.assertEqual(config.read_text(), original)
         self.registry.reserve.assert_not_called()
 
+    def test_managed_inline_options_validate_each_value(self):
+        for flag in ("--config", "-c"):
+            with self.subTest(flag=flag):
+                args = ["exec", flag + '=default_permissions="builder"', "--enable=network_proxy"]
+                self.assertIsNotNone(self.choose(args + ["test"], managed_worker=True).selection)
+                unsafe = ["exec", "-c", 'default_permissions="builder"',
+                          flag + '=marketplaces.tixology.source="/other"', "test"]
+                self.assertIsNone(self.choose(unsafe, managed_worker=True).selection)
+
     def test_managed_builder_profile_selects_reviewed_release_without_config_override(self):
         args = ["exec", "-m", "gpt-6.2-sol", "--enable", "network_proxy",
                 "-c", 'default_permissions="builder"',

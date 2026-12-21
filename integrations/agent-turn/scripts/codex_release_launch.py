@@ -59,7 +59,7 @@ def mode(args, *, managed_worker=False):
     index = 0
     while index < len(args):
         argument = args[index]
-        option, sep, _ = argument.partition("=")
+        option, sep, value = argument.partition("=")
         index += 1
         if argument == "--":
             return True, exact, interactive
