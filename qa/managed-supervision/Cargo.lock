@@ -904,6 +904,22 @@ dependencies = [
  "thiserror",
  "tixology",
  "tixology-agent-host",
+ "tixology-agent-provider",
+ "tixology-identity",
+]
+
+[[package]]
+name = "tixology-agent-provider"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "hex",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
  "tixology-identity",
 ]
 

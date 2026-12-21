@@ -119,3 +119,25 @@ The private ledger directory can contain up to 16,384 slot lock files
 for each ledger. Domains are reused after retirement. Keep lock files
 in place for the life of the ledger. Replacing an active lock file can
 let two controllers operate on the same slot.
+
+### Release a managed warm slot
+
+Use the accepted pool binding to derive the provider cleanup binding. The
+operator signs this binding with the exact environment, generation, slot,
+assignment, host and Tix claim. Pin it before running the assignment.
+The provider records the execution attempt before invoking the runtime.
+This record prevents a second attempt after a failure or restart.
+
+Keep the raw output digest with the durable handoff. After revocation and
+activity settlement, sign a recovery-only request for that digest. Use it
+to reconcile the existing runtime cleanup. It does not release capacity.
+The host and operator then sign the final cleanup evidence. The provider
+verifies the same output digest, rechecks cleanup, and commits the release
+and replay receipt together. The separate pool settlement keeps its own
+signed proofs. A pool transition cannot free provider capacity.
+
+If the provider never recorded an execution attempt, the operator and
+host can prove revocation, activity settlement and resource absence in a
+never-started cleanup request. If a recorded attempt has uncertain output,
+hold custody for reconciliation. Ordinary release remains available for
+prior reservations without a cleanup pin.

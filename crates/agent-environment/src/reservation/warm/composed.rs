@@ -10,8 +10,8 @@ use std::{
 use tixology_agent_adapters::{Assignment, Brief, Launch};
 use tixology_agent_localvm::Query;
 use tixology_agent_provider::{
-    EnvironmentCompatibility, EnvironmentReservation, EnvironmentSpec, Fence, Kind, Policy,
-    Provider,
+    CleanupBinding, CleanupEvidence, EnvironmentCompatibility, EnvironmentReservation,
+    EnvironmentSpec, Fence, Kind, Policy, Provider, SignedCleanup,
 };
 use tixology_agent_session::{AuthorityConfig, ClaimBinding};
 
@@ -246,6 +246,38 @@ fn signed_warm_calls_share_one_slot_and_hold_failed_handoffs() {
         };
         let assignment =
             ReservedAssignment::reserve(&mut ledger, &request, Isolation::Worktree).unwrap();
+        assert!(
+            assignment
+                .execute_warm_with(
+                    &mut ledger,
+                    &lookup,
+                    &mut claim.authority,
+                    &claim.brief,
+                    |_| panic!("unpinned settlement"),
+                    |_, _, _| panic!("unpinned startup"),
+                    |_, &(), _, _, _| panic!("unpinned execution")
+                )
+                .is_none()
+        );
+        let host = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
+        let binding = CleanupBinding {
+            project: policy.project.clone(),
+            lease: assignment.lease().clone(),
+            mode: tixology_agent_provider::EnvironmentUse::Worktree,
+            host: "host".into(),
+            host_generation: 1,
+            host_signer: host.clone(),
+            task: claim.authority.binding().task.clone(),
+            claim_id: claim.authority.binding().claim_id.clone(),
+            claim_generation: claim.authority.binding().lease_generation.clone(),
+        };
+        let sign = |actor, request| {
+            tixology_identity::managed_authority::sign_request(&format!("{actor:064x}"), request)
+                .unwrap()
+        };
+        ledger
+            .bind_environment_cleanup(&binding, &sign(1, binding.request(&operator).unwrap()))
+            .unwrap();
         if generation == 3 {
             manifest(&claim.work, "readiness", json!({"status":"required"}));
         }
@@ -278,14 +310,72 @@ fn signed_warm_calls_share_one_slot_and_hold_failed_handoffs() {
                 (verify(&output) && generation != 6).then_some(output)
             });
         assert_eq!(result.is_some(), generation <= 2 || generation == 6);
-        if let Some(result) = result {
+        if let Some(result) = &result {
             assert_eq!(result.startup.session, format!("s-{generation}"));
             assert_eq!(result.cleanup_pending, generation == 6);
         }
         assignment.revalidate(&mut ledger).unwrap();
         if generation < 7 {
             // Tests settle failed fake runners out of band. Production keeps custody.
-            assert!(ledger.release_environment(assignment.lease()).unwrap());
+            assert!(ledger.release_environment(assignment.lease()).is_err());
+            if generation == 3 {
+                let evidence = tixology_agent_provider::NeverStartedCleanup {
+                    binding,
+                    grant_revoked: true,
+                    activity_settled: true,
+                    resources_absent: true,
+                };
+                assert_eq!(
+                    ledger
+                        .release_never_started_environment(
+                            &evidence,
+                            &sign(1, evidence.request(&operator).unwrap()),
+                            &sign(2, evidence.request(&host).unwrap())
+                        )
+                        .unwrap(),
+                    tixology_agent_provider::CleanupOutcome::Released
+                );
+                continue;
+            }
+            let output_sha256 = result
+                .as_ref()
+                .map_or([42; 32], |receipt| receipt.output_sha256);
+            let evidence = CleanupEvidence {
+                binding,
+                output_sha256,
+                output_settled: true,
+                grant_revoked: true,
+                activity_settled: true,
+                processes_stopped: true,
+                workspace_clean: true,
+                sockets_removed: true,
+                credentials_removed: true,
+                home_removed: true,
+            };
+            let recovery = tixology_agent_provider::CleanupSettlement {
+                binding: evidence.binding.clone(),
+                output_sha256,
+                activity_settled: true,
+                grant_revoked: true,
+            };
+            ledger
+                .recover_environment_cleanup(
+                    &recovery,
+                    &sign(1, recovery.request(&operator).unwrap()),
+                    |digest| digest == output_sha256,
+                )
+                .unwrap();
+            let signed = SignedCleanup {
+                operator: sign(1, evidence.request(&operator).unwrap()),
+                host: sign(2, evidence.request(&host).unwrap()),
+                evidence,
+            };
+            assert_eq!(
+                ledger
+                    .settle_environment_cleanup(&signed, |digest| digest == output_sha256)
+                    .unwrap(),
+                tixology_agent_provider::CleanupOutcome::Released
+            );
             assert!(
                 assignment
                     .execute_warm_with(

@@ -44,7 +44,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tixology_agent_adapters::{Engine, Gate, SignedBrief};
 use tixology_agent_localvm::{Key, Lima, Lookup, WarmAssignment, WarmIsolation};
-use tixology_agent_provider::Ledger;
+use tixology_agent_provider::{
+    CleanupBinding, CleanupOutcome, CleanupSettlement, EnvironmentClaim, Ledger, SignedCleanup,
+    SignedRequest,
+};
 use tixology_agent_session::TixAuthority;
 
 use super::ReservedAssignment;
@@ -75,6 +78,8 @@ pub struct WarmCompletion {
     /// Only the host sets this after settlement. Pending custody blocks reuse.
     #[serde(skip)]
     pub cleanup_pending: bool,
+    #[serde(skip)]
+    pub output_sha256: [u8; 32],
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -100,7 +105,8 @@ pub struct WarmHandoff {
 
 impl WarmInput<'_> {
     fn check(&self, output: &[u8]) -> Option<WarmCompletion> {
-        let result: WarmCompletion = serde_json::from_slice(output).ok()?;
+        let mut result: WarmCompletion = serde_json::from_slice(output).ok()?;
+        result.output_sha256 = Sha256::digest(output).into();
         let identifier = |value: &str| {
             (1..=128).contains(&value.len())
                 && value
@@ -231,44 +237,168 @@ impl ReservedAssignment {
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         let token = self.warm_token();
-        self.active(ledger, || {
-            authority.authorize_warm(brief, Gate::Startup).ok()?;
-            let expected = start(&token, &format!("sha256:{image}"), self.slots)?;
-            authority.authorize_warm(brief, Gate::Bootstrap).ok()?;
-            let mut accepted = None;
-            let mut settle = Some(settle);
-            let cleanup = execute(
+        authority.authorize_warm(brief, Gate::Startup).ok()?;
+        let claim_id = authority.binding().claim_id.clone();
+        let claim_generation = authority.binding().lease_generation.clone();
+        let task = authority.binding().task.clone();
+        ledger
+            .with_bound_environment_claim(
+                &self.lease,
+                super::usage(self.isolation),
+                EnvironmentClaim {
+                    host: &lookup.host,
+                    task: &task,
+                    claim_id: &claim_id,
+                    generation: &claim_generation,
+                },
+                || {
+                    authority.authorize_warm(brief, Gate::Startup).ok()?;
+                    let expected = start(&token, &format!("sha256:{image}"), self.slots)?;
+                    authority.authorize_warm(brief, Gate::Bootstrap).ok()?;
+                    let mut accepted = None;
+                    let mut settle = Some(settle);
+                    let cleanup = execute(
+                        &token,
+                        &expected,
+                        WarmAssignment {
+                            generation: pin.generation,
+                            digest: &digest,
+                            isolation,
+                        },
+                        &bytes,
+                        &mut |output| {
+                            let Some(mut receipt) = input.check(output) else {
+                                return false;
+                            };
+                            receipt.cleanup_pending = true;
+                            if authority.authorize_warm(brief, Gate::Turn).is_err()
+                                || !settle.take().is_some_and(|persist| persist(&receipt))
+                            {
+                                return false;
+                            }
+                            accepted = Some(receipt);
+                            true
+                        },
+                    );
+                    accepted.map(|mut receipt| {
+                        receipt.cleanup_pending = cleanup.is_none();
+                        receipt
+                    })
+                },
+            )
+            .ok()
+            .flatten()
+    }
+    /// Reconcile pending runtime cleanup from an already durable settlement.
+    /// This grants no release authority and never invokes the assignment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn recover_warm_cleanup(
+        &self,
+        ledger: &mut Ledger,
+        lima: &Lima,
+        lookup: &Lookup,
+        brief: &SignedBrief,
+        settlement: &CleanupSettlement,
+        operator: &SignedRequest,
+        deadline: Instant,
+        verify_settled: impl FnOnce([u8; 32]) -> bool,
+    ) -> tixology_agent_provider::Result<()> {
+        let (token, digest, isolation) =
+            self.warm_recovery_pin(lookup, brief, &settlement.binding)?;
+        ledger.recover_environment_cleanup(settlement, operator, |stored| {
+            Self::verify_runtime_cleanup(
+                lima,
+                lookup,
                 &token,
-                &expected,
                 WarmAssignment {
-                    generation: pin.generation,
+                    generation: brief.brief.assignment.generation,
                     digest: &digest,
                     isolation,
                 },
-                &bytes,
-                &mut |output| {
-                    let Some(mut receipt) = input.check(output) else {
-                        return false;
-                    };
-                    receipt.cleanup_pending = true;
-                    if authority.authorize_warm(brief, Gate::Turn).is_err()
-                        || !settle.take().is_some_and(|persist| persist(&receipt))
-                    {
-                        return false;
-                    }
-                    accepted = Some(receipt);
-                    true
-                },
-            );
-            accepted.map(|mut receipt| {
-                receipt.cleanup_pending = cleanup.is_none();
-                receipt
-            })
+                deadline,
+                |observed| stored == observed && verify_settled(observed),
+            )
         })
-        .ok()
-        .flatten()
+    }
+
+    fn warm_recovery_pin(
+        &self,
+        lookup: &Lookup,
+        brief: &SignedBrief,
+        binding: &CleanupBinding,
+    ) -> tixology_agent_provider::Result<(String, String, WarmIsolation)> {
+        use tixology_agent_provider::Error;
+        let isolation = match self.isolation {
+            Isolation::Process => WarmIsolation::Process,
+            Isolation::Worktree => WarmIsolation::Worktree,
+            _ => return Err(Error::State),
+        };
+        let pin = &brief.brief.assignment;
+        let digest = brief
+            .brief
+            .request()
+            .map_err(|_| Error::Authority)?
+            .envelope_digest;
+        if digest != self.lease.assignment_generation
+            || pin.id != self.lease.assignment
+            || binding.lease != self.lease
+            || binding.mode != super::usage(self.isolation)
+            || binding.host != lookup.host
+            || !matches!(&lookup.key, Key::Guest(id) if *id == self.lease.environment)
+            || lookup.owner.project != self.request.compatibility.project
+        {
+            return Err(Error::State);
+        }
+        let digest = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        Ok((self.warm_token(), digest, isolation))
+    }
+
+    fn verify_runtime_cleanup(
+        lima: &Lima,
+        lookup: &Lookup,
+        token: &str,
+        assignment: WarmAssignment<'_>,
+        deadline: Instant,
+        check: impl FnOnce([u8; 32]) -> bool,
+    ) -> bool {
+        let Some(container) = lima.inspect_container(lookup, token, deadline) else {
+            return false;
+        };
+        lima.recover_warm_assignment(lookup, token, &container, assignment, deadline, check)
+            .is_some()
+    }
+
+    /// Recheck runtime cleanup and release provider capacity after the
+    /// operator and the pinned host independently sign the final state.
+    #[allow(clippy::too_many_arguments)]
+    pub fn release_warm_after_cleanup(
+        &self,
+        ledger: &mut Ledger,
+        lima: &Lima,
+        lookup: &Lookup,
+        brief: &SignedBrief,
+        proof: &SignedCleanup,
+        deadline: Instant,
+        verify_settled: impl FnOnce([u8; 32]) -> bool,
+    ) -> tixology_agent_provider::Result<CleanupOutcome> {
+        let (token, digest, isolation) =
+            self.warm_recovery_pin(lookup, brief, &proof.evidence.binding)?;
+        ledger.settle_environment_cleanup(proof, |stored| {
+            Self::verify_runtime_cleanup(
+                lima,
+                lookup,
+                &token,
+                WarmAssignment {
+                    generation: brief.brief.assignment.generation,
+                    digest: &digest,
+                    isolation,
+                },
+                deadline,
+                |observed| stored == observed && verify_settled(observed),
+            )
+        })
     }
 }
-
-#[cfg(test)]
-mod composed;

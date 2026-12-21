@@ -216,6 +216,9 @@ impl Ledger {
              CREATE TABLE IF NOT EXISTS released_environment_assignments (
                 assignment TEXT NOT NULL, generation BLOB NOT NULL,
                 PRIMARY KEY (assignment, generation)
+             ) STRICT, WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS settled_environment_cleanup (
+                evidence BLOB PRIMARY KEY
              ) STRICT, WITHOUT ROWID;",
         )
         .map_err(sql)?;
