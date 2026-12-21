@@ -502,3 +502,70 @@ fn concurrent_plans_cannot_claim_the_same_process_slot() {
     let status = ledger.placement_status(3).unwrap();
     assert_eq!((status.busy_slots, status.free_slots), (1, 0));
 }
+
+#[test]
+fn configured_placement_is_fenced_against_older_registry_writers() {
+    #[derive(serde::Deserialize)]
+    struct LegacyRegistry {
+        #[serde(rename = "environments")]
+        _environments: serde_json::Value,
+        #[serde(rename = "environment_receipts")]
+        _environment_receipts: serde_json::Value,
+    }
+    let (dir, policy, mut ledger, compatibility, _) = fixture();
+    let path = dir.path().canonicalize().unwrap().join("state");
+    ledger
+        .register_environment(EnvironmentSpec {
+            id: "legacy".into(),
+            compatibility,
+            slots: 1,
+        })
+        .unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let stored = || {
+        db.query_row("SELECT body FROM environments", [], |row| {
+            row.get::<_, Vec<u8>>(0)
+        })
+        .unwrap()
+    };
+    assert!(serde_json::from_slice::<LegacyRegistry>(&stored()).is_ok());
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&stored())
+            .unwrap()
+            .get("placement")
+            .is_none()
+    );
+    ledger
+        .configure_placement(
+            PlacementLimits {
+                min_warm: 0,
+                max_warm: 1,
+                max_tasks: 2,
+                max_age_ms: 100,
+                max_idle_ms: 100,
+            },
+            1,
+        )
+        .unwrap();
+    assert!(serde_json::from_slice::<LegacyRegistry>(&stored()).is_err());
+    drop(ledger);
+    assert!(
+        Ledger::open(&path, &policy)
+            .unwrap()
+            .placement_status(1)
+            .is_ok()
+    );
+    let mut body: serde_json::Value = serde_json::from_slice(&stored()).unwrap();
+    body["registry_version"] = serde_json::json!(255);
+    db.execute(
+        "UPDATE environments SET body=?1",
+        [serde_json::to_vec(&body).unwrap()],
+    )
+    .unwrap();
+    assert!(
+        Ledger::open(&path, &policy)
+            .unwrap()
+            .placement_status(1)
+            .is_err()
+    );
+}

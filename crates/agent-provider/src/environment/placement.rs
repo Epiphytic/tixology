@@ -182,6 +182,10 @@ struct Record {
 }
 
 impl State {
+    pub(super) fn is_unconfigured(&self) -> bool {
+        self.limits.is_none()
+    }
+
     pub(super) fn retain(&mut self, mut retain: impl FnMut(&str) -> bool) {
         self.records.retain(|id, _| retain(id));
     }

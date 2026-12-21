@@ -78,6 +78,7 @@ pub(crate) struct Receipt {
 }
 
 #[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Registry {
     environments: std::collections::BTreeMap<String, Environment>,
     environment_receipts: Vec<Receipt>,
@@ -88,11 +89,15 @@ pub(crate) struct Registry {
     consumed_vms: std::collections::BTreeSet<String>,
     #[serde(default)]
     lock_domains: std::collections::BTreeMap<String, u16>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "placement::State::is_unconfigured")]
     placement: placement::State,
 }
 
 impl Registry {
+    pub(crate) fn placement_configured(&self) -> bool {
+        !self.placement.is_unconfigured()
+    }
+
     fn allocate_lock_domain(&mut self, environment: &str) -> Result<u16> {
         if let Some(&domain) = self.lock_domains.get(environment) {
             return Ok(domain);
