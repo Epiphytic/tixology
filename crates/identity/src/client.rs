@@ -58,7 +58,7 @@ pub fn project_url(origin: &str, project: &str, route: &str) -> Result<Url, &'st
     Ok(url)
 }
 
-fn id(value: &str) -> bool {
+pub(crate) fn id(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()

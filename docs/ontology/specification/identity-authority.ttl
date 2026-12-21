@@ -127,7 +127,39 @@ tx:exactProjectGrantReplay a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/grant_replay.rs> .
 
+tx:humanTicketEditIntent a tx:Capability ;
+    rdfs:label "Verify the signed intent of a human or delegated device title edit" ;
+    tx:partOf tx:humanDeviceDelegation ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/audit.md> ;
+    rdfs:comment "Pin the origin, project, represented human and canonical ticket target independently of the requester. Start with the trusted root grant ID, principal, branch, permitted actions, expiry and delegation flag. Check NIP-98 signatures at trusted server receive times. Check the ordered chain of grant issuances for scope, expiry, delegation and write access. Accept only a title-only PATCH with an expected version. Report the actor, represented human, grant IDs, signature event IDs and an operation ID stable across fresh signatures over the same edit and authority." ;
+    rdfs:comment "Verification proves the presented signatures and intent. Record the HTTP outcome and authorized readback separately. Signed requests alone cannot establish acceptance or detect subsequent grant or signing key revocation offline." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/hid_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/client.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_audit.rs> .
+
+tx:humanDaemonCustody a tx:Capability ;
+    rdfs:label "Keep human daemon signing profiles under local controller custody" ;
+    tx:partOf tx:humanDeviceDelegation ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/local-custody.md> ;
+    rdfs:comment "Bind a platform key to one person, daemon and instance. After controller verification of a grant, expose a task read handle for the exact HTTPS origin and project. Keep request signing inside the trusted backend. Invalidate handles on reported project loss, logout or key removal. Quarantine failed removal and start rotation with no enabled projects." ;
+    rdfs:comment "Checkpoint public bindings, key references and pending removals in private storage. Reopening requires fresh authentication, verification of the pinned public key and reauthorization of projects. Session handles and project permissions stay in memory. Checkpoint a quarantined binding before storing the key so interrupted enrollment can be cleaned up. Discard project grants on logout and require verification again after recovery." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody/state.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody_platform.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody.rs> .
+
+tx:humanDeviceDelegation a tx:Capability ;
+    rdfs:seeAlso tx:humanDaemonCustody, tx:humanTicketEditIntent ;
+    rdfs:label "Delegate a human contributor’s scoped project access to a device key" ;
+    tx:partOf tx:delegation ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/delegation.md> ;
+    rdfs:comment "Use a distinct signer for each device. A human with a delegable parent grant can grant that key actions within the parent branch, action set and expiry. Check the grant at each origin and project. A child grant without its own expiry inherits the parent deadline. Expiry disables access through that grant and its descendants. A device with only delegated read access cannot revoke its human parent or a sibling device. Revocation invalidates descendants while preserving independent grants, including sibling devices. Revoke independently at each origin. A grant identifies the key and supplies no hardware custody proof." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_delegation.rs> .
+
 tx:delegation a tx:Capability ;
+    rdfs:seeAlso tx:humanDeviceDelegation ;
     rdfs:label "Root grants, delegation and revocation" ;
     rdfs:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
     rdfs:seeAlso tx:exactProjectGrantReplay,

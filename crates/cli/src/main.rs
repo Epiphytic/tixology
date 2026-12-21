@@ -14,6 +14,7 @@ mod doctor;
 mod execution_trace;
 mod federation;
 mod graph_check;
+pub mod human_custody_platform;
 mod init;
 mod keystore;
 mod knowledge;

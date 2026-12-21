@@ -12,6 +12,7 @@ use std::fmt;
 
 pub mod client;
 pub mod evidence;
+pub mod hid_audit;
 mod jwt;
 pub mod managed_authority;
 pub mod managed_stream;

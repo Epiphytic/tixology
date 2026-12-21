@@ -718,3 +718,20 @@ tx:preserveCheckpointAgeAcrossRetries a tx:Decision ;
     tx:recordedIn tx:reconcileManifestCheckpointsChange ;
     tx:affects tx:manifestMirrorCheckpoint, tx:manifestRegistryMirror ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/manifest_registry/mirror/checkpoint.rs>, <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>, <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/registries.md#l2-reconcile-a-disconnected-mirror> .
+
+tx:history tx:includes tx:humanDeviceDelegationChange .
+
+tx:humanDeviceDelegationChange a tx:PullRequest ;
+    rdfs:label "feat(identity): qualify per-device human delegation and audit boundaries" ;
+    tx:number 601 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/601> ;
+    tx:workItem "hw-delegation", "hw-keys", "hw-audit" ;
+    tx:affects tx:humanDeviceDelegation, tx:humanDaemonCustody, tx:humanTicketEditIntent, tx:delegation, tx:repositoryOntologies ;
+    rdfs:comment "Add controller-side signing profiles for each person, daemon and instance, with scoped read handles and private recovery metadata. Journal enrollment before platform key storage. Verify signed human and device title edit intents against the pinned root authority and trusted server receive times independently of HTTP outcomes. Document device-specific grants and rotation. Exercise the existing signed grant API with synthetic keys, including descendant revocation and independent origins. Device discovery and coordinated revocation remain outside the fixture. Update both graphs and record the merge of PR 599." ;
+    tx:verification "At 761a2e1c, two ordinary tests and the opt-in live expiry test passed on each of SQLite and workerd. Independent revocation across two loopback origins passed in 3.12 seconds. At 6c6ad123 the CLI library suite passed 74 tests with four ignored and all-target Clippy passed. Custody tests used a disposable backend. At 9c022417 five custody tests and Clippy passed. At 0a661352 two audit tests passed on SQLite in 5.84 seconds and two on workerd in 1.94 seconds. At 99bb4e4b two audit and two delegation tests passed on each host, including rejection of mismatched root authority. Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/qa/tests/human_delegation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/761a2e1cb146da1046f5a49245228091c0491fe6/docs/human-workflows/delegation.md>,
+        <https://github.com/Epiphytic/tixology/blob/9c022417d15fbb41f312dc2a3a9ce673ac5cfda9/crates/cli/src/human_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9c022417d15fbb41f312dc2a3a9ce673ac5cfda9/docs/human-workflows/local-custody.md>,
+        <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/crates/identity/src/hid_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/99bb4e4bf66415d56a6e56f3bd595909e5917911/qa/tests/human_audit.rs> .
