@@ -38,9 +38,12 @@ reuse. Preserve the checkout for inspection if the digest changes, the
 checkout is dirty or the active marker remains after an interruption.
 
 Pass the ledger to each reservation operation. The ledger serializes the
-operation with lease release. Keep callbacks short. Do not acquire a second
-write transaction inside a callback. Do not run an interactive session inside
-a callback. An existing registration without proof of zero prior use cannot
+operation with release of the same slot. Keep the lock files beside the
+ledger. Do not delete them while the ledger is in use. If the slot is busy,
+retain the reservation and reconcile the active operation before retrying.
+Independent slots can run commands concurrently.
+
+An existing registration without proof of zero prior use cannot
 serve a VM assignment. Retire it and provision a fresh guest.
 
 ## Check container resources
