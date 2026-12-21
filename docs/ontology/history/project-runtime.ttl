@@ -1249,9 +1249,11 @@ tx:versionConfiguredPlacementRegistry a tx:Decision ;
 
 tx:history tx:includes tx:managedIsolationBenchmarkChange .
 
-tx:managedIsolationBenchmarkChange a tx:Change ;
+tx:managedIsolationBenchmarkChange a tx:PullRequest ;
     tx:workItem "plan-389ed73735b243751a0c64da00aa6a8c9052d39c04a4ee07e9eebb99a20364f4" ;
-    rdfs:label "Measure local assignment isolation with matched Lima workloads" ;
+    rdfs:label "test(agents): compare matched Lima workloads across isolation levels" ;
+    tx:number 591 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/591> ;
     tx:follows tx:managedWarmPlacementChange ;
     tx:affects tx:managedIsolationBenchmark, tx:managedLimaTransport, tx:managedWarmPlacement, tx:repositoryOntologies ;
     rdfs:comment "Add a repeatable local benchmark and validate its logs before comparing modes. Link the pool guide to supervisor configuration, isolation requirements, cache verification, cleanup, drain and recovery instructions. Update both graphs and record the merge of PR 590." ;
