@@ -72,9 +72,14 @@ else
 fi
 tix session run --no-prompt -- bash -eu -c '
   socket=$(printf %s "$TIXOLOGY_SESSION_SOCKET" | jq -Rs .)
+  lock_options=()
+  if [[ $(uname -s) == Darwin ]]; then
+    inventory_lock=$(python3 -B "$1/scripts/codex_inventory_lock.py")
+    lock_options=(-c "permissions.builder.filesystem={ $inventory_lock = \"write\" }")
+  fi
   python3 -B "$1/scripts/agent-launch.py" --loop "$2/loop" \
     --expected-signer "$3" --max-tickets 1 -- codex exec -m gpt-6.2-sol \
-    --enable network_proxy -c "default_permissions=\"builder\"" \
+    "${lock_options[@]}" --enable network_proxy -c "default_permissions=\"builder\"" \
     -c "permissions.builder.extends=\":workspace\"" \
     -c "permissions.builder.network.enabled=true" \
     -c "permissions.builder.network.mode=\"full\"" \
@@ -89,6 +94,10 @@ tix session run --no-prompt -- bash -eu -c '
 ```
 
 The signing session permits the worker socket and the HTTPS project host.
+On macOS the worker also needs write access to the existing session inventory
+lock for synchronization. Select it inside the signing session. If validation
+fails, verify the enrollment and state directory before retrying. Keep the
+inventory JSON and credentials directory outside the writable set.
 The launcher checks the signer and host before a claim.
 In a second operator terminal run `tix status "$TASK"` and
 `tix actions list "$TASK"`. Match the claimant to the saved key. Verify a
