@@ -2,7 +2,9 @@ const main = document.querySelector('main'),
   nav = document.querySelector('nav'),
   statusLine = document.querySelector('#status'),
   account = document.querySelector('#account')
-let session = '',
+let draft = '',
+  destinationId = '',
+  session = '',
   view = 'Today',
   model,
   busy = false
@@ -23,6 +25,7 @@ function message(text) {
 }
 function reset(text = '') {
   session = ''
+  draft = destinationId = ''
   view = 'Today'
   model = null
   account.replaceChildren()
@@ -52,6 +55,7 @@ function reset(text = '') {
   }
   main.replaceChildren(form)
   message(text)
+  if (text) input.focus()
 }
 async function post(frame) {
   const response = await fetch('/api', {
@@ -79,6 +83,11 @@ async function update(frame = { method: 'snapshot' }) {
     }
     const fresh = await post(frame)
     if (!fresh) return
+    if (
+      frame.method === 'capture' &&
+      /^(Saved|Already saved)/.test(fresh.notice)
+    )
+      draft = ''
     model = fresh
     message(
       model.stale
@@ -86,6 +95,7 @@ async function update(frame = { method: 'snapshot' }) {
         : (model.notice ?? ''),
     )
     draw()
+    main.focus()
   } catch {
     if (session) {
       model = null
@@ -116,11 +126,13 @@ function draw() {
   account.replaceChildren(
     button('Refresh', () => update()),
     button('Sign out', async () => {
-      if (busy) return
+      if (busy)
+        return message('Wait for the current request to finish, then sign out.')
       try {
         await post({ method: 'logout' })
-      } finally {
         reset()
+      } catch {
+        message('Could not sign out. Reconnect and try again.')
       }
     }),
   )
@@ -131,6 +143,15 @@ function draw() {
   if (view === 'Projects') projects()
   if (view === 'Inbox') inbox()
   if (view === 'Calendar') calendar()
+  let index = 0
+  for (const article of main.querySelectorAll('article')) {
+    const heading = article.querySelector('h2,h3')
+    if (!heading) continue
+    heading.id = 'item-' + index++
+    article.setAttribute('aria-labelledby', heading.id)
+    for (const b of article.querySelectorAll('button'))
+      b.setAttribute('aria-describedby', heading.id)
+  }
 }
 function group(name, ...children) {
   const box = el('div')
@@ -146,6 +167,9 @@ function field(name, input) {
 function select(name, options, current) {
   const input = el('select')
   input.name = name
+  if (name === 'focus' && !options.some(([v]) => v === current))
+    options.push([current, String(current)])
+  input.disabled = !!model.stale
   for (const [value, title] of options) {
     const opt = el('option', title)
     opt.value = value
@@ -165,6 +189,10 @@ function capture() {
   const input = el('input')
   input.required = true
   input.maxLength = 240
+  input.value = draft
+  input.oninput = () => {
+    draft = input.value
+  }
   input.placeholder = 'What needs doing?'
   const destination = select(
     'destination',
@@ -172,6 +200,10 @@ function capture() {
       .filter((p) => p.write)
       .map((p) => [p.id, p.name + ' · ' + p.owner]),
   )
+  if (destinationId) destination.value = destinationId
+  destination.onchange = () => {
+    destinationId = destination.value
+  }
   const save = el('button', 'Capture')
   save.className = 'primary'
   save.disabled = !!model.stale

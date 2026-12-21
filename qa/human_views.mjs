@@ -27,6 +27,11 @@ try {
   await page.getByLabel('Pairing code').fill(service.pair())
   await click('Connect')
   await visible('Map the garden drainage')
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'main')
+  await page.getByLabel('Outcome title').fill('Garden')
+  await click('Inbox')
+  assert.equal(await page.getByLabel('Outcome title').inputValue(), 'Garden')
+  await page.getByLabel('Outcome title').fill('')
   for (const width of [1200, 375]) {
     await page.setViewportSize({ width, height: 820 })
     for (const name of ['Today', 'Projects', 'Inbox', 'Calendar']) {

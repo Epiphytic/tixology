@@ -61,9 +61,11 @@ export async function web(controller) {
           for (const [k, expiry] of map) if (expiry <= now) map.delete(k)
         if (frame.method === 'pair') {
           if (
-            !codes.delete(frame.code) ||
+            !codes.has(frame.code) ||
+            (await controller.authorized()) !== true ||
             sessions.size >= 16 ||
-            (await controller.authorized()) !== true
+            codes.get(frame.code) <= Date.now() ||
+            !codes.delete(frame.code)
           )
             return reply(403)
           const session = token()
