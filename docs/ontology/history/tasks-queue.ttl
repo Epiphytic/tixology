@@ -1333,8 +1333,10 @@ tx:requireMinimumIsolation a tx:Decision ;
 
 tx:history tx:includes tx:sampledReadyQueueAlertsChange .
 
-tx:sampledReadyQueueAlertsChange a tx:Change ;
-    rdfs:label "Observe stalled queue dependencies with a read-only local watcher" ;
+tx:sampledReadyQueueAlertsChange a tx:PullRequest ;
+    rdfs:label "feat(agents): watch for repeated unclaimed blockers and hand evidence to a local model" ;
+    tx:number 600 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/600> ;
     tx:workItem "plan-f67505c2e8c58ad448d80a2896844b0957aebb239bdfcc5fe8e4adb4f330f75b" ;
     tx:affects tx:sampledReadyQueueAlerts, tx:queue, tx:repositoryOntologies ;
     rdfs:comment "Add an optional observer for repeatedly eligible work with downstream dependents. Document the limits of sampling, operator callbacks and loopback advice. Update both graphs and record the merge of PR 599." ;
