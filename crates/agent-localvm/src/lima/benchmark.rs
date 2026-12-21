@@ -48,6 +48,33 @@ fn benchmark_runner_shell_syntax_is_valid() {
     );
 }
 
+#[test]
+fn benchmark_rejects_prior_home_canary_before_consuming_ticket_input() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let tmp = root.path().join("tmp");
+    let work = root.path().join("work");
+    for dir in [&home, &tmp, &work] {
+        fs::create_dir(dir).unwrap();
+    }
+    let marker = home.join("tix-prior-assignment");
+    fs::write(&marker, "synthetic prior state").unwrap();
+    let outcome = Command::new("/bin/sh")
+        .args(["-c", WORKLOAD])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("TMPDIR", tmp)
+        .current_dir(&work)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!outcome.status.success());
+    assert!(outcome.stdout.is_empty());
+    assert!(!work.join("ticket.input").exists());
+    assert_eq!(fs::read(&marker).unwrap(), b"synthetic prior state");
+}
+
 fn ms(elapsed: Duration) -> f64 {
     elapsed.as_secs_f64() * 1_000.0
 }
@@ -60,6 +87,7 @@ umask 077
 [ -z "$(ls -A "$TMPDIR")" ]
 [ ! -e ticket.input ]
 [ ! -e ticket.effect ]
+printf 'synthetic assignment canary\n' >"$HOME/tix-prior-assignment"
 cat >ticket.input
 for copy in 1 2 3 4 5 6 7 8; do cat ticket.input; done >ticket.effect
 df -Pk . | awk 'NR == 2 {printf "%.0f\n", $3 * 1024}' >"$TMPDIR/disk"
@@ -77,6 +105,7 @@ mkdir "$dir/home" "$dir/tmp" "$dir/work"
 cd "$dir/work"
 env -i HOME="$dir/home" TMPDIR="$dir/tmp" PATH=/usr/bin:/bin /bin/sh -c "$1"
 cd /
+rm -- "$dir/home/tix-prior-assignment"
 rmdir "$dir/home" "$dir/tmp" "$dir/work" "$dir"
 "#;
 
@@ -381,22 +410,26 @@ fn vm_sample(host: &Host, index: u32) {
 const PREPARE: &str = r#"
 set -eu
 umask 077
-sudo apt-get -qq update >&2
-sudo apt-get -qq -y --no-install-recommends --download-only install podman busybox-static git dbus-user-session fuse-overlayfs uidmap >&2
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+sudo apt-get -qq update </dev/null >&2
+sudo apt-get -qq -y --no-install-recommends --download-only install podman busybox-static git dbus-user-session fuse-overlayfs uidmap catatonit </dev/null >&2
 find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -type f -printf '%s\n' |
     awk '{sum+=$1} END {printf "%.0f\n",sum}'
-sudo apt-get -qq -y --no-install-recommends --no-download install podman busybox-static git dbus-user-session fuse-overlayfs uidmap >&2
+sudo apt-get -qq -y --no-install-recommends --no-download install podman busybox-static git dbus-user-session fuse-overlayfs uidmap catatonit </dev/null >&2
 podman --version
 git --version
 dir=$(mktemp -d /tmp/tix-bench-image.XXXXXXXX)
 root="$dir/root"
 mkdir -p "$root/bin" "$root/usr/local/libexec"
 cp /usr/bin/busybox "$root/bin/"
-for app in sh find mkdir rm env cp cat sha256sum df awk ls; do ln -s busybox "$root/bin/$app"; done
+for app in sh find mkdir rmdir rm env cp cat sha256sum df awk ls; do ln -s busybox "$root/bin/$app"; done
 cat >"$root/usr/local/libexec/tix-assignment"
 chmod 755 "$root/usr/local/libexec/tix-assignment"
+init=$(dpkg-query -L catatonit | awk '/\/catatonit$/ && $0 !~ /share/ {print; exit}')
+[ -x "$init" ]
+cp "$init" "$root/bin/tix-init"
 cp --parents /usr/bin/git "$root"
-ldd /usr/bin/git | awk '$2=="=>" && $3~/^\// {print $3} $1~/^\// {print $1}' |
+{ ldd /usr/bin/git; ldd "$init" || :; } | awk '$2=="=>" && $3~/^\// {print $3} $1~/^\// {print $1}' |
     while read -r library; do cp -L --parents "$library" "$root"; done
 git init -q --bare --initial-branch=main "$root/fixture.git"
 git init -q --initial-branch=main "$dir/seed"
@@ -405,7 +438,7 @@ git -C "$dir/seed" add fixture
 git -C "$dir/seed" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm fixture
 git -C "$dir/seed" push -q "$root/fixture.git" HEAD:refs/heads/main
 git -C "$dir/seed" rev-parse HEAD >"$root/fixture-revision"
-tar -C "$root" -cf - . | podman import --change 'CMD ["/bin/busybox","sleep","1800"]' - tix-benchmark
+tar -C "$root" -cf - . | podman import --change 'CMD ["/bin/tix-init","--","/bin/busybox","sleep","1800"]' - tix-benchmark
 rm -r -- "$dir"
 "#;
 
@@ -602,9 +635,21 @@ fn fresh_sample(guest: &BenchGuest, fixture: &Prepared, index: u32) {
     let started = Instant::now();
     let output = guest.lima.run_with_input(&["shell","--workdir","/tmp",&guest.id,"--","podman","exec","-i",
         "--workdir","/workspace",&container.id,"/bin/sh","-ec",
-        "mkdir /workspace/home /workspace/tmp; env -i HOME=/workspace/home TMPDIR=/workspace/tmp PATH=/usr/bin:/bin /usr/local/libexec/tix-assignment unused process; rmdir /workspace/home /workspace/tmp"],
+        "mkdir /workspace/home /workspace/tmp; env -i HOME=/workspace/home TMPDIR=/workspace/tmp PATH=/usr/bin:/bin /usr/local/libexec/tix-assignment unused process; rm -- /workspace/home/tix-prior-assignment; rmdir /workspace/home /workspace/tmp"],
         Some(&input),long_deadline()).expect("fresh container workload");
     let result = verified(&output, &input);
+    let top = guest
+        .lima
+        .podman(&guest.id, &["top", &container.id, "pid"], long_deadline())
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&top)
+            .unwrap()
+            .lines()
+            .map(str::trim)
+            .eq(["PID", "1"]),
+        "fresh runner left processes"
+    );
     let running = ms(started.elapsed());
     let clean = Instant::now();
     guest
