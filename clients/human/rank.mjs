@@ -37,7 +37,8 @@ function filter(t, c, p) {
     (!valid(t.cost?.minor) ||
       t.cost.currency !== c.currency ||
       !valid(c.capMinor) ||
-      t.cost.minor > c.capMinor)
+      !valid(t.cost.fee ?? 0) ||
+      t.cost.minor + (t.cost.fee ?? 0) > c.capMinor)
   )
     return 'budget'
 }
@@ -83,6 +84,13 @@ export function rank(tasks, capacity, policy, now = 0, budget) {
   for (const task of tasks) {
     const p = Object.hasOwn(policy, task.project) ? policy[task.project] : null
     let reason = filter(task, capacity, p)
+    if (
+      !reason &&
+      task.cost &&
+      !budget &&
+      (task.cost.minor > 0 || task.cost.fee > 0)
+    )
+      reason = 'budget'
     if (!reason && task.cost && budget) {
       const fit = budget.check({ ...task.cost, at: task.cost.at ?? now })
       if (fit.fits !== true) reason = fit.reason || 'budget'

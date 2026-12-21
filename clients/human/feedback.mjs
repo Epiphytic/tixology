@@ -88,6 +88,7 @@ export class Feedback {
     }
   }
   export() {
+    if (!this.#enabled) return []
     return structuredClone([...this.#rows.values()])
   }
   clear() {

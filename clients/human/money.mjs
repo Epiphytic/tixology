@@ -12,6 +12,12 @@ export class Budget {
       this.#opening.set(currency, BigInt(value))
     }
   }
+  projection() {
+    const copy = new Budget({})
+    copy.#opening = new Map(this.#opening)
+    copy.#events = new Map(this.#events)
+    return copy
+  }
   entry({
     id,
     kind,

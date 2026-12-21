@@ -84,3 +84,27 @@ test('private ledger excludes later bills before ranking a paid task', async () 
   assert.equal(result.selected.length, 0)
   assert.equal(result.deferred[0].reason, 'commitment')
 })
+
+test('positive costs require a ledger and a sequence cannot overspend it', async () => {
+  const { plan } = await import('./session.mjs')
+  const b = new Budget({ CAD: 1000 })
+  const tasks = ['a', 'b'].map((id) => ({
+    id,
+    project: 'home',
+    version: 1,
+    priority: 255,
+    eligible: true,
+    minutes: 10,
+    cost: { currency: 'CAD', minor: 800, fee: 10 },
+  }))
+  const capacity = { minutes: 45, focus: 8, capMinor: 2000, currency: 'CAD' }
+  const policy = { home: { weight: 1, remaining: 60 } }
+  assert.equal(plan(tasks, capacity, policy, 100).length, 0)
+  assert.equal(plan(tasks, capacity, policy, 100, { budget: b }).length, 1)
+  assert.equal(plan(tasks, capacity, policy, 100, { budget: b }).length, 1)
+  assert.equal(
+    plan(tasks, { ...capacity, capMinor: 800 }, policy, 100, { budget: b })
+      .length,
+    0,
+  )
+})

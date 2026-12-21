@@ -10,7 +10,7 @@ export function plan(
   capacity,
   policy,
   start,
-  { reserve = 0, rest = 5, switching = 3, busy = [] } = {},
+  { reserve = 0, rest = 5, switching = 3, busy = [], budget } = {},
 ) {
   const end =
     start + (nonnegative(capacity.minutes) - nonnegative(reserve)) * minute
@@ -19,12 +19,13 @@ export function plan(
   const available = structuredClone(policy),
     c = structuredClone(capacity)
   const slots = []
+  const ledger = budget?.projection()
   let cursor = start,
     previous
   const remaining = [...tasks]
   // Recheck feasibility after every choice; cap recommendations per session.
   for (let index = 0; remaining.length && index < 32 && cursor < end; index++) {
-    const options = rank(remaining, c, available, cursor).selected
+    const options = rank(remaining, c, available, cursor, ledger).selected
     let best
     for (const { task, reason, urgent, weight } of options) {
       const change =
@@ -75,7 +76,17 @@ export function plan(
     slots.push(choice)
     available[task.project].remaining -= (best.end - cursor) / minute
     c.minutes = Math.floor((end - best.end) / minute)
-    c.capMinor -= task.cost?.minor ?? 0
+    if (task.cost) {
+      const minor = task.cost.minor + (task.cost.fee ?? 0)
+      ledger?.entry({
+        id: crypto.randomUUID(),
+        kind: 'commitment',
+        currency: task.cost.currency,
+        minor,
+        at: task.cost.at ?? cursor,
+      })
+      c.capMinor -= minor
+    }
     c.focus = Math.min(
       10,
       Math.max(

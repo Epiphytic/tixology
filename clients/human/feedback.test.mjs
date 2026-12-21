@@ -50,3 +50,13 @@ test('deferral can suggest a smaller step with no penalty, and bad predictions a
   )
   assert.throws(() => profile.record(task, { ...actual, reward: NaN }))
 })
+
+test('opting out prevents export and erasure resets past learning', () => {
+  const c = new Feedback()
+  c.record(task, actual)
+  c.enabled(false)
+  assert.deepEqual(c.export(), [])
+  c.clear()
+  c.enabled(true)
+  assert.equal(c.estimate(task).sampleSize, 0)
+})
