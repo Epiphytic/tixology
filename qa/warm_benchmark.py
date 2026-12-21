@@ -8,7 +8,8 @@ import sys
 
 
 MODES = ("vm", "container", "worktree", "process")
-MEASURES = ("startup_ms", "run_ms", "cleanup_ms", "elapsed_ms", "guest_cpu_ticks")
+MEASURES = ("startup_ms", "run_ms", "cleanup_ms", "elapsed_ms", "guest_cpu_ticks",
+            "guest_workspace_fs_used_bytes", "guest_rx_bytes")
 INPUTS = ("guest_mem_avail_kib_before", "guest_mem_avail_kib_after",
           "workspace_disk_bytes_before", "workspace_disk_bytes_after", "download_bytes")
 
@@ -55,14 +56,55 @@ def summarize(rows):
     return result
 
 
+def verify_run(rows):
+    rows = list(rows)
+    prepared = [r for r in rows if r["kind"] == "setup"]
+    if (len({(r["image_sha256"], r["lima_version"]) for r in prepared}) != 1
+            or sorted(r["index"] for r in prepared if r["mode"] == "vm") != list(range(1, 21))):
+        raise ValueError("incomplete or inconsistent VM setup records")
+    for kind in ("setup", "teardown"):
+        if sorted(r["mode"] for r in rows if r["kind"] == kind
+                  and r["mode"] != "vm") != sorted(set(MODES) - {"vm"}):
+            raise ValueError(f"missing or repeated {kind}")
+    if len({(r["podman_version"], r["git_version"]) for r in prepared if r["mode"] != "vm"}) != 1:
+        raise ValueError("mixed tool versions")
+    report = summarize(r for r in rows if r["kind"] == "sample")
+    for mode, summary in report.items():
+        def records(kind):
+            return [r for r in rows if r["mode"] == mode and r["kind"] == kind]
+
+        shared = 0
+        summary["setup_download_bytes"] = 0
+        if mode != "vm":
+            setup, = records("setup")
+            end, = records("teardown")
+            shared = setup["guest_boot_ms"] + setup["prepare_ms"] + end["cleanup_ms"]
+            summary["setup_download_bytes"] = setup["downloads_bytes"]
+        if mode in {"process", "worktree"}:
+            start, = records("warmup")
+            batch, = records("batch")
+            if batch["count"] != 20 or start["slots"] != batch["slots"]:
+                raise ValueError("inconsistent batch")
+            shared += start["startup_ms"]
+            summary["slots"] = start["slots"]
+            summary["batch_ms"] = batch["elapsed_ms"]
+        summary["shared_ms"] = shared
+        summary["amortized_ms"] = (shared + sum(r["elapsed_ms"] for r in records("sample"))) / 20
+    return report
+
+
 def read_logs(paths):
     for path in paths:
-        for line in Path(path).read_text().splitlines():
+        lines = Path(path).read_text().splitlines()
+        if sum(line.startswith("test result: ok. 1 passed;") for line in lines) != 1 or any(
+                line.startswith("test result: FAILED") for line in lines):
+            raise ValueError(f"expected one successful qualification in {path}")
+        for line in lines:
             if line.startswith("{"):
                 row = json.loads(line)
-                if row.get("schema") == "tix-placement-benchmark.v1" and row["kind"] == "sample":
+                if row.get("schema") == "tix-placement-benchmark.v1":
                     yield row
 
 
 if __name__ == "__main__":
-    print(json.dumps(summarize(read_logs(sys.argv[1:])), indent=2))
+    print(json.dumps(verify_run(read_logs(sys.argv[1:])), indent=2))
