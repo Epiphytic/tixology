@@ -1,5 +1,6 @@
 // One controller owns the clock, policy, project mapping and private database.
 // HIDs send requests to that controller. They never write disconnected replicas.
+import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
@@ -63,6 +64,7 @@ export class TimeBudget {
         state TEXT, expiry INTEGER, PRIMARY KEY(id,occurrence)
       );
       CREATE TABLE IF NOT EXISTS awards(id TEXT PRIMARY KEY,task TEXT NOT NULL,state TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS award_operations(id TEXT PRIMARY KEY,operation TEXT UNIQUE NOT NULL);
       CREATE INDEX IF NOT EXISTS busy_end ON slots(end);
     `)
   }
@@ -205,11 +207,25 @@ export class TimeBudget {
   beginAward(id, slot, task, expires) {
     return this.#reserve(id, slot, 0, { task, expires })
   }
+  pendingAwards() {
+    return this.#db
+      .prepare("SELECT id FROM awards WHERE state='unknown' ORDER BY id")
+      .all()
+      .map((row) => row.id)
+  }
   award(id) {
     const row = this.#db
-      .prepare('SELECT task,state FROM awards WHERE id=?')
+      .prepare(
+        'SELECT task,state,COALESCE(operation,id) AS operation FROM awards LEFT JOIN award_operations USING(id) WHERE id=?',
+      )
       .get(label(id))
-    return row && { task: JSON.parse(row.task), state: row.state }
+    return (
+      row && {
+        task: JSON.parse(row.task),
+        state: row.state,
+        operation: row.operation,
+      }
+    )
   }
   settleAward(id, outcome) {
     requireValid(['claimed', 'refused'].includes(outcome))
@@ -285,7 +301,11 @@ export class TimeBudget {
         this.#db
           .prepare("INSERT INTO awards VALUES(?,?,'unknown')")
           .run(id, JSON.stringify(award.task))
-        return { state: 'reserved' }
+        const operation = randomUUID()
+        this.#db
+          .prepare('INSERT INTO award_operations VALUES(?,?)')
+          .run(id, operation)
+        return { state: 'reserved', operation }
       }
       return { state }
     })

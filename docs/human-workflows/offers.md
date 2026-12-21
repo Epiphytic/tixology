@@ -27,7 +27,7 @@ Use `award(user, offer)` with an active confirmed offer and synchronous
 authorization and approval checks. The project key for time allocation is
 the JSON pair of canonical origin and project ID. The local ledger reserves
 the exact interval and journals the task and operation in one transaction.
-Only the task reference with its expected version and the opaque offer ID
+Only the task reference with its expected version and the independent random operation ID
 cross the project claim boundary. The project adapter must atomically
 check that version, the same identity, current grants, external gates and
 exclusive task ownership. It must fence the operation ID across retries.
@@ -35,8 +35,16 @@ An ordinary unversioned claim is insufficient.
 
 A definitive refusal frees the time in the same transaction that records
 the refusal. A lost reply keeps the reservation and records unknown.
-After restart, use `recover(user, offerId)` with the same private ledger
+At startup call `recoverPending(user)` with the same private ledger
 and authenticated controller to query the authoritative operation result.
+It enumerates unresolved awards even if the offer cache is gone. For one
+known offer use `recover(user, offerId)`. Legacy records retain their
+original operation ID. New claims never disclose the public offer ID.
+After an unknown lookup, an optional `fence` adapter must atomically
+return any committed outcome or permanently refuse that operation, even
+if its request is in flight. With no fence, a partition, or revoked access,
+retain uncertain time and retry reconciliation when authorized. Without
+authoritative resolution the interval remains unavailable until it passes.
 Use refused only for a settled negative result that cannot later commit.
 Never turn silence into a second claim. A successful claim retains its
 reserved interval. The ledger contains no project signing material.

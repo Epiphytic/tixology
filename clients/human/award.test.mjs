@@ -95,6 +95,7 @@ test('crash after remote commit recovers without re-sending or releasing uncerta
     throw Error('lost ack')
   }
   assert.equal((await award(a, offer)).state, 'unknown')
+  assert.notEqual(attempts[0], offer.id)
   restart(a)
   const b = person('a')
   assert.equal(b.ledger.busy(100, 200).length, 1)
@@ -121,4 +122,30 @@ test('recheck approval, offer and project version before committing', async (t) 
   a.approved = () => true
   advance()
   assert.equal((await award(a, offer)).state, 'expired')
+})
+
+test('startup finds a crash before dispatch and fences the unsent operation', async (t) => {
+  const { person, propose, restart, attempts } = setup(t)
+  const a = person('a')
+  const { id, task, start, end, expires } = propose(a)
+  a.ledger.beginAward(id, { start, end, project: 'house' }, task, expires)
+  restart(a)
+  const b = person('a')
+  const { recoverPending } = await import('./award.mjs')
+  let fences = 0
+  b.service.fence = async (request) => {
+    assert.notEqual(request.operation, id)
+    assert.deepEqual(request.task, task)
+    fences++
+    return 'refused'
+  }
+  b.authorized = () => false
+  assert.deepEqual(await recoverPending(b), [{ state: 'forbidden' }])
+  assert.equal(fences, 0)
+  b.authorized = () => true
+  assert.deepEqual(await recoverPending(b), [{ state: 'refused' }])
+  assert.equal(fences, 1)
+  assert.deepEqual(await recoverPending(b), [])
+  assert.equal(attempts.length, 0)
+  assert.equal(b.ledger.busy(start, end).length, 0)
 })

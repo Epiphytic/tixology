@@ -36,23 +36,24 @@ Run `node clients/human/evaluation.mjs` and
 `node --test clients/human/*.test.mjs`. Each of six policies sees 30
 independent mornings, 24 candidates and six blocked dependents per day,
 two projects and eight half-hour slots. One slot is a protected health
-appointment, one recommendation is declined and a work task has priority
-255. The baseline orders feasible tasks by priority and numeric ID.
-Relief also protects the first home allocation. Time and funds are hard
-limits in every policy.
+appointment. The same candidate is declined before each policy runs and
+excluded from deadline counts. Both projects have a 150 minute cap. One
+task exceeds a slot, another exceeds the budget and a work task has
+priority 255. The baseline orders feasible tasks by priority and numeric
+ID. All five objectives use the unmodified ranker. Completing the parent
+makes the children eligible on the next turn.
 
-| Policy | Missed deadlines | Project switches | Dependents unlocked |
-| --- | ---: | ---: | ---: |
-| Baseline | 127 | 98 | 0 |
-| Income | 112 | 107 | 60 |
-| Relief | 107 | 102 | 60 |
-| Obligations | 113 | 109 | 66 |
-| Strategy | 112 | 109 | 60 |
-| Throughput | 112 | 107 | 60 |
+| Policy | Missed deadlines | Project switches | Children unlocked | Children finished |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 118 | 121 | 0 | 0 |
+| Income | 106 | 80 | 72 | 7 |
+| Relief | 106 | 76 | 72 | 6 |
+| Obligations | 106 | 83 | 72 | 6 |
+| Strategy | 106 | 78 | 72 | 7 |
+| Throughput | 106 | 79 | 72 | 6 |
 
-The measured run took 19.72 ms for all six policies. All had 30 declines,
-zero protected-time overlaps, zero unaffordable selections and no project
-without work for a full morning. The baseline switched least. Relief missed
-the fewest deadlines and obligations unlocked the most dependents. These
-results depend on this synthetic mix. The throughput weighting did not
-outperform obligations here. The evaluator emits only aggregate counts.
+The six runs took 24.69 ms in total. All respected the 30 declines,
+the appointment, the spending cap and project limits. These are checks
+on the fixture. All five objectives tied on missed deadlines and children
+unlocked. Relief switched projects least on these synthetic inputs.
+Only aggregate counts leave the evaluator.

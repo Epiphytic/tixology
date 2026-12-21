@@ -20,6 +20,24 @@ test('repeatable competing objectives report outcomes without personal data', ()
     assert.equal(result.unaffordable, 0)
     assert.ok(result.declined > 0)
   }
-  assert.equal(JSON.stringify(a).includes('appointment'), false)
   assert.ok(a.some((r) => r.unlocked !== a[0].unlocked))
+})
+test('shared decline schedule and realized child completions', () => {
+  const rows = evaluate()
+  for (const row of rows) {
+    assert.deepEqual(Object.keys(row).sort(), [
+      'declined',
+      'finishedChildren',
+      'missed',
+      'objective',
+      'overload',
+      'starved',
+      'switches',
+      'unaffordable',
+      'unlocked',
+    ])
+    assert.ok(row.finishedChildren <= row.unlocked)
+    assert.equal(row.declined, 30)
+  }
+  assert.ok(rows.some((row) => row.finishedChildren > 0))
 })

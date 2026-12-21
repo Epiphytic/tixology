@@ -23,7 +23,11 @@ export async function award(user, offer) {
     return resolve(user, id, 'refused')
   }
   try {
-    return resolve(user, id, await user.service.claim({ task, operation: id }))
+    return resolve(
+      user,
+      id,
+      await user.service.claim({ task, operation: result.operation }),
+    )
   } catch {
     return { state: 'unknown' }
   }
@@ -35,12 +39,24 @@ export async function recover(user, id) {
     return { state: 'forbidden' }
   if (pending.state !== 'unknown') return { state: pending.state }
   try {
-    return resolve(
-      user,
-      id,
-      await user.service.lookup({ task: pending.task, operation: id }),
+    const request = { task: pending.task, operation: pending.operation }
+    const status = await user.service.lookup(request)
+    // A fence atomically returns the committed outcome or prevents any late commit.
+    if (
+      status === 'unknown' &&
+      user.service.fence &&
+      user.authorized(pending.task) === true
     )
+      return resolve(user, id, await user.service.fence(request))
+    return resolve(user, id, status)
   } catch {
     return { state: 'unknown' }
   }
+}
+
+export async function recoverPending(user) {
+  const outcomes = []
+  for (const id of user.ledger.pendingAwards())
+    outcomes.push(await recover(user, id))
+  return outcomes
 }

@@ -14,13 +14,14 @@ function run(objective) {
     declined: 0,
     starved: 0,
     unlocked: 0,
+    finishedChildren: 0,
   }
   for (let day = 0; day < 30; day++) {
     const start = Date.UTC(2027, 0, day + 1, 9)
     const tasks = Array.from({ length: 24 }, (_, i) => ({
       project: i % 3 ? 'work' : 'home',
       id: String(i),
-      minutes: 30,
+      minutes: i === 9 ? 60 : 30,
       eligible: true,
       priority: i === 1 ? 255 : 10 + (i % 4),
       hard: i % 5 === 0 ? start + slot * (1 + (i % 8)) : undefined,
@@ -34,15 +35,17 @@ function run(objective) {
         minutes: 30,
         eligible: false,
         depends: ['4'],
+        value: { [goals[(day + i) % 5]]: 10 },
       })
     const policy = {
-      work: { remaining: 210, weight: 1 },
-      home: { remaining: 210, weight: 1 },
+      work: { remaining: 150, weight: 1 },
+      home: { remaining: 150, weight: 1 },
     }
     const capacity = { minutes: 30, capMinor: 0, currency: 'CAD', objective }
     const finished = new Map(),
-      declined = new Set(),
+      declined = new Set([String(12 + (day % 12))]),
       served = new Set()
+    metrics.declined += declined.size
     let prior
     for (let i = 0; i < 8; i++) {
       const now = start + i * slot
@@ -58,18 +61,8 @@ function run(objective) {
             b.task.priority - a.task.priority ||
             Number(a.task.id) - Number(b.task.id),
         )
-      if (objective === 'relief' && !served.has('home'))
-        rows.sort(
-          (a, b) =>
-            Number(b.task.project === 'home') -
-            Number(a.task.project === 'home'),
-        )
-      if (i === (appointment + 1) % 8 && rows.length) {
-        declined.add(rows.shift().task.id)
-        metrics.declined++
-      }
       if (!rows.length) continue
-      const { task, unlocks } = rows[0]
+      const { task } = rows[0]
       finished.set(task.id, now + task.minutes * 60000)
       if (task.cost?.minor > capacity.capMinor) metrics.unaffordable++
       if (
@@ -81,10 +74,25 @@ function run(objective) {
       prior = task.project
       served.add(prior)
       policy[prior].remaining -= task.minutes
-      metrics.unlocked += unlocks
+      if (task.depends) metrics.finishedChildren++
+      for (const child of tasks) {
+        if (
+          !child.eligible &&
+          child.project === task.project &&
+          child.depends.every((id) => finished.has(id))
+        ) {
+          child.eligible = true
+          metrics.unlocked++
+        }
+      }
     }
     for (const t of tasks)
-      if (t.hard && (finished.get(t.id) ?? Infinity) > t.hard) metrics.missed++
+      if (
+        !declined.has(t.id) &&
+        t.hard &&
+        (finished.get(t.id) ?? Infinity) > t.hard
+      )
+        metrics.missed++
     metrics.starved += 2 - served.size
   }
   return metrics
