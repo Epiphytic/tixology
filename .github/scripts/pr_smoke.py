@@ -61,6 +61,8 @@ def select(paths):
 
 def rust_command(manifest):
     args = ["cargo", "check", "--locked", "--manifest-path", manifest]
+    if manifest == "qa/r2-archive/Cargo.toml":
+        return ["cargo", "test", "--locked", "--manifest-path", manifest, "--all-targets"]
     if manifest == PROVIDER_SUITE:
         return [*args, "--all-targets", "--all-features"]
     if manifest == "crates/worker/Cargo.toml":
