@@ -5,6 +5,10 @@ fn warm_receipt_fences_replay_and_quarantines_uncertainty() {
         generation: 2,
         digest: "a".repeat(64),
         clean: true,
+        container: None,
+        isolation: None,
+        output: None,
+        cleaning: false,
     };
     assert!(accepts(Some(&clean), 3));
     assert!(!accepts(Some(&clean), 2));
@@ -22,7 +26,8 @@ fn warm_receipt_fences_replay_and_quarantines_uncertainty() {
 use super::*;
 
 /// Reuse is available only within a trusted project and guest.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum WarmIsolation {
     Process,
     Worktree,
@@ -41,6 +46,27 @@ struct WarmReceipt {
     generation: u64,
     digest: String,
     clean: bool,
+    #[serde(default)]
+    container: Option<String>,
+    #[serde(default)]
+    isolation: Option<WarmIsolation>,
+    #[serde(default)]
+    output: Option<[u8; 32]>,
+    #[serde(default)]
+    cleaning: bool,
+}
+
+impl WarmReceipt {
+    fn settled_output(&self, container: &str, assignment: &WarmAssignment<'_>) -> Option<[u8; 32]> {
+        if self.generation != assignment.generation
+            || self.digest != assignment.digest
+            || self.container.as_deref() != Some(container)
+            || self.isolation != Some(assignment.isolation)
+        {
+            return None;
+        }
+        self.output
+    }
 }
 
 fn accepts(receipt: Option<&WarmReceipt>, generation: u64) -> bool {
@@ -67,13 +93,31 @@ cd "$run/work"
 env -i HOME="$run/home" TMPDIR="$run/tmp" PATH=/usr/local/bin:/usr/bin:/bin     /usr/local/libexec/tix-assignment "$1" "$2" <&0
 "#;
 
-const CLEAN: &str = r#"
+// Check the exact directory before recording destructive intent. After a
+// restart an empty workspace is valid only with a recorded cleanup intent.
+const CHECK_AND_CLEAN: &str = r#"
 set -eu
 run="/workspace/assignment-$1"
-[ -d "$run" ] && [ ! -L "$run" ]
-if [ "$(find /workspace -mindepth 1 -maxdepth 1 -print)" != "$run" ]; then exit 75; fi
-rm -r -- "$run"
-if [ -n "$(find /workspace -mindepth 1 -maxdepth 1 -print -quit)" ]; then exit 75; fi
+entries=$(find /workspace -mindepth 1 -maxdepth 1 -print)
+if [ "$2" = empty ]; then [ -z "$entries" ]; exit; fi
+if [ "$2" = resume ] && [ -z "$entries" ]; then exit 0; fi
+[ "$entries" = "$run" ] && [ -d "$run" ] && [ ! -L "$run" ] || exit 75
+extra=$(find "$run" -mindepth 1 -maxdepth 1 ! -name home ! -name work ! -name tmp -print -quit)
+[ -z "$extra" ] || exit 75
+for part in home work tmp; do
+    path="$run/$part"
+    if [ "$2" = resume ] && [ ! -e "$path" ] && [ ! -L "$path" ]; then continue; fi
+    [ -d "$path" ] && [ ! -L "$path" ] || exit 75
+done
+if [ -d "$run/work" ]; then
+    work=$(find "$run/work" -mindepth 1 -maxdepth 1 -print -quit)
+    [ -z "$work" ] || exit 75
+fi
+if [ "$3" = remove ]; then
+    rm -r -- "$run"
+    entries=$(find /workspace -mindepth 1 -maxdepth 1 -print -quit)
+    [ -z "$entries" ]
+fi
 "#;
 
 impl Lima {
@@ -168,6 +212,10 @@ impl Lima {
             generation: assignment.generation,
             digest: assignment.digest.to_owned(),
             clean: false,
+            container: Some(current.id.clone()),
+            isolation: Some(assignment.isolation),
+            output: None,
+            cleaning: false,
         };
         save_receipt(&path, &receipt)?;
         self.idle_container(guest_id, &current.id, deadline)?;
@@ -200,14 +248,72 @@ impl Lima {
             deadline,
         )?;
         self.idle_container(guest_id, &current.id, deadline)?;
-        if !guest.is_unexpired() || Instant::now() >= deadline || !verify(&output) {
+        if !guest.is_unexpired() || Instant::now() >= deadline {
             return None;
         }
-        if Instant::now() >= deadline || !guest.is_unexpired() {
+        // Persist the exact output hash before the external settlement callback.
+        receipt.output = Some(Sha256::digest(&output).into());
+        save_receipt(&path, &receipt)?;
+        if !verify(&output) {
             return None;
         }
+        self.clean_warm_receipt(&guest, &current, &path, receipt, deadline)?;
+        Some(output)
+    }
+
+    /// Reconcile the exact output-backed assignment without running it again.
+    /// The callback must only verify already durable external settlement for
+    /// this assignment and its exact output digest. The caller holds custody.
+    pub fn recover_warm_assignment(
+        &self,
+        lookup: &Lookup,
+        container_token: &str,
+        expected: &Container,
+        assignment: WarmAssignment<'_>,
+        deadline: Instant,
+        verify_settled: impl FnOnce([u8; 32]) -> bool,
+    ) -> Option<()> {
+        let _namespace = self.exec_lock()?;
+        let guest = self.running_guest(lookup, deadline)?;
+        let current = self.inspect_owned_container(&guest, container_token, deadline)?;
+        if !guest.is_unexpired() || !current.running || current != *expected || !current.warm {
+            return None;
+        }
+        let _container = self.container_exec_lock(&guest.identity.id, &current.id)?;
+        let slot = instance_name(&guest.identity.owner, container_token)?;
+        let path = self
+            .record_dir(&guest.identity.id)
+            .join(format!("warm-slot-{slot}.json"));
+        let receipt: WarmReceipt =
+            serde_json::from_reader(File::open(&path).ok()?.take(4096)).ok()?;
+        let output = receipt.settled_output(&current.id, &assignment)?;
+        self.idle_container(&guest.identity.id, &current.id, deadline)?;
+        if Instant::now() >= deadline || !verify_settled(output) {
+            return None;
+        }
+        self.clean_warm_receipt(&guest, &current, &path, receipt, deadline)
+    }
+
+    fn clean_warm_receipt(
+        &self,
+        guest: &Guest,
+        current: &Container,
+        path: &Path,
+        mut receipt: WarmReceipt,
+        deadline: Instant,
+    ) -> Option<()> {
+        if !guest.is_unexpired() || Instant::now() >= deadline {
+            return None;
+        }
+        let mode = if receipt.clean {
+            "empty"
+        } else if receipt.cleaning {
+            "resume"
+        } else {
+            "known"
+        };
         self.podman(
-            guest_id,
+            &guest.identity.id,
             &[
                 "exec",
                 "--workdir",
@@ -215,15 +321,76 @@ impl Lima {
                 &current.id,
                 "/bin/sh",
                 "-c",
-                CLEAN,
-                "tix-clean",
-                assignment.digest,
+                CHECK_AND_CLEAN,
+                "tix-check",
+                &receipt.digest,
+                mode,
+                "check",
             ],
             deadline,
         )?;
-        self.idle_container(guest_id, &current.id, deadline)?;
-        receipt.clean = true;
-        save_receipt(&path, &receipt)?;
-        Some(output)
+        if !receipt.clean {
+            receipt.cleaning = true;
+            save_receipt(path, &receipt)?;
+            self.podman(
+                &guest.identity.id,
+                &[
+                    "exec",
+                    "--workdir",
+                    "/",
+                    &current.id,
+                    "/bin/sh",
+                    "-c",
+                    CHECK_AND_CLEAN,
+                    "tix-clean",
+                    &receipt.digest,
+                    "resume",
+                    "remove",
+                ],
+                deadline,
+            )?;
+        }
+        self.idle_container(&guest.identity.id, &current.id, deadline)?;
+        if !receipt.clean {
+            receipt.clean = true;
+            receipt.cleaning = false;
+            save_receipt(path, &receipt)?;
+        }
+        Some(())
     }
+}
+
+#[test]
+fn durable_output_rejects_wrong_generation_digest_and_container() {
+    let receipt = WarmReceipt {
+        generation: 2,
+        digest: "a".repeat(64),
+        clean: false,
+        container: Some("exact".into()),
+        isolation: Some(WarmIsolation::Process),
+        output: Some([3; 32]),
+        cleaning: false,
+    };
+    let assignment = |generation, digest| WarmAssignment {
+        generation,
+        digest,
+        isolation: WarmIsolation::Process,
+    };
+    let digest = "a".repeat(64);
+    assert_eq!(
+        receipt.settled_output("exact", &assignment(2, &digest)),
+        Some([3; 32])
+    );
+    assert_eq!(
+        receipt.settled_output("other", &assignment(2, &digest)),
+        None
+    );
+    assert_eq!(
+        receipt.settled_output("exact", &assignment(1, &digest)),
+        None
+    );
+    assert_eq!(
+        receipt.settled_output("exact", &assignment(2, "wrong")),
+        None
+    );
 }

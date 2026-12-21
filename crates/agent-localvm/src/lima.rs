@@ -738,8 +738,8 @@ cat > /tmp/tix-rootfs/usr/local/libexec/tix-assignment <<'RUNNER'
 #!/bin/sh
 set -eu
 [ ! -e marker ] && [ ! -e "$HOME/marker" ]
-for shared in /tmp /run /dev/shm; do
-    if (printf x >"$shared/pollution") 2>/dev/null; then exit 76; fi
+for shared in /tmp/pollution /run/pollution /dev/shm/pollution /etc/hosts /etc/hostname /etc/resolv.conf; do
+    if (printf x >"$shared") 2>/dev/null; then exit 76; fi
 done
 read -r input
 if [ "$input" = orphan ]; then
@@ -747,7 +747,6 @@ if [ "$input" = orphan ]; then
 fi
 printf '%s:%s:%s
 ' "$1" "$2" "$input"
-printf x >marker
 printf x >"$HOME/marker"
 RUNNER
 chmod +x /tmp/tix-rootfs/usr/local/libexec/tix-assignment
@@ -868,6 +867,140 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
         );
 
         let digest = format!("{:064x}", 3);
+        let assignment = |generation| WarmAssignment {
+            generation,
+            digest: digest.as_str(),
+            isolation: WarmIsolation::Process,
+        };
+        let mut settled: Option<[u8; 32]> = None;
+        assert!(
+            driver()
+                .exec_warm_assignment_checked(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    assignment(3),
+                    b"settle but interrupt\n",
+                    deadline(),
+                    |output| {
+                        settled = Some(Sha256::digest(output).into());
+                        false
+                    },
+                )
+                .is_none()
+        );
+        let settled = settled.expect("runner produced output before interruption");
+        assert!(
+            driver()
+                .recover_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    assignment(2),
+                    deadline(),
+                    |_| panic!("stale proof callback"),
+                )
+                .is_none()
+        );
+        assert!(
+            driver()
+                .recover_warm_assignment(&lookup, "warm", &warm, assignment(3), deadline(), |_| {
+                    false
+                },)
+                .is_none()
+        );
+        restarted
+            .podman(
+                name,
+                &[
+                    "exec",
+                    &warm.id,
+                    "/bin/busybox",
+                    "touch",
+                    "/workspace/unowned",
+                ],
+                deadline(),
+            )
+            .unwrap();
+        assert!(
+            driver()
+                .recover_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    assignment(3),
+                    deadline(),
+                    |hash| hash == settled,
+                )
+                .is_none()
+        );
+        restarted
+            .podman(
+                name,
+                &[
+                    "exec",
+                    &warm.id,
+                    "/bin/busybox",
+                    "test",
+                    "-f",
+                    &format!("/workspace/assignment-{digest}/home/marker"),
+                ],
+                deadline(),
+            )
+            .expect("dirty recovery preserves owned output");
+        restarted
+            .podman(
+                name,
+                &["exec", &warm.id, "/bin/busybox", "rm", "/workspace/unowned"],
+                deadline(),
+            )
+            .unwrap();
+        let dirty = format!("/workspace/assignment-{digest}/work/uncommitted");
+        restarted
+            .podman(
+                name,
+                &["exec", &warm.id, "/bin/busybox", "touch", &dirty],
+                deadline(),
+            )
+            .unwrap();
+        assert!(
+            driver()
+                .recover_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    assignment(3),
+                    deadline(),
+                    |hash| hash == settled,
+                )
+                .is_none()
+        );
+        restarted
+            .podman(
+                name,
+                &["exec", &warm.id, "/bin/busybox", "test", "-f", &dirty],
+                deadline(),
+            )
+            .expect("uncommitted work is preserved");
+        restarted
+            .podman(
+                name,
+                &["exec", &warm.id, "/bin/busybox", "rm", &dirty],
+                deadline(),
+            )
+            .unwrap();
+        driver()
+            .recover_warm_assignment(&lookup, "warm", &warm, assignment(3), deadline(), |hash| {
+                hash == settled
+            })
+            .expect("restart reconciles exact settled output");
+        driver()
+            .recover_warm_assignment(&lookup, "warm", &warm, assignment(3), deadline(), |hash| {
+                hash == settled
+            })
+            .expect("settled cleanup replay is idempotent");
+
+        let digest = format!("{:064x}", 4);
         assert!(
             driver()
                 .exec_warm_assignment(
@@ -875,7 +1008,7 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
                     "warm",
                     &warm,
                     WarmAssignment {
-                        generation: 3,
+                        generation: 4,
                         digest: &digest,
                         isolation: WarmIsolation::Process
                     },
@@ -894,11 +1027,27 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
                     "/bin/busybox",
                     "test",
                     "-f",
-                    &format!("/workspace/assignment-{digest}/work/marker"),
+                    &format!("/workspace/assignment-{digest}/home/marker"),
                 ],
                 deadline(),
             )
             .expect("uncertain output preserved");
+        assert!(
+            driver()
+                .recover_warm_assignment(
+                    &lookup,
+                    "warm",
+                    &warm,
+                    WarmAssignment {
+                        generation: 4,
+                        digest: &digest,
+                        isolation: WarmIsolation::Process,
+                    },
+                    deadline(),
+                    |_| panic!("orphan output must never be recoverable"),
+                )
+                .is_none()
+        );
         assert!(
             driver()
                 .exec_warm_assignment(
@@ -906,8 +1055,8 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
                     "warm",
                     &warm,
                     WarmAssignment {
-                        generation: 4,
-                        digest: &format!("{:064x}", 4),
+                        generation: 5,
+                        digest: &format!("{:064x}", 5),
                         isolation: WarmIsolation::Process
                     },
                     b"next
@@ -1162,6 +1311,7 @@ pub struct Container {
     pub running: bool,
     limits: Option<WorkspaceLimits>,
     warm: bool,
+    declared_warm: bool,
 }
 
 impl Lima {
@@ -1212,12 +1362,15 @@ impl Lima {
                 WorkspaceLimits::new(guest.isolation.memory_mib, guest.isolation.vcpus, slots)
             })
             .filter(|limits| limits.inspect_matches(info));
-        let warm = info["Config"]["Labels"]["org.tixology.warm"] == "true"
+        let declared_warm = info["Config"]["Labels"]["org.tixology.warm"] == "true";
+        let warm = declared_warm
+            && info["Config"]["Labels"]["org.tixology.warm-profile"] == "settled-v2"
             && info["HostConfig"]["ReadonlyRootfs"] == true
             && info["HostConfig"]["IpcMode"] == "none"
             && limits.is_some();
         Some(Container {
             warm,
+            declared_warm,
             id: id.to_owned(),
             running: info["State"]["Running"].as_bool()?,
             limits,
@@ -1341,9 +1494,13 @@ impl Lima {
         if warm {
             arguments.extend([
                 "--read-only-tmpfs=false",
+                "--no-hosts",
+                "--no-hostname",
                 "--ipc=none",
                 "--label",
                 "org.tixology.warm=true",
+                "--label",
+                "org.tixology.warm-profile=settled-v2",
             ]);
         }
         arguments.push(image);
@@ -1365,7 +1522,7 @@ impl Lima {
         if reported.strip_prefix("sha256:").unwrap_or(reported) != hash {
             return None;
         }
-        if container.limits != limits || container.warm != warm {
+        if container.limits != limits || container.warm != warm || container.declared_warm != warm {
             return None;
         }
         if !container.running {
@@ -1415,7 +1572,7 @@ impl Lima {
         let current = self.inspect_owned_container(&guest, token, deadline)?;
         if !current.running
             || current.id != expected.id
-            || current.warm
+            || current.declared_warm
             || current.limits.is_none()
             || current.limits != expected.limits
         {
