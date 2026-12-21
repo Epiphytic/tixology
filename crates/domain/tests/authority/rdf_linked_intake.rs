@@ -23,7 +23,7 @@ fn publish(host: &mut Host, destination: &str, source: &str, content: &str) {
 
 #[test]
 fn signed_linked_intake_negotiates_scoped_indexed_pages_without_changing_legacy_intake() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     host.invoke(
         ROOT,
@@ -111,7 +111,7 @@ fn signed_linked_intake_negotiates_scoped_indexed_pages_without_changing_legacy_
 
 #[test]
 fn linked_intake_cursor_pins_old_inline_heads_until_its_original_expiry() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     host.invoke(
         ROOT,
@@ -217,7 +217,7 @@ fn linked_intake_cursor_pins_old_inline_heads_until_its_original_expiry() {
 
 #[test]
 fn linked_intake_defaults_to_acknowledged_local_specification_before_indexed_project_subjects() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     for (id, path) in [
         (TASK, format!("/task/{TASK}/")),
@@ -269,7 +269,7 @@ fn linked_intake_defaults_to_acknowledged_local_specification_before_indexed_pro
 
 #[test]
 fn linked_intake_recognizes_an_indexed_named_project_subject_without_a_forest_link() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     host.invoke(
         ROOT,
@@ -313,7 +313,7 @@ fn classifies_linked_intake_reads_without_exempting_neighboring_mutations() {
 
 #[test]
 fn linked_claim_cursors_have_their_own_capacity_and_are_fenced_by_generation() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     host.invoke(
         ROOT,
@@ -670,7 +670,7 @@ fn linked_claim_archives_keep_distinct_vintages_across_head_changes() {
 
 #[test]
 fn negotiated_claim_reports_unindexed_links_and_keeps_direct_rules() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     for (id, path) in [
         (TASK, format!("/task/{TASK}/")),
@@ -778,7 +778,7 @@ fn negotiated_claim_marks_only_sources_above_the_link_budget_incomplete() {
 
 #[test]
 fn linked_claim_archive_changes_roll_back_with_failed_claims_and_writes() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     host.invoke(
         ROOT,

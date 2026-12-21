@@ -70,6 +70,12 @@ impl Host {
         host
     }
 
+    fn new_without_legacy_task() -> Self {
+        let host = Self::version_three_with_legacy_task(false);
+        host.migrate_from_three();
+        host
+    }
+
     fn migrate_from_three(&self) {
         for migration in &MIGRATIONS[3..] {
             self.conn.execute_batch(migration).unwrap();
@@ -77,11 +83,17 @@ impl Host {
     }
 
     fn version_three() -> Self {
+        Self::version_three_with_legacy_task(true)
+    }
+
+    fn version_three_with_legacy_task(include_legacy_task: bool) -> Self {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         conn.execute_batch(MIGRATION_V1).unwrap();
-        conn.execute_batch("INSERT INTO nodes VALUES ('legacy','/task/legacy/','Legacy');")
-            .unwrap();
+        if include_legacy_task {
+            conn.execute_batch("INSERT INTO nodes VALUES ('legacy','/task/legacy/','Legacy');")
+                .unwrap();
+        }
         conn.execute_batch(MIGRATION_V2).unwrap();
         conn.execute_batch(MIGRATION_V3).unwrap();
         Self {
@@ -2278,7 +2290,7 @@ fn imported_dependency_metadata_and_count_follow_current_read_grants() {
 
 #[test]
 fn native_completion_survives_source_revisions_and_rejects_reopen() {
-    let mut host = Host::new();
+    let mut host = Host::new_without_legacy_task();
     host.bootstrap();
     let envelope = |issue: Value, policy| {
         json!({
@@ -2304,7 +2316,11 @@ fn native_completion_survives_source_revisions_and_rejects_reopen() {
         json!({"lease_seconds":10}),
         200,
     );
-    let id = lease["task"]["id"].as_str().unwrap();
+    let id: String = host
+        .conn
+        .query_row("SELECT task_id FROM import_tasks", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(lease["task"]["id"], id);
     host.invoke(
         ROOT,
         "POST",
@@ -2359,7 +2375,7 @@ fn native_completion_survives_source_revisions_and_rejects_reopen() {
         .conn
         .query_row(
             "SELECT completed_at FROM task_state WHERE task_id = ?1",
-            [id],
+            [&id],
             |row| row.get(0),
         )
         .unwrap();
