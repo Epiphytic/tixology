@@ -4403,7 +4403,9 @@ tx:history tx:includes tx:workerCleanupReasonCompatibilityChange .
 
 tx:workerCleanupReasonCompatibilityChange a tx:PullRequest ;
     rdfs:label "fix(cli): explain linked worktree setup and tolerate new cleanup reasons" ;
-    tx:number 616 ; tx:state "open" ;
+    tx:number 616 ; tx:state "merged" ;
+    tx:mergeCommit commit:7ec0e387c5e7e8791ad67569f4353bbf2ba8086c ;
+    tx:mergedAt "2026-12-21T08:28:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/616> ;
     tx:workItem "ux-worker-cleanup-reasons" ;
     tx:follows tx:queueAndSignerGuidanceChange ;
@@ -4412,3 +4414,17 @@ tx:workerCleanupReasonCompatibilityChange a tx:PullRequest ;
     tx:verification "Separate runs for tix and tixology each passed 335 tests with 21 ignored. Clippy passed. The invalid worktree invocation exited 2. Two follow-up parser tests passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1f9318985941004a3b2f729281fd1e8fa28c4bba/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/1f9318985941004a3b2f729281fd1e8fa28c4bba/crates/cli/src/main.rs> .
+
+tx:history tx:includes tx:phaseRelease1470 .
+
+tx:phaseRelease1470 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.47.0" ;
+    tx:number 617 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/617> ;
+    tx:follows tx:phaseRelease1460AfterProviderLockRepair, tx:workerCleanupReasonCompatibilityChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.47.0 candidate from the reviewed merges of PRs 600 through 616. Record the merge of PR 616 and link the generated notes to the release contract. Publication remains a separate workflow." ;
+    tx:verification "Prepare phase release run 50760428812 succeeded at 7ec0e387. At a8be8a25 phase.validate returned v1.47.0 and PR 617. The notes match all 17 first-parent commits since v1.46.0 through 7ec0e387." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50760428812>,
+        <https://github.com/Epiphytic/tixology/blob/a8be8a259a5966bdb191c733fb6c37934d08e713/releases/v1.47.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.46.0...7ec0e387c5e7e8791ad67569f4353bbf2ba8086c> .
