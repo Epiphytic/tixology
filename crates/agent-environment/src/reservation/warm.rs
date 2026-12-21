@@ -10,17 +10,19 @@ mod tests {
             digest: &digest,
             engine: Engine::OpenCode,
             model: "synthetic",
+            provider_port: 4000,
             prompt: "reviewed work".into(),
         };
         let mut wire = serde_json::json!({
             "generation": 7, "digest": digest, "engine": "opencode", "model": "synthetic",
-            "pid": 42, "startup": {"session":"session-7"},
+            "pid": 42, "provider_port":4000, "startup": {"session":"session-7"},
             "completion": {"session":"session-7","turn":"turn-7"},
             "handoff": {"session":"session-7","turn":"turn-7","status":"completed"}
         });
         assert!(input.check(&serde_json::to_vec(&wire).unwrap()).is_some());
         for (pointer, change) in [
             ("/pid", serde_json::json!(0)),
+            ("/provider_port", serde_json::json!(443)),
             ("/generation", serde_json::json!(6)),
             ("/model", serde_json::json!("unknown")),
             ("/digest", serde_json::json!("stale")),
@@ -54,6 +56,7 @@ struct WarmInput<'a> {
     digest: &'a str,
     engine: Engine,
     model: &'a str,
+    provider_port: u16,
     prompt: String,
 }
 
@@ -64,10 +67,14 @@ pub struct WarmCompletion {
     pub digest: String,
     pub engine: Engine,
     pub model: String,
+    pub provider_port: u16,
     pub pid: u32,
     pub startup: WarmStartup,
     pub completion: WarmTurn,
     pub handoff: WarmHandoff,
+    /// Only the host sets this after settlement. Pending custody blocks reuse.
+    #[serde(skip)]
+    pub cleanup_pending: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -104,6 +111,7 @@ impl WarmInput<'_> {
             && result.digest == self.digest
             && result.engine == self.engine
             && result.model == self.model
+            && result.provider_port == self.provider_port
             && result.pid != 0
             && identifier(&result.startup.session)
             && identifier(&result.completion.turn)
@@ -139,6 +147,38 @@ impl ReservedAssignment {
         deadline: Instant,
         settle: impl FnOnce(&WarmCompletion) -> bool,
     ) -> Option<WarmCompletion> {
+        self.execute_warm_with(
+            ledger,
+            lookup,
+            authority,
+            brief,
+            settle,
+            |token, image, slots| lima.start_warm_container(lookup, token, image, slots, deadline),
+            |token, expected, assignment, bytes, check| {
+                lima.exec_warm_assignment_checked(
+                    lookup, token, expected, assignment, bytes, deadline, check,
+                )
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_warm_with<T>(
+        &self,
+        ledger: &mut Ledger,
+        lookup: &Lookup,
+        authority: &mut TixAuthority,
+        brief: &SignedBrief,
+        settle: impl FnOnce(&WarmCompletion) -> bool,
+        start: impl FnOnce(&str, &str, u32) -> Option<T>,
+        execute: impl FnOnce(
+            &str,
+            &T,
+            WarmAssignment<'_>,
+            &[u8],
+            &mut dyn FnMut(&[u8]) -> bool,
+        ) -> Option<Vec<u8>>,
+    ) -> Option<WarmCompletion> {
         let isolation = match self.isolation {
             Isolation::Process => WarmIsolation::Process,
             Isolation::Worktree => WarmIsolation::Worktree,
@@ -167,8 +207,13 @@ impl ReservedAssignment {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
+        let endpoint = authority.warm_endpoint()?;
+        if endpoint.ip() != &std::net::Ipv4Addr::LOCALHOST {
+            return None;
+        }
         let input = WarmInput {
             generation: pin.generation,
+            provider_port: endpoint.port(),
             digest: &digest,
             engine: pin.launch.engine,
             model: &pin.launch.model,
@@ -188,17 +233,11 @@ impl ReservedAssignment {
         let token = self.warm_token();
         self.active(ledger, || {
             authority.authorize_warm(brief, Gate::Startup).ok()?;
-            let expected = lima.start_warm_container(
-                lookup,
-                &token,
-                &format!("sha256:{image}"),
-                self.slots,
-                deadline,
-            )?;
+            let expected = start(&token, &format!("sha256:{image}"), self.slots)?;
             authority.authorize_warm(brief, Gate::Bootstrap).ok()?;
             let mut accepted = None;
-            lima.exec_warm_assignment_checked(
-                lookup,
+            let mut settle = Some(settle);
+            let cleanup = execute(
                 &token,
                 &expected,
                 WarmAssignment {
@@ -207,21 +246,29 @@ impl ReservedAssignment {
                     isolation,
                 },
                 &bytes,
-                deadline,
-                |output| {
-                    let Some(receipt) = input.check(output) else {
+                &mut |output| {
+                    let Some(mut receipt) = input.check(output) else {
                         return false;
                     };
-                    if authority.authorize_warm(brief, Gate::Turn).is_err() || !settle(&receipt) {
+                    receipt.cleanup_pending = true;
+                    if authority.authorize_warm(brief, Gate::Turn).is_err()
+                        || !settle.take().is_some_and(|persist| persist(&receipt))
+                    {
                         return false;
                     }
                     accepted = Some(receipt);
                     true
                 },
-            )?;
-            accepted
+            );
+            accepted.map(|mut receipt| {
+                receipt.cleanup_pending = cleanup.is_none();
+                receipt
+            })
         })
         .ok()
         .flatten()
     }
 }
+
+#[cfg(test)]
+mod composed;

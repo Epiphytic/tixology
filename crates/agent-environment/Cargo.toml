@@ -15,3 +15,7 @@ tixology-agent-adapters = { path = "../agent-adapters" }
 tixology-agent-session = { path = "../agent-session" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+tixology-identity = { path = "../identity" }
+zeroize = "1"

@@ -287,6 +287,15 @@ impl TixAuthority {
         Ok(())
     }
 
+    /// The exact endpoint covered by this authority binding.
+    pub fn warm_endpoint(&self) -> Option<std::net::SocketAddrV4> {
+        match self.assignment.launch.engine {
+            Engine::Codex => self.binding().claude_loopback,
+            Engine::OpenCode => self.binding().opencode_loopback,
+            _ => None,
+        }
+    }
+
     /// Verify an operator-signed brief and live unprotected custody without
     /// passing the broker or its capability to the assignment runner.
     pub fn authorize_warm(
