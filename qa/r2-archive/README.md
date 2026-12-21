@@ -8,7 +8,10 @@ R2 endpoint, credential configuration, or object delete operation.
 The dry run requires an operator role supplied by the fixture harness.
 It reads one SQLite snapshot and reports candidates, ciphertext bytes,
 expected object writes, verification reads, hot row updates and aggregate
-exclusion counts. The first applicable reason counts once per row.
+exclusion counts. The estimate also includes raw hot payload bytes replaced,
+restore reads and hot updates, and the corresponding restore cost. An all-zero
+tariff is marked unpriced. Raw payload bytes do not estimate database file
+shrinkage. The first applicable reason counts once per row.
 The classifier retains open work, active revisions, records inside the
 30-day grace period, active claims, holds, unresolved reviews, live replay
 receipts, pinned payloads and records with uncertain eligibility. Tariffs
@@ -20,15 +23,22 @@ Each object is encrypted using ring AES-256-GCM with a fresh random
 nonce. Its associated data binds the versioned format and opaque object
 name. The name is derived with a separate HMAC key from the record ID,
 revision and plaintext digest. Nothing stores key material in the
-manifest or database. This fixture keeps keys in memory and reopens the
-same disposable stores using the same key context. Production must
+manifest or database. The manifest and its authentication tag persist in
+private SQLite and identify the fixture, approved plan, source revision, opaque
+object and content digest. The recovery test drops the fixture handles and
+reopens with separately supplied disposable keys and the persisted manifest ID.
+The test requires the SQLite metadata and manifest to survive. It does not
+reconstruct the database from ciphertext alone. Production must
 establish recoverable key custody and rotation through the existing
 [scoped secrets contract](../../docs/scoped-secrets.md) before archiving.
 
 Staging creates objects conditionally and authenticates exact readback.
 A partial stage can resume without rewriting existing objects. The fixture
 requires an independent approval of the exact dry-run plan before SQLite
-can replace payloads with cold pointers. It rechecks eligibility, revision,
+can replace payloads with cold pointers. The approval expires at its stated
+boundary and is consumed in the compaction transaction. Restore invalidates
+preexisting approvals so a prior approval cannot compact restored data.
+Compaction rechecks eligibility, revision,
 metadata and authenticated object bytes inside the compaction boundary.
 Searchable titles, dependency IDs, permissions, signed evidence and
 references remain in the hot metadata. A restored payload uses the current
@@ -56,6 +66,6 @@ CARGO_NET_OFFLINE=true cargo test --locked --manifest-path qa/r2-archive/Cargo.t
 
 The network-disabled macOS arm64 fixture run archived 256 records of 4 KiB
 each. It staged 1,056,000 encrypted bytes for 1,048,576 plaintext bytes.
-Measured dry run, stage, compaction, and restore took 13 ms, 4.43 s,
-75 ms, and 68 ms respectively. Stage includes per-object local durability
+Measured dry run, stage, compaction, and restore took 15 ms, 2.11 s,
+29 ms, and 22 ms respectively. Stage includes per-object local durability
 syncs. These measurements do not estimate R2 or D1 latency.

@@ -168,6 +168,11 @@ fn dry_run_counts_exclusions_and_bounds_operations_without_writing() {
             verification_gets: 4,
             hot_updates: 2,
             encrypted_bytes: bytes,
+            hot_payload_bytes_removed: (PRIVATE.len() + HISTORY.len()) as u64,
+            restore_gets: 2,
+            restore_hot_updates: 2,
+            priced: true,
+            restore_operation_micros: 10,
             operations_micros: 16,
             monthly_storage_micros: bytes.into(),
         }
@@ -189,6 +194,7 @@ fn resume_verified_compaction_and_restoration_survive_fixture_reopen() {
         Err(Error::Forbidden)
     ));
     let approval = fixture.approve(Role::Approver, &plan).unwrap();
+    let unused_approval = fixture.approve(Role::Approver, &plan).unwrap();
     assert_eq!(fixture.stage(Role::Operator, &plan, 1), Ok(1));
     let first_path = fixture.cold_path(&plan, "historical").unwrap();
     let first_ciphertext = fs::read(&first_path).unwrap();
@@ -262,7 +268,15 @@ fn resume_verified_compaction_and_restoration_survive_fixture_reopen() {
     );
     assert_eq!(fixture.restore(Role::Operator, &plan), Ok(2));
     assert_eq!(fixture.restore(Role::Operator, &plan), Ok(0));
+    assert_eq!(
+        fixture.compact(Role::Operator, &plan, &approval),
+        Err(Error::Forbidden)
+    );
     fixture.reopen().unwrap();
+    assert_eq!(
+        fixture.compact(Role::Operator, &plan, &unused_approval),
+        Err(Error::Forbidden)
+    );
     assert_eq!(hot_payloads(&fixture), 2);
     assert_eq!(fixture.read(Role::Reader, "ticket"), Ok(PRIVATE.to_vec()));
     assert_eq!(
@@ -427,5 +441,114 @@ fn profile_256_archive_round_trips() {
         "fixtures=256 plaintext_bytes={} encrypted_bytes={} dry_run={dry_run:?} stage={stage:?} compact={compact:?} restore={restore:?}",
         256 * body.len(),
         plan.estimate.encrypted_bytes
+    );
+}
+
+#[test]
+fn persisted_manifest_and_external_fixture_keys_restore_after_state_loss() {
+    let keys = crate::object_store::Keys::fixture().unwrap();
+    let (root, plan_id) = {
+        let mut fixture = Fixture::create(&keys).unwrap();
+        seed_eligible(&fixture);
+        let plan = fixture.dry_run(Role::Operator, Tariff::default()).unwrap();
+        assert!(!plan.estimate.priced);
+        let approval = fixture.approve(Role::Approver, &plan).unwrap();
+        fixture.stage(Role::Operator, &plan, 2).unwrap();
+        fixture.compact(Role::Operator, &plan, &approval).unwrap();
+        (fixture.root(), plan.id())
+    };
+    let wrong_keys = crate::object_store::Keys::fixture().unwrap();
+    let wrong = Fixture::open(root.clone(), &wrong_keys).unwrap();
+    assert!(matches!(
+        wrong.load_plan(Role::Operator, plan_id),
+        Err(Error::Integrity)
+    ));
+    drop(wrong);
+    let mut reopened = Fixture::open(root, &keys).unwrap();
+    assert!(matches!(
+        reopened.load_plan(Role::Reader, plan_id),
+        Err(Error::Forbidden)
+    ));
+    let plan = reopened.load_plan(Role::Operator, plan_id).unwrap();
+    assert_eq!(hot_payloads(&reopened), 0);
+    assert_eq!(reopened.restore(Role::Operator, &plan), Ok(2));
+    assert_eq!(reopened.read(Role::Reader, "ticket"), Ok(PRIVATE.to_vec()));
+
+    reopened
+        .db
+        .execute("UPDATE manifests SET tag = zeroblob(32)", [])
+        .unwrap();
+    assert!(matches!(
+        reopened.load_plan(Role::Operator, plan_id),
+        Err(Error::Integrity)
+    ));
+}
+
+#[test]
+fn expiry_and_grace_use_exact_boundaries_and_reject_stale_approval() {
+    let mut fixture = Fixture::new().unwrap();
+    let exact = Header {
+        closed_at_ms: Some(NOW_MS - MIN_AGE_MS),
+        receipt_valid_until_ms: Some(NOW_MS),
+        ..header(Kind::CompletedTicket)
+    };
+    fixture.seed("boundary", &exact, PRIVATE).unwrap();
+    fixture
+        .seed(
+            "newer",
+            &Header {
+                closed_at_ms: Some(NOW_MS - MIN_AGE_MS + 1),
+                ..exact.clone()
+            },
+            PRIVATE,
+        )
+        .unwrap();
+    fixture
+        .seed(
+            "receipted",
+            &Header {
+                receipt_valid_until_ms: Some(NOW_MS + 1),
+                ..exact
+            },
+            PRIVATE,
+        )
+        .unwrap();
+    let plan = fixture.dry_run(Role::Operator, Tariff::default()).unwrap();
+    assert_eq!(plan.eligible(), 1);
+    assert_eq!(plan.exclusions[&Reason::WithinGrace], 1);
+    assert_eq!(plan.exclusions[&Reason::Replay], 1);
+    let approval = fixture.approve(Role::Approver, &plan).unwrap();
+    fixture.stage(Role::Operator, &plan, 1).unwrap();
+    fixture.advance_to(NOW_MS + 1).unwrap();
+    assert_eq!(
+        fixture
+            .dry_run(Role::Operator, Tariff::default())
+            .unwrap()
+            .eligible(),
+        3
+    );
+    fixture.advance_to(NOW_MS + APPROVAL_TTL_MS).unwrap();
+    fixture.reopen().unwrap();
+    assert_eq!(
+        fixture.compact(Role::Operator, &plan, &approval),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(hot_payloads(&fixture), 3);
+}
+
+#[test]
+fn bucket_refuses_a_symlink_even_to_authentic_ciphertext() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new().unwrap();
+    seed_eligible(&fixture);
+    let plan = fixture.dry_run(Role::Operator, Tariff::default()).unwrap();
+    fixture.stage(Role::Operator, &plan, 2).unwrap();
+    let path = fixture.cold_path(&plan, "ticket").unwrap();
+    let original = path.with_extension("authentic");
+    fs::rename(&path, &original).unwrap();
+    symlink(&original, &path).unwrap();
+    assert_eq!(
+        fixture.bucket.read(plan.object("ticket")),
+        Err(Error::Integrity)
     );
 }

@@ -1,6 +1,7 @@
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
 
@@ -22,9 +23,10 @@ pub struct Bucket {
     directory: PathBuf,
     encryption: aead::LessSafeKey,
     naming: hmac::Key,
+    manifests: hmac::Key,
 }
 
-fn random<const N: usize>() -> Result<[u8; N], Error> {
+pub fn random<const N: usize>() -> Result<[u8; N], Error> {
     let mut bytes = [0; N];
     SystemRandom::new()
         .fill(&mut bytes)
@@ -32,16 +34,48 @@ fn random<const N: usize>() -> Result<[u8; N], Error> {
     Ok(bytes)
 }
 
+pub struct Keys {
+    encryption: [u8; 32],
+    naming: [u8; 32],
+    manifests: [u8; 32],
+}
+
+impl Keys {
+    pub fn fixture() -> Result<Self, Error> {
+        Ok(Self {
+            encryption: random()?,
+            naming: random()?,
+            manifests: random()?,
+        })
+    }
+}
+
 impl Bucket {
-    pub fn new(directory: &Path) -> Result<Self, Error> {
+    pub fn new(directory: &Path, keys: &Keys) -> Result<Self, Error> {
         fs::create_dir(directory)?;
-        let key = aead::UnboundKey::new(&aead::AES_256_GCM, &random::<32>()?)
+        Self::open(directory, keys)
+    }
+
+    pub fn open(directory: &Path, keys: &Keys) -> Result<Self, Error> {
+        if !fs::symlink_metadata(directory)?.is_dir() {
+            return Err(Error::Integrity);
+        }
+        let key = aead::UnboundKey::new(&aead::AES_256_GCM, &keys.encryption)
             .map_err(|_| Error::Integrity)?;
         Ok(Self {
             directory: directory.to_owned(),
             encryption: aead::LessSafeKey::new(key),
-            naming: hmac::Key::new(hmac::HMAC_SHA256, &random::<32>()?),
+            naming: hmac::Key::new(hmac::HMAC_SHA256, &keys.naming),
+            manifests: hmac::Key::new(hmac::HMAC_SHA256, &keys.manifests),
         })
+    }
+
+    pub fn seal_manifest(&self, bytes: &[u8]) -> hmac::Tag {
+        hmac::sign(&self.manifests, bytes)
+    }
+
+    pub fn verify_manifest(&self, bytes: &[u8], tag: &[u8]) -> Result<(), Error> {
+        hmac::verify(&self.manifests, bytes, tag).map_err(|_| Error::Integrity)
     }
 
     pub fn key(&self, record_digest: &[u8; 32]) -> String {
@@ -68,11 +102,24 @@ impl Bucket {
 
     pub fn read(&self, key: &str) -> Result<Vec<u8>, Error> {
         let path = self.path(key)?;
-        let metadata = fs::symlink_metadata(&path)?;
-        if !metadata.is_file() || metadata.len() > (MAX_PAYLOAD + OVERHEAD) as u64 {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|error| {
+                if error.raw_os_error() == Some(libc::ELOOP) {
+                    Error::Integrity
+                } else {
+                    error.into()
+                }
+            })?;
+        let metadata = file.metadata()?;
+        let limit = (MAX_PAYLOAD + OVERHEAD) as u64;
+        if !metadata.is_file() || metadata.len() > limit {
             return Err(Error::Integrity);
         }
-        let mut envelope = fs::read(path)?;
+        let mut envelope = Vec::new();
+        file.take(limit + 1).read_to_end(&mut envelope)?;
         if !(OVERHEAD..=MAX_PAYLOAD + OVERHEAD).contains(&envelope.len()) {
             return Err(Error::Integrity);
         }

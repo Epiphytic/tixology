@@ -1,20 +1,17 @@
-use std::{
-    collections::BTreeMap,
-    os::unix::fs::PermissionsExt,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, sync::Arc};
 
 use ring::digest;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::object_store::{Bucket, OVERHEAD};
+use super::object_store::{Bucket, Keys, OVERHEAD, random};
 
 pub const MAX_PAYLOAD: usize = 1024 * 1024;
 const MAX_ROWS: usize = 4096;
 pub const MIN_AGE_MS: u64 = 30 * 24 * 60 * 60 * 1000;
 pub const NOW_MS: u64 = 2 * MIN_AGE_MS;
-static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
+pub const APPROVAL_TTL_MS: u64 = 60_000;
+const MANIFEST_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Error {
@@ -77,7 +74,7 @@ pub struct Exclusions {
     pub pinned_payload: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 pub enum Reason {
     Unknown,
     ActiveClaim,
@@ -91,7 +88,7 @@ pub enum Reason {
 }
 
 impl Header {
-    fn exclude(&self) -> Option<Reason> {
+    fn exclude(&self, now: u64) -> Option<Reason> {
         let Some(exclusions) = self.exclusions else {
             return Some(Reason::Unknown);
         };
@@ -102,7 +99,7 @@ impl Header {
         } else if exclusions.unresolved_review {
             Some(Reason::UnresolvedReview)
         } else if exclusions.needed_for_replay
-            || self.receipt_valid_until_ms.is_some_and(|end| end > NOW_MS)
+            || self.receipt_valid_until_ms.is_some_and(|end| end > now)
         {
             Some(Reason::Replay)
         } else if exclusions.pinned_payload {
@@ -111,12 +108,12 @@ impl Header {
             Some(Reason::OpenOrCurrent)
         } else if self
             .closed_at_ms
-            .is_none_or(|closed| closed == 0 || closed > NOW_MS)
+            .is_none_or(|closed| closed == 0 || closed > now)
         {
             Some(Reason::Unknown)
         } else if self
             .closed_at_ms
-            .is_some_and(|closed| NOW_MS - closed < MIN_AGE_MS)
+            .is_some_and(|closed| now - closed < MIN_AGE_MS)
         {
             Some(Reason::WithinGrace)
         } else {
@@ -133,17 +130,24 @@ pub struct Tariff {
     pub hot_write_micros_per_million: u64,
 }
 
-#[derive(Debug, Eq, PartialEq, Serialize)]
+#[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Estimate {
     pub puts: u64,
     pub verification_gets: u64,
     pub hot_updates: u64,
     pub encrypted_bytes: u64,
+    pub hot_payload_bytes_removed: u64,
+    pub restore_gets: u64,
+    pub restore_hot_updates: u64,
+    pub priced: bool,
+    pub restore_operation_micros: u128,
     pub operations_micros: u128,
     pub monthly_storage_micros: u128,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Item {
     id: String,
     revision: u64,
@@ -152,8 +156,10 @@ struct Item {
     object: String,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
-    fixture: u64,
+    fixture: [u8; 16],
     items: Vec<Item>,
     digest: [u8; 32],
     pub scanned: usize,
@@ -162,6 +168,9 @@ pub struct Plan {
 }
 
 impl Plan {
+    pub fn id(&self) -> [u8; 32] {
+        self.digest
+    }
     pub fn eligible(&self) -> usize {
         self.items.len()
     }
@@ -176,7 +185,8 @@ impl Plan {
 }
 
 pub struct Approval {
-    fixture: u64,
+    nonce: [u8; 16],
+    fixture: [u8; 16],
     digest: [u8; 32],
 }
 
@@ -188,8 +198,8 @@ struct Stored {
 }
 
 pub struct Fixture {
-    directory: tempfile::TempDir,
-    id: u64,
+    directory: Arc<tempfile::TempDir>,
+    id: [u8; 16],
     pub db: Connection,
     pub bucket: Bucket,
 }
@@ -260,10 +270,16 @@ fn row(db: &Connection, id: &str) -> Result<Stored, Error> {
 
 impl Fixture {
     pub fn new() -> Result<Self, Error> {
-        let directory = tempfile::Builder::new()
-            .permissions(std::fs::Permissions::from_mode(0o700))
-            .tempdir()?;
-        let bucket = Bucket::new(&directory.path().join("bucket"))?;
+        Self::create(&Keys::fixture()?)
+    }
+
+    pub fn create(keys: &Keys) -> Result<Self, Error> {
+        let directory = Arc::new(
+            tempfile::Builder::new()
+                .permissions(std::fs::Permissions::from_mode(0o700))
+                .tempdir()?,
+        );
+        let bucket = Bucket::new(&directory.path().join("bucket"), keys)?;
         let db = Connection::open(directory.path().join("hot.db"))?;
         db.execute_batch(
             "CREATE TABLE items(
@@ -271,14 +287,59 @@ impl Fixture {
             CHECK ((body IS NULL) <> (object IS NULL)),
             CHECK ((object IS NULL) = (object_digest IS NULL)),
             CHECK (object_digest IS NULL OR length(object_digest) = 32)
-        ) STRICT;",
+        ) STRICT;
+        CREATE TABLE metadata(id BLOB NOT NULL, clock INTEGER NOT NULL, approval_epoch INTEGER NOT NULL) STRICT;
+        CREATE TABLE manifests(id BLOB PRIMARY KEY, body BLOB NOT NULL, tag BLOB NOT NULL) STRICT;
+        CREATE TABLE approvals(nonce BLOB PRIMARY KEY, plan BLOB NOT NULL,
+            expires INTEGER NOT NULL, epoch INTEGER NOT NULL, used INTEGER NOT NULL CHECK (used IN (0, 1))) STRICT;",
+        )?;
+        let id: [u8; 16] = random()?;
+        db.execute(
+            "INSERT INTO metadata VALUES (?1, ?2, 0)",
+            params![id, NOW_MS as i64],
         )?;
         Ok(Self {
             directory,
-            id: NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed),
+            id,
             db,
             bucket,
         })
+    }
+
+    pub fn root(&self) -> Arc<tempfile::TempDir> {
+        Arc::clone(&self.directory)
+    }
+
+    pub fn open(directory: Arc<tempfile::TempDir>, keys: &Keys) -> Result<Self, Error> {
+        let bucket = Bucket::open(&directory.path().join("bucket"), keys)?;
+        let db = Connection::open_with_flags(
+            directory.path().join("hot.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?;
+        let id = db.query_row("SELECT id FROM metadata", [], |row| row.get(0))?;
+        Ok(Self {
+            directory,
+            id,
+            db,
+            bucket,
+        })
+    }
+
+    fn now(db: &Connection) -> Result<u64, Error> {
+        let now: i64 = db.query_row("SELECT clock FROM metadata", [], |row| row.get(0))?;
+        now.try_into().map_err(|_| Error::Integrity)
+    }
+
+    pub fn advance_to(&self, now: u64) -> Result<(), Error> {
+        let now = i64::try_from(now).map_err(|_| Error::Invalid)?;
+        if self
+            .db
+            .execute("UPDATE metadata SET clock = ?1 WHERE clock <= ?1", [now])?
+            != 1
+        {
+            return Err(Error::Changed);
+        }
+        Ok(())
     }
 
     pub fn reopen(&mut self) -> Result<(), Error> {
@@ -311,6 +372,7 @@ impl Fixture {
         if ids.len() > MAX_ROWS {
             return Err(Error::Invalid);
         }
+        let now = Self::now(&db)?;
         let mut items = Vec::new();
         let mut excluded = BTreeMap::new();
         let mut encrypted_bytes = 0;
@@ -318,7 +380,7 @@ impl Fixture {
             let stored = row(&db, id)?;
             let reason = stored
                 .header
-                .exclude()
+                .exclude(now)
                 .or(stored.object.as_ref().map(|_| Reason::AlreadyArchived));
             if let Some(reason) = reason {
                 *excluded.entry(reason).or_insert(0) += 1;
@@ -346,6 +408,14 @@ impl Fixture {
             verification_gets: 2 * count,
             hot_updates: count,
             encrypted_bytes,
+            hot_payload_bytes_removed: encrypted_bytes - count * OVERHEAD as u64,
+            restore_gets: count,
+            restore_hot_updates: count,
+            priced: tariff != Tariff::default(),
+            restore_operation_micros: (u128::from(count)
+                * (u128::from(tariff.get_micros_per_million)
+                    + u128::from(tariff.hot_write_micros_per_million)))
+            .div_ceil(1_000_000),
             operations_micros: (u128::from(count)
                 * (u128::from(tariff.put_micros_per_million)
                     + 2 * u128::from(tariff.get_micros_per_million)
@@ -372,10 +442,55 @@ impl Fixture {
         })
     }
 
+    fn save_plan(&self, plan: &Plan) -> Result<(), Error> {
+        let manifest = encode(plan)?;
+        let tag = self.bucket.seal_manifest(&manifest);
+        self.db.execute(
+            "INSERT OR IGNORE INTO manifests VALUES (?1, ?2, ?3)",
+            params![plan.digest, manifest, tag.as_ref()],
+        )?;
+        self.load_plan(Role::Operator, plan.digest)?;
+        Ok(())
+    }
+
+    pub fn load_plan(&self, role: Role, id: [u8; 32]) -> Result<Plan, Error> {
+        verify_role(role, Role::Operator)?;
+        let (manifest, tag): (Vec<u8>, Vec<u8>) = self
+            .db
+            .query_row(
+                "SELECT body, tag FROM manifests WHERE id = ?1 AND length(body) <= ?2",
+                params![id, MANIFEST_LIMIT as u32],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::Changed)?;
+        self.bucket.verify_manifest(&manifest, &tag)?;
+        let plan: Plan = serde_json::from_slice(&manifest).map_err(|_| Error::Integrity)?;
+        if plan.digest != id {
+            return Err(Error::Integrity);
+        }
+        self.validate_plan(&plan)?;
+        Ok(plan)
+    }
+
     pub fn approve(&self, role: Role, plan: &Plan) -> Result<Approval, Error> {
         verify_role(role, Role::Approver)?;
         self.validate_plan(plan)?;
+        self.save_plan(plan)?;
+        let nonce: [u8; 16] = random()?;
+        let expires = Self::now(&self.db)?
+            .checked_add(APPROVAL_TTL_MS)
+            .ok_or(Error::Invalid)?;
+        self.db.execute(
+            "INSERT INTO approvals SELECT ?1, ?2, ?3, approval_epoch, 0 FROM metadata",
+            params![
+                nonce,
+                plan.digest,
+                i64::try_from(expires).map_err(|_| Error::Invalid)?
+            ],
+        )?;
         Ok(Approval {
+            nonce,
             fixture: self.id,
             digest: plan.digest,
         })
@@ -399,7 +514,7 @@ impl Fixture {
     fn validate_item(&self, db: &Connection, item: &Item) -> Result<Stored, Error> {
         let current = row(db, &item.id)?;
         if current.header.revision != item.revision
-            || current.header.exclude().is_some()
+            || current.header.exclude(Self::now(db)?).is_some()
             || record_digest(&item.id, &current.header, &item.plaintext_digest)?
                 != item.record_digest
             || self.bucket.key(&object_digest(
@@ -427,6 +542,7 @@ impl Fixture {
     pub fn stage(&self, role: Role, plan: &Plan, max_objects: usize) -> Result<usize, Error> {
         verify_role(role, Role::Operator)?;
         self.validate_plan(plan)?;
+        self.save_plan(plan)?;
         let mut staged = 0;
         for item in plan.items.iter().take(max_objects) {
             let current = self.validate_item(&self.db, item)?;
@@ -459,17 +575,41 @@ impl Fixture {
         if approval.fixture != self.id || approval.digest != plan.digest {
             return Err(Error::Forbidden);
         }
+        self.load_plan(role, plan.digest)?;
         let mut changed = 0;
-        let db = self.db.unchecked_transaction()?;
+        let db = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let (expires, used): (i64, bool) = db
+            .query_row(
+                "SELECT expires, used FROM approvals WHERE nonce = ?1 AND plan = ?2 AND epoch = (SELECT approval_epoch FROM metadata)",
+                params![approval.nonce, plan.digest],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::Forbidden)?;
+        if Self::now(&db)? >= u64::try_from(expires).map_err(|_| Error::Integrity)? {
+            return Err(Error::Forbidden);
+        }
         for item in &plan.items {
             let current = self.validate_item(&db, item)?;
             self.verify_cold(item)?;
             if current.body.is_some() {
+                if used {
+                    return Err(Error::Forbidden);
+                }
                 changed += db.execute(
                     "UPDATE items SET body = NULL, object = ?2, object_digest = ?3 WHERE id = ?1",
                     params![item.id, item.object, item.plaintext_digest],
                 )?;
             }
+        }
+        if !used {
+            db.execute(
+                "UPDATE approvals SET used = 1 WHERE nonce = ?1",
+                [approval.nonce],
+            )?;
         }
         db.commit()?;
         Ok(changed)
@@ -548,6 +688,7 @@ impl Fixture {
     pub fn restore(&mut self, role: Role, plan: &Plan) -> Result<usize, Error> {
         verify_role(role, Role::Operator)?;
         self.validate_plan(plan)?;
+        self.load_plan(role, plan.digest)?;
         let db = self.db.unchecked_transaction()?;
         let mut changed = 0;
         for item in &plan.items {
@@ -578,6 +719,12 @@ impl Fixture {
             {
                 return Err(Error::Changed);
             }
+        }
+        if changed > 0 {
+            db.execute(
+                "UPDATE metadata SET approval_epoch = approval_epoch + 1",
+                [],
+            )?;
         }
         db.commit()?;
         Ok(changed)

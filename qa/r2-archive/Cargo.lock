@@ -373,6 +373,7 @@ dependencies = [
 name = "tixology-r2-archive-qualification"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "ring",
  "rusqlite",
  "serde",
