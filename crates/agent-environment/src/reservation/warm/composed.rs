@@ -3,7 +3,10 @@ use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
     fs,
-    os::unix::{fs::PermissionsExt, net::UnixListener},
+    os::unix::{
+        fs::{DirBuilderExt, PermissionsExt},
+        net::UnixListener,
+    },
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -61,8 +64,9 @@ impl Claim {
         write(&native, b"fixture", 0o700);
         let home = root.join("home");
         let work = root.join("work");
-        fs::create_dir(&home).unwrap();
-        fs::create_dir(&work).unwrap();
+        for directory in [&home, &work] {
+            fs::DirBuilder::new().mode(0o700).create(directory).unwrap();
+        }
         let signer = tixology_identity::public_key(&format!("{:064x}", generation + 10)).unwrap();
         let live_generation = format!("{generation:064x}");
         let claim = format!("{:064x}", generation + 100);
