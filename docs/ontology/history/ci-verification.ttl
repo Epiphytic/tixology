@@ -1085,3 +1085,19 @@ tx:keepColdArchiveRecoveryLocal a tx:Decision ;
     rdfs:comment "Local roles, disposable keys and directory operations cannot demonstrate production authorization, recoverable key custody or remote conditional writes. Retain archived objects and current access policy during restoration. Require separate live adapter and recovery qualification before deployment." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/qa/r2-archive/src/fixture.rs>,
         <https://github.com/Epiphytic/tixology/blob/2faec249f3d54a5ca253a4bb9e346f51756e8f14/qa/r2-archive/README.md> .
+
+tx:history tx:includes tx:phase147GateConformanceChange .
+
+tx:phase147GateConformanceChange a tx:Change ;
+    rdfs:label "Repair schema replay and isolate human condition gate conformance" ;
+    tx:workItem "phase-147-conformance" ;
+    tx:follows tx:phaseRelease1470, tx:privateHumanLinksChange ;
+    tx:affects tx:migrations, tx:humanConditionGate, tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Release run 50761098955 failed at e26ea5aa before tagging v1.47.0. Remove migration 0134 guards and tables from four disposable rewind fixtures before replay. Run the two stateful human condition tests explicitly under the dedicated native and Worker conformance targets because they require two independent hosts and a destination restart. Reconcile PR 617 and update both graphs." ;
+    tx:verification "Sixteen schema tests and 33 workflow tests passed. Native SQLite and local workerd each passed both exact gate tests and the stale SQL checks. These checks qualify the fixtures only." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50761098955>,
+        <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/qa/human_gates.py>,
+        <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/qa/tests/human_gates.rs>,
+        <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/.github/scripts/test_workflows.py> .

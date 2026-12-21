@@ -18,6 +18,9 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "For disposable rewinds to schemas 25, 117, 118 and 120, drop the four legacy write guards before the human condition event and gate tables. Check that no human_condition_* objects remain before replay and compare the reconstructed migration 0134 objects with the current schema." ;
+    rdfs:seeAlso tx:humanConditionGate ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0134_human_condition_gates.sql> ;
     rdfs:comment "Migration 0133 permits one current recipient per ticket, lease generation and reference. Rewinds to schemas 25, 117, 118 and 120 remove scoped_secret_recipients before replay." ;
     rdfs:seeAlso tx:managedSecretRecipients ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0133_scoped_secret_recipients.sql> ;

@@ -276,6 +276,11 @@ tx:phaseCiImages a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_ci_images.py> .
 
 tx:parallelPhaseChecks a tx:Capability ;
+    rdfs:comment "Both conformance-native and conformance-worker run the human condition gate harness with the matching host selector. Fail when a named invocation omits its test or runs more than one." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/human_gates.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_gates.rs> ;
     rdfs:seeAlso tx:offlineColdArchiveQualification ;
     rdfs:comment "When pull request smoke selects qa/r2-archive/Cargo.toml, run locked tests for all targets to exercise archive recovery." ;
     rdfs:comment "Include nested QA manifests and lockfiles in phase workflow paths. For Rust sources and Cargo inputs under qa, select the nested package manifest when present and otherwise use qa/Cargo.toml. Rust source, Cargo.toml and Cargo.lock changes in identity, agent-provider, agent-cloud, agent-kubernetes, agent-localvm or agent-terraform also select provider conformance. Check its independent lockfile with cargo check --locked --all-targets --all-features." ;
