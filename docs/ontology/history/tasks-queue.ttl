@@ -1305,6 +1305,17 @@ tx:rankDistinctBlockedTasks a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/task-loop.md>,
         <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/workflow/phase-schedule.md> .
 
+tx:history tx:includes tx:sharedHumanWorkEstimatesChange .
+
+tx:sharedHumanWorkEstimatesChange a tx:Change ;
+    rdfs:label "Validate versioned shared human work estimates" ;
+    tx:workItem "hw-fields" ;
+    tx:affects tx:sharedHumanWorkEstimates, tx:typedTicketFields, tx:atomicPhasePlans, tx:beadsImports, tx:repositoryOntologies ;
+    rdfs:comment "Add the optional human_work extension to ticket validation and document its task-level meaning. Preserve existing opaque data on unrelated edits. Update both graphs and record the merge of PR 599." ;
+    tx:verification "At 7a76a366, six field tests and Clippy passed. The regression tests cover schema changes that could hide existing estimates and preserve the distinction between unknown bounds and zero." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7a76a3669a3bbd44f186c7eef13f7471f11b5304/crates/domain/src/ticket_fields/human_work_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7a76a3669a3bbd44f186c7eef13f7471f11b5304/docs/human-workflows/fields.md> .
+
 tx:history tx:includes tx:assignmentIsolationPolicyChange .
 
 tx:assignmentIsolationPolicyChange a tx:PullRequest ;
