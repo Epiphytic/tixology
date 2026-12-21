@@ -2,7 +2,7 @@
 //! Python and the guest image are checked by the operator's preflight, since
 //! the signed host schema represents an agent runtime, not a guest image.
 use std::{
-    fs::{DirBuilder, File, OpenOptions},
+    fs::{DirBuilder, File, Metadata, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::Path,
@@ -101,8 +101,21 @@ fn make_registry(
     Ok((registry, policies))
 }
 
+fn effective_uid() -> u32 {
+    // SAFETY: geteuid takes no arguments and has no memory preconditions.
+    unsafe { libc::geteuid() }
+}
+
+fn require_owner(metadata: &Metadata, owner: u32) -> Result<()> {
+    if metadata.uid() != owner {
+        return Err("qualification path is owned by a different user".into());
+    }
+    Ok(())
+}
+
 fn private_directory(path: &Path) -> Result<()> {
     let metadata = path.symlink_metadata()?;
+    require_owner(&metadata, effective_uid())?;
     if !path.is_absolute()
         || path.canonicalize()? != path
         || !metadata.is_dir()
@@ -143,12 +156,22 @@ fn directory(path: &Path) -> Result<()> {
 
 fn read(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let expected = path.symlink_metadata()?;
+    let owner = effective_uid();
+    require_owner(&expected, owner)?;
     if !expected.is_file() || expected.mode() & 0o077 != 0 || expected.nlink() != 1 {
         return Err("expected a private regular qualification file".into());
     }
-    let file = File::open(path)?;
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
     let actual = file.metadata()?;
-    if actual.ino() != expected.ino() || actual.dev() != expected.dev() {
+    require_owner(&actual, owner)?;
+    if actual.ino() != expected.ino()
+        || actual.dev() != expected.dev()
+        || actual.mode() != expected.mode()
+        || actual.nlink() != 1
+    {
         return Err("qualification file changed while opening".into());
     }
     let mut bytes = Vec::new();
@@ -309,6 +332,18 @@ mod tests {
     impl Drop for PrivateRoot {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn rejects_private_metadata_owned_by_a_different_user() {
+        let root = PrivateRoot::new();
+        let path = root.0.join("fixture.json");
+        write_record(&path, &json!({"fixture":true})).unwrap();
+        for entry in [&root.0, &path] {
+            let metadata = entry.symlink_metadata().unwrap();
+            assert!(require_owner(&metadata, metadata.uid()).is_ok());
+            assert!(require_owner(&metadata, metadata.uid() ^ 1).is_err());
         }
     }
 
