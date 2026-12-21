@@ -987,7 +987,18 @@ tx:cliQueueEditing a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/landed_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/queue_usability.py> .
 
+tx:humanDaemonHarness a tx:Capability ;
+    rdfs:label "Connect a conversational client to a local human daemon over MCP" ;
+    tx:partOf tx:localHumanDaemon ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/harness.md> ;
+    rdfs:comment "Expose one stdio MCP tool, tix_hid, for version 1 frames. Authenticate the local device with a signed challenge. Delegate project authority and consent to the controller. Report an unavailable controller before challenge completion and preserve uncertainty after possible dispatch. Permit an optional degraded fallback only for recommendations." ;
+    rdfs:comment "Use a separate event store per binding. Suppress routine interruptions during quiet hours and prioritize urgent events. Record a pending wake before contacting the agent. Reconcile uncertain wakes by decision ID before retrying. Durable recovery requires controller-provided storage and duplicate prevention at the wake endpoint." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/harness.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/clients/human/daemon.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/harness.test.mjs> .
+
 tx:localHumanDaemon a tx:Capability ;
+    rdfs:seeAlso tx:humanDaemonHarness ;
     rdfs:label "Authenticate local device requests and recover interrupted effects" ;
     tx:partOf tx:humanDaemonProtocol ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/daemon.md> ;
