@@ -1351,12 +1351,16 @@ tx:requireMinimumIsolation a tx:Decision ;
 
 tx:history tx:includes tx:humanOutcomeCaptureChange .
 
-tx:humanOutcomeCaptureChange a tx:Change ;
-    rdfs:label "Capture an outcome and recover its first scoping action" ;
-    tx:workItem "hw-capture" ;
+tx:humanOutcomeCaptureChange a tx:PullRequest ;
+    rdfs:label "feat(human): recover title capture and review incremental scoping" ;
+    tx:number 604 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/604> ;
+    tx:workItem "hw-capture", "hw-breakdown" ;
     tx:follows tx:sharedHumanWorkEstimatesChange ;
-    tx:affects tx:humanOutcomeCapture, tx:cli, tx:repositoryOntologies ;
-    rdfs:comment "Add a CLI library helper that uses stable operation-derived IDs and signed graph evidence to recover a partial capture. Document caller-owned retry state and update both graphs." ;
-    tx:verification "At 8c41aa2c three signed capture tests passed on each of SQLite and local workerd. Clippy passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/8c41aa2c2d719eeb9a4d0de0b3532ff44767df1b/crates/cli/src/human_capture.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8c41aa2c2d719eeb9a4d0de0b3532ff44767df1b/qa/tests/human_capture.rs> .
+    tx:affects tx:humanOutcomeCapture, tx:humanScopeReview, tx:cli, tx:repositoryOntologies ;
+    rdfs:comment "Add a CLI library helper that uses stable operation-derived IDs and signed graph evidence to recover a partial capture. Allow replay after planning progresses only with intact evidence. Add local preview and one-time approval for incremental scoping. Document caller-owned retry state and update both graphs." ;
+    tx:verification "At 284a15da five signed capture tests passed on each of SQLite and local workerd, and Clippy passed. At 11c88a6a four breakdown tests and three privacy tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/284a15da39962939844874636a337e96285ca187/crates/cli/src/human_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/284a15da39962939844874636a337e96285ca187/qa/tests/human_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/11c88a6a404afe088688003dae463a405c2d2464/clients/human/breakdown.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/11c88a6a404afe088688003dae463a405c2d2464/clients/human/breakdown.mjs> .
