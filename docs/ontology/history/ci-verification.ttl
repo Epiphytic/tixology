@@ -1065,7 +1065,9 @@ tx:history tx:includes tx:offlineColdArchiveChange .
 
 tx:offlineColdArchiveChange a tx:PullRequest ;
     rdfs:label "test(ops): qualify encrypted archive recovery on disposable data" ;
-    tx:number 615 ; tx:state "open" ;
+    tx:number 615 ; tx:state "merged" ;
+    tx:mergeCommit commit:3b68240fe28ce83f3d9c1ed55fa6ed318c45796b ;
+    tx:mergedAt "2026-12-21T08:22:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/615> ;
     tx:workItem "cf-cost-archive" ;
     tx:affects tx:offlineColdArchiveQualification, tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;

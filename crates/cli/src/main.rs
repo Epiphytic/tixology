@@ -2102,6 +2102,11 @@ fn parse_hint(error: &clap::Error) -> Option<&'static str> {
                 "To check a Turtle ontology before publishing, run tix import turtle /spec/ SOURCE FILE --check.",
             )
         }
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "worktree" => {
+            Some(
+                "Run tix credentials workspace in the linked Git worktree to inspect its binding. To enroll it for a task, run tix init --worktree --task ID there from an operator shell outside a signing session. See tix init --help for other scopes.",
+            )
+        }
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "closeout" => {
             Some("Use tix review closeout --help for detached review closeout.")
         }
@@ -2134,6 +2139,19 @@ fn ontology_parse_error_points_to_the_existing_check_without_other_hints() {
             .contains("tix import turtle /spec/ SOURCE FILE --check.")
     );
     assert!(parse_hint(&rejected("not-a-tix-command")).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn worktree_parse_error_points_to_setup_and_credentials_without_running_them() {
+    let error = cli_matches(["tix", "worktree"].map(Into::into).into()).unwrap_err();
+    assert_eq!(error.exit_code(), 2);
+    let hint = parse_hint(&error).expect("worktree discovery hint");
+    let inspect = hint.find("tix credentials workspace").unwrap();
+    let enroll = hint.find("tix init --worktree --task ID").unwrap();
+    assert!(inspect < enroll);
+    assert!(hint.contains("operator shell outside a signing session"));
+    assert!(hint.contains("tix init --help"));
 }
 
 fn main() -> ExitCode {

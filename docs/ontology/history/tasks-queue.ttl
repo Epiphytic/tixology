@@ -1309,7 +1309,9 @@ tx:history tx:includes tx:sharedHumanWorkEstimatesChange .
 
 tx:sharedHumanWorkEstimatesChange a tx:PullRequest ;
     rdfs:label "feat(tasks): define shared human estimates and planning maturity" ;
-    tx:number 602 ; tx:state "open" ;
+    tx:number 602 ; tx:state "merged" ;
+    tx:mergeCommit commit:aa860478dd5ec9a6ce9fcb1f67406b0bf0f47ee2 ;
+    tx:mergedAt "2026-12-21T08:15:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/602> ;
     tx:workItem "hw-fields", "hw-privacy", "hw-maturity", "hw-compat" ;
     tx:affects tx:sharedHumanWorkEstimates, tx:personalEstimatePrivacy, tx:taskPlanningMaturity, tx:dispatchEligibilityExplanation, tx:phaseAcceptanceGates, tx:typedTicketFields, tx:atomicPhasePlans, tx:beadsImports, tx:repositoryOntologies ;
@@ -1353,7 +1355,9 @@ tx:history tx:includes tx:humanOutcomeCaptureChange .
 
 tx:humanOutcomeCaptureChange a tx:PullRequest ;
     rdfs:label "feat(human): recover title capture and review incremental scoping" ;
-    tx:number 604 ; tx:state "open" ;
+    tx:number 604 ; tx:state "merged" ;
+    tx:mergeCommit commit:3225ceb6136aa0fd7f146f3e1eaef4dcf4a12d3f ;
+    tx:mergedAt "2026-12-21T08:18:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/604> ;
     tx:workItem "hw-capture", "hw-breakdown", "hw-mixed" ;
     tx:follows tx:sharedHumanWorkEstimatesChange ;
@@ -1371,7 +1375,9 @@ tx:history tx:includes tx:sampledReadyQueueAlertsChange .
 
 tx:sampledReadyQueueAlertsChange a tx:PullRequest ;
     rdfs:label "feat(agents): watch for repeated unclaimed blockers and hand evidence to a local model" ;
-    tx:number 600 ; tx:state "open" ;
+    tx:number 600 ; tx:state "merged" ;
+    tx:mergeCommit commit:cc005dc36dd8d30dfe38e3dffad26af10a0d9229 ;
+    tx:mergedAt "2026-12-21T08:19:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/600> ;
     tx:workItem "plan-f67505c2e8c58ad448d80a2896844b0957aebb239bdfcc5fe8e4adb4f330f75b" ;
     tx:affects tx:sampledReadyQueueAlerts, tx:queue, tx:repositoryOntologies ;

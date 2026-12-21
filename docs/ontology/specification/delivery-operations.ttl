@@ -135,6 +135,8 @@ tx:executionTraces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> .
 
 tx:gitScopedIdentities a tx:Capability ;
+    rdfs:comment "An invalid tix worktree command exits 2 without performing setup. It suggests inspecting the binding with tix credentials workspace before enrolling from the linked checkout with tix init --worktree --task ID in an operator shell outside a signing session." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     rdfs:comment "Use credentials workspace --workspace PATH at a registered linked checkout root with an explicit origin and project or a signing session target. Reject pending enrollment and scope mismatches. Return the public registration without opening the worker key or revoking grants. Distinguish issuer revocation in one project from deployment revocation." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
@@ -798,7 +800,7 @@ tx:signingProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:workerCredentialLifecycle a tx:Capability ;
-    rdfs:comment "Inside a signing session credentials gc exits successfully for hooks and reports zero removed, skipped true, reason signing_session and a next action to run outside the session. Group cleanup failures by kind, stage and known reason with suggested actions. Accept older reports without a reason. Keep references out of grouped warnings." ;
+    rdfs:comment "Inside a signing session credentials gc exits successfully for hooks and reports zero removed, skipped true, reason signing_session and a next action to run outside the session. Group cleanup failures by kind, stage and known reason with suggested actions. Accept older reports without a reason. Treat an unknown reason string as other and omit it on serialization. Group by the known stage without including private references, raw error text or unrecognized reason strings in warnings." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;

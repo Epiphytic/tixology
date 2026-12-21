@@ -715,7 +715,9 @@ tx:history tx:includes tx:repositoryDevPublicationBatchChange .
 
 tx:repositoryDevPublicationBatchChange a tx:PullRequest ;
     rdfs:label "feat(ontology): publish Dev graphs once per phase" ;
-    tx:number 612 ; tx:state "open" ;
+    tx:number 612 ; tx:state "merged" ;
+    tx:mergeCommit commit:b6bbf8ae2566355186132bcd582742a5eb888a1f ;
+    tx:mergedAt "2026-12-21T08:03:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/612> ;
     tx:workItem "cf-cost-batch" ;
     tx:follows tx:repositoryOntologyChecksumPublicationChange ;
@@ -738,7 +740,9 @@ tx:history tx:includes tx:stableHistoryPackingChange .
 
 tx:stableHistoryPackingChange a tx:PullRequest ;
     rdfs:label "perf(ops): reuse unchanged signed history shards across publications" ;
-    tx:number 614 ; tx:state "open" ;
+    tx:number 614 ; tx:state "merged" ;
+    tx:mergeCommit commit:43bc4d3ea785ec0fc6192142aa755452eeec6816 ;
+    tx:mergedAt "2026-12-21T08:23:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/614> ;
     tx:workItem "cf-cost-incremental" ;
     tx:follows tx:repositoryHistoryPublicationCapacityChange ;
