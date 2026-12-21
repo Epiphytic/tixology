@@ -1,8 +1,8 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -32,6 +32,7 @@ pub(crate) struct Data {
 
 pub struct Ledger {
     connection: Connection,
+    path: PathBuf,
     pub(crate) policy: Policy,
 }
 
@@ -107,6 +108,7 @@ impl Ledger {
             .map_err(sql)?;
         Ok(Self {
             connection,
+            path: path.to_owned(),
             policy: policy.clone(),
         })
     }
@@ -169,6 +171,26 @@ impl Ledger {
     pub(crate) fn read_environments(&self) -> Result<crate::environment::Registry> {
         load(&self.connection, &self.policy)?;
         environments(&self.connection)
+    }
+
+    pub(crate) fn lock_environment_slot(&self, domain: u16, slot: u16) -> Result<File> {
+        let mut name = self.path.file_name().ok_or(Error::Storage)?.to_owned();
+        name.push(format!(".environment-{domain}-{slot}.lock"));
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.path.with_file_name(name))
+            .map_err(|_| Error::Storage)?;
+        check_file_metadata(&guard.metadata().map_err(|_| Error::Storage)?)?;
+        guard.try_lock().map_err(|err| match err {
+            TryLockError::WouldBlock => Error::Busy,
+            TryLockError::Error(_) => Error::Storage,
+        })?;
+        Ok(guard)
     }
 
     pub(crate) fn mutate_environments<T>(
@@ -380,7 +402,10 @@ fn secure_path(path: &Path, creating: bool) -> Result<()> {
 }
 
 fn check_file(path: &Path) -> Result<()> {
-    let info = fs::symlink_metadata(path).map_err(|_| Error::Storage)?;
+    check_file_metadata(&fs::symlink_metadata(path).map_err(|_| Error::Storage)?)
+}
+
+fn check_file_metadata(info: &fs::Metadata) -> Result<()> {
     if !info.is_file()
         || info.uid() != unsafe { libc::geteuid() }
         || info.mode() & 0o7777 != 0o600

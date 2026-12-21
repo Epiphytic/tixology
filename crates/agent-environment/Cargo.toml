@@ -1,0 +1,13 @@
+[package]
+name = "tixology-agent-environment"
+version = "0.1.0"
+edition = "2024"
+publish = false
+[workspace]
+[dependencies]
+tixology = { path = "../..", default-features = false }
+tempfile = "3"
+tixology-agent-provider = { path = "../agent-provider" }
+tixology-agent-cache = { path = "../agent-cache" }
+tixology-agent-localvm = { path = "../agent-localvm" }
+sha2 = "0.10"

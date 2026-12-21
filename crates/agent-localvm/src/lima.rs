@@ -197,6 +197,17 @@ impl Lima {
         Some(lock)
     }
 
+    fn exec_lock(&self) -> Option<File> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(self.root.join("lock"))
+            .ok()?;
+        lock.try_lock_shared().ok()?;
+        Some(lock)
+    }
+
     fn run(&self, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
         if Instant::now() >= deadline {
             return None;
@@ -314,6 +325,15 @@ impl Lima {
     }
 
     fn observe(&self, lookup: &Lookup, deadline: Instant) -> Option<Observation> {
+        self.observe_inner(lookup, deadline, true)
+    }
+
+    fn observe_inner(
+        &self,
+        lookup: &Lookup,
+        deadline: Instant,
+        allow_cleanup: bool,
+    ) -> Option<Observation> {
         let id = match &lookup.key {
             Key::CreateToken(token) => instance_name(&lookup.owner, token)?,
             Key::Guest(id) if identifier(id) => id.clone(),
@@ -352,7 +372,8 @@ impl Lima {
                         .is_some(),
                 drained: status.as_deref() == Some("Stopped"),
             })),
-            None if record.join("disposing").is_file()
+            None if allow_cleanup
+                && record.join("disposing").is_file()
                 && !self.root.join("vm").join(&id).exists() =>
             {
                 let image = record.join("base.qcow2");
@@ -685,14 +706,84 @@ fn recovers_real_owned_guest_after_controller_restart() {
         ], deadline()).expect("import pinned local fixture image");
         let image = String::from_utf8(image).unwrap();
         let container = restarted
-            .start_container(&lookup, "fixture", image.trim(), deadline())
+            .start_workspace_container(&lookup, "fixture", image.trim(), 2, deadline())
             .expect("rootless container starts");
         assert!(container.running);
+        restarted
+            .exec_workspace(
+                &lookup,
+                "fixture",
+                &container,
+                &["/bin/busybox", "touch", "/workspace/first"],
+                deadline(),
+            )
+            .expect("writable workspace");
         assert_eq!(
             driver()
                 .inspect_container(&lookup, "fixture", deadline())
                 .unwrap(),
             container
+        );
+        let second = restarted
+            .start_workspace_container(&lookup, "second", image.trim(), 2, deadline())
+            .unwrap();
+        assert_ne!(container.id, second.id);
+        restarted
+            .exec_workspace(
+                &lookup,
+                "second",
+                &second,
+                &["/bin/busybox", "test", "!", "-e", "/workspace/first"],
+                deadline(),
+            )
+            .expect("fresh workspace");
+        assert!(
+            driver()
+                .inspect_container(&lookup, "fixture", deadline())
+                .unwrap()
+                .running
+        );
+        assert!(
+            driver()
+                .start_workspace_container(&lookup, "fixture", image.trim(), 1, deadline())
+                .is_none()
+        );
+
+        let barrier = std::sync::Barrier::new(2);
+        thread::scope(|scope| {
+            let execute = |token: &str, handle: &Container| {
+                barrier.wait();
+                driver()
+                    .exec_workspace(
+                        &lookup,
+                        token,
+                        handle,
+                        &["/bin/busybox", "sleep", "1"],
+                        deadline(),
+                    )
+                    .expect("Independent workspace commands can overlap");
+            };
+            let first_handle = &container;
+            let first = scope.spawn(move || execute("fixture", first_handle));
+            execute("second", &second);
+            first.join().unwrap();
+        });
+
+        // Expire the test guest without waiting for the fixture's long deadline.
+        let record = restarted.record_dir(name).join("owner.json");
+        let mut expired = restarted.owner(name).unwrap();
+        expired.isolation.expires_at_ms = 1;
+        fs::write(record, serde_json::to_vec(&expired).unwrap()).unwrap();
+        assert!(
+            restarted
+                .exec_workspace(
+                    &lookup,
+                    "second",
+                    &second,
+                    &["/bin/busybox", "true"],
+                    deadline()
+                )
+                .is_none()
         );
         restarted
             .remove_container(&lookup, "fixture", &container, deadline())
@@ -702,6 +793,9 @@ fn recovers_real_owned_guest_after_controller_restart() {
                 .inspect_container(&lookup, "fixture", deadline())
                 .is_none()
         );
+        restarted
+            .remove_container(&lookup, "second", &second, deadline())
+            .unwrap();
     }
     let start = Instant::now();
     let Evidence::Guest(stopped) = restarted.stop(&lookup, deadline()).unwrap().evidence else {
@@ -728,11 +822,67 @@ fn recovers_real_owned_guest_after_controller_restart() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct WorkspaceLimits {
+    memory_bytes: u64,
+    cpu_quota: u64,
+    tmpfs_mib: u64,
+}
+
+impl WorkspaceLimits {
+    fn new(memory_mib: u32, vcpus: u32, slots: u32) -> Option<Self> {
+        if slots == 0 {
+            return None;
+        }
+        let memory_mib = u64::from(memory_mib) * 3 / 4 / u64::from(slots);
+        let cpu_quota = u64::from(vcpus) * 75_000 / u64::from(slots);
+        if memory_mib < 32 || cpu_quota < 1_000 {
+            return None;
+        }
+        Some(Self {
+            memory_bytes: memory_mib * 1_048_576,
+            cpu_quota,
+            tmpfs_mib: (memory_mib / 4).min(256),
+        })
+    }
+
+    fn mount_matches(self, actual: &str) -> bool {
+        let size = format!("size={}m", self.tmpfs_mib);
+        let mut options = actual
+            .split(',')
+            .filter(|option| !matches!(*option, "rprivate" | "tmpcopyup"))
+            .collect::<Vec<_>>();
+        options.sort_unstable();
+        options == ["nodev", "nosuid", "rw", size.as_str()]
+    }
+
+    fn inspect_matches(self, info: &Value) -> bool {
+        let host = &info["HostConfig"];
+        host["Tmpfs"].as_object().is_some_and(|mounts| {
+            mounts.len() == 1
+                && mounts
+                    .get("/workspace")
+                    .and_then(Value::as_str)
+                    .is_some_and(|opts| self.mount_matches(opts))
+        }) && host["Memory"].as_u64() == Some(self.memory_bytes)
+            && host["MemorySwap"].as_u64() == Some(self.memory_bytes)
+            && host["CpuPeriod"].as_u64() == Some(100_000)
+            && host["CpuQuota"].as_u64() == Some(self.cpu_quota)
+    }
+}
+
+impl Guest {
+    pub fn is_unexpired(&self) -> bool {
+        unexpired(self.isolation.expires_at_ms)
+    }
+}
+
 /// Immutable identity of a rootless container in an owned guest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Container {
     pub id: String,
     pub running: bool,
+    limits: Option<WorkspaceLimits>,
 }
 
 impl Lima {
@@ -743,7 +893,7 @@ impl Lima {
     }
 
     fn running_guest(&self, guest: &Lookup, deadline: Instant) -> Option<Guest> {
-        let Evidence::Guest(found) = self.observe(guest, deadline)?.evidence else {
+        let Evidence::Guest(found) = self.observe_inner(guest, deadline, false)?.evidence else {
             return None;
         };
         found.boot_ready.then_some(*found)
@@ -769,13 +919,24 @@ impl Lima {
             || !id.bytes().all(|b| b.is_ascii_hexdigit())
             || info["HostConfig"]["NetworkMode"].as_str()? != "none"
             || info["HostConfig"]["Privileged"].as_bool()?
-            || !info["Mounts"].as_array()?.is_empty()
+            || info["Mounts"]
+                .as_array()?
+                .iter()
+                .any(|mount| mount["Type"] != "tmpfs" || mount["Destination"] != "/workspace")
         {
             return None;
         }
+        let limits = info["Config"]["Labels"]["org.tixology.slots"]
+            .as_str()
+            .and_then(|slots| slots.parse().ok())
+            .and_then(|slots| {
+                WorkspaceLimits::new(guest.isolation.memory_mib, guest.isolation.vcpus, slots)
+            })
+            .filter(|limits| limits.inspect_matches(info));
         Some(Container {
             id: id.to_owned(),
             running: info["State"]["Running"].as_bool()?,
+            limits,
         })
     }
 
@@ -788,6 +949,29 @@ impl Lima {
         image: &str,
         deadline: Instant,
     ) -> Option<Container> {
+        self.start_container_inner(guest, token, image, deadline, None)
+    }
+
+    /// Start a container with a fresh writable, bounded workspace in memory.
+    pub fn start_workspace_container(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        image: &str,
+        slots: u32,
+        deadline: Instant,
+    ) -> Option<Container> {
+        self.start_container_inner(guest, token, image, deadline, Some(slots))
+    }
+
+    fn start_container_inner(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        image: &str,
+        deadline: Instant,
+        slots: Option<u32>,
+    ) -> Option<Container> {
         let _lock = self.lock()?;
         let hash = image.strip_prefix("sha256:")?;
         if hash.len() != 64
@@ -797,7 +981,7 @@ impl Lima {
             return None;
         }
         let guest = self.running_guest(guest, deadline)?;
-        if !unexpired(guest.isolation.expires_at_ms) {
+        if !guest.is_unexpired() {
             return None;
         }
         let id = &guest.identity.id;
@@ -811,32 +995,54 @@ impl Lima {
         }
         let name = instance_name(&guest.identity.owner, token)?;
         let label = format!("org.tixology.operation={name}");
-        let cpu = guest.isolation.vcpus.to_string();
-        let memory = format!("{}m", guest.isolation.memory_mib);
-        let _ = self.podman(
-            id,
-            &[
-                "create",
-                "--name",
-                &name,
-                "--label",
-                &label,
-                "--pull=never",
-                "--network=none",
-                "--security-opt=no-new-privileges",
-                "--cap-drop=ALL",
-                "--read-only",
-                "--image-volume=ignore",
-                "--http-proxy=false",
-                "--pids-limit=256",
-                "--memory",
-                &memory,
-                "--cpus",
-                &cpu,
-                image,
-            ],
-            deadline,
-        );
+        let limits = if let Some(slots) = slots {
+            Some(WorkspaceLimits::new(
+                guest.isolation.memory_mib,
+                guest.isolation.vcpus,
+                slots,
+            )?)
+        } else {
+            None
+        };
+        let quota = limits
+            .map_or(u64::from(guest.isolation.vcpus) * 100_000, |l| l.cpu_quota)
+            .to_string();
+        let memory = limits
+            .map_or(u64::from(guest.isolation.memory_mib) * 1_048_576, |l| {
+                l.memory_bytes
+            })
+            .to_string();
+        let mut arguments = vec![
+            "create",
+            "--name",
+            &name,
+            "--label",
+            &label,
+            "--pull=never",
+            "--network=none",
+            "--security-opt=no-new-privileges",
+            "--cap-drop=ALL",
+            "--read-only",
+            "--image-volume=ignore",
+            "--http-proxy=false",
+            "--pids-limit=256",
+            "--memory",
+            &memory,
+            "--memory-swap",
+            &memory,
+            "--cpu-period=100000",
+            "--cpu-quota",
+            &quota,
+        ];
+        let workspace;
+        let slots_label;
+        if let (Some(limits), Some(slots)) = (limits, slots) {
+            workspace = format!("/workspace:rw,nosuid,nodev,size={}m", limits.tmpfs_mib);
+            slots_label = format!("org.tixology.slots={slots}");
+            arguments.extend(["--tmpfs", &workspace, "--label", &slots_label]);
+        }
+        arguments.push(image);
+        let _ = self.podman(id, &arguments, deadline);
         let container = self.inspect_owned_container(&guest, token, deadline)?;
         let reported = self.podman(
             id,
@@ -852,6 +1058,9 @@ impl Lima {
         )?;
         let reported = std::str::from_utf8(&reported).ok()?.trim();
         if reported.strip_prefix("sha256:").unwrap_or(reported) != hash {
+            return None;
+        }
+        if container.limits != limits {
             return None;
         }
         if !container.running {
@@ -875,6 +1084,40 @@ impl Lima {
             }
         }
         self.inspect_owned_container(&guest, token, deadline)
+    }
+
+    /// Run a bounded trusted command in an exact workspace container.
+    /// The guest receives only the command arguments and the container workspace.
+    pub fn exec_workspace(
+        &self,
+        guest: &Lookup,
+        token: &str,
+        expected: &Container,
+        command: &[&str],
+        deadline: Instant,
+    ) -> Option<Vec<u8>> {
+        if command
+            .first()
+            .is_none_or(|program| !program.starts_with('/'))
+        {
+            return None;
+        }
+        let _lock = self.exec_lock()?;
+        let guest = self.running_guest(guest, deadline)?;
+        if !guest.is_unexpired() {
+            return None;
+        }
+        let current = self.inspect_owned_container(&guest, token, deadline)?;
+        if !current.running
+            || current.id != expected.id
+            || current.limits.is_none()
+            || current.limits != expected.limits
+        {
+            return None;
+        }
+        let mut args = vec!["exec", "--workdir", "/workspace", &current.id];
+        args.extend_from_slice(command);
+        self.podman(&guest.identity.id, &args, deadline)
     }
 
     pub fn inspect_container(
@@ -949,4 +1192,40 @@ fn retries_pre_create_staging_and_preserves_ambiguous_state() {
         None
     );
     assert!(host.root.join("vm").join(id).is_dir());
+}
+
+#[test]
+fn validates_exact_workspace_options_and_divides_limits() {
+    let limits = WorkspaceLimits::new(2048, 4, 2).unwrap();
+    assert_eq!(
+        (limits.memory_bytes, limits.cpu_quota, limits.tmpfs_mib),
+        (768 * 1048576, 150000, 192)
+    );
+    assert!(WorkspaceLimits::new(2048, 4, 0).is_none());
+    assert!(limits.mount_matches("rw,nosuid,nodev,size=192m"));
+    assert!(limits.mount_matches("rw,nosuid,nodev,size=192m,rprivate,tmpcopyup"));
+    assert!(!limits.mount_matches("rw,nosuid,nodev,size=192m,rshared"));
+    assert!(!limits.mount_matches("rw,nosuid,nodev,size=192mbad"));
+    assert!(!limits.mount_matches("rw,nosuid,size=192m"));
+    assert!(!limits.mount_matches("rw,nosuid,nodev,size=192m,size=1000m"));
+}
+
+#[test]
+fn independent_exec_locks_compose_and_exclude_teardown() {
+    let temp = tempfile::tempdir().unwrap();
+    let driver = Lima {
+        binary: "/usr/bin/true".into(),
+        root: temp.path().to_owned(),
+        username: "probe".into(),
+    };
+    drop(driver.lock().unwrap());
+    let one = driver.exec_lock().unwrap();
+    let two = driver.exec_lock().unwrap();
+    assert!(driver.lock().is_none());
+    drop(one);
+    assert!(driver.lock().is_none());
+    drop(two);
+    let write = driver.lock().unwrap();
+    assert!(driver.exec_lock().is_none());
+    drop(write);
 }
