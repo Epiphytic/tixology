@@ -42,3 +42,18 @@ operation with lease release. Keep callbacks short. Do not acquire a second
 write transaction inside a callback. Do not run an interactive session inside
 a callback. An existing registration without proof of zero prior use cannot
 serve a VM assignment. Retire it and provision a fresh guest.
+
+## Check container resources
+
+Use the registered slot count for the entire guest. The supervisor reserves
+one quarter of the guest CPU and memory. Each slot gets an equal share of
+the remainder. For example, a guest with 4 vCPUs, 2048 MiB and 2 slots
+allows 1.5 CPUs and 768 MiB per container. Each workspace uses at most
+one quarter of that memory or 256 MiB, whichever is smaller. In this
+example the workspace limit is 192 MiB.
+
+Require a rootless runtime that reports the approved CPU, memory, swap
+and mount settings. Do not start work after a failed check. Preserve
+the operation ID so that the supervisor can inspect the container
+and reconcile the result. Guest expiry prevents new commands. The
+supervisor can still remove the exact container after expiry.
