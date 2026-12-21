@@ -1305,6 +1305,24 @@ tx:rankDistinctBlockedTasks a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/task-loop.md>,
         <https://github.com/Epiphytic/tixology/blob/3fcbdbf493ab0eca31265ad3273847ec2ba3929e/docs/workflow/phase-schedule.md> .
 
+tx:history tx:includes tx:sharedHumanWorkEstimatesChange .
+
+tx:sharedHumanWorkEstimatesChange a tx:PullRequest ;
+    rdfs:label "feat(tasks): define shared human estimates and planning maturity" ;
+    tx:number 602 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/602> ;
+    tx:workItem "hw-fields", "hw-privacy", "hw-maturity", "hw-compat" ;
+    tx:affects tx:sharedHumanWorkEstimates, tx:personalEstimatePrivacy, tx:taskPlanningMaturity, tx:dispatchEligibilityExplanation, tx:phaseAcceptanceGates, tx:typedTicketFields, tx:atomicPhasePlans, tx:beadsImports, tx:repositoryOntologies ;
+    rdfs:comment "Add the optional human_work extension to ticket validation and document its task-level meaning. Preserve existing opaque data on unrelated edits. Gate explicitly planned work on executable actions and add a signed fixture for mixed legacy and extended documents. Keep personal overrides in memory and require confirmation of selected ratings before preparing a shared revision. Update both graphs and record the merge of PR 599." ;
+    tx:verification "At 7a76a366, six field tests and Clippy passed. The regression tests cover schema changes that could hide existing estimates and preserve the distinction between unknown bounds and zero. Three JavaScript estimate tests passed. At 95ddb9db six maturity tests, ten queue tests and Clippy passed. At 3c3ba16b qa/human_work.py passed on SQLite and local workerd, covering signed edits, exports, claim rejection, executable promotion and lease protection. Over 20 signed reads per fixture, median build and draft times were 25.24 and 24.51 ms on SQLite and 6.94 and 7.19 ms on workerd. These local timings include signing and connection setup. The fixtures also differ in ID and title." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7a76a3669a3bbd44f186c7eef13f7471f11b5304/crates/domain/src/ticket_fields/human_work_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3c3ba16b95eb00ae081c3dffccb7d8ec8a8c8c32/docs/human-workflows/fields.md#host-verification>,
+        <https://github.com/Epiphytic/tixology/blob/3c3ba16b95eb00ae081c3dffccb7d8ec8a8c8c32/qa/human_work.py>,
+        <https://github.com/Epiphytic/tixology/blob/b6d1da979e854893ebab1a3e07693c4ca8dc84cb/clients/human/estimates.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/b6d1da979e854893ebab1a3e07693c4ca8dc84cb/docs/human-workflows/privacy.md>,
+        <https://github.com/Epiphytic/tixology/blob/95ddb9db044befc0a7490039440265b301b46314/crates/domain/src/ticket_fields/planning.rs>,
+        <https://github.com/Epiphytic/tixology/blob/95ddb9db044befc0a7490039440265b301b46314/crates/domain/tests/authority/planning_maturity.rs> .
+
 tx:history tx:includes tx:assignmentIsolationPolicyChange .
 
 tx:assignmentIsolationPolicyChange a tx:PullRequest ;
