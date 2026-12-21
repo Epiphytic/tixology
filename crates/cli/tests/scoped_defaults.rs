@@ -416,3 +416,51 @@ fn an_explicit_session_selection_can_reach_its_broker_from_another_bound_checkou
     assert!(stderr(run("0".repeat(64))).contains("origin conflicts with the configured Git scope"));
     assert!(stderr(run("1".repeat(64))).contains("signing session is unavailable"));
 }
+
+#[test]
+fn explicit_workspace_reports_only_the_exact_active_linked_registration() {
+    let fixture = Fixture::new();
+    let profile = "tree-0123456789abcdef01234567";
+    fixture.bind(
+        "worktree",
+        &fixture.checkout.join(".git/worktrees/linked"),
+        &fixture.linked,
+        profile,
+    );
+    let path = fixture.linked.to_str().unwrap();
+    let call = |project| {
+        fixture
+            .command(
+                &fixture.checkout,
+                &[
+                    "credentials",
+                    "workspace",
+                    "--workspace",
+                    path,
+                    "--origin",
+                    "http://127.0.0.1:1",
+                    "--project",
+                    project,
+                ],
+            )
+            .env("TIXOLOGY_SESSION_SOCKET", "/fixture/no-broker")
+            .env("TIXOLOGY_PROFILE", "fixture-issuer")
+            .output()
+            .unwrap()
+    };
+    let output = call("fixture");
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["public_key"], PUBLIC);
+    assert_eq!(report["profile"], profile);
+    assert!(stderr(call("other")).contains("project conflicts"));
+
+    let registration = fs::read_dir(fixture.root.join("tixology/scopes"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::copy(&registration, registration.with_extension("pending.json")).unwrap();
+    assert!(stderr(call("fixture")).contains("enrollment is pending"));
+}

@@ -24,6 +24,10 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
 
 tx:cliHttpRecovery a tx:Capability ;
+    rdfs:comment "For an exact route-not-found HTTP 404 on a workflow dispatch GET for ready, explanations, blocked tasks or why, identify the workflow-role-preview requirement. Suggest phase status and phase inventory for inspection. Neither determines role eligibility. Outside a signing session, authority status reads the public deployment origin without loading a signer and suggests checking that origin on HTTP 404." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "Explain which signing authority a rejected plan or acceptance requires. For unavailable phase destinations suggest listing or appending. Distinguish phase IDs from task IDs and explain how to include completed dependencies." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     rdfs:comment "Only the designated latest-history probe recognizes the exact legacy numeric cursor HTTP 400 reply within 256 bytes as a compatibility signal. Omit a permanent failure event for that signal. Preserve raw request errors, unrelated failures and any denial during the forward scan. When a task path lookup fails after an ID miss, show both diagnostics and return the lookup failure exit code." ;
@@ -131,6 +135,11 @@ tx:executionTraces a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/trace_cost.py> .
 
 tx:gitScopedIdentities a tx:Capability ;
+    rdfs:comment "Use credentials workspace --workspace PATH at a registered linked checkout root with an explicit origin and project or a signing session target. Reject pending enrollment and scope mismatches. Return the public registration without opening the worker key or revoking grants. Distinguish issuer revocation in one project from deployment revocation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "When Git administrative directory creation time is unavailable, explicit linked worktree enrollment atomically installs a random 32-byte generation in tixology-worktree-enrollment. Concurrent enrollments use the same winning marker. On Unix require an owner-matched regular file with mode 0600 and reject symlinks. Workspace and signer lookups never create markers. Reusing a path, device and inode cannot recover an old enrollment without its generation." ;
     rdfs:comment "Preserve existing creation-time bindings and keep marked bindings stable if creation time later becomes available. Without creation time or a marker, deny linked worktree signing and retain the inventory entry until replacement or removal. Stop legacy workers, reconcile pending work, revoke the old identity from the primary checkout and verify fresh enrollment before reuse." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config/worktree_generation.rs> ;
@@ -788,6 +797,10 @@ tx:signingProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:workerCredentialLifecycle a tx:Capability ;
+    rdfs:comment "Inside a signing session credentials gc exits successfully for hooks and reports zero removed, skipped true, reason signing_session and a next action to run outside the session. Group cleanup failures by kind, stage and known reason with suggested actions. Accept older reports without a reason. Keep references out of grouped warnings." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "Report pending cleanup counts without printing identifiers in the warning. Outside signing sessions, credentials cleanup-status reads the last sweep time and pending references with their failure stages. Enroll linked worktrees outside the signing session." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs> ;
@@ -973,6 +986,10 @@ tx:supervisorSetupGuide a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
 tx:cliQueueEditing a tx:Capability ;
+    rdfs:comment "Use ready --limit with 1 through 100 to display the first matching entries in server order on the returned page. The limit leaves the server scan, workflow claims and expiry alerts unchanged. Ordinary ready returns an array. For explanations use .tasks[].task. Continue ordinary reads with --after and the last displayed path. Phase list accepts --json and emits JSON by default. Follow .next_after for more readable phase IDs. Blocker readable_tasks values are visible IDs and an empty list can reflect limited access." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/phase_register.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_dispatch.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs> ;
     rdfs:label "Discover phases, create and accept tasks and edit priorities" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:taskPriority, tx:phaseStatusSnapshot, tx:scopedGraphDependencies, tx:signingSession, tx:cliHttpRecovery,
