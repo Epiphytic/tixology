@@ -221,12 +221,24 @@ impl Lima {
         if Instant::now() >= deadline {
             return None;
         }
-        let mut stdout = tempfile::tempfile_in(&self.root).ok()?;
         let stdin = if let Some(input) = input {
             let mut source = tempfile::tempfile_in(&self.root).ok()?;
             source.write_all(input).ok()?;
             std::io::Seek::rewind(&mut source).ok()?;
             Stdio::from(source)
+        } else {
+            Stdio::null()
+        };
+        self.run_with_stdin(args, stdin, deadline)
+    }
+
+    fn run_with_stdin(&self, args: &[&str], stdin: Stdio, deadline: Instant) -> Option<Vec<u8>> {
+        if Instant::now() >= deadline {
+            return None;
+        }
+        let mut stdout = tempfile::tempfile_in(&self.root).ok()?;
+        let stderr = if cfg!(test) && std::env::var_os("TIX_TEST_WARM_DEBUG").is_some() {
+            Stdio::inherit()
         } else {
             Stdio::null()
         };
@@ -239,7 +251,7 @@ impl Lima {
             .args(args)
             .stdin(stdin)
             .stdout(stdout.try_clone().ok()?)
-            .stderr(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .ok()?;
         loop {
@@ -910,23 +922,26 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
         if let Some(tar) = std::env::var_os("TIX_TEST_WARM_ROOTFS") {
             let tar = PathBuf::from(tar).canonicalize().unwrap();
             assert!(tar.is_file());
-            let destination = format!("{name}:/tmp/tix-warm-fixture.tar");
-            restarted
-                .run(&["copy", tar.to_str().unwrap(), &destination], deadline())
-                .expect("copy explicitly selected test rootfs to disposable guest");
+            let source = File::open(tar).unwrap();
             let image = restarted
-                .podman(
-                    name,
+                .run_with_stdin(
                     &[
+                        "shell",
+                        "--workdir",
+                        "/tmp",
+                        name,
+                        "--",
+                        "podman",
                         "import",
                         "--change",
-                        "CMD [\"/bin/sleep\",\"600\"]",
-                        "/tmp/tix-warm-fixture.tar",
+                        "CMD [\"/usr/local/libexec/tix-fixture-init\"]",
+                        "-",
                         "tix-native-warm-fixture",
                     ],
+                    Stdio::from(source),
                     deadline(),
                 )
-                .expect("import local native test rootfs");
+                .expect("stream local native test rootfs into disposable guest");
             let image = std::str::from_utf8(&image).unwrap().trim();
             let native = restarted
                 .start_warm_container(&lookup, "native-warm", image, 2, deadline())
@@ -939,7 +954,18 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
             {
                 let generation = index as u64 + 1;
                 let digest = format!("{generation:064x}");
-                let input = format!("{tag}\n");
+                let engine = tag.split_once('-').unwrap().0;
+                let model = if engine == "codex" {
+                    "gpt-6.2"
+                } else {
+                    "synthetic"
+                };
+                let port = 41_371;
+                let input = serde_json::to_vec(&serde_json::json!({
+                    "generation": generation, "digest": digest, "engine": engine,
+                    "model": model, "prompt": format!("warm-ticket-{tag}"), "provider_port": port
+                }))
+                .unwrap();
                 let output = driver()
                     .exec_warm_assignment(
                         &lookup,
@@ -950,32 +976,70 @@ tar -C /tmp/tix-rootfs -cf - . | podman import --change 'CMD ["/bin/busybox","sl
                             digest: &digest,
                             isolation: WarmIsolation::Worktree,
                         },
-                        input.as_bytes(),
+                        &input,
                         deadline(),
                     )
-                    .expect("native warm runner completed cleanly");
+                    .unwrap_or_else(|| {
+                        if std::env::var_os("TIX_TEST_WARM_DEBUG").is_some() {
+                            if let Some(processes) = restarted.podman(
+                                name,
+                                &["top", &native.id, "pid", "comm", "state"],
+                                deadline(),
+                            ) {
+                                eprintln!(
+                                    "native fixture {tag} remaining processes:\n{}",
+                                    String::from_utf8_lossy(&processes)
+                                );
+                            }
+                            let workspace = format!("/workspace/assignment-{digest}");
+                            let present = restarted
+                                .podman(
+                                    name,
+                                    &[
+                                        "exec",
+                                        &native.id,
+                                        "/bin/sh",
+                                        "-c",
+                                        "test -d \"$1\"",
+                                        "probe",
+                                        &workspace,
+                                    ],
+                                    deadline(),
+                                )
+                                .is_some();
+                            eprintln!("native fixture {tag} workspace preserved: {present}");
+                        }
+                        panic!("native warm runner failed for {tag}");
+                    });
                 let receipt: Value =
                     serde_json::from_slice(&output).expect("valid fixture receipt");
-                let engine = tag.split_once('-').unwrap().0;
                 assert!(
-                    receipt["engine"].as_str() == Some(engine),
-                    "fixture engine matches"
+                    receipt["engine"].as_str() == Some(engine)
+                        && receipt["model"].as_str() == Some(model)
+                        && receipt["digest"].as_str() == Some(digest.as_str())
+                        && receipt["generation"].as_u64() == Some(generation)
+                        && receipt["provider_port"].as_u64() == Some(port),
+                    "assignment receipt pins match",
                 );
                 let pid = receipt["pid"]
                     .as_u64()
                     .filter(|pid| *pid != 0)
                     .expect("positive fixture PID");
                 assert!(pids.insert(pid), "fresh fixture process");
-                let session = receipt["session"]
+                let session = receipt["startup"]["session"]
                     .as_str()
                     .filter(|text| !text.is_empty())
                     .expect("fixture session");
                 assert!(sessions.insert(session.to_owned()), "fresh fixture session");
                 assert!(
-                    receipt["turn"]
+                    receipt["completion"]["turn"]
                         .as_str()
-                        .is_some_and(|text| !text.is_empty()),
-                    "fixture turn"
+                        .is_some_and(|text| !text.is_empty())
+                        && receipt["completion"]["session"].as_str() == Some(session)
+                        && receipt["handoff"]["session"].as_str() == Some(session)
+                        && receipt["completion"]["turn"] == receipt["handoff"]["turn"]
+                        && receipt["handoff"]["status"] == "completed",
+                    "fixture handoff matches completed turn",
                 );
                 eprintln!("native warm fixture {tag} succeeded");
             }
