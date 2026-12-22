@@ -4574,3 +4574,24 @@ tx:keepCurrentOutsideSelection a tx:Decision ;
     rdfs:comment "A mirror can become stale after an interruption. Keep launch selection and trust checks independent of the link so repair cannot redirect a running session." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e55baa848eb6b7467fda306f8c3813afc609aa95/integrations/agent-turn/scripts/codex_release_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/e55baa848eb6b7467fda306f8c3813afc609aa95/docs/workflow/codex-plugin-release-selection.md> .
+
+tx:history tx:includes tx:phaseRelease1490 .
+
+tx:phaseRelease1490 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.49.0" ;
+    tx:number 646 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/646> ;
+    tx:follows tx:phaseRelease1481, tx:serverArchivePreviewChange, tx:codexCurrentReleaseChange,
+        tx:ticketArchiveProjectionChange, tx:managedClaimAdmissionRecoveryChange, tx:ticketArchiveEligibilityChange,
+        tx:ticketArchiveDescriptionChange, tx:ticketArchiveKeyRecoveryChange, tx:ticketArchiveDetailChange,
+        tx:ticketArchiveExactConsumersChange, tx:managedSupervisorSignerChange, tx:ticketArchiveCompactionChange,
+        tx:ticketArchiveWorkerAlarmChange, tx:ticketArchiveRestoreChange, tx:ticketArchiveCostProfileChange,
+        tx:ticketArchiveQuarantineChange, tx:ticketArchiveBoundaryChange, tx:retainedReviewDispositionChange,
+        tx:queueOperatorUsabilityChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.49.0 candidate for opt-in ticket archiving and recovery, Codex updates, worker recovery, retained reviews and queue diagnostics. Record the merge of PR 645. Publication requires a separate check after merge." ;
+    tx:verification "Preparation succeeded at e740a02f. At 399824ab the preview passed and phase.validate returned v1.49.0 and PR 646. The notes list all 18 first-parent commits since v1.48.1 in chronological order." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50959604107>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50959830444>,
+        <https://github.com/Epiphytic/tixology/blob/399824abd8e33e2ccee4c37dabbfc9e593d6f3a0/releases/v1.49.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.48.1...e740a02fb8b7081011d332fec4bc7b693f125945> .
