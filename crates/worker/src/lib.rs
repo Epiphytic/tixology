@@ -19,6 +19,11 @@ use wasm_bindgen::prelude::*;
 use worker::*;
 
 mod archive;
+use tixology_domain::{
+    deployment_projection_pending,
+    ticket_archive_compaction::{self, CompactionBatch},
+};
+
 mod deployment;
 mod federation;
 mod mirror;
@@ -630,6 +635,7 @@ impl DurableObject for Project {
         let outcome = Rc::clone(&result);
         let storage = Rc::clone(&self.storage);
         let mirror_interval = self.mirror_interval();
+        let compaction = self.compaction_storage().is_some();
         // The SQLite-backed async transaction covers both SQL and alarm writes.
         // A rejected alarm write rolls back the lease and its consumed event.
         let transaction = self
@@ -711,7 +717,7 @@ impl DurableObject for Project {
                     Vec::new()
                 };
                 if arm_deadlines {
-                    let deadline = project_deadline(&db)?;
+                    let deadline = project_deadline(&db, compaction)?;
                     #[cfg(feature = "storage-probe")]
                     let deadline = if fail_alarm { Some(0) } else { deadline };
                     rearm(&storage, deadline, watch_deadline, mirror_interval).await?;
@@ -751,6 +757,13 @@ impl DurableObject for Project {
             }
         } else {
             None
+        };
+        let archive_storage = self.compaction_storage();
+        let compaction = archive_storage.is_some();
+        let fresh_authority = match snapshot.as_ref() {
+            Some(AuthoritySnapshot::Current) => true,
+            Some(AuthoritySnapshot::Updated(page)) => page.is_complete(),
+            _ => false,
         };
         let now = unix_seconds();
         let watch_deadline = self
@@ -855,6 +868,10 @@ impl DurableObject for Project {
                 let deadline = deadline
                     .into_iter()
                     .chain(archive_deadline.map(|deadline| deadline.max(now + 1)))
+                    .chain(compaction_deadline(&db, now, compaction).map(|deadline| {
+                        // Schedule a retry even if reservation fails after this transaction.
+                        if deadline <= now { now + 60 } else { deadline }
+                    }))
                     .min();
                 if mirror::advance(&storage, mirror_interval).await? {
                     match tixology_domain::mirror_delivery::due(&db, now) {
@@ -873,10 +890,24 @@ impl DurableObject for Project {
         self.rdf_stages_armed.set(true);
         let events = events.take();
         self.publish(&events).await;
+        let reserved = match (archive_storage, self.state.id().name()) {
+            (Some(storage), Some(project)) if fresh_authority => self
+                .reserve_archive_batch(storage.version)
+                .map(|batch| (storage, project, batch)),
+            _ => None,
+        };
         drop(_order);
-        if let Some(delivery) = &self.mirror {
-            delivery.deliver(self, targets.take()).await;
-        }
+        let archive = async {
+            if let Some((storage, project, batch)) = reserved {
+                self.complete_archive_batch(storage, &project, batch).await;
+            }
+        };
+        let mirror = async {
+            if let Some(delivery) = &self.mirror {
+                delivery.deliver(self, targets.take()).await;
+            }
+        };
+        futures_util::future::join(archive, mirror).await;
         Response::ok("")
     }
 
@@ -964,7 +995,7 @@ fn unix_seconds() -> i64 {
 }
 
 // Call after project schema initialization, including on read-only activation.
-fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
+fn project_deadline(db: &dyn Db, compaction: bool) -> Result<Option<i64>> {
     let lease = next_deadline(db).map_err(database_error)?;
     let action = next_action_deadline(db).map_err(database_error)?;
     let now = unix_seconds();
@@ -997,6 +1028,7 @@ fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
     Ok(deadline
         .into_iter()
         .chain(ticket_archive_deadline(db, now))
+        .chain(compaction_deadline(db, now, compaction).map(|deadline| deadline.max(now + 1)))
         .min())
 }
 
@@ -1006,6 +1038,19 @@ fn ticket_archive_deadline(db: &dyn Db, now: i64) -> Option<i64> {
         Err(error) => {
             console_error!("ticket archive deadline: {}", error.body);
             None
+        }
+    }
+}
+
+fn compaction_deadline(db: &dyn Db, now: i64, enabled: bool) -> Option<i64> {
+    if !enabled {
+        return None;
+    }
+    match ticket_archive_compaction::next_deadline(db, now) {
+        Ok(deadline) => deadline,
+        Err(_) => {
+            console_error!("ticket archive compaction deadline unavailable");
+            Some(now + 60)
         }
     }
 }
@@ -1058,6 +1103,7 @@ impl Project {
         let storage = Rc::clone(&self.storage);
         let mirror_interval = self.mirror_interval();
         let watch_deadline = self.next_watch_deadline();
+        let compaction = self.compaction_storage().is_some();
         self.storage
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
@@ -1067,7 +1113,7 @@ impl Project {
                 {
                     rearm(
                         &storage,
-                        project_deadline(&db)?,
+                        project_deadline(&db, compaction)?,
                         watch_deadline,
                         mirror_interval,
                     )
@@ -1078,6 +1124,100 @@ impl Project {
             .await?;
         self.builder_wakes_armed.set(true);
         Ok(())
+    }
+
+    fn compaction_storage(&self) -> Option<archive::CompactionStorage> {
+        cold_root(&self.env).ok().flatten()?;
+        archive::CompactionStorage::configured(&self.env)
+    }
+
+    // Caller owns transaction_order and has a fresh, complete authority page.
+    fn reserve_archive_batch(&self, version: u32) -> Option<CompactionBatch> {
+        let sql = self.storage.sql();
+        let result = RefCell::new(None);
+        if transaction_sync(&self.storage, || {
+            let db = Sqlite(&sql);
+            if deployment_projection_pending(&db)
+                .map_err(database_error)?
+                .is_none()
+            {
+                result.replace(
+                    ticket_archive_compaction::reserve_batch(&db, unix_seconds(), version)
+                        .map_err(database_error)?,
+                );
+            }
+            Ok(())
+        })
+        .is_err()
+        {
+            console_error!("ticket archive reservation unavailable");
+            return None;
+        }
+        result.into_inner()
+    }
+
+    async fn complete_archive_batch(
+        &self,
+        storage: archive::CompactionStorage,
+        project: &str,
+        batch: CompactionBatch,
+    ) {
+        let mut verified = Vec::new();
+        // The domain limits batches to four items and 2 MiB per reservation.
+        for candidate in batch.candidates {
+            if let Some(pointer) = storage.upload(project, candidate).await {
+                verified.push(pointer);
+            } else {
+                console_error!("ticket archive upload or authenticated readback failed");
+            }
+        }
+        if verified.is_empty() {
+            return;
+        }
+        let _order = self.transaction_order.lock().await;
+        if self
+            .compaction_storage()
+            .is_none_or(|current| current.version != storage.version)
+        {
+            return;
+        }
+        let sql = self.storage.sql();
+        let Ok(snapshot) = self.current_deployment(&sql, project).await else {
+            console_error!("ticket archive finalize authority unavailable");
+            return;
+        };
+        let Ok((AuthoritySnapshot::Current, events)) = self.persist_authority(snapshot).await
+        else {
+            console_error!("ticket archive finalize authority incomplete");
+            return;
+        };
+        self.publish(&events).await;
+        let id = batch.id;
+        for candidate in verified {
+            let pointer = candidate.into_pointer();
+            let status = Cell::new(500);
+            if transaction_sync(&self.storage, || {
+                let db = Sqlite(&sql);
+                if deployment_projection_pending(&db)
+                    .map_err(database_error)?
+                    .is_some()
+                {
+                    return Err(Error::from("ticket archive authority pending"));
+                }
+                ticket_archive_compaction::commit_candidate(&db, unix_seconds(), id, &pointer)
+                    .map_err(|failure| {
+                        status.set(failure.status);
+                        database_error(failure)
+                    })
+            })
+            .is_err()
+            {
+                console_error!(
+                    "ticket archive candidate could not be committed ({})",
+                    status.get()
+                );
+            }
+        }
     }
 
     async fn persist_authority(
@@ -1094,6 +1234,7 @@ impl Project {
         let watch_deadline = self.next_watch_deadline();
         let outcome = Rc::new(RefCell::new(Vec::new()));
         let events = Rc::clone(&outcome);
+        let compaction = self.compaction_storage().is_some();
         self.storage
             .transaction(move |_| async move {
                 let sql = storage.sql();
@@ -1101,7 +1242,7 @@ impl Project {
                 if !apply_deployment_page(&db, &page, unix_seconds()).map_err(database_error)? {
                     return Ok(());
                 }
-                let deadline = project_deadline(&db)?;
+                let deadline = project_deadline(&db, compaction)?;
                 events.replace(drain_watch_events(&db).map_err(database_error)?);
                 rearm(&storage, deadline, watch_deadline, mirror_interval).await?;
                 Ok(())
@@ -1154,7 +1295,7 @@ impl Project {
             unix_seconds(),
         );
         if let Some(expiry) = credential_expires_at {
-            let deadline = project_deadline(&Sqlite(sql))?;
+            let deadline = project_deadline(&Sqlite(sql), self.compaction_storage().is_some())?;
             let watch_deadline = self.next_watch_deadline().into_iter().chain([expiry]).min();
             // Finish writing the alarm before accepting a socket that depends on it.
             rearm(
@@ -1240,7 +1381,7 @@ impl Project {
         }
         let sql = self.storage.sql();
         self.initialize(&sql)?;
-        let deadline = project_deadline(&Sqlite(&sql))?;
+        let deadline = project_deadline(&Sqlite(&sql), self.compaction_storage().is_some())?;
         rearm(
             &self.storage,
             deadline,
