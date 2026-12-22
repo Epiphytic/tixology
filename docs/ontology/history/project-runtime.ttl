@@ -1701,3 +1701,19 @@ tx:ticketArchiveBoundaryChange a tx:PullRequest ;
     tx:verification "All 16 archive domain tests passed. Both mutation controls failed as expected. At eight hours plus one second the preview found one candidate and excluded 63 tickets with unknown access. Reopening, completing again and relabeling a stale locator each produced 409. A new reservation committed successfully." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c01e4422f7907725b39fc21407f9c3786c48e2eb/crates/domain/src/ticket_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/c01e4422f7907725b39fc21407f9c3786c48e2eb/crates/domain/src/ticket_archive_compaction.rs> .
+
+tx:history tx:includes tx:boundedArchiveExportChange .
+
+tx:boundedArchiveExportChange a tx:PullRequest ;
+    rdfs:label "fix(export): check archived documents during indexed node reads" ;
+    tx:number 649 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/649> ;
+    tx:workItem "finding-be2e83bbecd6c22b3f81282c68d4e005b57952c89663b15903370c532d54141f" ;
+    tx:follows tx:ticketArchiveExactConsumersChange ;
+    tx:affects tx:graphSelection, tx:ticketArchiveProjection, tx:ticketArchiveExactConsumers, tx:repositoryOntologies ;
+    rdfs:comment "Replace the separate batches of archive checks from PR 636 with an indexed lookup inside each authorized node read. Preserve the 503 response for selected cold tickets and 404 for hidden roots. Keep the existing statement budgets despite the increase in forest VM steps. Record the merge of PR 648." ;
+    tx:verification "The unchanged SQLite regression used five statements and 497 VM steps at depth zero both before and after adding 5,000 deep and 5,000 unrelated nodes. The previous guard required six statements. For 5,002 readable forest nodes, statements fell from 83 to 43 and VM steps rose from 91,119 to 130,698. Archive consumer tests verified indexed lookup and cold boundaries. In a local debug build profile_exact_export_node_batches measured 100 passes over 512 nodes in four batches. Loading nodes without graph serialization took 168.4 ms for hot nodes and 167.2 ms with one archived node in the final batch." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/939b95758b4c1aaa6c5f46b1261cb950a9e9c4d1/docs/ticket-archive-exact-consumers.md#qualification-and-limits>,
+        <https://github.com/Epiphytic/tixology/blob/2500f8b698486938ec2d3d092313e3f2139ea1bb/crates/domain/src/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2500f8b698486938ec2d3d092313e3f2139ea1bb/crates/domain/src/archive_consumers.rs>,
+        <https://github.com/Epiphytic/tixology/blob/2500f8b698486938ec2d3d092313e3f2139ea1bb/crates/domain/tests/authority.rs> .
