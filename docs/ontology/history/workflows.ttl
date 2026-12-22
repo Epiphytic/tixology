@@ -662,7 +662,9 @@ tx:observeRetainedPilotEvidenceAfterCloseout a tx:Decision ;
 tx:history tx:includes tx:devContainerWorkerBuildChange .
 
 tx:devContainerWorkerBuildChange a tx:PullRequest ;
-    tx:number 663 ; tx:state "open" ;
+    tx:number 663 ; tx:state "merged" ;
+    tx:mergeCommit commit:a8dbe23b9d9a7254517ae901443abae7cc896fb8 ;
+    tx:mergedAt "2026-12-22T18:49:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/663> ;
     rdfs:label "feat(agents): run claimed Tix builds in disposable Dev Containers" ;
     tx:verification "The synthetic protected build took 73.24 seconds. The public build through make devcontainer-worker took 59.52 seconds." ;
@@ -676,3 +678,15 @@ tx:devContainerWorkerBuildChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/f020bc8b3c486b60ca9353f97eeef3d88944b171/.devcontainer/tix-worker/launch.py>,
         <https://github.com/Epiphytic/tixology/blob/f020bc8b3c486b60ca9353f97eeef3d88944b171/.devcontainer/tix-worker/test_launch.py>,
         <https://github.com/Epiphytic/tixology/blob/f020bc8b3c486b60ca9353f97eeef3d88944b171/integrations/agent-turn/skills/devcontainer-setup/SKILL.md> .
+
+tx:history tx:includes tx:devContainerGcpCanaryChange .
+
+tx:devContainerGcpCanaryChange a tx:Change ;
+    rdfs:label "Test a synthetic Codex expression through a named GCP worker connection" ;
+    tx:workItem "elastic-canary" ;
+    tx:follows tx:devContainerWorkerBuildChange ;
+    tx:affects tx:devContainerWorkerBuild, tx:devContainerGcpCanary, tx:repositoryOntologies ;
+    rdfs:comment "Limit model output to a simple addition expression. Keep the test separate from the container that receives the model credential. Record the merge of PR 663." ;
+    tx:verification "Offline unit tests use a mock Podman client. Live GCP execution remains unverified." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_canary.py> .

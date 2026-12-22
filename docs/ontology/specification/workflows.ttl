@@ -524,3 +524,14 @@ tx:devContainerWorkerBuild a tx:Capability ;
     rdfs:comment "Default to a build with no required credential or a ready disposable canary. Require explicit Codex mode and its matching ready reference for review. Send the selected value through the Tix connector to the consumer over standard input and evict it after use." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_launch.py> .
+
+tx:devContainerWorkerBuild rdfs:seeAlso tx:devContainerGcpCanary ;
+    rdfs:comment "Use canary mode for a synthetic task on an existing remote worker. This mode skips the repository build." .
+
+tx:devContainerGcpCanary a tx:Capability ;
+    rdfs:label "Test a synthetic Codex addition expression on a GCP worker" ;
+    tx:partOf tx:devContainerWorkerBuild ;
+    rdfs:seeAlso tx:managedGoogleCompute ;
+    rdfs:comment "Select a named Podman SSH connection for GCP. Check the reported host name and full image ID. Require the ready codex-api reference. Accept only the sum of a and b in either order. Test the expression in a separate container without network access or the model credential." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_canary.py> .
