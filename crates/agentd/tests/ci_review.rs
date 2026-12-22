@@ -10,7 +10,9 @@ fn parses_only_one_explicit_verdict_from_the_reserved_opus_model() {
     let init = r#"{"type":"system","subtype":"init","session_id":"session-1","model":"claude-opus-5-6","claude_code_version":"2.1.356","permissionMode":"dontAsk","tools":[],"mcp_servers":[],"plugins":[]}"#;
     let message = r#"{"type":"assistant","session_id":"session-1","message":{"model":"claude-opus-5-6","content":[{"type":"text","text":"{\"verdict\":\"approved\",\"blocking\":0,\"advisory\":1,\"summary\":\"Looks good\"}"}]}}"#;
     let result = r#"{"type":"result","session_id":"session-1","subtype":"success","is_error":false,"result":"{\"verdict\":\"approved\",\"blocking\":0,\"advisory\":1,\"summary\":\"Looks good\"}"}"#;
-    let bytes = format!("{init}\n{message}\n{result}\n");
+    let limit = r#"{"type":"rate_limit_event","uuid":"rate-1","session_id":"session-1","rate_limit_info":{"status":"allowed","utilization":0.12}}"#;
+    let retry = r#"{"type":"system","subtype":"api_retry","uuid":"retry-1","session_id":"session-1","attempt":1,"max_retries":3,"retry_delay_ms":50,"error_status":529,"error":"overloaded"}"#;
+    let bytes = format!("{init}\n{limit}\n{retry}\n{message}\n{result}\n");
     assert_eq!(
         verify_output(bytes.as_bytes(), &observed, "unused-token")
             .unwrap()
@@ -22,6 +24,15 @@ fn parses_only_one_explicit_verdict_from_the_reserved_opus_model() {
         bytes.replace("Looks good", "unused-token"),
         format!("{bytes}{result}\n"),
         bytes.replace("approved", "maybe"),
+        bytes.replace("rate-1", "rate 1"),
+        bytes.replace("allowed", "unknown"),
+        bytes.replace("api_retry", "unknown"),
+        bytes.replace("retry_delay_ms", "whatever"),
+        bytes.replace(
+            "retry-1\",\"session_id\":\"session-1",
+            "retry-1\",\"session_id\":\"other",
+        ),
+        format!("{init}\n{bytes}"),
         bytes.replace("\"blocking\\\":0", "\"blocking\\\":2"),
     ] {
         assert!(
@@ -51,10 +62,15 @@ fn reserved_review_launch_deduplicates_and_rejects_substitution_and_stale_leases
     let journal = root.path().canonicalize().unwrap();
     let executable = journal.join("fixture");
     let script = r#"#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 args = sys.argv[1:]
 assert args[args.index("--tools")+1] == ""
-assert "--bare" in args and "--strict-mcp-config" in args and "--no-session-persistence" in args
+assert "--bare" not in args and "--restricted" in args
+assert "--strict-mcp-config" in args and "--no-session-persistence" in args
+assert args[args.index("--setting-sources")+1] == ""
+settings = json.loads(args[args.index("--settings")+1])
+assert settings["disableAllHooks"] and settings["disableClaudeAiConnectors"]
+assert not settings["autoMemoryEnabled"] and not settings["syncClaudeAiPlugins"]
 assert "GITHUB_TOKEN" not in os.environ and "ANTHROPIC_API_KEY" not in os.environ
 assert os.environ["CLAUDE_CODE_OAUTH_TOKEN"] == "synthetic-review-credential"
 assert "synthetic-review-credential" not in " ".join(args)
@@ -68,6 +84,8 @@ frames = [
     {"type":"result","subtype":"success","is_error":False,"result":decision},
 ]
 for frame in frames:
+    if frame["type"] == "result" and os.path.exists("../../simulate-long-turn"):
+        time.sleep(30)
     print(json.dumps(dict(frame,session_id="fixture-session")), flush=True)
 "#;
     fs::write(&executable, script).unwrap();
@@ -261,6 +279,35 @@ for frame in frames:
         .number,
         2
     );
+    fs::write(journal.join("simulate-long-turn"), []).unwrap();
+    assignment.run = "run-three".into();
+    approved.attempt = 3;
+    let observed = std::cell::Cell::new(false);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        run(
+            &assignment,
+            &approved,
+            &credential,
+            &input,
+            &journal,
+            |_| if observed.get() {
+                Lease::Cancelled
+            } else {
+                Lease::Current
+            },
+            |event| match event {
+                tixology_agentd::ci_review::PublicEvent::Observed { .. } => observed.set(true),
+                tixology_agentd::ci_review::PublicEvent::Completed { .. } =>
+                    panic!("published cancelled review"),
+                _ => {}
+            },
+        )
+        .unwrap_err(),
+        Error::Cancelled
+    );
+    assert!(observed.get());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assignment.expires_at = now;
     assert_eq!(
         run(

@@ -102,7 +102,7 @@ pub(super) fn run(
         .env("GIT_CEILING_DIRECTORIES", home)
         .args([
             "-p",
-            "--bare",
+            "--restricted",
             "--verbose",
             "--output-format",
             "stream-json",
@@ -111,6 +111,8 @@ pub(super) fn run(
             "--no-session-persistence",
             "--setting-sources",
             "",
+            "--settings",
+            r#"{"disableAllHooks":true,"disableClaudeAiConnectors":true,"disableRemoteControl":true,"autoMemoryEnabled":false,"syncClaudeAiSkills":false,"syncClaudeAiPlugins":false}"#,
             "--strict-mcp-config",
             "--mcp-config",
             r#"{"mcpServers":{}}"#,

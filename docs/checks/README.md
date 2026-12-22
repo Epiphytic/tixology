@@ -247,8 +247,13 @@ staleness immediately. The launcher keeps an attempt marker and a run
 marker so retries require a new attempt number and run ID, even after a
 host restart.
 
-Claude runs with tools and inherited configuration disabled, in a private
-empty working directory. Only the rendered prompt, including the diff data
+Claude runs in restricted mode, using an empty settings source list, a
+strict empty MCP configuration, a private home, and a private empty working
+directory. Use a trusted host and reviewer account whose administrator-managed
+settings do not install hooks or plugins. Restricted mode preserves native
+OAuth authentication and still honors administrator-managed settings.
+The launcher accepts only its pinned, tool-free native initialization,
+and ignores rate-limit and API retry progress for that session. Only the rendered prompt, including the diff data
 and public test evidence, goes on stdin. The launcher emits the verified
 native model and the bounded public decision to the supervisor after
 checking the session and terminal result. The supervisor controls archive

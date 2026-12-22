@@ -468,6 +468,30 @@ fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+// Only these documented progress frames may be ignored. They cannot
+// establish the native identity, contribute text, or authorize a verdict.
+fn rate_limit_event(frame: &Value) -> bool {
+    frame["uuid"].as_str().is_some_and(identifier)
+        && matches!(
+            frame["rate_limit_info"]["status"].as_str(),
+            Some("allowed" | "allowed_warning" | "rejected")
+        )
+}
+
+fn retry_event(frame: &Value) -> bool {
+    frame["uuid"].as_str().is_some_and(identifier)
+        && frame["attempt"].as_u64().is_some_and(|attempt| attempt > 0)
+        && frame["max_retries"].as_u64().is_some()
+        && frame["retry_delay_ms"].as_u64().is_some()
+        && frame.get("error_status").is_some_and(|status| {
+            status.is_null()
+                || status
+                    .as_u64()
+                    .is_some_and(|code| (100..=599).contains(&code))
+        })
+        && frame["error"].as_str().is_some_and(identifier)
+}
+
 struct Parser<'a> {
     expected: &'a Observed,
     secret: &'a str,
@@ -511,9 +535,24 @@ impl<'a> Parser<'a> {
                     && frame["permissionMode"] == "dontAsk"
                     && ["tools", "mcp_servers", "plugins"]
                         .iter()
-                        .all(|key| frame[*key].as_array().is_some_and(Vec::is_empty)) =>
+                        .all(|key| frame[*key].as_array().is_some_and(Vec::is_empty))
+                    && ["plugin_errors", "mcp_server_errors"].iter().all(|key| {
+                        frame
+                            .get(*key)
+                            .is_none_or(|errors| errors.as_array().is_some_and(Vec::is_empty))
+                    }) =>
             {
                 self.session = Some(session.into());
+                Ok(false)
+            }
+            Some("rate_limit_event") if self.session.is_some() && rate_limit_event(&frame) => {
+                Ok(false)
+            }
+            Some("system")
+                if self.session.is_some()
+                    && frame["subtype"] == "api_retry"
+                    && retry_event(&frame) =>
+            {
                 Ok(false)
             }
             Some("assistant")
