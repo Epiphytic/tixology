@@ -996,6 +996,8 @@ tx:managedPoolUpdate a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
 tx:managedClaimAdmissionRecovery a tx:Capability ;
+    rdfs:comment "The signed bound intake check requires claim-next --capabilities to return exactly bound-claim-next-v1, managed-claim-admission-v1, execution-brief-v1 and managed-secret-recipient-v1 in that order." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/bound_claim_next.py> ;
     rdfs:seeAlso tx:workerCredentialLifecycle, tx:signingSession ;
     rdfs:comment "The initial run-session worker calls credentials attach --pid PID --require-worker once inside the broker with a ten-second timeout. Refusal or an unavailable supervisor stops admission before the first claim marker. Keep existing bindings and interrupted attempts for reconciliation. A replacement broker can use the enrolled signer while the supervisor remains registered." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
