@@ -28,8 +28,23 @@ class Image(unittest.TestCase):
 
     def test_offline_run(self):
         args = ci.command("a"*64)
-        for flag in ("--pull=never","--network=none","--read-only","--cap-drop=ALL",
+        for flag in ("--timeout=1800","--memory=1600m","--pull=never","--network=none","--read-only","--cap-drop=ALL",
                      "--user=1001:1001","--security-opt=no-new-privileges"):
             self.assertIn(flag, args)
         self.assertFalse(any(arg.startswith(("--mount","--volume=/host","--env-file")) for arg in args))
         self.assertIn("--frozen", args[-1])
+
+    def test_failed_build_does_not_block_retry(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            receipt = Path(folder)/"receipt"
+            with patch.object(ci, "build", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+                ci.prepare(receipt, "arm64", "a"*40)
+            self.assertFalse(receipt.exists())
+            with patch.object(ci, "build", return_value={"commit":"a"*40, "platform":"arm64",
+                    "version":ci.VERSION, "image_id":"a"*64, "image":"sha256:"+"1"*64}):
+                ci.prepare(receipt, "arm64", "a"*40)
+            with self.assertRaises(ValueError):
+                ci.approved(receipt, "0"*64, "arm64", "a"*40)
+            with self.assertRaises(ValueError):
+                ci.approved(receipt, ci.sha256(receipt.read_bytes()).hexdigest(), "arm64", "b"*40)

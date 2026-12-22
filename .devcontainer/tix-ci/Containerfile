@@ -4,7 +4,7 @@ USER root
 COPY --chmod=0755 tix /usr/local/bin/tix
 COPY vendor /opt/vendor
 COPY --chmod=0644 config.toml /opt/ci-cargo/config.toml
-RUN useradd -m -u 1001 ci && mkdir /workspace && chown ci:ci /workspace
+RUN SOURCE_DATE_EPOCH=0 useradd -m -u 1001 ci && mkdir /workspace && chown ci:ci /workspace
 ENV HOME=/home/ci CARGO_HOME=/opt/ci-cargo CARGO_NET_OFFLINE=true
 USER ci
 WORKDIR /workspace

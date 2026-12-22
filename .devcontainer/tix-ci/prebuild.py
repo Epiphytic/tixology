@@ -49,7 +49,7 @@ def tree(folder):
 def command(image_id):
     return ["podman", "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=1001:1001",
-            "--volume=/workspace", "--pids-limit=256", "--cpus=2", image_id,
+            "--volume=/workspace", "--pids-limit=256", "--timeout=1800", "--memory=1600m", "--cpus=2", image_id,
             "sh", "-ec", "tar -xf - && cargo build --frozen -j1 --profile dev --manifest-path crates/cli/Cargo.toml --bin tix"]
 
 
@@ -75,13 +75,31 @@ def build(arch, commit):
         inputs = tree(stage)
         for path in stage.rglob("*"):
             path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
-        image_id = output("podman", "build", "-q", "--network=none", "--pull=never",
+        image_id = output("podman", "build", "-q", "--no-cache", "--network=none", "--pull=never",
                           "--timestamp=0", "--build-arg", "BASE="+base, stage).splitlines()[-1]
         image = inspect(image_id)
         identity(image, image["Digest"], arch)
-        return dict(version=VERSION, commit=commit, base=base, platform=arch, inputs=inputs,
+        return dict(cargo=output("cargo", "--version"), podman=output("podman", "--version"), version=VERSION, commit=commit, base=base, platform=arch, inputs=inputs,
                     recipe=sha256(recipe).hexdigest(), binary=binary, image=image["Digest"],
                     image_id=image["Id"], lock=sha256((ROOT/"crates/cli/Cargo.lock").read_bytes()).hexdigest())
+
+
+def prepare(receipt, arch, commit):
+    if receipt.exists() or receipt.is_symlink():
+        raise FileExistsError(receipt)
+    info = build(arch, commit)
+    with receipt.open("x") as stream:
+        json.dump(info, stream, sort_keys=True)
+
+
+def approved(receipt, expected, arch, commit):
+    raw = receipt.read_bytes()
+    if sha256(raw).hexdigest() != expected:
+        raise ValueError("receipt mismatch")
+    info = json.loads(raw)
+    if (info["commit"], info["platform"], info["version"]) != (commit, arch, VERSION):
+        raise ValueError("wrong checkout, platform or version")
+    return identity(inspect(info["image_id"]), info["image"], arch)
 
 
 if __name__ == "__main__":
@@ -94,17 +112,10 @@ if __name__ == "__main__":
     if output("git", "status", "--porcelain", "--untracked-files=normal"):
         parser.error("use a clean checkout")
     if args.approved is None:
-        with args.receipt.open("x") as stream:
-            json.dump(build(args.arch, commit), stream, sort_keys=True)
+        prepare(args.receipt, args.arch, commit)
     else:
-        raw = args.receipt.read_bytes()
-        if sha256(raw).hexdigest() != args.approved:
-            parser.error("receipt mismatch")
-        info = json.loads(raw)
-        if (info["commit"], info["platform"], info["version"]) != (commit, args.arch, VERSION):
-            parser.error("wrong checkout, platform or version")
-        image_id = identity(inspect(info["image_id"]), info["image"], args.arch)
+        image_id = approved(args.receipt, args.approved, args.arch, commit)
         with tempfile.TemporaryFile() as source:
             subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=source, check=True)
             source.seek(0)
-            subprocess.run(command(image_id), stdin=source, check=True, timeout=1800)
+            subprocess.run(command(image_id), stdin=source, check=True, timeout=1830)
