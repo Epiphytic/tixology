@@ -795,7 +795,9 @@ tx:ticketCheckContractChange a tx:PullRequest ;
 tx:history tx:includes tx:nativeNeonReadinessChange .
 
 tx:nativeNeonReadinessChange a tx:PullRequest ;
-    tx:number 670 ; tx:state "open" ;
+    tx:number 670 ; tx:state "merged" ;
+    tx:mergeCommit commit:613ffe32f58b32bcd56f9056c0f15de5f15a6038 ;
+    tx:mergedAt "2026-12-22T22:21:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/670> ;
     rdfs:label "feat(agents): probe native Antigravity readiness" ;
     tx:workItem "AUTH-06" ;
@@ -809,3 +811,16 @@ tx:nativeNeonReadinessChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/placement.py>,
         <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/test_harness.py> .
+
+tx:history tx:includes tx:ciProfileSetupChange .
+
+tx:ciProfileSetupChange a tx:Change ;
+    rdfs:label "Prepare and verify locked CI profiles" ;
+    tx:workItem "CI-02" ;
+    tx:follows tx:ticketCheckContractChange ;
+    tx:affects tx:ticketCheckContract, tx:ciProfileSetup, tx:repositoryOntologies ;
+    rdfs:comment "Use the setup skill for discovery and keep command selection outside the listener. Require independent approval of the generated bundle. Remove 21 duplicate specification statements without changing the RDF graph. Consolidate adjacent comments into paragraphs to free 12 additional statements while retaining the text and links. Record the merge of PR 670." ;
+    tx:verification "Three offline tests passed using repository Cargo inputs and a Python fixture. They cover repeatability, approval, input changes, existing edits and invalid profiles." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7a82dc98414ea553f303f23560d79ac031b09b04/integrations/agent-turn/skills/ci-setup/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/7a82dc98414ea553f303f23560d79ac031b09b04/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/7a82dc98414ea553f303f23560d79ac031b09b04/integrations/agent-turn/skills/ci-setup/test_lock.py> .

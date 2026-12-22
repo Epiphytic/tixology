@@ -180,6 +180,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:dashboard-invite", skills)
         self.assertIn("agent-turn:manage-agents", skills)
         self.assertIn("agent-turn:devcontainer-setup", skills)
+        self.assertIn("agent-turn:ci-setup", skills)
 
 
 if __name__ == "__main__":

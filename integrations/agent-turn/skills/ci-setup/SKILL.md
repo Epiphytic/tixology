@@ -57,3 +57,6 @@ python3 -I "$LOCK" .devcontainer/ci-candidate/source.json .devcontainer/ci-candi
 The listener must enforce the locked limits and empty environment, stage the
 frozen source in a fresh volume, disable host credential forwarding and verify
 the image before executing. The profile generator never starts the container.
+
+Use [record-findings](../record-findings/SKILL.md) to report missing pins
+or unsupported requirements without disclosing credentials.
