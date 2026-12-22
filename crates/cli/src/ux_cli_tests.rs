@@ -299,6 +299,21 @@ fn ux_ready_why_and_phase_help_describe_distinct_output_and_paging() {
 }
 
 #[test]
+fn phase_status_accepts_explicit_json_output() {
+    let with_json =
+        Options::try_parse_from(["tix", "phase", "status", "release", "--json"]).unwrap();
+    assert!(matches!(
+        with_json.command,
+        Command::Phase(PhaseCommand::Status { id, json: true }) if id == "release"
+    ));
+    let help = Options::try_parse_from(["tix", "phase", "status", "--help"])
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(help.contains("Print JSON (the default)"), "{help}");
+}
+
+#[test]
 fn ux_stage_help_explains_preview_requirement_and_standard_phase_reads() {
     let missing = Options::try_parse_from(["tix", "ready", "--stage", "build"])
         .err()

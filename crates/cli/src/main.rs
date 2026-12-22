@@ -367,6 +367,9 @@ enum PhaseCommand {
     Status {
         /// Registered phase ID from tix phase list
         id: String,
+        /// Print JSON (the default).
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -499,7 +502,7 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Preview or apply a phase plan and inspect phase status
     #[command(subcommand)]
     Phase(PhaseCommand),
-    /// Inspect and close out detached reviews
+    /// Manage detached reviews and retained handoffs
     #[command(subcommand)]
     Review(detached_review_cli::Command),
     /// Find the history of a ticket, phase, file, component, or symbol
@@ -3003,7 +3006,7 @@ fn run(
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)
                 .read(&id, record_access || io::stdout().is_terminal());
         }
-        Command::Phase(PhaseCommand::Status { id }) => {
+        Command::Phase(PhaseCommand::Status { id, .. }) => {
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)
                 .phase_status(&id);
         }
