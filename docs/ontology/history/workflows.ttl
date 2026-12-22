@@ -854,14 +854,17 @@ tx:ciImageQualificationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ticketCiStateChange .
 
-tx:ticketCiStateChange a tx:Change ;
-    rdfs:label "Store Ready for CI requests and attempt history" ;
+tx:ticketCiStateChange a tx:PullRequest ;
+    tx:number 673 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/673> ;
+    rdfs:label "feat(ci): persist Ready for CI requests and immutable attempts" ;
     tx:workItem "CI-04" ;
     tx:follows tx:ticketCheckContractChange ;
     tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:migrations, tx:repositoryOntologies ;
     rdfs:comment "Keep CI history separate from task status. Bind selections to approved plans and fence attempt transitions by generation. Reserve bounded immutable receipts while refusing submission until verification is available. Update restore fixtures for migration 145. Record the merge of PR 672." ;
     tx:verification "Seven focused tests passed. Signed requests exercised SQLite and local workerd. Eight concurrent replays took 0.605 and 0.067 seconds respectively. The 32-check workload took 0.086 and 0.023 seconds respectively." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/crates/domain/src/ticket_ci.rs>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/673>,
+        <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/crates/domain/src/ticket_ci.rs>,
         <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/migrations/0145_ticket_ci.sql>,
         <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/crates/domain/tests/actions.rs>,
         <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/qa/ticket_ci_hosts.py> .
