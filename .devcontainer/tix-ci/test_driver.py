@@ -200,3 +200,12 @@ class Driver(unittest.TestCase):
         host = driver.Host(dict(listener="local",generation=2,actor="operator",
                                 audience="dev",project="project",state=str(self.state)))
         self.assertEqual(host.call([sys.executable,"-c","print('{}')"]),{})
+
+    def test_confirm_stopped_guest(self):
+        host = driver.Host(dict(listener="local",generation=2,actor="operator",
+                                audience="dev",project="project"))
+        host.dispatch = Mock(return_value=dict(state="blocked",checks=[
+            dict(run_id=self.assignment["run"],state="cancelled")]))
+        host.update = Mock()
+        self.assertTrue(host.terminal(self.assignment,self.offer["request"]))
+        host.update.assert_called_once_with(self.assignment,"cancelled")
