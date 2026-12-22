@@ -50,6 +50,23 @@ impl ArchiveRecord {
         Ok(record)
     }
 
+    /// Bind readback to a digest from the caller's authorized trusted manifest.
+    pub fn from_digest(
+        project: &str,
+        id: &str,
+        revision: u64,
+        digest: [u8; 32],
+    ) -> Result<Self, ArchiveError> {
+        let record = Self {
+            project: project.into(),
+            id: id.into(),
+            revision,
+            digest,
+        };
+        record.binding(1)?;
+        Ok(record)
+    }
+
     fn check_payload(&self, bytes: &[u8]) -> Result<(), ArchiveError> {
         if bytes.len() > MAX_PAYLOAD || self.digest != <[u8; 32]>::from(Sha256::digest(bytes)) {
             return Err(ArchiveError::Integrity);

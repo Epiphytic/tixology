@@ -129,3 +129,40 @@ Plan and member fields stay hot until their readers and schemas are
 verified. Cold descriptions remain a controlled qualification. Exact
 document access, exports, mirrors and replay must support hydration or
 fail closed before host scheduling can use the projection.
+
+## Authorized ticket detail reads
+
+The Worker can hydrate ordinary `GET /nodes/{id}` and the exact
+`?access=foreground` variant. It authorizes the node and loads its cold
+reference before touching the archive binding. It releases project order
+during a bounded R2 read, then reloads deployment and local authority and
+checks credential expiry and reference equality in the reply transaction.
+The object is authenticated against the project ID, task ID, node
+revision, key version and original digest. The existing detail renderer
+receives the recovered original, including its usual dependency
+permission checks. Only successful foreground reads with request-bound
+proof extend coverage. A changed pointer yields HTTP 409. Missing keys,
+missing objects, invalid ciphertext or an absent bucket yield the same
+HTTP 503 after authorization is checked again.
+
+The Worker expects `TIXOLOGY_TICKET_ARCHIVE` as a dedicated R2 binding.
+The reference selects exactly one version, and the reader looks up
+`TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_<version>` and
+`TIXOLOGY_ARCHIVE_NAMING_KEY_<version>` separately. Each is a 64-character
+lowercase hexadecimal secret. The reader has no active sealing key and
+does not write to the bucket. The Worker R2 binding itself retains write
+permissions, so deployment must independently enforce bucket retention
+and separate the reader from writer credentials where supported. The
+secret values cross the Worker JavaScript boundary and must be excluded
+from diagnostics and logs.
+
+Native has no archive bucket binding. It returns HTTP 503 for an
+authorized cold detail without extending access coverage. The same
+response applies to exact-document options such as duplicate inspection
+that do not yet hydrate. Hot documents keep existing behavior. Cold
+detail reads make one R2 fetch per request and the reader does not cache
+decrypted documents.
+
+Normal hosts still do not schedule eviction. Exact-document consumers,
+operator restore, key custody and deployment capability qualification
+remain separate prerequisites.
