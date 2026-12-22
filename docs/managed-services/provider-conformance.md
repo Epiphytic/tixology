@@ -23,10 +23,13 @@ teardown using each transport.
 | --- | --- | --- | --- | --- |
 | [Static](../../crates/agent-provider/tests/provider.rs) | Prefer an eligible idle host. Bind its configured identity. | Require the same host and borrower at drain inspection. | Release the reservation after verified drain. Preserve the permanent host. | No create, resize or destroy. |
 | [Cloud](../../crates/agent-cloud/tests/cloud.rs) | Call `Cloud::reserve` to check approved sizes. The generic ledger checks budget and lacks machine size rules. Bind enrollment to the returned instance. | Look up the original token. A foreign ID or a missing inventory entry cannot settle a mutation. | Wait for proof of the pending result. Delete only the exact drained instance. | Resize requires explicit support and an approved size. |
-| [Compute Engine](gcp.md) | Match the project, zone, image, machine type and subnet before enrollment. | Match the insert operation to its request ID and the immutable instance ID. Keep ambiguous results pending. | Set deletion at expiry. Require operation evidence for the exact instance. | No resize or early deletion by instance name. |
+| [Compute Engine](../../crates/agent-cloud/tests/gcp.rs) | Match the project, zone, image, machine type and subnet before enrollment. | Match the insert operation to its request ID and the immutable instance ID. Keep ambiguous results pending. | Set deletion at expiry. Require operation evidence for the exact instance. | No resize or early deletion by instance name. |
 | [Kubernetes](../../crates/agent-kubernetes/tests/lifecycle.rs) | Bind the reviewed Pod manifest, independent grant and enrollment to a single UID. | Reject replacement UIDs even when the name matches. Reconcile using the original operation. | Revoke the worker scope and verify it stopped. Delete only with UID and resource version preconditions. | No resize or transfer of a claim to a replacement Pod. |
 | [Local VM](../../crates/agent-localvm/tests/vm.rs) | Pin the image, exports and isolation. Require guest readiness and independent enrollment. | Recover by boot token across restart. Hold a guest with changed isolation out of service. | After verified drain, recheck quiescence and exact guest identity. Confirm disposal of both guest and overlay. | No resize, inherited home exports or host networking. |
 | [Terraform](../../crates/agent-terraform/tests/plan.rs) | Require a separate signed plan review before applying under the workspace lock. Enroll the resulting resource. | Read the original completion and locked state. Check lineage, serial, digest and ownership. | Reconcile first. Require a separately reviewed deletion plan and a fresh drain check. | No resize, replacement or unrelated plan changes. |
+
+The [Compute Engine guide](gcp.md) describes the separate live check.
+The combined test uses the generic cloud fixture.
 
 ## Recovery rules
 

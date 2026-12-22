@@ -1738,9 +1738,17 @@ tx:recoveryFixtureIsolationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:googleComputeCapacityChange .
 
-tx:googleComputeCapacityChange a tx:Change ;
+tx:googleComputeCapacityChange a tx:PullRequest ;
+    tx:number 662 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/662> ;
     rdfs:label "feat(agents): add a Google Compute Engine capacity provider" ;
     tx:workItem "gcp-compute-plugin" ;
+    tx:verification "The first smoke check rejected the new Compute Engine row. All eight local split QA tests passed after the matrix check required its link to the lost insert response test." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51130400158/job/157899292873> ;
+    tx:verification "The live test reconciled creation of one private e2-micro with a pinned Debian 12 image and no attached service account. The Dev Container check was static." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/662>,
+        <https://github.com/Epiphytic/tixology/blob/50f78f45d426cef4c2d07e2324e8e8c8d54992bf/.devcontainer/tix-worker/test_config.py>,
+        <https://github.com/Epiphytic/tixology/blob/50f78f45d426cef4c2d07e2324e8e8c8d54992bf/docs/managed-services/gcp.md> ;
     tx:follows tx:offlineSimulatorQualificationChange, tx:phaseRelease1492 ;
     tx:affects tx:managedGoogleCompute, tx:managedCloudInstances, tx:managedCapacityProviders, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Separate inventory access from reviewed inserts. Use provider expiry because a replacement VM can reuse the same name. Add a guarded disposable example and a separate Dev Container recipe that shares the CI toolchain. Reconcile the merge and publication of PR 661." ;

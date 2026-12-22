@@ -882,6 +882,8 @@ tx:managedTerraformPlans a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:comment "The provider matrix links the Compute Engine row to its lost insert response test. The combined fixture still uses the generic cloud adapter." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> ;
     rdfs:seeAlso tx:managedGuestBootstrap, tx:managedSimulatorBudget ;
     rdfs:seeAlso tx:managedLimaTransport, tx:managedEnvironmentRegistry ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/provider-conformance.md> ;
