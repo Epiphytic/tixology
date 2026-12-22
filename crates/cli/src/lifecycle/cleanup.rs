@@ -363,6 +363,7 @@ pub(super) enum PlanReason {
     LiveWorktree,
     LaunchWindow,
     EnrollmentRecovery,
+    RegistrationUnavailable,
     DashboardReader,
     SharedPublicKey,
     UnrecognizedReference,
@@ -440,6 +441,9 @@ pub(super) fn worker_reason(
     if let Some(worktree) = &worker.worktree {
         if worktree.survives()? {
             return Ok(PlanReason::LiveWorktree);
+        }
+        if !worktree.registration_available()? {
+            return Ok(PlanReason::RegistrationUnavailable);
         }
     } else if worker.launch_until.is_some_and(|until| time < until)
         || (worker.processes.is_empty()

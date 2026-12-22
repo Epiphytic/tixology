@@ -410,7 +410,9 @@ cause before using `tix credentials gc`. Use `tix credentials gc --dry-run`
 to count cleanup candidates from the public inventory.
 Cleanup keeps the key and records for an incomplete worktree enrollment,
 even if the checkout has disappeared. These records have no automatic
-expiry. Review the pending binding and provisioning record before you
+expiry. Cleanup also keeps the key when the registration directory is
+unavailable. Restore access to the directory before you retry cleanup.
+Review the pending binding and provisioning record before you
 reconcile the enrollment.
 
 Inside a signing session, GC

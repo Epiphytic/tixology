@@ -176,9 +176,18 @@ impl Worktree {
         Ok(active.is_none() && (pending.is_some() || has_journal))
     }
 
+    fn registration_available(&self) -> Result<bool> {
+        let path = self.registration_path()?;
+        match fs::metadata(path.parent().unwrap()) {
+            Ok(metadata) => Ok(metadata.is_dir()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(failure(error)),
+        }
+    }
+
     fn lock_registration(&self) -> Result<Option<fs::File>> {
         let path = self.registration_path()?;
-        if !path.parent().unwrap().try_exists().map_err(failure)? {
+        if !self.registration_available()? {
             return Ok(None);
         }
         // Enrollment takes this lock before the inventory lock. Never wait for it
@@ -885,19 +894,25 @@ fn sweep(
                 return Ok(false);
             }
             let registration_lock = if let Some(worktree) = &worker.worktree {
-                let lock = worktree
+                let Some(lock) = worktree
                     .lock_registration()
-                    .map_err(|error| (Stage::WorktreeRegistration, error))?;
-                if worktree
-                    .survives()
-                    .map_err(|error| (Stage::WorkerInspection, error))?
+                    .map_err(|error| (Stage::WorktreeRegistration, error))?
+                else {
+                    return Ok(false);
+                };
+                if !worktree
+                    .registration_available()
+                    .map_err(|error| (Stage::WorktreeRegistration, error))?
+                    || worktree
+                        .survives()
+                        .map_err(|error| (Stage::WorkerInspection, error))?
                     || worktree
                         .registration_in_recovery(name, &worker.public_key)
                         .map_err(|error| (Stage::WorktreeRegistration, error))?
                 {
                     return Ok(false);
                 }
-                lock
+                Some(lock)
             } else {
                 None
             };
@@ -1358,6 +1373,36 @@ mod worktree_tests {
         assert!(inventory.workers.is_empty());
         assert!(!registration.exists());
         assert!(!journal.exists());
+    }
+
+    #[test]
+    fn missing_worktree_scopes_directory_protects_the_credential() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let scopes = worktree.registration.parent().unwrap().to_owned();
+        fs::remove_dir_all(&scopes).unwrap();
+        let profile = format!("tree-{:024x}", 1);
+        let mut inventory = Inventory::default();
+        inventory
+            .workers
+            .insert(profile, test_worker("public-pin", Some(worktree)));
+        let time = LAUNCH_WINDOW + 1;
+
+        let plan = cleanup::plan(&inventory, time);
+        assert_eq!(plan["counts"]["protected"], 1);
+        assert_eq!(plan["reasons"][0]["reason"], "registration_unavailable");
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                time,
+                |_| unreachable!(),
+                |_, _| panic!("scopes directory is unavailable")
+            ),
+            0
+        );
+        assert_eq!(inventory.workers.len(), 1);
+        assert!(!scopes.exists());
     }
 
     #[test]
