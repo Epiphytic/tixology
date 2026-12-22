@@ -154,8 +154,25 @@ def exercise(root, tix, host, native_server=None):
         verify_revoked_retry(worktree, flags, key, active)
         git("worktree", "remove", "--force", str(worktree))
         cli("credentials", "gc")
-        denied("--profile", profile, "pubkey", cwd=root)
-        assert set(enrollments.iterdir()) == prior_records, "removed worktree left local enrollment records"
+        assert pending.exists(), "removed worktree lost its recovery binding"
+        assert cli("--profile", profile, "pubkey", cwd=root) == key
+        cli("credentials", "gc")
+        assert pending.exists() and cli("--profile", profile, "pubkey", cwd=root) == key
+
+        # A completed enrollment has no interrupted operation to preserve.
+        completed = root / "completed"
+        git("worktree", "add", "--detach", str(completed))
+        records = set(enrollments.iterdir())
+        cli("init", "--worktree", "--full", cwd=completed)
+        completed_profile = json.loads(cli("credentials", "workspace", cwd=completed))["profile"]
+        assert completed_profile != profile
+        assert cli("pubkey", cwd=completed) not in keys
+        git("worktree", "remove", "--force", str(completed))
+        cli("credentials", "gc")
+        denied("--profile", completed_profile, "pubkey", cwd=root)
+        assert {p for p in enrollments.iterdir() if p.suffix != ".lock"} == {
+            p for p in records if p.suffix != ".lock"}
+        assert cli("--profile", profile, "pubkey", cwd=root) == key
         for enrollment in limited:
             verify_revoked_retry(*enrollment)
         assert cli("pubkey") == parent
