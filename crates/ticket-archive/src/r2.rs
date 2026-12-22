@@ -1,6 +1,9 @@
 use worker::{Bucket, Conditional};
 
-use super::{ArchiveError, ArchiveKeys, ArchiveRecord, MAX_PAYLOAD, OVERHEAD, ObjectReference};
+use super::{
+    ArchiveError, ArchiveKeyRing, ArchiveKeys, ArchiveRecord, MAX_PAYLOAD, OVERHEAD,
+    ObjectReference,
+};
 
 /// A reference confirmed by an authenticated read from this bucket.
 pub struct VerifiedObject(ObjectReference);
@@ -13,12 +16,27 @@ impl VerifiedObject {
 
 pub struct ArchiveBucket<'a> {
     bucket: &'a Bucket,
-    keys: &'a ArchiveKeys,
+    keys: BucketKeys<'a>,
+}
+
+enum BucketKeys<'a> {
+    Single(&'a ArchiveKeys),
+    Ring(&'a ArchiveKeyRing),
 }
 
 impl<'a> ArchiveBucket<'a> {
     pub fn new(bucket: &'a Bucket, keys: &'a ArchiveKeys) -> Self {
-        Self { bucket, keys }
+        Self {
+            bucket,
+            keys: BucketKeys::Single(keys),
+        }
+    }
+
+    pub fn with_key_ring(bucket: &'a Bucket, keys: &'a ArchiveKeyRing) -> Self {
+        Self {
+            bucket,
+            keys: BucketKeys::Ring(keys),
+        }
     }
 
     pub async fn put_verified(
@@ -26,7 +44,10 @@ impl<'a> ArchiveBucket<'a> {
         record: &ArchiveRecord,
         bytes: &[u8],
     ) -> Result<VerifiedObject, ArchiveError> {
-        let (reference, envelope) = self.keys.seal(record, bytes)?;
+        let (reference, envelope) = match self.keys {
+            BucketKeys::Single(keys) => keys.seal(record, bytes)?,
+            BucketKeys::Ring(keys) => keys.seal(record, bytes)?,
+        };
         self.bucket
             .put(&reference.key, envelope)
             .only_if(Conditional {
@@ -47,8 +68,12 @@ impl<'a> ArchiveBucket<'a> {
         record: &ArchiveRecord,
         reference: &ObjectReference,
     ) -> Result<Vec<u8>, ArchiveError> {
-        let binding = record.binding(self.keys.version)?;
-        if self.keys.object_reference(&binding) != *reference {
+        let keys = match self.keys {
+            BucketKeys::Single(keys) => keys,
+            BucketKeys::Ring(keys) => keys.read_key(reference)?,
+        };
+        let binding = record.binding(keys.version)?;
+        if keys.object_reference(&binding) != *reference {
             return Err(ArchiveError::Integrity);
         }
         let object = self
@@ -67,6 +92,6 @@ impl<'a> ArchiveBucket<'a> {
             .bytes()
             .await
             .map_err(|_| ArchiveError::Storage)?;
-        self.keys.open(record, reference, &envelope)
+        keys.open(record, reference, &envelope)
     }
 }
