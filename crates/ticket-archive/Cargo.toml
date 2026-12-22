@@ -1,0 +1,23 @@
+[package]
+name = "tixology-ticket-archive"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+worker = ["dep:worker", "getrandom/wasm_js"]
+
+[dependencies]
+chacha20poly1305 = { version = "0.10.1", default-features = false, features = ["alloc"] }
+getrandom = "0.3"
+hex = "0.4"
+hmac = "0.12"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+worker = { version = "0.9", optional = true }
+
+
+[[example]]
+name = "workerd_archive"
+crate-type = ["cdylib"]
+required-features = ["worker"]
