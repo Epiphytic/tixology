@@ -784,6 +784,9 @@ tx:completionSuggestions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/cli.rs> .
 
 tx:phaseStatusSnapshot a tx:Capability ;
+    rdfs:comment "tix phase status PHASE --json explicitly selects the same JSON snapshot returned by default." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs> ;
     rdfs:comment "Signed GET /projects/{project}/phases lists registered IDs and paths even when no task is ready. Filter direct and pooled task read scopes before lookahead. Return up to 100 visible items in ID order. Continue exclusively after next_after using ?after=ID until next_after is null." ;
     rdfs:seeAlso tx:cliQueueEditing ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs>,

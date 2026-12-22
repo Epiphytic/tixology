@@ -34,6 +34,48 @@ fn gc_in_signing_session_reports_a_skipped_sweep_without_breaking_hooks() {
 }
 
 #[test]
+fn cleanup_status_preserves_pending_counts_and_guides_the_operator_in_place() {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let state = tempfile::tempdir().unwrap();
+    let directory = state.path().join("tixology/credentials");
+    fs::create_dir_all(&directory).unwrap();
+    let inventory = directory.join(format!("{}.json", hex::encode(Sha256::digest(b""))));
+    let records: Vec<_> = (0..30)
+        .map(|id| {
+            serde_json::json!({
+                "kind": "worker", "reference": format!("old-worker-{id}"),
+                "stage": "worker_removal", "reason": "locked_or_denied",
+            })
+        })
+        .collect();
+    let original = serde_json::to_vec(&serde_json::json!({
+        "last_sweep": 42, "workers": {}, "leases": {}, "cleanup_pending": records,
+    }))
+    .unwrap();
+    fs::write(&inventory, &original).unwrap();
+
+    let output = cli()
+        .env("XDG_STATE_HOME", state.path())
+        .args(["credentials", "cleanup-status"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["last_sweep"], 42);
+    assert_eq!(report["pending"], serde_json::json!(records));
+    assert_eq!(report["summary"][0]["count"], 30);
+    assert_eq!(report["summary"][0]["reason"], "locked_or_denied");
+    let action = report["next_action"].as_str().unwrap();
+    assert!(action.contains("tix credentials gc"));
+    assert!(!action.contains("separate terminal"), "{action}");
+    assert!(!action.contains("cleanup-status"), "{action}");
+    assert_eq!(fs::read(&inventory).unwrap(), original);
+}
+
+#[test]
 fn revoke_help_distinguishes_issuer_scope_and_site_scope() {
     for (command, expected) in [
         ("authority", "tix subagent revoke"),

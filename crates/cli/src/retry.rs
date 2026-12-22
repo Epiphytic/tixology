@@ -517,6 +517,17 @@ fn operator_hint(
             }
             _ => None,
         },
+        StatusCode::NOT_FOUND
+            if request.method == Method::GET
+                && route
+                    .strip_prefix("/phases/")
+                    .and_then(|path| path.strip_suffix("/status"))
+                    .is_some_and(|id| validate_id(id).is_ok()) =>
+        {
+            Some(
+                "The phase ID may be unknown or outside the signer's readable scope. Check the active binding with tix credentials binding. Run tix phase list --json and compare the readable .items[].path entries with the canonical path from tix read TASK. Pass the registered .items[].id to phase status. Check phase membership with tix list --phase PHASE --json --include-completed and pass .next_cursor to --cursor for more results. For tickets outside a phase, use tix graph dependencies --task TASK.",
+            )
+        }
         StatusCode::NOT_FOUND if route.starts_with("/phases/") && !phase_plan => {
             Some("Pass a registered phase ID. Run tix phase list to find phase IDs.")
         }
@@ -931,6 +942,23 @@ fn request_hints_distinguish_approval_routes_and_conflict() {
             .unwrap()
             .contains("--include-completed")
     );
+}
+
+#[test]
+fn phase_status_not_found_explains_readable_scope_and_task_membership() {
+    let status = Request::new(Method::GET, "/phases/release/status", None);
+    let hint = operator_hint(&status, StatusCode::NOT_FOUND, None).unwrap();
+    for guide in [
+        "outside the signer's readable scope",
+        "tix credentials binding",
+        "tix phase list --json",
+        ".items[].id",
+        ".items[].path",
+        "tix list --phase PHASE --json",
+    ] {
+        assert!(hint.contains(guide), "{hint}");
+    }
+    assert!(operator_hint(&status, StatusCode::FORBIDDEN, None).is_none());
 }
 
 #[test]

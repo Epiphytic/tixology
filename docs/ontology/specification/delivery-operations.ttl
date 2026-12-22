@@ -24,6 +24,8 @@ tx:cliFederatedProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/oidc_session.py> .
 
 tx:cliHttpRecovery a tx:Capability ;
+    rdfs:comment "On a phase status GET returning 404, explain both unknown IDs and limited signer visibility. Direct operators to check the binding, compare readable phase paths with the ticket path, list phase members and inspect dependencies for unphased tickets." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     rdfs:comment "For an exact route-not-found HTTP 404 on a workflow dispatch GET for ready, explanations, blocked tasks or why, identify the workflow-role-preview requirement. Suggest phase status and phase inventory for inspection. Neither determines role eligibility. Outside a signing session, authority status reads the public deployment origin without loading a signer and suggests checking that origin on HTTP 404." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs> ;
@@ -230,7 +232,7 @@ tx:signingSession a tx:Capability ;
     rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
     rdfs:comment "Strict worker attachment requires an authenticated enrolled broker for the same project. Check any supplied profile and identity public key against the broker. Accept only its original supervisor while it remains the broker parent." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
-    rdfs:comment "Use credentials binding to inspect public checkout configuration. Distinguish an unavailable configuration directory from a linked worktree with no enrolled signer. Show the repository target separately for the latter. Outside the session, credentials cleanup-status groups pending work by kind and stage with recovery actions and omits credential references." ;
+    rdfs:comment "Use credentials binding to inspect public checkout configuration. Distinguish an unavailable configuration directory from a linked worktree with no enrolled signer. Show the repository target separately for the latter. On session expiry, check credentials binding in the original worktree, relaunch with the same signer and project, run session check and verify any interrupted operation receipt before retrying." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config/tests.rs>,
@@ -821,6 +823,7 @@ tx:signingProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:workerCredentialLifecycle a tx:Capability ;
+    rdfs:comment "Outside a signing session, credentials cleanup-status preserves pending records and the last sweep time without changing inventory. Group summaries and warnings omit private references. Guide the operator to resolve reported issues and retry credentials gc in the current operator shell." ;
     rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
     rdfs:comment "For credentials attach --pid PID --require-worker, recheck the worker inventory binding, current user and original process start stamp under the inventory lock. Reject an unavailable or changed enrollment. Keep the enrolled credential through sweeps between brokers while its supervisor is live." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
@@ -923,6 +926,8 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cliRoleHelp a tx:Capability ;
+    rdfs:comment "Reviewer help explains session and binding checks, resuming with the same enrolled reviewer and project, verifying workflow and detached decision receipts, and reusing the exact operation key and input after an interruption." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help/reviewer.txt> ;
     rdfs:comment "Root help lists show and get as aliases of read. List help explains that items contains the current page and total counts all readable matches before pagination. Pass the opaque next_cursor to --cursor with the same filters and signer until it is null. The count can change as matching tickets change." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs> ;
     rdfs:seeAlso tx:agentOperatorCli ;
@@ -1016,6 +1021,10 @@ tx:supervisorSetupGuide a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
 tx:cliQueueEditing a tx:Capability ;
+    rdfs:comment "Comments accepts either --after or --cursor with a numeric sequence from 0 through 9007199254740991. Use .next_cursor for another available page and save .cursor for later polling even when --turns-only hides ordinary comments. List cursors remain opaque. Heartbeat help states the 1 through 3600 second lease bounds. Phase help pairs registered IDs and paths for membership checks." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     rdfs:comment "Use ready --limit with 1 through 100 to display the first matching entries in server order on the returned page. The limit leaves the server scan, workflow claims and expiry alerts unchanged. Ordinary ready returns an array. For explanations use .tasks[].task. Continue ordinary reads with --after and the last displayed path. Phase list accepts --json and emits JSON by default. Follow .next_after for more readable phase IDs. Blocker readable_tasks values are visible IDs and an empty list can reflect limited access." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/phase_register.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_dispatch.rs> ;

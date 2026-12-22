@@ -1,3 +1,49 @@
+use clap::{Parser, error::ErrorKind};
+
+#[test]
+fn retirement_help_documents_both_exact_binding_modes() {
+    let help = |args: &[&str]| {
+        let error = crate::Options::try_parse_from(
+            ["tix", "review"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(["--help"]),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind(), ErrorKind::DisplayHelp);
+        error.to_string()
+    };
+    let group = help(&[]);
+    assert!(group.contains("Manage detached reviews"), "{group}");
+    for command in ["retire-authorize", "retire"] {
+        let output = help(&[command]);
+        for label in [
+            "--binding",
+            "Choose exactly one replacement",
+            "handoff_operation_id",
+            "generation",
+            "review_generation",
+            "artifact_head",
+            "reason",
+            "evidence",
+            "replacement_id",
+            "replacement_revision",
+            "replacement_generation",
+            "replacement_commit",
+            "replacement_tree",
+            "repository containing the",
+            "ordinary task prerequisites",
+            "leaves task dependencies unsatisfied",
+        ] {
+            assert!(
+                output.contains(label),
+                "{command}: help is missing {label}: {output}"
+            );
+        }
+    }
+}
+
 use super::*;
 use std::collections::VecDeque;
 

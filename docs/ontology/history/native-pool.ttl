@@ -3611,7 +3611,9 @@ tx:history tx:includes tx:retainedReviewDispositionChange .
 
 tx:retainedReviewDispositionChange a tx:PullRequest ;
     rdfs:label "feat(review): resume held reviews and retire superseded artifacts" ;
-    tx:number 644 ; tx:state "open" ;
+    tx:number 644 ; tx:state "merged" ;
+    tx:mergeCommit commit:a1021c1741ba50062208797efda4a57188c0d224 ;
+    tx:mergedAt "2026-12-22T02:09:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/644> ;
     tx:workItem "retained-review-disposition" ;
     tx:follows tx:retainedReviewClaimsEvidenceChange, tx:taskResolutionHistoryChange ;
@@ -3633,3 +3635,30 @@ tx:honorBoundRetainedReplacement a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/migrations/0144_retained_review_disposition.sql>,
         <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/task_detached_review/disposition.rs>,
         <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/tasks.rs> .
+
+tx:history tx:includes tx:queueOperatorUsabilityChange .
+
+tx:queueOperatorUsabilityChange a tx:PullRequest ;
+    rdfs:label "feat(pool): inspect local slot markers and clarify queue recovery" ;
+    tx:number 645 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/645> ;
+    tx:workItem "queue-operator-usability" ;
+    tx:follows tx:managedSupervisorSignerChange, tx:retainedReviewDispositionChange ;
+    tx:affects tx:managedPoolUpdate, tx:localPoolMarkerStatus, tx:cliQueueEditing, tx:phaseStatusSnapshot, tx:retainedReviewDisposition, tx:cliHttpRecovery, tx:cliRoleHelp, tx:workerCredentialLifecycle, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Add isolated read-only pool status in agent-turn 0.34.5. Accept a numeric comments cursor alias and clarify heartbeat limits, phase lookup, reviewer recovery and credential cleanup. Accept explicit JSON output on phase status and explain the ticket and Git retirement bindings in both commands. Reconcile PR 644." ;
+    tx:verification "Before the phase status and retirement help follow-up, CLI tests passed 347 with 21 ignored. Five credential UX, 26 rollout and telemetry, four queue guidance and three native installation and upgrade checks passed. Clippy and isolated Codex 0.179.0 launch and registry checks passed. Seven detached review and 15 CLI usability tests passed on the follow-up. Signed Dev reads confirmed matching default and explicit JSON output for two phases and identical comments results with --cursor and --after." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9f4b0a5c7198a400b0f6faadda43b333a3b643cc/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9f4b0a5c7198a400b0f6faadda43b333a3b643cc/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9f4b0a5c7198a400b0f6faadda43b333a3b643cc/crates/cli/src/detached_review_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/qa/test_assignment_telemetry.py> .
+
+tx:separateMarkerInspectionFromAdmission a tx:Decision ;
+    rdfs:label "Keep local marker inspection independent of signed recovery" ;
+    tx:recordedIn tx:queueOperatorUsabilityChange ;
+    tx:affects tx:localPoolMarkerStatus, tx:managedPoolUpdate ;
+    rdfs:comment "Operators can inspect a slot even when signing is unavailable. Concurrent changes make the snapshot insufficient to decide lease ownership. Preserve markers and bindings until signed reconciliation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/integrations/agent-turn/scripts/pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/integrations/agent-turn/README.md#pool-updates> .

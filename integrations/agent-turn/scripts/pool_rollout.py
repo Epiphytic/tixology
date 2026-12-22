@@ -16,6 +16,10 @@ import tempfile
 import time
 import uuid
 
+# Isolated Python omits even the installed script's own directory.
+if __name__ == "__main__" and sys.flags.isolated:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from codex_release_launch import public_scope
 
 RESTART = 75
@@ -434,6 +438,28 @@ def supervise(loop, binary, launch, limit=None):
                         return 0
 
 
+def slot_status(loop):
+    """Observe local markers only. Never infer a lease or a running process."""
+    private(loop)
+    names = set()
+    binding = False
+    for entry in loop.iterdir():
+        names.add(entry.name)
+        if entry.name.startswith("claim-"):
+            if not stat.S_ISDIR(entry.lstat().st_mode):
+                raise ValueError("unsafe pool claim directory")
+            binding |= any(item.name == "binding.json" for item in entry.iterdir())
+    return {
+        "loop": str(loop),
+        "taint": taint(loop),
+        "claiming": ".pool-claiming" in names,
+        "operation_record": ".pool-admission-operation" in names,
+        "binding": binding,
+        "admitted_record": ".pool-admitted" in names,
+        "drained_record": ".pool-drained" in names,
+    }
+
+
 def main():
     if sys.argv[1:2] == ["run-session"]:
         parser = argparse.ArgumentParser(description="Start a managed slot with one verified admission recovery")
@@ -447,20 +473,44 @@ def main():
             raise SystemExit(run_session(args.path, args.binary, args.command))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Hold managed slot: {error}\n")
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=(*MODES, "recover-admission"))
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Use status PATH for a read-only local snapshot. Start one slot with "
+               "%(prog)s run-session /absolute/slot/loop -- COMMAND outside a signing session.",
+    )
+    parser.add_argument("mode", choices=(*MODES, "recover-admission", "status"))
     parser.add_argument("path", type=Path, help="absolute loop directory or pool root")
-    parser.add_argument("--binary", default="tix")
+    parser.add_argument("--binary")
     parser.add_argument("--expected-run", help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = args.path
     if not root.is_absolute() or root.is_symlink():
         parser.error("provide an absolute pool root or slot loop directory")
+    if args.mode == "status":
+        if args.binary is not None or args.expected_run is not None:
+            parser.error("status only accepts a local path")
+        try:
+            if root.name == "loop":
+                paths = [root]
+            else:
+                paths = []
+                for slot in sorted(root.iterdir()):
+                    if slot.is_symlink():
+                        raise ValueError("unsafe pool slot link")
+                    if slot.name.startswith("slot-") or (slot / "loop").is_dir():
+                        paths.append(slot / "loop")
+            if not paths:
+                parser.error("no pool slots found")
+            slots = [slot_status(loop) for loop in paths]
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"Cannot inspect pool: {error}\n")
+        print(json.dumps({"format": "local-pool-markers-v1", "slots": slots}))
+        return
     if args.mode == "recover-admission":
         if root.name != "loop":
             parser.error("select one private slot loop for recovery")
         try:
-            recover_admission(root, args.binary, args.expected_run)
+            recover_admission(root, args.binary if args.binary is not None else "tix", args.expected_run)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Hold admission recovery: {error}\n")
         print(f"{root}: signed unassigned admission confirmed")

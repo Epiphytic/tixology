@@ -1111,6 +1111,24 @@ private delivery channel. See the [host contract](../../docs/workflow/browser-da
 
 ## Pool updates
 
+Inspect a managed pool or one slot with Python 3.11 or newer. Set
+`PLUGIN` to the verified agent-turn installation and `pool` to the
+absolute native-pool or build-pool directory.
+
+```sh
+python3 -I -B "$PLUGIN/scripts/pool_rollout.py" status "$pool"
+python3 -I -B "$PLUGIN/scripts/pool_rollout.py" status "$pool/slot-1/loop"
+```
+
+The JSON `slots` array reports the local taint and the presence of claim,
+operation, binding, admission and drain records. This read takes no locks,
+runs no signer and can race a worker. A missing or unsafe slot loop stops
+the whole report. Check signed assignment state before
+acting. A clear snapshot cannot prove that a slot is idle. A claim marker
+without an operation record requires independent reconciliation. Preserve
+the marker and any binding. Never retry a claim on the strength of this
+snapshot.
+
 Start one-ticket build and native slots outside a signing session with
 `python3 /path/to/agent-turn/scripts/pool_rollout.py run-session /absolute/slot/loop -- COMMAND`.
 Supply the usual enrolled identity and project environment. The wrapper

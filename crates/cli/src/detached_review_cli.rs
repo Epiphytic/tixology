@@ -22,7 +22,7 @@ pub(crate) enum Command {
     Closeout(CloseoutArgs),
     /// Release a held detached review and requeue the ticket
     Resume(ResumeArgs),
-    /// Independently authorize retirement in favor of an exact completed replacement
+    /// Independently authorize retirement with a completed ticket or exact Git replacement
     RetireAuthorize {
         #[command(flatten)]
         args: DispositionArgs,
@@ -30,7 +30,7 @@ pub(crate) enum Command {
         #[arg(long)]
         coordinator: String,
     },
-    /// Retire a superseded accepted handoff without recording it as landed
+    /// Retire an accepted handoff using its independent replacement authorization
     Retire {
         #[command(flatten)]
         args: DispositionArgs,
@@ -95,8 +95,27 @@ impl ResumeArgs {
 #[derive(Args)]
 pub(crate) struct DispositionArgs {
     id: String,
-    /// JSON file binding the retained handoff, exact replacement completion, reason and evidence
-    #[arg(long, value_name = "FILE")]
+    /// JSON file binding the retained handoff and its exact replacement
+    #[arg(
+        long,
+        value_name = "FILE",
+        long_help = r#"JSON file with the retained handoff from tix review inspect:
+  handoff_operation_id, revision, generation, review_generation, artifact_head
+Also include reason (a string) and evidence (an array of strings).
+
+Choose exactly one replacement:
+  Completed ticket: replacement_id, replacement_revision, replacement_generation
+  Exact Git commit and tree: replacement_commit, replacement_tree
+
+For a Git replacement, run both commands from the repository containing the
+commit. The CLI verifies its exact tree and ancestry against --trusted-main.
+Use the same binding for retire-authorize and retire.
+
+Dependency effects apply when the coordinator commits retirement. A completed
+ticket replacement satisfies ordinary task prerequisites while its exact bound
+completion remains authoritative. A Git-only replacement leaves task dependencies unsatisfied.
+Retirement can be refused if it makes a dependent newly infeasible."#
+    )]
     binding: std::path::PathBuf,
     /// Distinct operation ID retained for signed receipt readback
     #[arg(long)]
