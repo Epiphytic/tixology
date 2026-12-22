@@ -55,7 +55,7 @@ def fixture_database(path, generation):
     return original
 
 
-def qualify(state, signer, path, set_config, *, scenario):
+def qualify(state, signer, path, set_config, *, scenario, profile=None):
     cold_root = public_key(signer, 11)
     set_config("")
     with worker(state, cold_root=cold_root, config=path) as origin:
@@ -88,12 +88,17 @@ def qualify(state, signer, path, set_config, *, scenario):
         assert call("GET", ROUTE)["last_report"] is None
         call("POST", ROUTE + "/pause", {"revision": revision})
 
+    if profile:
+        profile.snapshot(database)
     active_config = 'TIXOLOGY_ARCHIVE_COMPACTION = "1"\n'
     if scenario != "success":
         active_config += 'TIXOLOGY_ARCHIVE_COMPACTION_FIXTURE_FAULTS = "1"\n'
     set_config(active_config)
     expected_archived = {"success": TICKET_COUNT, "faults": 1, "revoke": 0}[scenario]
     with worker(state, cold_root=cold_root, config=path) as origin:
+        if profile:
+            call("GET", ROUTE)
+            profile.reset(origin)
         started = monotonic()
         call("POST", ROUTE + "/resume", {"revision": revision})
         deadline = started + 22
@@ -125,6 +130,10 @@ def qualify(state, signer, path, set_config, *, scenario):
             assert detail["document"] == json.loads(original)
             assert detail["version"] == 3
 
+        if profile:
+            profile.reads(origin, call)
+    if profile:
+        profile.finish(database, state)
     with closing(sqlite3.connect(database)) as db:
         archived, = db.execute("SELECT COUNT(*) FROM ticket_archive_documents").fetchone()
         assert archived == expected_archived
@@ -142,7 +151,7 @@ def qualify(state, signer, path, set_config, *, scenario):
     })
 
 
-def exercise(signer, *, reuse_build=False, scenarios=("success", "faults", "revoke")):
+def exercise(signer, *, reuse_build=False, scenarios=("success", "faults", "revoke"), profile=None):
     directory = ROOT / "crates/worker"
     if not reuse_build:
         subprocess.run(
@@ -162,6 +171,8 @@ bucket_name = "archive-worker-qualification"
     config += f'TIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION = "{KEY_VERSION}"\n'
     config += f'TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_{KEY_VERSION} = "{bytes([31] * 32).hex()}"\n'
     config += f'TIXOLOGY_ARCHIVE_NAMING_KEY_{KEY_VERSION} = "{bytes([51] * 32).hex()}"\n'
+    if profile:
+        config = profile.configure(config)
     with NamedTemporaryFile(mode="w", suffix=".toml", dir=directory) as settings:
         def set_config(extra):
             settings.seek(0)
@@ -171,7 +182,7 @@ bucket_name = "archive-worker-qualification"
 
         for scenario in scenarios:
             with TemporaryDirectory(prefix="tix-archive-worker-") as state:
-                qualify(state, signer, Path(settings.name), set_config, scenario=scenario)
+                qualify(state, signer, Path(settings.name), set_config, scenario=scenario, profile=profile)
 
 
 if __name__ == "__main__":

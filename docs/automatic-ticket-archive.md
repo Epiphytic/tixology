@@ -297,3 +297,47 @@ The qualification covers the default-off gate, exact-document reads
 after confirmed R2 readback, corrupted pre-existing objects, simulated
 upload timeouts, and access and authority changes during the upload
 window.
+
+## Measuring local archive costs
+
+Run from the checkout root with a Python SQLite build that includes
+`dbstat`. The profile uses disposable project keys, local workerd and
+Miniflare R2. Its temporary entry module counts SQL cursor writes in
+the fixture project. The deployed Worker has no measurement endpoint.
+
+```sh
+PYTHONPATH=crates/native/scripts python3 -B qa/test_ticket_archive_cost.py
+PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_cost.py
+```
+
+One local run with four eligible tickets, a four-item daily and batch
+limit and a 65,536-byte daily and batch allowance gave these results.
+
+| Measurement | Result |
+| --- | ---: |
+| Eligible / archived / excluded / failed | 4 / 4 / 0 / 0 |
+| Daily plaintext charge | 34,084 bytes |
+| Hot JSON before / after | 34,084 / 800 bytes |
+| Encrypted object bytes | 4 × 8,562 bytes |
+| Locator table payload growth | 884 bytes |
+| Project rows written from resume through four detail checks | 45 |
+| Rows written by the four swap statements including trigger work | 32 of 45 |
+| Access rows written by first / repeated signed foreground read | 1 / 0 |
+
+The batch measurement includes the signed resume, polling, concurrent
+preview and ordinary detail checks. Timing can change that total. Cursor
+counts group changes under the initiating statement. The snapshot spans
+both foreground reads as well. Each `tree_deltas` array reports the
+change in allocated bytes, payload bytes and unused bytes in that order.
+The nodes and knowledge search document trees each released 32,768
+bytes of pages. The free list grew by 16 pages. The search FTS data
+and index payloads grew by 2,346 and 24 bytes respectively. SQLite can
+reuse freed pages while the file stays the same size. These local
+measurements exclude deployment authority storage and R2 metadata.
+Use production telemetry for billing.
+
+For exclusion and fault cases run `qa/ticket_archive_worker.py` with
+the same Python path. The mixed batch archived one of four tickets.
+A foreground conflict, corrupt object and timeout left three hot.
+Revoking deployment authority during uploads left all four hot. Both
+runs retained the full 34,084-byte reservation against the daily limit.
