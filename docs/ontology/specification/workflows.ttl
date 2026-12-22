@@ -674,3 +674,15 @@ tx:ciListenerAdmission a tx:Capability ;
 
 tx:localAgentRecovery rdfs:seeAlso tx:ciListenerAdmission ;
     rdfs:comment "The daemon reports recovery format 2. Install, supervised upgrade and rollback require at least format 2 when the accepted configuration has a CI listener or retains a nonzero CI generation. Preserve any higher requested minimum." .
+
+tx:ticketCheckContract rdfs:seeAlso tx:lockedCiRunner ;
+    rdfs:comment "A host can execute a frozen command check after independent assignment verification and image qualification." .
+
+tx:lockedCiRunner a tx:Capability ;
+    rdfs:label "Execute a locked command in a fresh offline container" ;
+    tx:partOf tx:ticketCheckContract ;
+    rdfs:seeAlso tx:ciProfileSetup, tx:ciImageQualification ;
+    rdfs:comment "Recompute the approved profile and match the request, execution and policy digests, tool versions, platform, image and remaining lease. Stage only declared files and fixtures in a non-root Podman container with a temporary workspace and resource limits. Journal its name before creation and ID before start. Stream stdout and stderr bytes and compare their digests and execution identity across distinct successful containers. Publish no filesystem artifacts. Fixed seeds and SOURCE_DATE_EPOCH require cooperative tools." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/runner.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_runner.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml> .
