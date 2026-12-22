@@ -971,6 +971,7 @@ tx:nativePoolQuickStart a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_quickstart.py> .
 
 tx:managedPoolUpdate a tx:Capability ;
+    rdfs:comment "Install the matching CLI before the updated managed wrapper. The initial signing session must register the supervisor before the worker can attempt its first claim." ;
     rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
     rdfs:comment "For managed one-ticket slots the run-session wrapper can reconcile an interrupted first admission under a fresh signing session before restarting the worker once. Preserve the existing stop and handoff requirements for retained work." ;
     rdfs:seeAlso tx:observeSignedNativeSlotCapacity ;
@@ -991,6 +992,9 @@ tx:managedPoolUpdate a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
 tx:managedClaimAdmissionRecovery a tx:Capability ;
+    rdfs:seeAlso tx:workerCredentialLifecycle, tx:signingSession ;
+    rdfs:comment "The initial run-session worker calls credentials attach --pid PID --require-worker once inside the broker with a ten-second timeout. Refusal or an unavailable supervisor stops admission before the first claim marker. Keep existing bindings and interrupted attempts for reconciliation. A replacement broker can use the enrolled signer while the supervisor remains registered." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
     rdfs:label "Recover an interrupted managed claim using an exact server outcome" ;
     tx:partOf tx:managedPoolUpdate ;
     rdfs:seeAlso tx:migrations, tx:managedCodexSignerPreflight,

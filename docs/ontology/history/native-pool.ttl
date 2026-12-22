@@ -3580,3 +3580,27 @@ tx:fenceLateManagedClaims a tx:Decision ;
     rdfs:comment "An empty ready list cannot show whether an earlier request is still in flight. Cancel the exact operation under the same principal and require its unassigned receipt before admitting new work." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/integrations/agent-turn/scripts/pool_rollout.py> .
+
+tx:history tx:includes tx:managedSupervisorSignerChange .
+
+tx:managedSupervisorSignerChange a tx:PullRequest ;
+    rdfs:label "fix(agents): retain the enrolled worker signer across broker recovery" ;
+    tx:number 637 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/637> ;
+    tx:workItem "native-build-pool" ;
+    tx:follows tx:managedClaimAdmissionRecoveryChange ;
+    tx:affects tx:managedPoolUpdate, tx:managedClaimAdmissionRecovery, tx:workerCredentialLifecycle, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Follow up on signed native-build-pool comment 3759. Agent-turn 0.34.4 requires the broker to register the managed supervisor before the first claim. Reconcile the merge of PR 636." ;
+    tx:verification "CLI session tests passed 20 with one ignored. An isolated broker test forced a sweep between signing sessions and verified reuse of the enrolled worker and removal of the unrelated profile. Python checks passed 56 with three opt-in skips. CLI Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/crates/cli/src/session/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/qa/test_assignment_telemetry.py> .
+
+tx:retainSignerThroughSupervisor a tx:Decision ;
+    rdfs:label "Tie signer retention to the original managed supervisor" ;
+    tx:recordedIn tx:managedSupervisorSignerChange ;
+    tx:affects tx:managedClaimAdmissionRecovery, tx:workerCredentialLifecycle, tx:signingSession ;
+    rdfs:comment "The supervisor stays alive between broker processes. Validate its identity before recording it so cleanup preserves the enrolled signer during recovery without accepting unrelated same-user processes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/integrations/agent-turn/scripts/pool_rollout.py> .
