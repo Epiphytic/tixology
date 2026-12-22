@@ -1,4 +1,5 @@
--- Undo migrations 128 through 139 before replaying the older schema.
+-- Undo migrations 128 through 140 before replaying the older schema.
+DROP VIEW IF EXISTS ticket_archive_description_swap;
 DROP TRIGGER IF EXISTS ticket_archive_replay_handoff_insert;
 DROP TRIGGER IF EXISTS ticket_archive_replay_handoff_update;
 DROP TRIGGER IF EXISTS ticket_archive_replay_handoff_delete;

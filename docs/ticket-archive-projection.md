@@ -1,17 +1,22 @@
 # Ticket archive hot projection
 
-The qualified representation removes one reserved top-level payload member
-from the current completed ticket document, keeps all other member values
-in `nodes.document`, and stores a revision-bound object reference and the
-exact original digest in a sidecar. The reserved member is
-`_archive_payload` and must be a single JSON string in an object. Reject
-duplicate members, ambiguous JSON, missing or empty reserved members, and
-tickets without current verified completion and an unchanged source
-revision. Require the recovered original to round-trip to the exact
-pre-swap document bytes. Keep one copy of the full document in verified
-cold storage and no archival full copy in SQLite. The hot JSON contains
-no pointer, and the logical node revision does not change at compaction
-or restore.
+Projection version 2 removes a completed ticket's top-level text
+`description` from the live JSON. It keeps an authored summary unchanged.
+For a missing, null or blank summary it writes an excerpt of at most 160
+UTF-8 bytes, ending at a character boundary and appending an ellipsis when
+truncated. The generated summary exists only in the hot projection and is
+removed or replaced by the exact authored state during restore. A ticket
+must save at least 512 description bytes after accounting for the excerpt
+and at least 512 bytes in the serialized live document. The original is
+limited to 1 MiB. Duplicate members, unsupported ticket schema versions,
+non-text descriptions and malformed summaries fail closed.
+
+Migration 0140 adds the projection version and SHA-256 hot-document digest
+to the immutable sidecar. Version 1 rows keep the existing
+`_archive_payload` projection and can still restore after migration.
+Version 2 verifies the stored hot digest and the original object's digest
+without recomputing the excerpt. Exact original bytes remain in cold
+storage. Compaction and restore preserve the logical node revision.
 
 The compaction primitive is synchronous and requires a caller-owned
 SQLite write transaction. It consumes a previously verified object
@@ -21,7 +26,7 @@ The scheduler must also recheck current policy and authoritative retention and a
 inside that transaction before calling the primitive. Archive eligibility
 remains disabled until that real wiring is complete. Restore authenticates
 the supplied original against the stored digest, checks projected state and
-revision, verifies the original still projects to the stored hot fields,
+revision, verifies the hot digest or the legacy projection,
 restores the exact original and removes its sidecar in one SQLite statement.
 Restore also revokes policy approval in that statement. Ordinary sidecar
 updates, deletes and replacements are rejected. The internal archive tables
@@ -29,17 +34,13 @@ and views are restricted to trusted writers. The domain primitives validate
 recovered bytes before invoking the SQL operations.
 No cloud I/O occurs in either SQL transaction.
 
-Use the production trigger definitions in the qualification. Ticket facts
-used by knowledge search (summary, description, body and aliases),
-duplicate detection, claim requirements and every application field
-except the reserved member remain in hot JSON. The FTS and duplicate
-signal triggers still run on the document update, so verify their output
-and include their writes in measurements. The agent-context node trigger
-excludes task paths. The claim fence and recheck still see original
-requirements. Retention excludes workflow pins and active claims before
-compaction. Authorization and dependencies continue to come from
-existing node metadata, grants and edges. Verify that their rows did not
-change.
+The production knowledge-search triggers rebuild the index using the hot
+JSON. A ticket remains searchable by title, summary or excerpt, body and
+aliases. A word found exclusively in the cold portion of the description
+is searchable again after restore. The same restriction applies to
+full-text duplicate matching. Exact duplicate signals, execution
+requirements, policy audit state, grants and edges remain in their
+existing representations.
 
 For exact-document consumers, the accessor has a hot result or a cold
 object reference. It returns exact original bytes only after validating
@@ -71,13 +72,10 @@ credentials or live deployment.
 
 ## Qualification limits
 
-The projection uses SQLite `json_remove` on strict RFC JSON with distinct
-top-level keys. Formatting of the hot JSON can change. The reference
-stores the SHA-256 digest of the original bytes, and restore writes those
-exact bytes. Bound the entire original to 1 MiB. The reserved member has
-no production writer in this phase. A ticket with any work revision row is
-rejected because revision history may carry the full original document.
-Other replay and context stores remain prerequisites for real eligibility.
+The projection uses SQLite JSON functions and may change hot JSON
+formatting. A ticket with work revisions remains ineligible because those
+revisions may carry the full original. Other replay and context stores
+remain activation prerequisites.
 
 Beads imports, proposals, title/priority edits and reopening can otherwise
 strand a projected document. The SQL fence rejects writes to document,
@@ -103,7 +101,7 @@ consumer against an authorized recovered snapshot before enabling the
 compaction path. Take the foreground access-coverage write only after
 retrieval and the authorization recheck succeed.
 
-On the one-ticket fixture, 6,336 original document bytes become 170 live
+On the one-ticket description fixture, 6,524 original document bytes become 300 live
 document bytes before recovery. Native SQLite reported 10 row changes
 for compaction and 13 for restore via `total_changes()`, including
 trigger and virtual-table activity. These are local statement-side counts
@@ -127,11 +125,7 @@ foreground coverage, and retention witnesses before the SQL swap. The
 swap checks the original digest and current document. No normal host calls
 this operation yet.
 
-The description remains hot. The knowledge-search projection in migration
-0112 concatenates it into the indexed body, so removing it would change
-search. To move descriptions to cold storage while preserving search,
-separate search records from the hot JSON and ensure document triggers
-preserve the indexed text through compaction, reopen, and restore. Test
-the resulting index size and search parity before enabling the host path.
-Plan and member fields also stay hot until their readers and schemas are
-verified. The reserved payload member remains the qualified shape.
+Plan and member fields stay hot until their readers and schemas are
+verified. Cold descriptions remain a controlled qualification. Exact
+document access, exports, mirrors and replay must support hydration or
+fail closed before host scheduling can use the projection.

@@ -34,7 +34,7 @@ pub fn ticket_document_digest(document: &str) -> String {
     crate::workflow_registry::hex_digest(&Sha256::digest(document.as_bytes()).into())
 }
 
-fn project(db: &dyn Db, original: &str) -> Result<String, Failure> {
+fn project_legacy(db: &dyn Db, original: &str) -> Result<String, Failure> {
     if original.len() > MAX_DOCUMENT_BYTES || serde_json::from_str::<Value>(original).is_err() {
         return Err(Failure::bad_request("unsupported archive document"));
     }
@@ -50,6 +50,69 @@ fn project(db: &dyn Db, original: &str) -> Result<String, Failure> {
     .pop()
     .and_then(|row| row["document"].as_str().map(str::to_owned))
     .ok_or_else(|| Failure::bad_request("unsupported archive document"))
+}
+
+// Keep an author-provided summary exactly as written. Use at most 160 bytes,
+// including the ellipsis, for a generated Unicode-safe excerpt.
+fn description_excerpt(description: &str) -> String {
+    const MAX: usize = 160;
+    let text = description.trim();
+    if text.len() <= MAX {
+        return text.into();
+    }
+    let end = text.floor_char_boundary(MAX - '…'.len_utf8());
+    format!("{}…", text[..end].trim_end())
+}
+
+fn project(db: &dyn Db, original: &str) -> Result<(i64, String), Failure> {
+    let invalid = || Failure::bad_request("unsupported archive document");
+    if original.len() > MAX_DOCUMENT_BYTES {
+        return Err(invalid());
+    }
+    let document: Value = serde_json::from_str(original).map_err(|_| invalid())?;
+    if document.get("_archive_payload").is_some() {
+        return project_legacy(db, original).map(|hot| (1, hot));
+    }
+    let description = document["description"]
+        .as_str()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(invalid)?;
+    let schema = &document["ticket_schema_version"];
+    if !schema.is_null() && schema.as_u64() != Some(1) {
+        return Err(invalid());
+    }
+    let excerpt = match document.get("summary") {
+        Some(Value::String(summary)) if !summary.trim().is_empty() => None,
+        None | Some(Value::Null | Value::String(_)) => Some(description_excerpt(description)),
+        _ => return Err(invalid()),
+    };
+    let hot = query(
+        db,
+        "SELECT CASE WHEN ?2 IS NULL THEN json_remove(?1, '$.description')
+                    ELSE json_set(json_remove(?1, '$.description'), '$.summary', ?2)
+                END AS document
+         WHERE NOT EXISTS (
+             SELECT 1 FROM json_tree(?1) WHERE typeof(key) = 'text'
+             GROUP BY parent, key HAVING count(*) > 1
+         )",
+        &[json!(original), json!(excerpt)],
+    )?
+    .pop()
+    .and_then(|row| row["document"].as_str().map(str::to_owned))
+    .ok_or_else(invalid)?;
+    // Measure the field's own reduction. Whitespace stripped from unrelated
+    // JSON should not supply the benefit needed to archive this description.
+    if description
+        .len()
+        .saturating_sub(excerpt.as_ref().map_or(0, String::len))
+        < 512
+        || original.len().saturating_sub(hot.len()) < 512
+    {
+        return Err(Failure::bad_request(
+            "archive description saves fewer than 512 bytes",
+        ));
+    }
+    Ok((2, hot))
 }
 
 fn source(db: &dyn Db, id: &str) -> Result<Value, Failure> {
@@ -98,9 +161,23 @@ fn checked_original(
     if !current(row, cold)
         || original.len() > MAX_DOCUMENT_BYTES
         || ticket_document_digest(original) != cold.original_digest
-        || project(db, original)? != hot_text(row)?
     {
         return Err(changed());
+    }
+    let metadata = query(
+        db,
+        "SELECT projection_version, projection_digest FROM ticket_archive_documents
+         WHERE task_id = ?1",
+        &[json!(cold.task_id)],
+    )?
+    .pop()
+    .ok_or_else(changed)?;
+    let hot = hot_text(row)?;
+    match metadata["projection_version"].as_i64() {
+        Some(1)
+            if metadata["projection_digest"].is_null() && project_legacy(db, original)? == hot => {}
+        Some(2) if metadata["projection_digest"] == ticket_document_digest(hot) => {}
+        _ => return Err(changed()),
     }
     Ok(())
 }
@@ -173,22 +250,24 @@ pub(crate) fn compact_ticket_document(
     {
         return Err(changed());
     }
-    let projection = project(db, original)?;
-    query(
-        db,
-        "INSERT INTO ticket_archive_swap
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        &[
-            json!(cold.task_id),
-            json!(cold.node_version),
-            json!(cold.completed_at),
-            json!(cold.object_key),
-            json!(cold.key_version),
-            json!(cold.original_digest),
-            json!(original),
-            json!(projection),
-        ],
-    )?;
+    let (version, projection) = project(db, original)?;
+    let mut bindings = vec![
+        json!(cold.task_id),
+        json!(cold.node_version),
+        json!(cold.completed_at),
+        json!(cold.object_key),
+        json!(cold.key_version),
+        json!(cold.original_digest),
+        json!(original),
+        json!(projection),
+    ];
+    let statement = if version == 2 {
+        bindings.push(json!(ticket_document_digest(&projection)));
+        "INSERT INTO ticket_archive_description_swap VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+    } else {
+        "INSERT INTO ticket_archive_swap VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
+    };
+    query(db, statement, &bindings)?;
     Ok(())
 }
 
@@ -271,6 +350,7 @@ pub fn qualify_projection(
 
     let before = observable(db, TASK)?;
     check(before.iter().all(|rows| !rows.is_empty()))?;
+    check(description_search_hit(db, TASK)?)?;
     let mut stale = cold.clone();
     stale.node_version -= 1;
     check(compact_ticket_document(db, &stale).is_err())?;
@@ -278,8 +358,9 @@ pub fn qualify_projection(
     let compacted = source(db, TASK)?;
     let projection = hot_text(&compacted)?;
     let hot_bytes = projection.len();
-    check(hot_bytes < original.len() / 4 && !projection.contains("cold-opaque-"))?;
+    check(hot_bytes < original.len() / 4 && !projection.contains("coldtailmarker"))?;
     check(observable(db, TASK)? == before)?;
+    check(!description_search_hit(db, TASK)?)?;
     check(
         read_ticket_document(db, &request, "fixture", None, TASK, None)?
             == TicketDocument::Cold(cold.clone()),
@@ -301,9 +382,9 @@ pub struct ProjectionFixture {
 #[cfg(any(test, feature = "archive-projection-fixture"))]
 pub fn projection_fixture_document() -> String {
     json!({
-        "summary":"Archive witness searchable", "description":"Search prose",
+        "description": format!("Archive witness searchable. {} coldtailmarker", "Detailed Unicode evidence café. ".repeat(192)),
         "aliases":["witness"], "error_signature":"projection failure",
-        "execution_requirements":{"os":"macos"}, "_archive_payload":"cold-opaque-".repeat(512)
+        "execution_requirements":{"os":"macos"}, "ticket_schema_version":1
     })
     .to_string()
 }
@@ -312,14 +393,26 @@ pub fn projection_fixture_document() -> String {
 fn observable(db: &dyn Db, id: &str) -> Result<Vec<Vec<Value>>, Failure> {
     [
             "SELECT id,path,title,version,task_open,document -> 'execution_requirements' AS requirements FROM nodes WHERE id = ?1",
-            "SELECT d.id,d.path,d.title,d.body,d.aliases,d.scope FROM knowledge_search_fts
+            "SELECT d.id,d.path,d.title,d.aliases,d.scope FROM knowledge_search_fts
              JOIN knowledge_search_documents d ON d.key = knowledge_search_fts.rowid
-             WHERE d.id = ?1 AND knowledge_search_fts MATCH 'witness'",
+             WHERE d.id = ?1 AND knowledge_search_fts MATCH 'searchable'",
             "SELECT kind,value,path,task_open FROM ticket_duplicate_signals WHERE ticket_id = ?1 ORDER BY kind,value",
             "SELECT from_id,to_id,kind FROM edges WHERE from_id = ?1",
             "SELECT id,recipient,actions,revoked_at FROM grants WHERE ?1 IS NOT NULL ORDER BY id",
             "SELECT revision FROM agent_context_revision WHERE ?1 IS NOT NULL",
         ].iter().map(|sql| query(db, sql, &[json!(id)])).collect()
+}
+
+#[cfg(any(test, feature = "archive-projection-fixture"))]
+fn description_search_hit(db: &dyn Db, id: &str) -> Result<bool, Failure> {
+    Ok(!query(
+        db,
+        "SELECT d.id FROM knowledge_search_fts
+         JOIN knowledge_search_documents d ON d.key = knowledge_search_fts.rowid
+         WHERE d.id = ?1 AND knowledge_search_fts MATCH 'coldtailmarker'",
+        &[json!(id)],
+    )?
+    .is_empty())
 }
 
 #[cfg(any(test, feature = "archive-projection-fixture"))]
@@ -363,6 +456,7 @@ pub fn qualify_recovery(
     restore_ticket_document(db, cold, original)?;
     check(hot_text(&source(db, id)?)? == original)?;
     check(pointer(db, id)?.is_none() && observable(db, id)? == fixture.before)?;
+    check(description_search_hit(db, id)?)?;
     Ok(fixture.report)
 }
 
@@ -371,6 +465,91 @@ mod tests {
     use super::*;
     use crate::authority::rdf_validation_tests::Sqlite;
     use rusqlite::Connection;
+
+    #[test]
+    fn projects_real_description_without_losing_authored_summary() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        let original = json!({
+            "summary":"authored summary",
+            "description":"description café ".repeat(90),
+            "other":{"a":1},
+        })
+        .to_string();
+        let hot: Value = serde_json::from_str(&project(&db, &original).unwrap().1).unwrap();
+        assert_eq!(hot, json!({"summary":"authored summary","other":{"a":1}}));
+    }
+
+    #[test]
+    fn generated_excerpt_is_bounded_and_malformed_descriptions_are_rejected() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        let description = " λ🧪".repeat(300);
+        let original = json!({"description":description}).to_string();
+        let (version, projected) = project(&db, &original).unwrap();
+        assert_eq!(version, 2);
+        let hot: Value = serde_json::from_str(&projected).unwrap();
+        let excerpt = hot["summary"].as_str().unwrap();
+        assert!(excerpt.len() <= 160);
+        assert!(excerpt.ends_with('…'));
+        assert!(
+            description
+                .trim()
+                .starts_with(excerpt.trim_end_matches('…'))
+        );
+        for bad in [
+            "{\"description\":\"brief\"}".into(),
+            json!({"description":description,"summary": {"unexpected":true}}).to_string(),
+            json!({"description":description,"ticket_schema_version":2}).to_string(),
+            format!(
+                r#"{{"description":{},"description":"{}"}}"#,
+                json!(description),
+                description
+            ),
+            format!(
+                r#"{{"description":{},"metadata":{{"x":1,"x":2}}}}"#,
+                json!(description)
+            ),
+        ] {
+            assert!(project(&db, &bad).is_err(), "bad input accepted");
+        }
+    }
+
+    #[test]
+    fn restores_existing_legacy_pointer_after_migration() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        for migration in &crate::MIGRATIONS[..139] {
+            db.0.execute_batch(migration).unwrap();
+        }
+        let original = r#"{ "summary":"Legacy", "_archive_payload":"legacy payload" }"#;
+        let cold = ColdTicketDocument {
+            task_id: "legacy".into(),
+            node_version: 1,
+            completed_at: 100,
+            object_key: format!("v1/{}", "c".repeat(64)),
+            key_version: 1,
+            original_digest: ticket_document_digest(original),
+        };
+        let hot = project_legacy(&db, original).unwrap();
+        db.0.execute(
+            "INSERT INTO nodes(id,path,title,document,version,task_open)
+                      VALUES ('legacy','/task/legacy/','Legacy',?1,1,0)",
+            [original],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO task_state(task_id,completed_at) VALUES ('legacy',100)",
+            [],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO ticket_archive_swap VALUES ('legacy',1,100,?1,1,?2,?3,?4)",
+            [&cold.object_key, &cold.original_digest, original, &hot],
+        )
+        .unwrap();
+        db.0.execute_batch(crate::MIGRATIONS[139]).unwrap();
+        assert_eq!(pointer(&db, "legacy").unwrap(), Some(cold.clone()));
+        restore_ticket_document(&db, &cold, original).unwrap();
+        assert_eq!(source(&db, "legacy").unwrap()["document"], original);
+    }
 
     #[test]
     fn projection_round_trip_uses_real_migrations_and_rolls_back() {
@@ -423,7 +602,7 @@ mod tests {
                 json!(cold.object_key),
                 json!(cold.original_digest),
                 json!(original),
-                json!(project(&db, &original).unwrap()),
+                json!(project(&db, &original).unwrap().1),
             ],
         );
         assert!(stale_swap.is_err());
@@ -432,6 +611,17 @@ mod tests {
         let before_swap = db.0.total_changes();
         compact_ticket_document(&db, &cold).unwrap();
         let swap_changes = db.0.total_changes() - before_swap;
+        db.0.execute_batch(
+            "SAVEPOINT corrupt_projection;
+             INSERT INTO ticket_archive_restoring VALUES ('projection-example');
+             UPDATE nodes SET document = json_set(document, '$.summary', 'tampered')
+               WHERE id = 'projection-example';
+             DELETE FROM ticket_archive_restoring;",
+        )
+        .unwrap();
+        assert!(restore_ticket_document(&db, &cold, &original).is_err());
+        db.0.execute_batch("ROLLBACK TO corrupt_projection; RELEASE corrupt_projection;")
+            .unwrap();
         assert!(
             db.0.execute("DELETE FROM nodes WHERE id = ?1", [id])
                 .is_err()
