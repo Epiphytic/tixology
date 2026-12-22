@@ -4507,7 +4507,9 @@ tx:history tx:includes tx:codexPoolLaunchContinuityChange .
 
 tx:codexPoolLaunchContinuityChange a tx:PullRequest ;
     rdfs:label "fix(agents): preserve Codex worker hooks and grant scoped signer lock access" ;
-    tx:number 625 ; tx:state "open" ;
+    tx:number 625 ; tx:state "merged" ;
+    tx:mergeCommit commit:dcde0ebbab2c1a3547d51b2f9ad814ef55adce87 ;
+    tx:mergedAt "2026-12-22T00:02:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/625> ;
     tx:workItem "finding-3821de100a24f0f5dbb17dfbf7c512c59c4357bfc3dc1abfe7d8f81ee0c0f2e0",
         "finding-c8176181cf711f3aa810ac9072aec48c6c9f4ab258618a141de065d51b7c2124" ;
