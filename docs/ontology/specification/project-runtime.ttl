@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Migration 0143 stores one failure record per ticket and adds project failure streak and retry deadline fields. All four schema rewind fixtures remove failure state before replay." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0143_ticket_archive_quarantine.sql> ;
     rdfs:comment "Migration 0142 adds restore receipts unique by principal and operation ID with an expiry index. All four schema rewind fixtures drop this table before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0142_ticket_archive_restore_receipts.sql> ;
     rdfs:comment "Migration 0141 adds separate tables for archive compaction policy and daily usage. All four schema rewind fixtures remove both before replay." ;
@@ -1176,6 +1178,7 @@ tx:staticHostQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#recorded-dev-run> .
 
 tx:ticketArchivePreview a tx:Capability ;
+    rdfs:comment "With known access coverage ending after completion, the default preview excludes the ticket exactly eight hours after coverage ends. One second later it can become a candidate while tickets with unknown access remain excluded." ;
     rdfs:comment "Preview approval alone grants no eviction permission. A new preview generation invalidates the separate compaction approval." ;
     rdfs:seeAlso tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
@@ -1313,6 +1316,9 @@ tx:ticketArchiveExactConsumers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
 
 tx:ticketArchiveCompaction a tx:Capability ;
+    rdfs:comment "A reservation belongs to one completion time. Reopening the ticket or completing it again at a later time invalidates the old reservation even if the document and revision stay unchanged. Changing the completion time on the old locator also returns 409. A fresh reservation can commit after eligibility returns." ;
+    rdfs:seeAlso tx:ticketArchiveQuarantine ;
+    rdfs:comment "Configured policy status reports authorized for current signed policy eligibility, breaker_until for project backoff and last_report counts for upload failures, quarantines, skips and local errors. Runtime configuration remains a separate condition." ;
     rdfs:seeAlso tx:ticketArchiveRestore ;
     rdfs:comment "A successful operator restore pauses compaction and clears its approval and pending locators without refunding daily usage." ;
     rdfs:seeAlso tx:ticketArchiveWorkerAlarm ;
@@ -1334,6 +1340,11 @@ tx:ticketArchiveCompaction a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
 
 tx:ticketArchiveWorkerAlarm a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveQuarantine ;
+    rdfs:comment "Refresh the alarm after reservation and when no uploads verify. Preserve the in-memory 60-second delay after incomplete authority or reservation errors when requests recompute the alarm. Check the project retry deadline before reserving." ;
+    rdfs:seeAlso tx:ticketArchiveCostProfile ;
+    rdfs:comment "The disposable Worker fixture can separately measure compaction writes and foreground coverage writes. The deployed Worker exposes no measurement route." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_cost.py> ;
     rdfs:label "Compact approved tickets from Durable Object alarms" ;
     tx:partOf tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchiveEligibility, tx:ticketArchiveDetail,
@@ -1359,4 +1370,20 @@ tx:ticketArchiveRestore a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0142_ticket_archive_restore_receipts.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
+
+tx:ticketArchiveQuarantine a tx:Capability ;
+    rdfs:label "Quarantine failed archive uploads and delay project retries" ;
+    tx:partOf tx:ticketArchiveCompaction ;
+    rdfs:seeAlso tx:ticketArchiveWorkerAlarm, tx:migrations, <https://github.com/Epiphytic/tixology/blob/main/docs/automatic-ticket-archive.md#failure-handling> ;
+    rdfs:comment "Acknowledge a matching pending attempt once under active policy before batch expiry. Keep the original hot and retain the reservation charge. Count changed candidates as skipped. Quarantine integrity failures immediately. For missing objects, storage errors and timeouts, defer retries by 120 and 240 seconds and quarantine on the third failure. Skip the affected ticket revision and key version until either changes. A successful swap clears the ticket failure record." ;
+    rdfs:comment "When all reserved items report provider or local errors, defer project reservations exponentially from two minutes to one hour. A verified swap, reconfiguration or revocation clears project backoff. Interrupted attempts without acknowledgment stay charged and expire without recording a provider failure." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0143_ticket_archive_quarantine.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .

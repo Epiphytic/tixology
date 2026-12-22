@@ -1615,7 +1615,9 @@ tx:history tx:includes tx:ticketArchiveRestoreChange .
 
 tx:ticketArchiveRestoreChange a tx:PullRequest ;
     rdfs:label "feat(archive): restore exact documents under signed operator authority" ;
-    tx:number 640 ; tx:state "open" ;
+    tx:number 640 ; tx:state "merged" ;
+    tx:mergeCommit commit:3fe1a99f8b67a1b517583ec8b99a91493a7f6f57 ;
+    tx:mergedAt "2026-12-22T01:42:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/640> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveWorkerAlarmChange ;
@@ -1633,3 +1635,67 @@ tx:commitArchiveRestoreWithReceipt a tx:Decision ;
     rdfs:comment "An interrupted receipt write must leave the cold reference and approvals intact. A lost reply after commit can be recovered from metadata under current authority without repeating the restore." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/crates/domain/src/ticket_archive_restore.rs>,
         <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/migrations/0142_ticket_archive_restore_receipts.sql> .
+
+tx:history tx:includes tx:ticketArchiveCostProfileChange .
+
+tx:ticketArchiveCostProfileChange a tx:PullRequest ;
+    rdfs:label "test(archive): measure Worker writes and storage across compaction" ;
+    tx:number 641 ; tx:state "merged" ;
+    tx:mergeCommit commit:50be44029673e13ea203b09cb7d15a9b907cd698 ;
+    tx:mergedAt "2026-12-22T01:45:26Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/641> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveRestoreChange ;
+    tx:affects tx:ticketArchiveWorkerAlarm, tx:ticketArchiveCostProfile, tx:repositoryOntologies ;
+    rdfs:comment "Instrument the disposable local Worker success scenario and verify its SQL writes, SQLite storage deltas and encrypted object sizes. Reconcile PR 640." ;
+    tx:verification "Measurement checks passed. Four tickets reduced hot JSON from 34,084 to 800 bytes and produced four 8,562-byte blobs. The local run recorded 45 project row writes including 32 from swaps. Signed foreground reads wrote one access row then zero. Worker regression runs archived four, one and zero tickets in the success, mixed and revocation scenarios respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/test_ticket_archive_cost.py>,
+        <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/ticket_archive_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/docs/automatic-ticket-archive.md#measuring-local-archive-costs> .
+
+tx:isolateArchiveCostCounters a tx:Decision ;
+    rdfs:label "Collect SQL write counters only in the temporary Worker entry module" ;
+    tx:recordedIn tx:ticketArchiveCostProfileChange ;
+    tx:affects tx:ticketArchiveCostProfile ;
+    rdfs:comment "Inspect completed cursor counts without consuming application rows or adding a deployed diagnostics endpoint." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/archive_cost.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/ticket_archive_cost.py> .
+
+tx:history tx:includes tx:ticketArchiveQuarantineChange .
+
+tx:ticketArchiveQuarantineChange a tx:PullRequest ;
+    rdfs:label "feat(archive): quarantine failed uploads and back off project retries" ;
+    tx:number 642 ; tx:state "merged" ;
+    tx:mergeCommit commit:994986ba7321be1577eaef8d47c8952e953f283a ;
+    tx:mergedAt "2026-12-22T01:51:45Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/642> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveCostProfileChange ;
+    tx:affects tx:ticketArchiveWorkerAlarm, tx:ticketArchiveCompaction, tx:ticketArchiveQuarantine, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Persist ticket failure outcomes and project retry deadlines in migration 0143. Extend the status report, alarm scheduling, four rewind fixtures and signed Worker fault scenarios. Reconcile PR 641." ;
+    tx:verification "Sixteen archive domain tests, 16 schema replay checks, native policy and retry checks, WebAssembly Clippy and the local cost profile passed. Signed workerd R2 scenarios archived four tickets normally, one with mixed failures and zero after revocation or universal corruption. All four corrupt tickets were quarantined and the project deferred retries. Each scenario retained its 34,084-byte reservation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/qa/ticket_archive_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/migrations/0143_ticket_archive_quarantine.sql> .
+
+tx:separateTicketAndProjectBackoff a tx:Decision ;
+    rdfs:label "Distinguish ticket quarantine from project-wide upload failure" ;
+    tx:recordedIn tx:ticketArchiveQuarantineChange ;
+    tx:affects tx:ticketArchiveQuarantine ;
+    rdfs:comment "A corrupt object warrants immediate quarantine for its revision and key. Keep unrelated tickets eligible while deferring an entire project when every reserved upload reports an infrastructure error." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/crates/domain/src/ticket_archive_compaction.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/crates/worker/src/lib.rs> .
+
+tx:history tx:includes tx:ticketArchiveBoundaryChange .
+
+tx:ticketArchiveBoundaryChange a tx:PullRequest ;
+    rdfs:label "test(archive): cover exact inactivity and reopened reservations" ;
+    tx:number 643 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/643> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveQuarantineChange ;
+    tx:affects tx:ticketArchivePreview, tx:ticketArchiveEligibility, tx:ticketArchiveCompaction, tx:repositoryOntologies ;
+    rdfs:comment "Extend existing SQLite tests without changing runtime behavior. Hold document bytes and node revision constant to isolate the completion check. Compare known and unknown access on the same preview page. Reconcile PR 642." ;
+    tx:verification "All 16 archive domain tests passed. Both mutation controls failed as expected. At eight hours plus one second the preview found one candidate and excluded 63 tickets with unknown access. Reopening, completing again and relabeling a stale locator each produced 409. A new reservation committed successfully." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c01e4422f7907725b39fc21407f9c3786c48e2eb/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c01e4422f7907725b39fc21407f9c3786c48e2eb/crates/domain/src/ticket_archive_compaction.rs> .
