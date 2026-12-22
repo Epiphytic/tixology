@@ -1,0 +1,545 @@
+//! Compute Engine adapter for a reviewed project, zone, image and subnetwork.
+
+pub mod http;
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tixology_agent_provider::Fence;
+
+use crate::{
+    Change, CloudApi, Create, Definition, Evidence, Identity, Instance, InvalidDefinition, Lookup,
+    LookupKey, LookupMode, MAX_LIFETIME_MS, Placement, Snapshot, identifier,
+};
+
+/// Requests are relative to the Compute Engine v1 project endpoint. Implementations
+/// must pin the project and honor the deadline on connection and response I/O.
+pub trait ComputeTransport {
+    fn project(&self) -> &str;
+    fn get(&mut self, path: &str, deadline: Instant) -> Option<Value>;
+    fn insert(&mut self, path: &str, body: &Value, deadline: Instant) -> Option<Value>;
+}
+
+pub struct Compute<T> {
+    definition: Definition,
+    digest: [u8; 32],
+    image_name: String,
+    zone: String,
+    subnetwork: String,
+    termination: String,
+    transport: T,
+}
+
+impl<T: ComputeTransport> Compute<T> {
+    /// The approved capability set binds the zone, subnetwork and image name.
+    /// Keep the image name protected against replacement by project IAM. Compute
+    /// Engine exposes the immutable source image ID on the resulting boot disk.
+    pub fn new(
+        definition: Definition,
+        zone: &str,
+        subnetwork: &str,
+        transport: T,
+    ) -> Result<Self, InvalidDefinition> {
+        let digest = definition.digest()?;
+        let mut images = definition
+            .capabilities
+            .iter()
+            .filter_map(|cap| cap.strip_prefix("gcp-image-"));
+        let image_name = images
+            .next()
+            .filter(|name| resource_name(name))
+            .ok_or(InvalidDefinition)?;
+        if images.next().is_some()
+            || definition.provider != "gcp"
+            || definition.resize
+            || !resource_name(&definition.account)
+            || definition.account != transport.project()
+            || !native_id(&definition.image)
+            || !resource_name(&definition.region)
+            || !resource_name(zone)
+            || zone.rsplit_once('-').is_none_or(|(region, letter)| {
+                region != definition.region
+                    || letter.len() != 1
+                    || !letter.as_bytes()[0].is_ascii_lowercase()
+            })
+            || !resource_name(subnetwork)
+            || !pinned_capability(&definition, "gcp-zone-", zone)
+            || !pinned_capability(&definition, "gcp-subnetwork-", subnetwork)
+            || !definition.machines.values().all(|name| resource_name(name))
+        {
+            return Err(InvalidDefinition);
+        }
+        let termination = timestamp(definition.instance_expiry_ms).ok_or(InvalidDefinition)?;
+        Ok(Self {
+            image_name: image_name.into(),
+            definition,
+            digest,
+            zone: zone.into(),
+            subnetwork: subnetwork.into(),
+            termination,
+            transport,
+        })
+    }
+
+    fn owns(&self, owner: &Fence) -> bool {
+        owner.provider == self.definition.provider
+            && owner.definition == self.digest
+            && self.transport.project() == self.definition.account
+    }
+
+    fn placement(&self, units: u32) -> Option<Placement> {
+        Some(Placement {
+            account: self.definition.account.clone(),
+            image: self.definition.image.clone(),
+            region: self.definition.region.clone(),
+            machine: self.definition.machines.get(&units)?.clone(),
+            units,
+            expires_at_ms: self.definition.instance_expiry_ms,
+        })
+    }
+
+    fn zonal(&self, path: &str) -> String {
+        format!("zones/{}/{path}", self.zone)
+    }
+
+    fn project_path(&self, path: &str) -> String {
+        format!("projects/{}/{path}", self.definition.account)
+    }
+
+    fn link_matches(&self, value: &Value, path: &str) -> bool {
+        let expected = self.project_path(path);
+        let Some(actual) = value.as_str() else {
+            return false;
+        };
+        [
+            "https://compute.googleapis.com/compute/v1/",
+            "https://www.googleapis.com/compute/v1/",
+        ]
+        .iter()
+        .any(|prefix| actual.strip_prefix(prefix) == Some(expected.as_str()))
+    }
+
+    fn subnet_path(&self) -> String {
+        format!(
+            "regions/{}/subnetworks/{}",
+            self.definition.region, self.subnetwork
+        )
+    }
+
+    fn insert_body(&mut self, request: &Create, name: &str, deadline: Instant) -> Option<Value> {
+        let image_path = format!("global/images/{}", self.image_name);
+        let image = self.transport.get(&image_path, deadline)?;
+        let disk_size = image["diskSizeGb"].as_str()?.parse::<u32>().ok()?;
+        if image["id"] != self.definition.image
+            || image["status"] != "READY"
+            || !self.link_matches(&image["selfLink"], &image_path)
+            || !(1..=100).contains(&disk_size)
+        {
+            return None;
+        }
+        Some(json!({
+            "name": name,
+            "machineType": self.project_path(&self.zonal(&format!("machineTypes/{}", request.placement.machine))),
+            "labels": {"tix-managed": "true", "tix-fence": &name[4..]},
+            "metadata": {"items": [
+                {"key": "tix-create-token", "value": request.token},
+                {"key": "tix-units", "value": request.placement.units.to_string()}
+            ]},
+            "disks": [{
+                "autoDelete": true,
+                "boot": true,
+                "initializeParams": {
+                    "sourceImage": self.project_path(&image_path),
+                    "diskSizeGb": disk_size.max(10).to_string()
+                }
+            }],
+            "networkInterfaces": [{"subnetwork": self.project_path(&self.subnet_path()), "stackType": "IPV4_ONLY"}],
+            "serviceAccounts": [],
+            "scheduling": {"terminationTime": self.termination, "instanceTerminationAction": "DELETE"}
+        }))
+    }
+
+    fn instance(&mut self, owner: &Fence, name: &str, deadline: Instant) -> Option<Instance> {
+        let path = self.zonal(&format!("instances/{name}"));
+        let vm = self.transport.get(&path, deadline)?;
+        let id = vm["id"].as_str().filter(|id| native_id(id))?;
+        let labels = &vm["labels"];
+        let schedule = &vm["scheduling"];
+        let expiry = schedule["terminationTime"].as_str()?;
+        if vm["name"] != name
+            || !self.link_matches(&vm["selfLink"], &path)
+            || !self.link_matches(&vm["zone"], &format!("zones/{}", self.zone))
+            || labels["tix-managed"] != "true"
+            || labels["tix-fence"] != name[4..]
+            || schedule["instanceTerminationAction"] != "DELETE"
+            || !timestamp_matches(expiry, self.definition.instance_expiry_ms)
+            || vm
+                .pointer("/resourceStatus/scheduling/terminationTimestamp")
+                .is_some_and(|time| {
+                    !time.as_str().is_some_and(|time| {
+                        timestamp_matches(time, self.definition.instance_expiry_ms)
+                    })
+                })
+            || !empty_array(&vm["serviceAccounts"])
+            || vm["canIpForward"].as_bool().unwrap_or(false)
+        {
+            return None;
+        }
+        let [nic] = vm["networkInterfaces"].as_array()?.as_slice() else {
+            return None;
+        };
+        let [disk] = vm["disks"].as_array()?.as_slice() else {
+            return None;
+        };
+        if !self.link_matches(&nic["subnetwork"], &self.subnet_path())
+            || !empty_array(&nic["accessConfigs"])
+            || !empty_array(&nic["ipv6AccessConfigs"])
+            || nic.get("ipv6Address").is_some()
+            || disk["boot"] != true
+            || disk["autoDelete"] != true
+        {
+            return None;
+        }
+        let metadata = vm["metadata"]["items"].as_array()?;
+        let units = metadata_value(metadata, "tix-units")?.parse().ok()?;
+        let token =
+            metadata_value(metadata, "tix-create-token").filter(|token| identifier(token))?;
+        let placement = self.placement(units)?;
+        if !self.link_matches(
+            &vm["machineType"],
+            &self.zonal(&format!("machineTypes/{}", placement.machine)),
+        ) {
+            return None;
+        }
+
+        let source = disk["source"].as_str()?;
+        let disk_name = source.rsplit_once('/')?.1;
+        let disk_path = self.zonal(&format!("disks/{disk_name}"));
+        if !resource_name(disk_name) || !self.link_matches(&disk["source"], &disk_path) {
+            return None;
+        }
+        let boot = self.transport.get(&disk_path, deadline)?;
+        let image_path = format!("global/images/{}", self.image_name);
+        if !self.link_matches(&boot["selfLink"], &disk_path)
+            || !self.link_matches(&boot["sourceImage"], &image_path)
+            || boot["sourceImageId"] != self.definition.image
+        {
+            return None;
+        }
+
+        Some(Instance {
+            identity: Identity {
+                fence: owner.clone(),
+                create_token: token.into(),
+                id: id.into(),
+            },
+            placement,
+            // A stopped VM is not evidence that its host was drained.
+            drained: false,
+        })
+    }
+
+    fn operation_matches(&self, operation: &Value, name: &str, id: &str, action: &str) -> bool {
+        operation["status"] == "DONE"
+            && operation["operationType"] == action
+            && operation["targetId"] == id
+            && operation.get("error").is_none()
+            && operation.get("httpErrorStatusCode").is_none()
+            && operation.get("httpErrorMessage").is_none()
+            && self.link_matches(&operation["zone"], &format!("zones/{}", self.zone))
+            && self.link_matches(
+                &operation["targetLink"],
+                &self.zonal(&format!("instances/{name}")),
+            )
+    }
+
+    fn operations(&mut self, field: &str, value: &str, deadline: Instant) -> Option<Value> {
+        self.transport.get(
+            &self.zonal(&format!("operations?filter={field}%20%3D%20{value}")),
+            deadline,
+        )
+    }
+
+    fn settled_create(
+        &mut self,
+        lookup: &Lookup,
+        name: &str,
+        uuid: &str,
+        inserted: Option<&Value>,
+        deadline: Instant,
+    ) -> Option<Snapshot> {
+        if let Some(instance) = self.instance(&lookup.owner, name, deadline) {
+            if instance.identity.create_token != lookup.operation {
+                return None;
+            }
+            let matches = |this: &Self, op: &Value| {
+                op["clientOperationId"] == uuid
+                    && this.operation_matches(op, name, &instance.identity.id, "insert")
+            };
+            if !inserted.is_some_and(|op| matches(self, op)) {
+                let operations = self.operations("clientOperationId", uuid, deadline)?;
+                if !operations["items"]
+                    .as_array()?
+                    .iter()
+                    .any(|op| matches(self, op))
+                {
+                    return None;
+                }
+            }
+            return snapshot(lookup, Evidence::Applied(Box::new(instance)), deadline);
+        }
+
+        if now_ms()? < self.definition.instance_expiry_ms {
+            return None;
+        }
+        let operations = self.operations("clientOperationId", uuid, deadline)?;
+        let mut matching = operations["items"].as_array()?.iter().filter_map(|op| {
+            let id = op["targetId"].as_str().filter(|id| native_id(id))?;
+            (op["clientOperationId"] == uuid && self.operation_matches(op, name, id, "insert"))
+                .then_some(id)
+        });
+        let id = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        self.settled_delete(lookup, name, id, deadline)
+    }
+
+    fn settled_delete(
+        &mut self,
+        lookup: &Lookup,
+        name: &str,
+        id: &str,
+        deadline: Instant,
+    ) -> Option<Snapshot> {
+        if now_ms()? < self.definition.instance_expiry_ms || Instant::now() >= deadline {
+            return None;
+        }
+        let operations = self.operations("targetId", id, deadline)?;
+        operations["items"]
+            .as_array()?
+            .iter()
+            .any(|op| self.operation_matches(op, name, id, "delete"))
+            .then(|| snapshot(lookup, Evidence::Absent, deadline))?
+    }
+}
+
+impl<T: ComputeTransport> CloudApi for Compute<T> {
+    fn create(&mut self, request: &Create, deadline: Instant) -> Option<Snapshot> {
+        if !self.owns(&request.owner)
+            || !identifier(&request.token)
+            || self.placement(request.placement.units).as_ref() != Some(&request.placement)
+        {
+            return None;
+        }
+        let name = instance_name(&request.owner)?;
+        let uuid = request_id(&name, &request.token);
+        let body = self.insert_body(request, &name, deadline)?;
+        let now = now_ms()?;
+        let remaining = self.definition.instance_expiry_ms.checked_sub(now)?;
+        if Instant::now() >= deadline
+            || now >= self.definition.provision_until_ms
+            || !(30_000..=MAX_LIFETIME_MS).contains(&remaining)
+        {
+            return None;
+        }
+        let path = self.zonal(&format!("instances?requestId={uuid}"));
+        let inserted = self.transport.insert(&path, &body, deadline);
+        let lookup = Lookup {
+            account: self.definition.account.clone(),
+            region: self.definition.region.clone(),
+            owner: request.owner.clone(),
+            key: LookupKey::CreateToken(request.token.clone()),
+            mode: LookupMode::Settle,
+            operation: request.token.clone(),
+        };
+        self.settled_create(&lookup, &name, &uuid, inserted.as_ref(), deadline)
+    }
+
+    fn lookup(&mut self, request: &Lookup, deadline: Instant) -> Option<Snapshot> {
+        if !self.owns(&request.owner)
+            || request.account != self.definition.account
+            || request.region != self.definition.region
+            || !identifier(&request.operation)
+            || Instant::now() >= deadline
+        {
+            return None;
+        }
+        let name = instance_name(&request.owner)?;
+        match (&request.key, request.mode) {
+            (LookupKey::CreateToken(token), LookupMode::Settle) if token == &request.operation => {
+                self.settled_create(request, &name, &request_id(&name, token), None, deadline)
+            }
+            (LookupKey::Instance(id), LookupMode::Current) if native_id(id) => {
+                if let Some(instance) = self.instance(&request.owner, &name, deadline)
+                    && &instance.identity.id == id
+                {
+                    return snapshot(request, Evidence::Instance(Box::new(instance)), deadline);
+                }
+                self.settled_delete(request, &name, id, deadline)
+            }
+            (LookupKey::Instance(id), LookupMode::Settle) if native_id(id) => {
+                self.settled_delete(request, &name, id, deadline)
+            }
+            _ => None,
+        }
+    }
+
+    fn resize(&mut self, _: &Change, _: &Placement, _: Instant) -> Option<Snapshot> {
+        None
+    }
+
+    fn delete(&mut self, _: &Change, _: Instant) -> Option<Snapshot> {
+        // GCE delete takes a name without an atomic immutable-ID precondition.
+        // The provider's scheduled DELETE owns cleanup.
+        None
+    }
+}
+
+fn snapshot(lookup: &Lookup, evidence: Evidence, deadline: Instant) -> Option<Snapshot> {
+    (Instant::now() < deadline).then(|| Snapshot {
+        lookup: lookup.clone(),
+        evidence,
+    })
+}
+
+fn resource_name(value: &str) -> bool {
+    value.len() <= 63
+        && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn native_id(value: &str) -> bool {
+    !value.starts_with('0')
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && value.parse::<u64>().is_ok()
+}
+
+fn empty_array(value: &Value) -> bool {
+    value.is_null() || value.as_array().is_some_and(Vec::is_empty)
+}
+
+fn metadata_value<'a>(items: &'a [Value], key: &str) -> Option<&'a str> {
+    let mut values = items.iter().filter(|item| item["key"] == key);
+    let result = values.next()?["value"].as_str()?;
+    values.next().is_none().then_some(result)
+}
+
+fn instance_name(owner: &Fence) -> Option<String> {
+    let mut hash = Sha256::new();
+    hash.update(b"tixology/gce/instance/v1\0");
+    hash.update(serde_json::to_vec(owner).ok()?);
+    Some(format!("tix-{}", &format!("{:x}", hash.finalize())[..59]))
+}
+
+fn request_id(name: &str, token: &str) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"tixology/gce/request/v1\0");
+    hash.update(name);
+    hash.update(token);
+    let mut bytes = hash.finalize();
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
+fn now_ms() -> Option<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_millis()
+        .try_into()
+        .ok()
+}
+
+fn timestamp(milliseconds: u64) -> Option<String> {
+    let seconds: libc::time_t = (milliseconds / 1000).try_into().ok()?;
+    let mut result = std::mem::MaybeUninit::<libc::tm>::uninit();
+    // gmtime_r writes the complete UTC calendar representation on success.
+    let calendar = unsafe {
+        if libc::gmtime_r(&seconds, result.as_mut_ptr()).is_null() {
+            return None;
+        }
+        result.assume_init()
+    };
+    let year = calendar.tm_year.checked_add(1900)?;
+    if !(1970..=9999).contains(&year) {
+        return None;
+    }
+    Some(format!(
+        "{year:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        calendar.tm_mon + 1,
+        calendar.tm_mday,
+        calendar.tm_hour,
+        calendar.tm_min,
+        calendar.tm_sec,
+        milliseconds % 1000
+    ))
+}
+
+fn timestamp_matches(actual: &str, expected_ms: u64) -> bool {
+    let (local, offset_ms) = if let Some(local) = actual.strip_suffix('Z') {
+        (local, 0)
+    } else if let Some((local, offset_ms)) = timestamp_offset(actual) {
+        (local, offset_ms)
+    } else {
+        return false;
+    };
+    let Some(expected) = expected_ms
+        .checked_add_signed(offset_ms)
+        .and_then(timestamp)
+    else {
+        return false;
+    };
+    let Some(expected) = expected.strip_suffix('Z') else {
+        return false;
+    };
+    fn normalized(value: &str) -> (&str, &str) {
+        let (seconds, fraction) = value.split_once('.').unwrap_or((value, ""));
+        (seconds, fraction.trim_end_matches('0'))
+    }
+    normalized(local) == normalized(expected)
+}
+
+fn timestamp_offset(actual: &str) -> Option<(&str, i64)> {
+    let (local, offset) = actual.split_at_checked(actual.len().checked_sub(6)?)?;
+    let bytes = offset.as_bytes();
+    let sign = match bytes[0] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    if bytes[3] != b':'
+        || ![bytes[1], bytes[2], bytes[4], bytes[5]]
+            .iter()
+            .all(u8::is_ascii_digit)
+    {
+        return None;
+    }
+    let hours: i64 = offset[1..3].parse().ok()?;
+    let minutes: i64 = offset[4..6].parse().ok()?;
+    (hours < 24 && minutes < 60).then_some((local, sign * (hours * 60 + minutes) * 60_000))
+}
+
+fn pinned_capability(definition: &Definition, prefix: &str, approved: &str) -> bool {
+    definition
+        .capabilities
+        .iter()
+        .filter_map(|cap| cap.strip_prefix(prefix))
+        .eq([approved])
+}
