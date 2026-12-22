@@ -4744,12 +4744,12 @@ tx:credentialCleanupAuditChange a tx:PullRequest ;
     rdfs:label "fix(cli): audit and safely retire obsolete worker credentials" ;
     tx:workItem "macos-retired-nostr-key-cleanup" ;
     tx:affects tx:workerCredentialLifecycle, tx:credentialCleanupAudit, tx:repositoryOntologies ;
-    rdfs:comment "Separate public inventory estimates from credential-store access. Protect incomplete enrollment and unavailable registration state. Retain the binding until cleanup succeeds so failed unlinks can be retried. Tie dashboard reader retention to the live worker. Record the merges of PRs 676 and 677." ;
-    tx:verification "Eighteen lifecycle tests, six dashboard tests and seven credential UX tests passed. Before the dashboard reader change, qa/secret-service.sh passed at 352a1afd in a fresh offline ARM64 container with a private Linux Secret Service. It verified retention during recovery and deletion after completed enrollment and checkout removal. macOS Keychain deletion remains unverified." ;
+    rdfs:comment "Separate public inventory estimates from credential-store access. Protect incomplete enrollment and unavailable registration state. Retain the binding until cleanup succeeds so failed unlinks can be retried. Tie dashboard reader retention to the live worker. Preserve the original launch window during early attachment so a failed validation cannot shorten it. Record the merges of PRs 676 and 677." ;
+    tx:verification "After the launch window fix, eighteen lifecycle and seven credential UX tests passed. Earlier checks included six dashboard tests. At 0ba40f14 before the launch window fix, qa/secret-service.sh passed with a private Linux Secret Service. Ten nested lookups took 0.331 seconds. It verified retention during recovery and deletion after completed enrollment and checkout removal. macOS Keychain deletion remains unverified." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/679>,
-        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/qa/secret-service.sh>,
-        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/src/lifecycle/cleanup.rs>,
-        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/src/lifecycle.rs>,
-        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/tests/credential_ux.rs>,
-        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/qa/worktree_identities.py> .
+        <https://github.com/Epiphytic/tixology/blob/0ba40f14b74c7f531b82b162be060dbb2d997c60/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/4d07c3eb3636a2dc6b818e747b79481d1b0eb00f/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/4d07c3eb3636a2dc6b818e747b79481d1b0eb00f/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4d07c3eb3636a2dc6b818e747b79481d1b0eb00f/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4d07c3eb3636a2dc6b818e747b79481d1b0eb00f/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4d07c3eb3636a2dc6b818e747b79481d1b0eb00f/qa/worktree_identities.py> .

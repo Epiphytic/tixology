@@ -1350,7 +1350,7 @@ tx:delegatedCredentialHelper a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/scoped_secret_recipient.py> .
 
 tx:workerCredentialLifecycle rdfs:seeAlso tx:credentialCleanupAudit ;
-    rdfs:comment "Protect credentials during incomplete worktree enrollment without an automatic expiry, even if the checkout disappears. Keep the key when registration is unavailable. Lock and recheck worktree state before deleting the matching signer. Remove registration only after key removal succeeds. Keep failed unlink records for retry. Running dashboards protect their reader keys through process lifetime. Unused readers become eligible for routine worker cleanup." .
+    rdfs:comment "Protect credentials during incomplete worktree enrollment without an automatic expiry, even if the checkout disappears. Keep the key when registration is unavailable. Lock and recheck worktree state before deleting the matching signer. Remove registration only after key removal succeeds. Keep failed unlink records for retry. Register the dashboard process before key lookup. Preserve the explicit launch deadline or derive it from creation time until validated attachment. Running dashboards protect their reader keys through process lifetime. Unused readers become eligible for routine worker cleanup." .
 
 tx:credentialCleanupAudit a tx:Capability ;
     rdfs:label "Preview credential cleanup from public inventory" ;
