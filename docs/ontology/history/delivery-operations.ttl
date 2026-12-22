@@ -4618,7 +4618,9 @@ tx:history tx:includes tx:managedAdmissionQualificationChange .
 
 tx:managedAdmissionQualificationChange a tx:PullRequest ;
     rdfs:label "fix(qa): qualify managed admissions and isolate the live marketplace reader" ;
-    tx:number 648 ; tx:state "open" ;
+    tx:number 648 ; tx:state "merged" ;
+    tx:mergeCommit commit:7fed61e8c5221244e20099c8d94bcd286d8f8820 ;
+    tx:mergedAt "2026-12-22T03:32:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/648> ;
     tx:workItem "finding-128b3b6cdd111484562d2491dc863d2e3d95b7ae9ba7a556596c166eba1520aa" ;
     tx:follows tx:phaseRelease1490, tx:managedClaimAdmissionRecoveryChange, tx:codexCurrentReleaseChange ;

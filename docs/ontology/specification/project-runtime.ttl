@@ -1236,6 +1236,7 @@ tx:ticketArchiveAccess a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs> .
 
 tx:ticketArchiveProjection a tx:Capability ;
+    rdfs:comment "Exact graph exports check for a cold reference while loading each selected ticket. The check adds no separate SQL statements." ;
     rdfs:seeAlso tx:ticketArchiveRestore ;
     rdfs:comment "A signed administrator restore can return an archived ticket to ordinary editing while preserving the encrypted object. Restoration remains available on a configured Worker with unattended compaction disabled." ;
     rdfs:seeAlso tx:ticketArchiveExactConsumers ;
@@ -1300,11 +1301,13 @@ tx:ticketArchiveDetail a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
 
 tx:ticketArchiveExactConsumers a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> ;
+    rdfs:seeAlso tx:boundedArchiveExportChange ;
     rdfs:label "Prevent incomplete ticket documents from entering exports, reviews and snapshots" ;
     tx:partOf tx:ticketArchiveProjection ;
     rdfs:seeAlso tx:ticketArchiveDetail, tx:graphSelection, tx:serialization, tx:reviewedProposals, tx:claimExecutionBrief, tx:claimedTicketRevisions,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-exact-consumers.md> ;
-    rdfs:comment "Check only authorized task IDs selected for serialization, in indexed groups of at most 128. A cold hit stops the whole forest, subtree or neighborhood export with HTTP 503 in JSON-LD, YAML and Turtle. Hidden roots remain 404. Boundary nodes and unrelated cold tickets do not block an export." ;
+    rdfs:comment "Check each authorized task selected for serialization with an indexed EXISTS on ticket_archive_documents in the same query that loads its document. Read authorized branch ranges directly and selected IDs in groups of at most 128. A cold hit stops the whole forest, subtree or neighborhood export with HTTP 503 in JSON-LD, YAML and Turtle. Hidden roots remain 404. Boundary nodes and unrelated cold tickets do not block an export." ;
     rdfs:comment "Return 503 when a cold original is needed for a ticket edit proposal, approval, readable task response, live brief reference or work revision snapshot. An interrupted approval stays pending for retry after restore. Preserve ID-only responses, task status, stored revisions and frozen brief content." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/archive_consumers.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,

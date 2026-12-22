@@ -60,6 +60,9 @@ tx:exportHistory a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/memory.rs> .
 
 tx:graphSelection a tx:Capability ;
+    rdfs:comment "In the SQLite scope fixture, adding 5,000 deeper descendants and 5,000 unrelated nodes must leave the depth-zero neighborhood unchanged. Require at most five statements and at most 400 additional VM steps. Export the 5,002 readable forest nodes in fewer than 50 statements. A cold neighbor may remain a boundary at depth zero but stops the export when included at depth one." ;
+    rdfs:seeAlso tx:ticketArchiveExactConsumers ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/archive_consumers.rs> ;
     rdfs:label "Forest, subtree and layered neighborhood selection" ;
     rdfs:comment "Forest selection includes readable nodes across the project. Subtree selection starts from a readable ID and follows canonical containment. Neighborhood selection uses 1 to 64 roots, each with a depth of 0 to 32 and optional project, task or role layer. Traversal filters access, deduplicates shared nodes and edges through cycles and diamonds, and retains repeated root metadata. Boundary markers identify readable omitted neighbors and preserve the original relation kind and direction relative to the included anchor. Unreadable nodes yield neither records nor boundary markers." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs> ;
