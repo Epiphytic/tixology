@@ -4719,7 +4719,9 @@ tx:phaseRelease1492 a tx:PullRequest ;
 tx:history tx:includes tx:delegatedCredentialHelperChange .
 
 tx:delegatedCredentialHelperChange a tx:PullRequest ;
-    tx:number 676 ; tx:state "open" ;
+    tx:number 676 ; tx:state "merged" ;
+    tx:mergeCommit commit:6924a35451bb27777fa8a584d0f2bcb0e851ea4d ;
+    tx:mergedAt "2026-12-22T23:29:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/676> ;
     rdfs:label "feat(secrets): supervise claim-scoped delegated helpers" ;
     tx:workItem "AUTH-03" ;
@@ -4733,3 +4735,17 @@ tx:delegatedCredentialHelperChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/crates/cli/src/secrets_runtime/manager.rs>,
         <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/crates/cli/src/secrets_runtime/worker.rs>,
         <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/qa/scoped_secret_recipient.py> .
+
+tx:history tx:includes tx:credentialCleanupAuditChange .
+
+tx:credentialCleanupAuditChange a tx:Change ;
+    rdfs:label "Audit credential cleanup and preserve recoverable worktree registrations" ;
+    tx:workItem "macos-retired-nostr-key-cleanup" ;
+    tx:affects tx:workerCredentialLifecycle, tx:credentialCleanupAudit, tx:repositoryOntologies ;
+    rdfs:comment "Separate public inventory estimates from credential-store access. Protect incomplete enrollment and unavailable registration state. Retain the binding until cleanup succeeds so failed unlinks can be retried. Tie dashboard reader retention to the live worker. Record the merges of PRs 676 and 677." ;
+    tx:verification "Eighteen lifecycle tests, six dashboard tests and seven credential UX tests passed. These checks do not establish native credential deletion." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/276ab735e8d86ebc5f85ae318e4fccd67368a07d/qa/worktree_identities.py> .
