@@ -236,8 +236,29 @@ fn gc_dry_run_reports_inventory_without_mutation_or_keychain_access() {
     assert_eq!(report["counts"]["protected"], 3);
     assert_eq!(report["counts"]["unknown"], 1);
     assert_eq!(report["cleanup_pending"][0]["reason"], "locked_or_denied");
+    let entries = report["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 7);
+    let reference = |kind: &str, name: &str| {
+        hex::encode(Sha256::digest(format!(
+            "tixology/credentials/gc/v1\0{kind}\0{name}"
+        )))
+    };
+    assert!(entries.contains(&serde_json::json!({
+        "reference":reference("lease", &expired), "kind":"lease",
+        "disposition":"eligible", "reason":"expired_lease"
+    })));
+    assert!(entries.contains(&serde_json::json!({
+        "reference":reference("worker", &format!("agent-{:026x}", 3)), "kind":"worker",
+        "disposition":"conditional", "reason":"awaits_expired_lease_removal"
+    })));
     let rendered = report.to_string();
-    for hidden in ["former", "lease-holder", &expired] {
+    for hidden in [
+        "former",
+        "lease-holder",
+        &expired,
+        "agent-00000000000000000000000003",
+        "absent.keychain-db",
+    ] {
         assert!(!rendered.contains(hidden));
     }
     assert_eq!(fs::read(&inventory).unwrap(), original);

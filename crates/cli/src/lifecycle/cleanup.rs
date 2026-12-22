@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{ErrorKind, Inventory, Result, failure};
 use crate::{CliError, keystore};
@@ -461,6 +462,17 @@ pub(super) fn worker_reason(
     })
 }
 
+fn plan_reference(kind: Kind, name: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"tixology/credentials/gc/v1\0");
+    digest.update(match kind {
+        Kind::Lease => b"lease\0".as_slice(),
+        Kind::Worker => b"worker\0".as_slice(),
+    });
+    digest.update(name.as_bytes());
+    hex::encode(digest.finalize())
+}
+
 pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
     let mut owners = BTreeMap::new();
     let mut counts = BTreeMap::from([
@@ -470,7 +482,14 @@ pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
         (Disposition::Unknown, 0),
     ]);
     let mut reasons = BTreeMap::new();
-    let mut add = |kind, reason: PlanReason| {
+    let mut entries = Vec::with_capacity(inv.leases.len() + inv.workers.len());
+    let mut add = |kind, name: &str, reason: PlanReason| {
+        entries.push(serde_json::json!({
+            "reference": plan_reference(kind, name),
+            "kind": kind,
+            "disposition": reason.disposition(),
+            "reason": reason,
+        }));
         *counts.entry(reason.disposition()).or_insert(0) += 1;
         *reasons.entry((kind, reason)).or_insert(0) += 1;
     };
@@ -481,7 +500,7 @@ pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
             .entry(lease.owner.as_str())
             .and_modify(|prior| *prior |= retained)
             .or_insert(retained);
-        add(Kind::Lease, reason);
+        add(Kind::Lease, name, reason);
     }
     let shared = shared_workers(inv);
     for (name, worker) in &inv.workers {
@@ -505,7 +524,7 @@ pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
             (PlanReason::AbandonedWorker, Some(false)) => PlanReason::AwaitsExpiredLeaseRemoval,
             _ => reason,
         };
-        add(Kind::Worker, reason);
+        add(Kind::Worker, name, reason);
     }
     let reasons: Vec<_> = reasons.into_iter().map(|((kind, reason), count)| {
         serde_json::json!({"kind":kind,"disposition":reason.disposition(),"reason":reason,"count":count})
@@ -515,6 +534,7 @@ pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
         "removed": 0,
         "scope": "public_inventory_only",
         "counts": counts,
+        "entries": entries,
         "reasons": reasons,
         "cleanup_pending": groups(&inv.cleanup_pending),
     })
