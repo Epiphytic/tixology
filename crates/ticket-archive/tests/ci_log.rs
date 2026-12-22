@@ -404,3 +404,35 @@ fn late_error_matches_remain_visible_in_bounded_lines() {
     assert!(summary.lines[1].contains("error: real"));
     assert!(summary.lines.iter().all(|line| line.len() <= 256));
 }
+
+#[test]
+fn authenticated_log_recomputes_summary_for_bound_partial_manifest() {
+    use tixology_ticket_archive::ci_log::verify_log;
+
+    ready(async {
+        let keys = keys();
+        let store = Store::default();
+        let scope = scope();
+        let mut writer = LogWriter::new(&store, &keys, scope.clone(), vec![], 10).unwrap();
+        writer
+            .push(Stream::Stdout, b"error first\nerror second\n")
+            .await
+            .unwrap();
+        let (reference, _) = writer.finish(false).await.unwrap();
+        let verified = verify_log(&store, &keys, &scope, &reference, 100, 1, |_| true)
+            .await
+            .unwrap();
+        assert_eq!(verified.scope(), &scope);
+        assert_eq!(verified.reference(), &reference);
+        assert_eq!(verified.summary_limit(), 1);
+        assert_eq!(verified.summary().lines, ["error second"]);
+        assert!(verified.summary().truncated);
+        let mut forged = reference.clone();
+        forged.complete = true;
+        assert!(
+            verify_log(&store, &keys, &scope, &forged, 100, 1, |_| true)
+                .await
+                .is_err()
+        );
+    });
+}

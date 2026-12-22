@@ -42,36 +42,40 @@ fn requires_trusted_assignment_and_rejects_malformed_receipts() {
             devcontainer: &run.devcontainer,
             issued_at_ms: timestamp(&run.started_at).unwrap(),
             expires_at_ms: timestamp(&run.stopped_at).unwrap() + 10_000,
-            archive: &run.archive,
             independent_reviewer: true,
             error_tail_limit: 10,
         };
         let now = timestamp(&run.stopped_at).unwrap();
-        let verified = verify_run(&bytes, &assignment, now).unwrap();
+        let verified = verify_run(&bytes, &assignment, now, &run.archive).unwrap();
         assert_eq!(verified.run(), run);
         assert_eq!(verified.payload_bytes(), raw);
         assert_eq!(verified.envelope_bytes(), bytes);
-        assert!(verify_run(&bytes, &assignment, now - 1).is_err());
-        assert!(verify_run(&bytes, &assignment, assignment.expires_at_ms).is_err());
+        assert!(verify_run(&bytes, &assignment, now - 1, &run.archive).is_err());
+        assert!(verify_run(&bytes, &assignment, assignment.expires_at_ms, &run.archive).is_err());
         assignment.generation += 1;
-        assert!(verify_run(&bytes, &assignment, now).is_err());
+        assert!(verify_run(&bytes, &assignment, now, &run.archive).is_err());
         assignment.generation -= 1;
 
         let mut altered_archive = run.archive.clone();
         altered_archive.complete = false;
-        let expected_archive = assignment.archive;
-        assignment.archive = &altered_archive;
-        assert!(verify_run(&bytes, &assignment, now).is_err());
-        assignment.archive = expected_archive;
+        assert!(verify_run(&bytes, &assignment, now, &altered_archive).is_err());
         if run.review.is_some() {
             assignment.independent_reviewer = false;
-            assert!(verify_run(&bytes, &assignment, now).is_err());
+            assert!(verify_run(&bytes, &assignment, now, &run.archive).is_err());
             assignment.independent_reviewer = true;
         }
 
         let mut envelope = envelope.clone();
         envelope["signatures"][0]["keyid"] = Value::String("0".repeat(64));
-        assert!(verify_run(&serde_json::to_vec(&envelope).unwrap(), &assignment, now).is_err());
+        assert!(
+            verify_run(
+                &serde_json::to_vec(&envelope).unwrap(),
+                &assignment,
+                now,
+                &run.archive
+            )
+            .is_err()
+        );
         envelope["signatures"][0]["keyid"] = Value::String(assignment.listener_key.into());
         envelope["signatures"][0]["sig"] = Value::String(
             envelope["signatures"][0]["sig"]
@@ -80,7 +84,15 @@ fn requires_trusted_assignment_and_rejects_malformed_receipts() {
                 .trim_end_matches('=')
                 .into(),
         );
-        assert!(verify_run(&serde_json::to_vec(&envelope).unwrap(), &assignment, now).is_err());
+        assert!(
+            verify_run(
+                &serde_json::to_vec(&envelope).unwrap(),
+                &assignment,
+                now,
+                &run.archive
+            )
+            .is_err()
+        );
 
         // A correct signature cannot authorize a modified predicate or noncanonical JSON.
         let key = crate::signing_key(&format!("{:064x}", 1)).unwrap();
@@ -95,16 +107,40 @@ fn requires_trusted_assignment_and_rejects_malformed_receipts() {
         };
         let mut modified = stmt.clone();
         modified.predicate.revision += 1;
-        assert!(verify_run(&sign_raw(&canonical(&modified).unwrap()), &assignment, now).is_err());
+        assert!(
+            verify_run(
+                &sign_raw(&canonical(&modified).unwrap()),
+                &assignment,
+                now,
+                &run.archive
+            )
+            .is_err()
+        );
         modified = stmt.clone();
         modified.predicate.exit_code = Some(1);
-        assert!(verify_run(&sign_raw(&canonical(&modified).unwrap()), &assignment, now).is_err());
+        assert!(
+            verify_run(
+                &sign_raw(&canonical(&modified).unwrap()),
+                &assignment,
+                now,
+                &run.archive
+            )
+            .is_err()
+        );
         let duplicate = format!(
             "{{\"_type\":\"duplicate\",{}",
             std::str::from_utf8(&raw[1..]).unwrap()
         );
-        assert!(verify_run(&sign_raw(duplicate.as_bytes()), &assignment, now).is_err());
+        assert!(
+            verify_run(
+                &sign_raw(duplicate.as_bytes()),
+                &assignment,
+                now,
+                &run.archive
+            )
+            .is_err()
+        );
         let padded = [b" ".as_slice(), &raw].concat();
-        assert!(verify_run(&sign_raw(&padded), &assignment, now).is_err());
+        assert!(verify_run(&sign_raw(&padded), &assignment, now, &run.archive).is_err());
     }
 }

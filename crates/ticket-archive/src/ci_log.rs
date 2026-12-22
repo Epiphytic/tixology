@@ -720,3 +720,62 @@ pub async fn verify_complete(
     )
     .await
 }
+
+/// Evidence of an authenticated manifest and all of its ordered chunks.
+#[derive(Debug)]
+pub struct VerifiedLog {
+    scope: RunScope,
+    reference: ManifestReference,
+    summary_limit: usize,
+    summary: LogSummary,
+}
+
+impl VerifiedLog {
+    pub fn scope(&self) -> &RunScope {
+        &self.scope
+    }
+
+    pub fn reference(&self) -> &ManifestReference {
+        &self.reference
+    }
+
+    pub fn summary_limit(&self) -> usize {
+        self.summary_limit
+    }
+
+    pub fn summary(&self) -> &LogSummary {
+        &self.summary
+    }
+}
+
+/// Verify and summarize an archive using only its authenticated, redacted bytes.
+pub async fn verify_log(
+    store: &impl LogStore,
+    keys: &ArchiveKeyRing,
+    scope: &RunScope,
+    reference: &ManifestReference,
+    now: u64,
+    summary_limit: usize,
+    authorized: impl FnOnce(&RunScope) -> bool,
+) -> Result<VerifiedLog, LogError> {
+    let mut collector = SummaryCollector::new(summary_limit)?;
+    read_log(
+        store,
+        keys,
+        scope,
+        reference,
+        now,
+        authorized,
+        |stream, bytes| {
+            collector.push(stream, bytes);
+            Ok(())
+        },
+    )
+    .await?;
+    Ok(VerifiedLog {
+        scope: scope.clone(),
+        reference: reference.clone(),
+        summary_limit,
+        summary: collector.finish(),
+    })
+}

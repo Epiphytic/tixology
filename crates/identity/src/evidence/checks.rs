@@ -175,8 +175,6 @@ pub struct Assignment<'a> {
     pub devcontainer: &'a Devcontainer,
     pub issued_at_ms: u64,
     pub expires_at_ms: u64,
-    /// Obtained by verifying the stored manifest and its chunks for this run.
-    pub archive: &'a Archive,
     /// The trusted account mapping confirms that the reviewer and author differ.
     pub independent_reviewer: bool,
     pub error_tail_limit: usize,
@@ -200,6 +198,10 @@ impl<'a> VerifiedRun<'a> {
 
     pub fn run(&self) -> &Run {
         &self.statement.predicate
+    }
+
+    pub fn error_tail_array_budget(&self, truncated: bool) -> Result<usize, Error> {
+        self.statement.error_tail_array_budget(truncated)
     }
 }
 
@@ -343,6 +345,15 @@ impl Request {
 }
 
 impl Statement {
+    /// Canonical JSON bytes available to the receipt's error_tail array.
+    pub fn error_tail_array_budget(&self, truncated: bool) -> Result<usize, Error> {
+        let mut empty = self.clone();
+        empty.predicate.error_tail.clear();
+        empty.predicate.truncated = truncated;
+        let remaining = MAX_PAYLOAD_BYTES.checked_sub(canonical(&empty)?.len());
+        remaining.map(|bytes| bytes + 2).ok_or(Error::Envelope)
+    }
+
     fn validate(&self, request: &Request) -> Result<(VerifyingKey, u64, u64), Error> {
         let run = &self.predicate;
         request.matches(run)?;
@@ -463,6 +474,21 @@ pub fn verify_run<'a>(
     bytes: &'a [u8],
     assignment: &Assignment<'_>,
     now_ms: u64,
+    archive: &Archive,
+) -> Result<VerifiedRun<'a>, Error> {
+    let verified = authenticate_run(bytes, assignment, now_ms)?;
+    if &verified.run().archive != archive {
+        return Err(Error::Scope);
+    }
+    Ok(verified)
+}
+
+/// Authenticate assignment-bound metadata before attempting archive retrieval.
+/// Only a successful read of the expected manifest and every chunk can authorize admission.
+pub fn authenticate_run<'a>(
+    bytes: &'a [u8],
+    assignment: &Assignment<'_>,
+    now_ms: u64,
 ) -> Result<VerifiedRun<'a>, Error> {
     if bytes.len() > MAX_ENVELOPE_BYTES {
         return Err(Error::Envelope);
@@ -501,7 +527,6 @@ pub fn verify_run<'a>(
         || run.generation != assignment.generation
         || run.image != assignment.image
         || &run.devcontainer != assignment.devcontainer
-        || &run.archive != assignment.archive
         || assignment.error_tail_limit > 20
         || run.error_tail.len() > assignment.error_tail_limit
         || (matches!(run.check, Check::PrReview { .. }) && !assignment.independent_reviewer)
