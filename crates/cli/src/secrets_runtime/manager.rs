@@ -372,7 +372,9 @@ impl Recipe {
 
     fn revoke(&self, handle: Option<&str>, operation: &str) -> Revocation {
         if let Provider::Delegated(helper) = &self.provider {
-            let result = handle.map_or(Revocation::Complete, |_| helper.revoke(operation));
+            let result = handle.map_or(Revocation::Complete, |_| {
+                helper.revoke(operation, &self.version)
+            });
             if result == Revocation::Uncertain {
                 audit("revoke_failed", operation, &self.version);
             }
@@ -708,6 +710,9 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
         let recipe = recipes.get(&checkout.reference).ok_or_else(|| {
             input_error(format!("missing private recipe for {}", checkout.reference))
         })?;
+        if let Provider::Delegated(helper) = &recipe.provider {
+            helper.check_reconciled()?;
+        }
         recipients.insert(checkout.reference.clone(), recipe.recipients.clone());
         if recipe.scoped_recipient {
             scoped.insert(checkout.reference.clone(), recipe.preemptive);

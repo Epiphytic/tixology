@@ -186,13 +186,18 @@ the pinned consumer. For `revoke`, the helper must revoke that operation's
 credential before it exits successfully.
 
 The supervisor records operation metadata in the state directory before it
-calls the helper. If a revocation cannot start, the supervisor retains it
-for the next sweep. If the helper starts and the result is uncertain, the
-operation stays pending. An incomplete operation prevents subsequent operations for
-that account. Stop the supervisors that use the account. Resolve the
-operation in the provider and in the credential store before you remove the
-pending record. Start the supervisors again after the custodian verifies the
-account state. Keep the account lock file in the state directory.
+calls the helper. It keeps the operation ID in a private `.revoke` record
+until the helper confirms revocation. If a revocation cannot start, the
+running supervisor retains it for the next sweep. If the helper starts and
+the result is uncertain, the operation stays pending.
+
+Stop the supervisors for the account before reconciliation. Revoke every
+operation ID in the account's `.revoke` records. Resolve any pending
+operation in the provider and in the credential store. Remove the
+`.revoke` records and any pending account record after the custodian
+verifies the account state. Keep the account lock file in the state
+directory. The supervisor refuses to restart while an account has
+`.revoke` records.
 
 ## Supervise a provider
 

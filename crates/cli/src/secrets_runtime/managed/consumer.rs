@@ -177,7 +177,7 @@ pub(in crate::secrets_runtime) fn secure_artifact(path: &Path, executable: bool)
         return Err(invalid());
     }
     let cwd = env::current_dir().map_err(|_| invalid())?;
-    if path.starts_with(&cwd) {
+    if cwd != Path::new("/") && path.starts_with(&cwd) {
         return Err(invalid());
     }
     // SAFETY: geteuid has no preconditions or side effects.
@@ -228,6 +228,25 @@ mod tests {
             timeout_seconds: 1,
             prefetch: false,
         }
+    }
+
+    #[test]
+    fn manager_can_pin_an_executable_from_filesystem_root() {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        if env::var_os("TIX_TEST_CONSUMER_ROOT_CHILD").is_some() {
+            assert_eq!(env::current_dir().unwrap(), Path::new("/"));
+            consumer(Path::new("/usr/bin/true"), &[]).verify().unwrap();
+            return;
+        }
+        let status = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "secrets_runtime::managed::consumer::tests::manager_can_pin_an_executable_from_filesystem_root"])
+            .env("TIX_TEST_CONSUMER_ROOT_CHILD", "1")
+            .current_dir("/")
+            .status().unwrap();
+        assert!(status.success());
     }
 
     #[test]

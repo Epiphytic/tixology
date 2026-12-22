@@ -112,16 +112,38 @@ impl Helper {
             .map_err(|_| unavailable())
     }
 
-    pub(super) fn revoke(&self, operation: &str) -> Revocation {
-        let Ok(mut command) = self.command(operation, Action::Revoke) else {
+    pub(super) fn check_reconciled(&self) -> Output<()> {
+        self.journal.check_reconciled()
+    }
+
+    pub(super) fn revoke(&self, operation: &str, version: &str) -> Revocation {
+        let Ok((marker, created)) = self.journal.record_revocation(operation) else {
+            audit("revoke_journal_unavailable", operation, version);
             return Revocation::Deferred;
         };
-        match self.journal.run(operation, Action::Revoke, || {
-            let child = command.spawn().map_err(|_| RunFailure::Deferred)?;
-            wait_until(child, provider_deadline(None), true).map_err(|_| RunFailure::Uncertain)
-        }) {
-            Ok(()) | Err(RunFailure::Recorded) => Revocation::Complete,
-            Err(RunFailure::Deferred) => Revocation::Deferred,
+        let result = self
+            .command(operation, Action::Revoke)
+            .map_err(|_| RunFailure::Deferred)
+            .and_then(|mut command| {
+                self.journal.run(operation, Action::Revoke, || {
+                    let child = command.spawn().map_err(|_| RunFailure::Deferred)?;
+                    wait_until(child, provider_deadline(None), true)
+                        .map_err(|_| RunFailure::Uncertain)
+                })
+            });
+        match result {
+            Ok(()) | Err(RunFailure::Recorded) => {
+                if self.journal.finish_revocation(&marker).is_err() {
+                    audit("revoke_journal_unavailable", operation, version);
+                }
+                Revocation::Complete
+            }
+            Err(RunFailure::Deferred) => {
+                if created {
+                    audit("revoke_deferred", operation, version);
+                }
+                Revocation::Deferred
+            }
             Err(RunFailure::Uncertain) => Revocation::Uncertain,
         }
     }
@@ -262,6 +284,68 @@ impl Account {
             }
         }
         Ok(())
+    }
+
+    fn check_reconciled(&self) -> Output<()> {
+        self.check_directory()?;
+        let prefix = format!("{}-", self.key);
+        let entries = fs::read_dir(&self.directory).map_err(|_| unavailable())?;
+        for entry in entries {
+            let name = entry.map_err(|_| unavailable())?.file_name();
+            if name
+                .to_str()
+                .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".revoke"))
+            {
+                return Err(failure(
+                    "delegated revocation requires reconciliation before restart",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn record_revocation(&self, operation: &str) -> Output<(PathBuf, bool)> {
+        self.check_directory()?;
+        validate_id(operation).map_err(|_| unavailable())?;
+        let id = hex::encode(Sha256::digest(operation));
+        let path = self.directory.join(format!("{}-{id}.revoke", self.key));
+        let mut temporary =
+            tempfile::NamedTempFile::new_in(&self.directory).map_err(|_| unavailable())?;
+        temporary
+            .write_all(operation.as_bytes())
+            .map_err(|_| unavailable())?;
+        temporary.as_file().sync_all().map_err(|_| unavailable())?;
+        let created = match temporary.persist_noclobber(&path) {
+            Ok(_) => true,
+            Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+                let file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(&path)
+                    .map_err(|_| unavailable())?;
+                private_file(&file)?;
+                let bytes = read_limited(file, MAX_CONFIG).map_err(|_| unavailable())?;
+                if bytes.as_slice() != operation.as_bytes() {
+                    return Err(unavailable());
+                }
+                false
+            }
+            Err(_) => return Err(unavailable()),
+        };
+        File::open(&self.directory)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| unavailable())?;
+        Ok((path, created))
+    }
+
+    fn finish_revocation(&self, marker: &Path) -> Output<()> {
+        match fs::remove_file(marker) {
+            Ok(()) => File::open(&self.directory)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|_| unavailable()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(unavailable()),
+        }
     }
 
     #[cfg(test)]
@@ -500,6 +584,22 @@ mod tests {
         denied.join().unwrap();
         assert_eq!(issued.len(), 1);
         assert!(!record.exists());
+        let outstanding: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "revoke"))
+            .collect();
+        assert_eq!(outstanding.len(), 1);
+        let restart = Account {
+            directory: root.clone(),
+            key: "fixture".into(),
+        };
+        assert!(restart.check_reconciled().is_err());
+        assert_eq!(
+            fs::read_to_string(&outstanding[0]).unwrap(),
+            "fixture-operation"
+        );
+
         drop(guard);
         let mut pending = OpenOptions::new()
             .write(true)
@@ -517,6 +617,8 @@ mod tests {
         fs::remove_file(&record).unwrap();
         prune(&target, &recipes, &mut issued, time + 2);
         assert!(issued.is_empty());
+        assert!(!outstanding[0].exists());
+        restart.check_reconciled().unwrap();
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(record).unwrap()).unwrap(),
             json!({"operation":"fixture-operation","action":"revoke","pending":false})
@@ -565,6 +667,11 @@ mod tests {
             serde_json::from_slice::<Value>(&fs::read(root.join("fixture.json")).unwrap()).unwrap(),
             json!({"operation":"fixture-operation","action":"revoke","pending":true})
         );
+        let restart = Account {
+            directory: root,
+            key: "fixture".into(),
+        };
+        assert!(restart.check_reconciled().is_err());
     }
 
     #[test]
