@@ -191,13 +191,16 @@ until the helper confirms revocation or the supervisor verifies that issuance di
 running supervisor retains it for the next sweep. If the helper starts and
 the result is uncertain, the operation stays pending.
 
+On a normal stop, the supervisor attempts to revoke each issued credential.
+An active supervisor holds an owner lock for its records. A stopped
+supervisor's unresolved records prevent another supervisor from starting.
+
 Stop the supervisors for the account before reconciliation. Revoke every
 operation ID in the account's `.revoke` records. Resolve any pending
 operation in the provider and in the credential store. Remove the
 `.revoke` records and any pending account record after the custodian
 verifies the account state. Keep the account lock file in the state
-directory. The supervisor refuses to restart while an account has
-`.revoke` records.
+directory. The first line of each `.revoke` record contains the operation ID.
 
 ## Supervise a provider
 

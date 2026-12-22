@@ -703,7 +703,7 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
         return supervision::print_status("not_required");
     }
     let path = path.ok_or_else(|| input_error("supply --recipes to serve configured checkouts"))?;
-    let (recipes, recipe_digest) = recipes(path)?;
+    let (mut recipes, recipe_digest) = recipes(path)?;
     let mut recipients = BTreeMap::new();
     let mut scoped = BTreeMap::new();
     for checkout in &checkouts {
@@ -718,8 +718,12 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
     let _signals = crate::session::SignalHandler::install()?;
     let check_reconciled = |recipients: &BTreeMap<String, BTreeSet<String>>| {
         for reference in recipients.keys() {
-            if let Provider::Delegated(helper) = &recipes[reference].provider {
-                helper.check_reconciled()?;
+            if let Some(Recipe {
+                provider: Provider::Delegated(helper),
+                ..
+            }) = recipes.get_mut(reference)
+            {
+                helper.start_owner()?;
             }
         }
         Ok(())
@@ -743,9 +747,29 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
 fn serve_relay(
     target: &Target<'_>,
     recipes: &BTreeMap<String, Recipe>,
-    mut managed: Option<&mut Supervision>,
+    managed: Option<&mut Supervision>,
 ) -> Output<()> {
     let mut issued = HashMap::new();
+    let result = relay_loop(target, recipes, managed, &mut issued);
+    for current in issued.values() {
+        if let Some(recipe) = recipes.get(&current.frame.binding().reference)
+            && matches!(recipe.provider, Provider::Delegated(_))
+        {
+            recipe.revoke(
+                current.revoke_handle.as_ref().map(|handle| handle.as_str()),
+                &current.operation,
+            );
+        }
+    }
+    result
+}
+
+fn relay_loop(
+    target: &Target<'_>,
+    recipes: &BTreeMap<String, Recipe>,
+    mut managed: Option<&mut Supervision>,
+    issued: &mut HashMap<String, Issued>,
+) -> Output<()> {
     let mut last_sweep = now()?;
     let mut retry_until = Instant::now() + Duration::from_secs(10);
     let mut announced = false;
@@ -789,7 +813,7 @@ fn serve_relay(
                 };
                 let current = now()?;
                 if current - last_sweep >= 5 {
-                    prune(target, recipes, &mut issued, current);
+                    prune(target, recipes, issued, current);
                     last_sweep = current;
                 }
                 match message {
@@ -810,7 +834,7 @@ fn serve_relay(
                         {
                             continue;
                         }
-                        if let Ok(Some(delivery)) = issue(target, *frame, recipes, &mut issued)
+                        if let Ok(Some(delivery)) = issue(target, *frame, recipes, issued)
                             && transmit(&mut socket, &delivery).is_err()
                         {
                             break;
@@ -831,7 +855,7 @@ fn serve_relay(
         }
         let current = now()?;
         if current - last_sweep >= 5 {
-            prune(target, recipes, &mut issued, current);
+            prune(target, recipes, issued, current);
             last_sweep = current;
         }
         thread::sleep(Duration::from_secs(1));

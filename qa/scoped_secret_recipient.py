@@ -207,17 +207,19 @@ def exercise(origin, signer, cli, broker, root, *, delegated=False):
         logs.append(check.stdout + check.stderr)
         return json.loads(check.stdout)["status"]
 
+    def wait_ready(provider):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and provider.poll() is None:
+            if gate() == "ready":
+                return
+            time.sleep(0.1)
+        raise AssertionError(("scoped provider never acquired checkout", provider.poll()))
+
     assert gate() != "ready"
     with ExitStack() as stack:
         provider = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
         stack.callback(lambda: logs.extend(finish(provider)))
-        deadline = time.monotonic() + 12
-        while time.monotonic() < deadline and provider.poll() is None:
-            if gate() == "ready":
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError(("scoped provider never acquired checkout", provider.poll()))
+        wait_ready(provider)
         if delegated:
             account = hashlib.sha256(b"synthetic\nfixture").hexdigest()
             marker = private(state_directory / f"{account}-fixture.revoke", "synthetic-operation")
@@ -247,8 +249,16 @@ def exercise(origin, signer, cli, broker, root, *, delegated=False):
                                         "document": {"execution_requirements": constrained}}, expect=201)
                 transcript = run("consume", probe, left)
                 assert "Codex sandbox confirmed" in transcript
+            elif delegated and name == "publish":
+                def stop_provider():
+                    assert list(state_directory.glob("*.revoke")), "no outstanding issued credential"
+                    logs.extend(finish(provider))
+                    assert not list(state_directory.glob("*.revoke")), "stopped supervisor left issued credentials"
+                run("delegated", name, left, on_ready=stop_provider)
+                provider = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
+                wait_ready(provider)
             else:
-                run("delegated" if delegated and name == "publish" else "consume", name, left)
+                run("consume", name, left)
             assert paths[name].read_text() == values[name]
         death = run("death", "publish", left)
         [socket_path] = [Path(line.removeprefix("closed-parent ")) for line in death.splitlines()
@@ -353,6 +363,7 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
                 invoke("consume", reference)
                 if phase == "delegated":
                     invoke("consume", reference)
+                    print("custody-ready", flush=True)
         assert not Path(path).exists()
     except ValueError:
         if phase != "denied":

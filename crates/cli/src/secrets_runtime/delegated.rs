@@ -36,6 +36,7 @@ pub(super) struct Helper {
     config: Config,
     command: Consumer,
     journal: Account,
+    owner: Option<Owner>,
 }
 
 fn unavailable() -> CliError {
@@ -62,6 +63,7 @@ impl Helper {
             config,
             command,
             journal,
+            owner: None,
         })
     }
 
@@ -91,7 +93,9 @@ impl Helper {
         let mut command = self.command(operation, Action::Issue)?;
         self.journal
             .run(operation, Action::Issue, || {
-                let (marker, created) = self.journal.record_revocation(operation)?;
+                let (marker, created) = self
+                    .journal
+                    .record_revocation(operation, self.owner.as_ref())?;
                 if !created {
                     return Err(RunFailure::Deferred);
                 }
@@ -122,12 +126,34 @@ impl Helper {
             .map_err(|_| unavailable())
     }
 
-    pub(super) fn check_reconciled(&self) -> Output<()> {
+    pub(super) fn start_owner(&mut self) -> Output<()> {
+        self.journal.check_reconciled()?;
+        let token = random_id()?;
+        let path = self.journal.owner_path(&token);
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .map_err(|_| unavailable())?;
+        let owner = Owner { token, path, guard };
+        owner.guard.try_lock().map_err(|_| unavailable())?;
+        self.owner = Some(owner);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn check_reconciled(&self) -> Output<()> {
         self.journal.check_reconciled()
     }
 
     pub(super) fn revoke(&self, operation: &str, version: &str) -> Revocation {
-        let Ok((marker, created)) = self.journal.record_revocation(operation) else {
+        let Ok((marker, created)) = self
+            .journal
+            .record_revocation(operation, self.owner.as_ref())
+        else {
             audit("revoke_journal_unavailable", operation, version);
             return Revocation::Deferred;
         };
@@ -252,6 +278,18 @@ struct Record {
     pending: bool,
 }
 
+struct Owner {
+    token: String,
+    path: PathBuf,
+    guard: File,
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 struct Account {
     directory: PathBuf,
     key: String,
@@ -301,20 +339,65 @@ impl Account {
         let prefix = format!("{}-", self.key);
         let entries = fs::read_dir(&self.directory).map_err(|_| unavailable())?;
         for entry in entries {
-            let name = entry.map_err(|_| unavailable())?.file_name();
+            let entry = entry.map_err(|_| unavailable())?;
+            let name = entry.file_name();
             if name
                 .to_str()
                 .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".revoke"))
             {
-                return Err(failure(
-                    "delegated revocation requires reconciliation before restart",
-                ));
+                if !self.marker_has_live_owner(&entry.path())? {
+                    return Err(failure(
+                        "delegated revocation requires reconciliation before restart",
+                    ));
+                }
             }
         }
         Ok(())
     }
 
-    fn record_revocation(&self, operation: &str) -> Output<(PathBuf, bool)> {
+    fn owner_path(&self, token: &str) -> PathBuf {
+        self.directory.join(format!("{}-{token}.owner", self.key))
+    }
+
+    fn marker_has_live_owner(&self, path: &Path) -> Output<bool> {
+        let open = |path: &Path| {
+            OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)
+        };
+        let marker = match open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+            Err(_) => return Err(unavailable()),
+        };
+        private_file(&marker)?;
+        let bytes = read_limited(marker, MAX_CONFIG).map_err(|_| unavailable())?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| unavailable())?;
+        let Some((_, token)) = text.split_once('\n') else {
+            return Ok(false);
+        };
+        if token.len() != 64
+            || !token
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Ok(false);
+        }
+        let lock = match open(&self.owner_path(token)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err(unavailable()),
+        };
+        private_file(&lock)?;
+        match lock.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(true),
+            Err(std::fs::TryLockError::Error(_)) => Err(unavailable()),
+        }
+    }
+
+    fn record_revocation(&self, operation: &str, owner: Option<&Owner>) -> Output<(PathBuf, bool)> {
         self.check_directory()?;
         validate_id(operation).map_err(|_| unavailable())?;
         let id = hex::encode(Sha256::digest(operation));
@@ -324,6 +407,9 @@ impl Account {
         temporary
             .write_all(operation.as_bytes())
             .map_err(|_| unavailable())?;
+        if let Some(owner) = owner {
+            write!(temporary, "\n{}", owner.token).map_err(|_| unavailable())?;
+        }
         temporary.as_file().sync_all().map_err(|_| unavailable())?;
         let created = match temporary.persist_noclobber(&path) {
             Ok(_) => true,
@@ -335,7 +421,7 @@ impl Account {
                     .map_err(|_| unavailable())?;
                 private_file(&file)?;
                 let bytes = read_limited(file, MAX_CONFIG).map_err(|_| unavailable())?;
-                if bytes.as_slice() != operation.as_bytes() {
+                if bytes.split(|byte| *byte == b'\n').next() != Some(operation.as_bytes()) {
                     return Err(unavailable());
                 }
                 false
@@ -499,6 +585,7 @@ mod tests {
             config,
             command,
             journal: account,
+            owner: None,
         }
     }
 
@@ -542,6 +629,33 @@ mod tests {
             },
         )]);
         (recipes, issued)
+    }
+
+    #[test]
+    fn account_allows_peer_with_live_supervisor_marker() {
+        let (_root, account) = fixture();
+        let token = "b".repeat(64);
+        let owner = account.directory.join(format!("fixture-{token}.owner"));
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(owner)
+            .unwrap();
+        lock.try_lock().unwrap();
+        let marker = account.directory.join("fixture-peer.revoke");
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&marker)
+            .unwrap()
+            .write_all(format!("peer-operation\n{token}").as_bytes())
+            .unwrap();
+        account.check_reconciled().unwrap();
+        drop(lock);
+        assert!(account.check_reconciled().is_err());
     }
 
     #[test]
