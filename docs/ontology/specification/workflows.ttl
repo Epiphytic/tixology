@@ -539,3 +539,8 @@ tx:localSubscriptionTestPilot a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_placement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_subscription.py> .
+
+tx:devContainerWorkerBuild rdfs:comment "The subscription pilot can also send one standalone Rust module to the offline worker." .
+
+tx:localSubscriptionTestPilot rdfs:seeAlso tx:modelAccessGrants ;
+    rdfs:comment "Select one regular Rust file of at most 64 KiB under crates. Open each path component relative to its parent directory descriptor. Reject symbolic links and check the open file type before reading. Reject mixed Python and Rust input. Compile the module with rustc in test mode. Require a successful test process and a result with at least one passed test and zero failures. Keep the executable in a temporary file system." .

@@ -682,7 +682,9 @@ tx:devContainerWorkerBuildChange a tx:PullRequest ;
 tx:history tx:includes tx:localSubscriptionTestPilotChange .
 
 tx:localSubscriptionTestPilotChange a tx:PullRequest ;
-    tx:number 665 ; tx:state "open" ;
+    tx:number 665 ; tx:state "merged" ;
+    tx:mergeCommit commit:4ceaa4792a13b17b36438fe17f4745cb53e2b5a7 ;
+    tx:mergedAt "2026-12-22T20:53:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/665> ;
     rdfs:label "feat(agents): separate local Codex subscription turns from remote tests" ;
     tx:workItem "AUTH-01" ;
@@ -696,3 +698,17 @@ tx:localSubscriptionTestPilotChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/test_placement.py>,
         <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/test_subscription.py> .
+
+tx:history tx:includes tx:modelAccessGrantsChange .
+
+tx:modelAccessGrantsChange a tx:Change ;
+    rdfs:label "Bind model access grants to claims and test standalone Rust modules remotely" ;
+    tx:workItem "AUTH-01" ;
+    tx:follows tx:localSubscriptionTestPilotChange ;
+    tx:affects tx:managedModelSessions, tx:modelAccessGrants, tx:devContainerWorkerBuild, tx:localSubscriptionTestPilot, tx:repositoryOntologies ;
+    rdfs:comment "Keep native subscription access local. Bind renewal to the original placement and grant identity. Extend the isolated test pilot to compile a selected Rust module without sending the full checkout. Require a passing test because a nonempty test list can contain only ignored cases. Record the merge of PR 665." ;
+    tx:verification "The agent-session suite passed with four new tests for binding, authority expiration, placement, capacity, renewal and revocation. The 27 Python tests passed. The local subscription preflight and remote standalone Rust policy tests took 7.975 seconds. The worker rejected failing, empty and ignored-only suites." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_subscription.py> .

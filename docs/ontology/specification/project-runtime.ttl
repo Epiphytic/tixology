@@ -1420,3 +1420,15 @@ tx:ticketArchiveQuarantine a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
+
+tx:managedModelSessions rdfs:seeAlso tx:modelAccessGrants ;
+    rdfs:comment "The model access interface supplies an in-memory grant ledger for an admission authority. The caller supplies trusted approvals and time and synchronizes ledger access." .
+
+tx:modelAccessGrants a tx:Capability ;
+    rdfs:label "Limit model access to an approved claim and placement" ;
+    tx:partOf tx:managedModelSessions ;
+    rdfs:seeAlso tx:localSubscriptionTestPilot, <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md#native-admission-interface> ;
+    rdfs:comment "Check readiness and issue a grant only within capacity. Match the user, tenant, provider, model, host, task, claim generation and access mode. Require local placement for a native subscription. Keep delegated OAuth and API access separate." ;
+    rdfs:comment "Limit the grant lifetime to both the claim and the approval. Check the binding before use or revocation. Renew only a live grant for a later expiration with the same placement. Exclude revoked and expired grants from the active count." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs> .

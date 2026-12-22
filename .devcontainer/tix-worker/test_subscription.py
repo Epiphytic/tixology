@@ -94,3 +94,47 @@ class InferTests(unittest.TestCase):
         for feature in ("shell_tool", "unified_exec", "hooks", "plugins"):
             with self.subTest(feature=feature):
                 self.assertIn(("--disable", feature), pairs)
+
+
+class RustTests(unittest.TestCase):
+    def test_rust_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src = root / "crates/demo/src"
+            src.mkdir(parents=True)
+            (src / "lib.rs").write_bytes(b"fn main() {}")
+            (src / "lib.txt").touch()
+            (src / "dir.rs").mkdir()
+            (src / "link.rs").symlink_to("lib.rs")
+            (root / "crates/link").symlink_to("demo")
+            (root / "outside.rs").touch()
+            name = "crates/demo/src/lib.rs"
+            self.assertEqual(s.rust_source(root, name), b"fn main() {}")
+            for bad in ("outside.rs", str(root / name), "crates/demo/../demo/src/lib.rs",
+                        "crates/link/src/lib.rs", "crates/demo/src/link.rs",
+                        "crates/demo/src/lib.txt", "crates/demo/src/dir.rs"):
+                with self.subTest(name=bad), self.assertRaises(ValueError):
+                    s.rust_source(root, bad)
+
+    def test_rust_runner(self):
+        command = s.runner("a"*64, rust=True)
+        self.assertIn("--network=none", command)
+        for arg in command[:-1]:
+            self.assertFalse(arg.startswith(("-v", "--volume", "--mount")), arg)
+        script = command[-1]
+        self.assertIn("rustc --test", script)
+        self.assertIn("grep -Eq", script)
+
+    def test_rust_result_requires_a_pass(self):
+        import subprocess
+        command = s.runner("a"*64, rust=True)[-1].split(" && ")[-1]
+        with tempfile.TemporaryDirectory() as root:
+            for n in (0, 1, 23):
+                Path(root, "results").write_text(
+                    f"test result: ok. {n} passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s\n")
+                result = subprocess.run(["sh", "-c", command], cwd=root)
+                self.assertEqual(result.returncode == 0, n > 0)
+
+    def test_single_rust_file(self):
+        with self.assertRaises(ValueError):
+            s.dispatch("pilot", "a"*64, ["one.py"], "/dev/null", rust_test="crates/demo/lib.rs")
