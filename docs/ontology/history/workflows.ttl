@@ -739,7 +739,9 @@ tx:subscriptionAllocationGateChange a tx:PullRequest ;
 tx:history tx:includes tx:devContainerGcpCanaryChange .
 
 tx:devContainerGcpCanaryChange a tx:PullRequest ;
-    tx:number 664 ; tx:state "open" ;
+    tx:number 664 ; tx:state "merged" ;
+    tx:mergeCommit commit:1adec8505bd08d4dccf35847cfbe244d1dea4c8e ;
+    tx:mergedAt "2026-12-22T21:37:37Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/664> ;
     rdfs:label "feat(agents): test scoped Codex output on a remote GCP worker" ;
     tx:workItem "elastic-canary" ;
@@ -751,3 +753,21 @@ tx:devContainerGcpCanaryChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/pull/664/files>,
         <https://github.com/Epiphytic/tixology/blob/7a139d67ca7d90f5050832d76350bb46e1ae04a7/.devcontainer/tix-worker/launch.py>,
         <https://github.com/Epiphytic/tixology/blob/7a139d67ca7d90f5050832d76350bb46e1ae04a7/.devcontainer/tix-worker/test_canary.py> .
+
+tx:history tx:includes tx:nativeClaudeTurnChange .
+
+tx:nativeClaudeTurnChange a tx:PullRequest ;
+    tx:number 668 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/668> ;
+    rdfs:label "feat(agents): support native Claude Code in the worker pilot" ;
+    tx:workItem "AUTH-05" ;
+    tx:follows tx:localSubscriptionTestPilotChange ;
+    tx:affects tx:localSubscriptionTestPilot, tx:nativeClaudeTurn, tx:subscriptionAllocationGate, tx:repositoryOntologies ;
+    rdfs:comment "Leave sign-in and renewal with the local Claude Code runtime. Require a matching Opus response. Keep the allocation helper exclusive to Codex. Record the merge of PR 664." ;
+    tx:verification "All 57 worker tests passed. Two remote pilot runs passed with local inference." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/668>,
+        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/harness.py>,
+        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/test_harness.py> .

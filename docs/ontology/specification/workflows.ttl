@@ -570,3 +570,18 @@ tx:devContainerGcpCanary a tx:Capability ;
     rdfs:comment "Select a named Podman SSH connection for GCP. Check the reported host name and full image ID. Require the ready codex-api reference. Accept only the sum of a and b in either order. Test the expression in a separate container without network access or the model credential." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_canary.py> .
+
+tx:localSubscriptionTestPilot rdfs:seeAlso tx:nativeClaudeTurn ;
+    rdfs:comment "Select local Codex or Claude Code for preflight, source proposals and tests on an existing worker. Reject provider substitution." .
+
+tx:subscriptionAllocationGate rdfs:comment "Reject Claude Code policies before the Codex allocation probe." .
+
+tx:nativeClaudeTurn a tx:Capability ;
+    rdfs:label "Verify local Claude Code subscription turns" ;
+    tx:partOf tx:localSubscriptionTestPilot ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md> ;
+    rdfs:comment "Require a first-party Claude account login. Run Claude Code in a temporary directory with HOME, USER and PATH. Disable tools and session persistence. Reject API and cloud modes. Require one reported Opus model and an exact match when the operator pins the model." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/harness.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_harness.py> .
