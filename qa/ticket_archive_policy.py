@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
 
 from run import native, suite_worker
+from signing import build_signer
 from workflow_rework_profile import PHASE_REVIEWER, signed
 
 PROJECT = "/projects/archive-fixture"
@@ -51,9 +52,9 @@ def exercise(host, signer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--native", type=Path)
+    group.add_argument("--native", nargs="?", type=Path)
     group.add_argument("--worker", action="store_true")
-    parser.add_argument("--signer", type=Path, required=True)
+    parser.add_argument("--signer", type=Path)
     args = parser.parse_args()
     host = suite_worker() if args.worker else lambda state: native(state, executable=args.native)
-    exercise(host, args.signer)
+    exercise(host, args.signer or build_signer())
