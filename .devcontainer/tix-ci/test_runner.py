@@ -166,7 +166,7 @@ class Runner(unittest.TestCase):
     def test_stream(self):
         popen = subprocess.Popen
         for code, observed, oom, cancel, limit, expected in (
-                (137,137,False,False,3,137), (143,143,False,False,3,143),
+                (137,137,False,False,3,"infrastructure_error"), (143,143,False,False,3,"infrastructure_error"),
                 (0,0,True,False,3,"infrastructure_error"),
                 (0,1,False,False,3,"infrastructure_error"),
                 (0,0,False,True,3,"cancelled"), (0,0,False,False,0,"timeout")):

@@ -132,7 +132,7 @@ def stream(cid, data, timeout, emit, cancelled):
             if state["Running"] or state.get("OOMKilled") or state.get("Error"):
                 return "infrastructure_error", {}
             code = state["ExitCode"]
-            if code != proc.returncode:
+            if code != proc.returncode or (code != 0 and not marker):
                 return "infrastructure_error", {}
             if marker and code == 128 + trailer[-1]:
                 code = -trailer[-1] if trailer[-1] else code
