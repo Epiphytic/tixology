@@ -1106,7 +1106,7 @@ tx:runtime a tx:Capability ;
     rdfs:seeAlso tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
-    rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Ordinary server builds leave ticket documents in place. The isolated storage probe exercises reversible description projection and restoration of full-text search with local R2." ;
+    rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Native maintenance only previews tickets. Worker alarms can compact tickets with explicit deployment opt-in and separate project approval. The isolated storage probe exercises reversible description projection and restoration of full-text search with local R2." ;
     rdfs:seeAlso tx:managedPtySessions ;
     rdfs:seeAlso tx:managedHostStatus ;
     rdfs:seeAlso tx:localAgentListenerService, tx:localAgentRecovery ;
@@ -1237,7 +1237,7 @@ tx:ticketArchiveProjection a tx:Capability ;
     rdfs:label "Qualify reversible ticket description and legacy payload projections" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchivePreview, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md> ;
-    rdfs:comment "After object verification, project a completed, unchanged ticket without work revision history. Version 1 removes the reserved _archive_payload string and checks the legacy projection on restore. Version 2 removes the top-level description and verifies both original and hot document digests on recovery. Bind the reference to the source revision, completion and digest in the same statement. Preserve exact duplicate signals, execution requirements, permissions, dependencies and logical version. Fence edits, reopening and reference removal until validated restore. Restore exact original bytes, remove the reference and revoke policy approval atomically. The signed loopback storage probe qualifies recovery. A configured Worker can recover the original for authorized detail reads without restoring the ticket in place. Scheduled eviction remains disabled." ;
+    rdfs:comment "After object verification, project a completed, unchanged ticket without work revision history. Version 1 removes the reserved _archive_payload string and checks the legacy projection on restore. Version 2 removes the top-level description and verifies both original and hot document digests on recovery. Bind the reference to the source revision, completion and digest in the same statement. Preserve exact duplicate signals, execution requirements, permissions, dependencies and logical version. Fence edits, reopening and reference removal until validated restore. Restore exact original bytes, remove the reference and revoke policy approval atomically. The signed loopback storage probe qualifies recovery. A configured Worker can recover the original for authorized detail reads without restoring the ticket in place. Scheduled eviction is disabled by default." ;
     rdfs:comment "For version 2, retain a nonblank authored summary exactly. For absent, null or blank summaries generate a UTF-8 excerpt of at most 160 bytes including any truncation ellipsis. Require at least 512 bytes saved both in description text after excerpt cost and in serialized JSON. Reject duplicate keys, unsupported schemas, malformed summaries and empty or non-text descriptions. Summary terms remain searchable. Description-only terms outside the excerpt disappear from full-text search and matching until exact restore." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0140_ticket_archive_description.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0137_ticket_archive_documents.sql>,
@@ -1254,7 +1254,7 @@ tx:ticketArchiveEligibility a tx:Capability ;
     tx:partOf tx:ticketArchiveProjection ;
     rdfs:seeAlso tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveAccess, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md#eligibility-before-storage-changes> ;
     rdfs:comment "Preview and compaction check task IDs and paths against indexed references from handoff, finding capture, phase plan and budget finding receipts. Track receipt inserts, updates and deletions. An empty reference marks an unreadable envelope or oversized extracted value and retains all candidates. Unrelated valid references leave other tickets eligible." ;
-    rdfs:comment "After authenticated object readback the host must serialize the write. Check the expected unpaused generation, distinct administrators, current approval and stored project root grants for both parties. Require a closed ticket in scope with matching revision and completion, current generation access coverage or an approved unread baseline, inactivity strictly beyond the threshold and no retention witnesses. Reject changed eligibility with 409 before swapping the digest-checked document. Scheduled maintenance remains preview only." ;
+    rdfs:comment "After authenticated object readback the host must serialize the write. Check the expected unpaused generation, distinct administrators, current approval and stored project root grants for both parties. Require a closed ticket in scope with matching revision and completion, current generation access coverage or an approved unread baseline, inactivity strictly beyond the threshold and no retention witnesses. Reject changed eligibility with 409 before swapping the digest-checked document. The Worker rechecks eligibility separately for each verified candidate." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0139_ticket_archive_replay.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs> ;
@@ -1309,13 +1309,16 @@ tx:ticketArchiveExactConsumers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
 
 tx:ticketArchiveCompaction a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveWorkerAlarm ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py> ;
     rdfs:label "Require separate approval and bounded reservations for unattended ticket compaction" ;
     tx:partOf tx:ticketArchiveProjection ;
     rdfs:seeAlso tx:ticketArchiveEligibility, tx:ticketArchivePreview, tx:migrations,
         <https://github.com/Epiphytic/tixology/blob/main/docs/automatic-ticket-archive.md#unattended-compaction-approval> ;
     rdfs:comment "GET /archive/compaction starts unconfigured. PUT binds limits to the expected revision and preview generation. Require distinct configurator and approver with live delegable project roots on tasks, specs and history. POST approve requires the exact revision and explicit eviction acknowledgment. Bound approval by 30 days, preview approval and both credential deadlines. Configuration and approval each advance the revision and pause work. Require explicit resume. Pause and revoke discard pending reservations. Revoke also advances the revision and clears approval. Audit policy changes." ;
     rdfs:comment "By default exclude tickets missing current-generation coverage. Explicit baseline_unread permits a baseline 60 seconds after approval for missing or stale generation coverage. Wait strictly beyond inactivity since the latest applicable baseline, known coverage and completion. Require trusted timestamps and recheck eligibility and both approvals at reservation and commit." ;
-    rdfs:comment "Reserve at most four version 2 documents and 2 MiB per batch, 64 documents and 32 MiB per UTC day. Advance the cursor and charge plaintext bytes and item count before upload. Persist only pending locators. Daily charges survive reconfiguration and failed uploads. Space empty scans by at least 60 seconds. In a fresh serialized transaction accept only an unexpired matching locator from the current 120-second batch, once, after authenticated upload. Hosts must separately qualify runtime capabilities. No live eviction is enabled." ;
+    rdfs:comment "Reserve at most four version 2 documents and 2 MiB per batch, 64 documents and 32 MiB per UTC day. Advance the cursor and charge plaintext bytes and item count before upload. Persist only pending locators. Daily charges survive reconfiguration and failed uploads. Space empty scans by at least 60 seconds. In a fresh serialized transaction accept only an unexpired matching locator from the current 120-second batch, once, after authenticated upload. Hosts must separately qualify runtime capabilities. Worker compaction requires both runtime configuration and a resumed signed policy." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction/policy.rs>,
@@ -1323,3 +1326,16 @@ tx:ticketArchiveCompaction a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_policy.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
+
+tx:ticketArchiveWorkerAlarm a tx:Capability ;
+    rdfs:label "Compact approved tickets from Durable Object alarms" ;
+    tx:partOf tx:ticketArchiveCompaction ;
+    rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchiveEligibility, tx:ticketArchiveDetail,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/automatic-ticket-archive.md#worker-runtime> ;
+    rdfs:comment "Require TIXOLOGY_ARCHIVE_COMPACTION exactly 1, a canonical positive 32-bit unsigned active key version, separate encryption and naming keys, the archive R2 binding and configured deployment authority. Include compaction in project deadlines alongside independent preview scheduling. Allow a 60-second retry for a due wake or deadline error." ;
+    rdfs:comment "Reserve only with complete current authority and no pending projection. Release project order for sequential conditional uploads and authenticated readback with a combined ten-second limit per ticket. Run mirror delivery concurrently. Reacquire project order, recheck configuration and active key version, and refresh authority. Commit each verified candidate in its own transaction. Failed readback, timeout, revoked authority or conflicting foreground access leaves that ticket hot and its reservation charged." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py> .
