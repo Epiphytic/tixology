@@ -161,7 +161,9 @@ authorized cold detail without extending access coverage. The same
 response applies to exact-document options such as duplicate inspection
 that do not yet hydrate. Hot documents keep existing behavior. Cold
 detail reads make one R2 fetch per request and the reader does not cache
-decrypted documents.
+decrypted documents. The loopback qualification recorded a median of
+12.2 ms across three ordinary reads of the 6,524-byte original, including
+request signing. This sample does not measure deployed R2 latency.
 
 Normal hosts still do not schedule eviction. Exact-document consumers,
 operator restore, key custody and deployment capability qualification

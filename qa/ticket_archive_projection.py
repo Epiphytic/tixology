@@ -60,8 +60,12 @@ def qualify_hydration(origin, signer):
         assert call("GET", "/archive/preview")["exclusions"]["unknown_access"] == 1
 
     fixture("archive-missing-binding", "keep")
-    print({"hydrated_fixture_bytes": len(json.dumps(original).encode()),
-           "ordinary_read_median_ms": round(median(times), 1)})
+    original_json = json.dumps(original, ensure_ascii=False, separators=(",", ":"))
+    print({
+        "restored_document_bytes": len(original_json.encode()),
+        "ordinary_reads": len(times),
+        "ordinary_read_median_ms": round(median(times), 1),
+    })
 
 
 def exercise(signer):
