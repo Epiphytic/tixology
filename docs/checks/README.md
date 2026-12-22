@@ -135,9 +135,15 @@ project lease.
 ## Project dispatch
 
 The project operator approves plans with signed `POST /projects/{project}/ci/plans`.
-Include an `execution` object with `devcontainer` (repository, version, commit
-and platform), `image` and `error_tail_limit`. Use the canonical JSON digest
-of that object as `execution_sha256`. A plan may list `optional_checks`.
+Set `execution_sha256` and `policy_sha256` to the `plan_sha256` and
+`policy_sha256` from the CI setup bundle's `ci.lock.json`. In `execution`,
+include the CI setup bundle approval digest as `approval`, the pinned
+`devcontainer` (repository, version, commit and platform), the `image` digest
+and `error_tail_limit`. Copy the platform and the image's digest suffix from
+the lock. For each command check, copy `check_id`, `version` and `argv`
+from the lock and set `kind` to `command`. The project plan digest binds
+this mapping, the full lock plan digest, and the bundle approval. A plan may
+list `optional_checks`.
 A request for a profiled plan includes every required check and can select any
 subset of its optional checks. Selection order fixes dispatch order within the
 request. Existing plans without execution profiles remain readable.
@@ -153,12 +159,14 @@ or the project admits a verified receipt.
 
 The enrolled listener signs `POST /projects/{project}/ci/ready` with its
 `listener` ID and `generation` to pull one offer. The offer includes the
-frozen request, execution profile and operation ID. This poll records listener
+frozen request, execution profile, `execution_sha256` and operation ID. This poll records listener
 availability for one minute. The issuer and listener sign the proposed
 assignment using the local listener's assignment format. Submit the signed
 assignment to `POST /projects/{project}/ci/claim` as the listener. A claim
 can lose a race or expire before acceptance. Only start work after project
-claim and daemon admission both succeed.
+claim and daemon admission both succeed. The runner verifies the bundle
+approval, lock plan and policy digests, image and platform and the selected
+command projection before starting the guest.
 
 Use signed listener `POST /projects/{project}/ci/update` with `run_id`,
 `generation` and `state` to record running, timeout, cancellation or

@@ -118,12 +118,12 @@ def exercise(origin, signer, assignment_signer):
     execution = {
         "devcontainer": {"repository": "example/tool", "commit": "f" * 40,
                          "version": "1", "platform": "fixture"},
-        "image": "sha256:" + "e" * 64, "error_tail_limit": 10,
+        "image": "sha256:" + "e" * 64, "error_tail_limit": 10, "approval": "9" * 64,
     }
-    execution_digest = sha256(json.dumps(execution, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    execution_digest = "d" * 64  # CI-07 lock plan digest, distinct from task plan and bundle digests.
     configured = {**plan_input, "checks": maximum, "optional_checks": ["check-31"],
                   "execution": execution, "execution_sha256": execution_digest}
-    send("POST", "/ci/plans", {**configured, "execution_sha256": "0" * 64}, expect=400)
+    send("POST", "/ci/plans", {**configured, "execution": {**execution, "approval": "invalid"}}, expect=400)
     maximum_plan = send("POST", "/ci/plans", configured)
     maximum_selection = {**selection, "plan_sha256": maximum_plan["plan_sha256"],
                          "operation_key": "maximum", "check_ids": [item["check_id"] for item in maximum]}
@@ -162,7 +162,7 @@ def dispatch_claims(send, assignment_signer, execution):
     assert send("POST", "/ci/listeners", registration) == registration
     send("POST", "/ci/ready", ready, actor=3, expect=403)
     offer = send("POST", "/ci/ready", ready, actor=2)
-    assert offer["execution"] == execution
+    assert offer["execution"] == execution and offer["execution_sha256"] == "d" * 64
     assignment = offer["assignment"]
     assert assignment["binding"] == registration["bindings"][0]
     assert offer["attempt"] == 1 and offer["operation_id"].endswith(".0")

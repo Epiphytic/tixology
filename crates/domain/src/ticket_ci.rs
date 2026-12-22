@@ -31,6 +31,7 @@ struct Plan {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Execution {
+    approval: String,
     devcontainer: Devcontainer,
     image: String,
     error_tail_limit: u8,
@@ -46,9 +47,9 @@ struct Devcontainer {
 }
 
 impl Execution {
-    fn valid(&self, expected: &str) -> Result<bool, Failure> {
-        let value = serde_json::to_value(self).map_err(|_| Failure::internal())?;
-        Ok(identifier(&self.devcontainer.repository)
+    fn valid(&self) -> bool {
+        hex(&self.approval, 64)
+            && identifier(&self.devcontainer.repository)
             && hex(&self.devcontainer.commit, 40)
             && identifier(&self.devcontainer.version)
             && identifier(&self.devcontainer.platform)
@@ -57,7 +58,6 @@ impl Execution {
                 .strip_prefix("sha256:")
                 .is_some_and(|h| hex(h, 64))
             && self.error_tail_limit <= 20
-            && digest(&canonical_json(&value)?) == expected)
     }
 }
 
@@ -225,11 +225,9 @@ impl Operation<'_> {
             return Err(Failure::bad_request("invalid CI plan"));
         }
         if let Some(execution) = &plan.execution
-            && !execution.valid(&plan.execution_sha256)?
+            && !execution.valid()
         {
-            return Err(Failure::bad_request(
-                "execution profile does not match the CI plan",
-            ));
+            return Err(Failure::bad_request("invalid CI execution profile"));
         }
         let plan = serde_json::to_value(plan).map_err(|_| Failure::internal())?;
         let plan = canonical_json(&plan)?;

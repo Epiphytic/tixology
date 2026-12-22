@@ -233,7 +233,8 @@ impl Operation<'_> {
         let candidate = self.query(
             &format!("SELECT q.request_id,q.task_id,q.document,d.operation_id,d.check_id,
                     coalesce(r.attempt,0)+1 AS attempt,a.run_id AS previous_run,s.generation AS previous_generation,
-                    b.value AS binding,json_extract(p.document,'$.execution') AS execution
+                    b.value AS binding,json_extract(p.document,'$.execution') AS execution,
+                    json_extract(p.document,'$.execution_sha256') AS execution_sha256
                 FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)
                 JOIN ticket_ci_plans p ON p.digest=q.plan_digest
                 JOIN nodes n ON n.id=q.task_id AND n.task_open=1
@@ -319,6 +320,7 @@ impl Operation<'_> {
         Ok(
             json!({"assignment": assignment, "request": document(&candidate)?,
             "operation_id": candidate["operation_id"], "attempt": candidate["attempt"],
+            "execution_sha256": candidate["execution_sha256"],
             "execution": serde_json::from_str::<Value>(candidate["execution"].as_str().ok_or_else(Failure::internal)?)
                 .map_err(|_| Failure::internal())?}),
         )
@@ -387,6 +389,8 @@ impl Operation<'_> {
         )
         .map_err(|_| Failure::internal())?;
         let mut record = signed_record;
+        record["execution_sha256"] = candidate["execution_sha256"].clone();
+        record["bundle_approval"] = execution["approval"].clone();
         record["devcontainer"] = execution["devcontainer"].clone();
         record["error_tail_limit"] = execution["error_tail_limit"].clone();
         let record = canonical_json(&record)?;
