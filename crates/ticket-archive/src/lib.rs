@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, io::Read};
+
 use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
@@ -21,6 +23,7 @@ pub enum ArchiveError {
     Entropy,
     Integrity,
     Missing,
+    MissingKey,
     Storage,
 }
 
@@ -96,6 +99,27 @@ impl ArchiveKeys {
         })
     }
 
+    /// Read raw 32-byte secrets from independent providers.
+    /// Errors omit source details so they can be reported safely.
+    pub fn from_readers(
+        version: u32,
+        encryption: impl Read,
+        naming: impl Read,
+    ) -> Result<Self, ArchiveError> {
+        fn read_key(mut reader: impl Read) -> Result<[u8; 32], ArchiveError> {
+            let mut key = [0; 32];
+            reader
+                .read_exact(&mut key)
+                .map_err(|_| ArchiveError::Invalid)?;
+            let mut extra = [0; 1];
+            if reader.read(&mut extra).map_err(|_| ArchiveError::Invalid)? != 0 {
+                return Err(ArchiveError::Invalid);
+            }
+            Ok(key)
+        }
+        Self::new(version, read_key(encryption)?, read_key(naming)?)
+    }
+
     fn object_reference(&self, binding: &[u8]) -> ObjectReference {
         let mut mac = self.naming.clone();
         mac.update(binding);
@@ -156,5 +180,76 @@ impl ArchiveKeys {
             .map_err(|_| ArchiveError::Integrity)?;
         record.check_payload(&decoded)?;
         Ok(decoded)
+    }
+}
+
+/// The caller chooses the authorized active version. Every other key can
+/// only open records tied to its exact version in the trusted manifest.
+pub struct ArchiveKeyRing {
+    active: Option<u32>,
+    versions: BTreeMap<u32, ArchiveKeys>,
+}
+
+impl ArchiveKeyRing {
+    pub fn new(
+        active: Option<u32>,
+        keys: impl IntoIterator<Item = ArchiveKeys>,
+    ) -> Result<Self, ArchiveError> {
+        let mut versions = BTreeMap::new();
+        for key in keys {
+            if versions.insert(key.version, key).is_some() {
+                return Err(ArchiveError::Invalid);
+            }
+        }
+        if active.is_some_and(|version| !versions.contains_key(&version)) {
+            return Err(ArchiveError::MissingKey);
+        }
+        Ok(Self { active, versions })
+    }
+
+    fn active_key(&self) -> Result<&ArchiveKeys, ArchiveError> {
+        self.active
+            .and_then(|version| self.versions.get(&version))
+            .ok_or(ArchiveError::MissingKey)
+    }
+
+    fn read_key(&self, reference: &ObjectReference) -> Result<&ArchiveKeys, ArchiveError> {
+        self.versions
+            .get(&reference.key_version)
+            .ok_or(ArchiveError::MissingKey)
+    }
+
+    pub fn seal(
+        &self,
+        record: &ArchiveRecord,
+        bytes: &[u8],
+    ) -> Result<(ObjectReference, Vec<u8>), ArchiveError> {
+        self.active_key()?.seal(record, bytes)
+    }
+
+    /// Recover from a bounded encrypted backup stream and trusted manifest.
+    /// No bytes are returned before authenticating the complete envelope.
+    pub fn recover(
+        &self,
+        record: &ArchiveRecord,
+        reference: &ObjectReference,
+        envelope: impl Read,
+    ) -> Result<Vec<u8>, ArchiveError> {
+        let keys = self.read_key(reference)?;
+        let mut bytes = Vec::new();
+        envelope
+            .take((MAX_PAYLOAD + OVERHEAD + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ArchiveError::Storage)?;
+        keys.open(record, reference, &bytes)
+    }
+
+    pub fn open(
+        &self,
+        record: &ArchiveRecord,
+        reference: &ObjectReference,
+        envelope: &[u8],
+    ) -> Result<Vec<u8>, ArchiveError> {
+        self.read_key(reference)?.open(record, reference, envelope)
     }
 }
