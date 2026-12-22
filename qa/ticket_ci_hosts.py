@@ -38,6 +38,10 @@ def exercise(origin, signer):
                  "check_ids": ["second", "first"], "operation_key": "fixture"}
     send("POST", route, selection, actor=2, expect=403)
     send("POST", route, {**selection, "revision": 2}, expect=409)
+    send("PATCH", "/nodes/other", {"expected_version": 1, "title": "Edited fixture"})
+    other_route = "/tasks/other/ci/requests"
+    send("POST", other_route, {**selection, "operation_key": "other"}, expect=409)
+    send("POST", other_route, {**selection, "revision": 2, "operation_key": "other"})
 
     workers = 8
     barrier = Barrier(workers)
@@ -71,13 +75,20 @@ def exercise(origin, signer):
     page = send("GET", attempts + f'?limit=1&after={page["next_cursor"]}')
     assert page["attempts"][0]["run_id"] == "run-2" and page["next_cursor"] is None
     send("POST", detail + "/runs", {}, expect=503)
+    send("POST", attempts, {"run_id": "run-3", "check_id": "first", "attempt": 3})
+    superseded = attempts + "/run-3"
+    send("POST", superseded, {"state": "leased", "generation": 3})
     replacement_plan = send("POST", "/ci/plans", {**plan_input, "execution_sha256": "e" * 64})
     replacement = send("POST", route, {**selection, "plan_sha256": replacement_plan["plan_sha256"],
                                         "operation_key": "replacement"})
     assert replacement["request_id"] != request["request_id"]
     assert send("POST", route, selection) == request
-    send("POST", attempts, {"run_id": "run-3", "check_id": "first", "attempt": 3}, expect=409)
-    assert len(send("GET", attempts)["attempts"]) == 2
+    send("POST", route, {**selection, "operation_key": "new-key"}, expect=409)
+    send("POST", superseded, {"state": "running", "generation": 3}, expect=409)
+    send("POST", superseded, {"state": "cancelled", "generation": 4}, expect=409)
+    send("POST", superseded, {"state": "cancelled", "generation": 3})
+    send("POST", attempts, {"run_id": "run-4", "check_id": "first", "attempt": 4}, expect=409)
+    assert len(send("GET", attempts)["attempts"]) == 3
     assert send("GET", route)["requests"] == [request, replacement]
     print(f"8 concurrent signed submissions replayed one request in {elapsed:.3f}s", flush=True)
     maximum = [{"check_id": f"check-{i}", "kind": "command", "version": "1",

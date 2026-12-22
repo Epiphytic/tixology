@@ -637,3 +637,84 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
             .is_err()
     );
 }
+
+fn ci_selection(host: &mut Host, execution: &str, revision: i32, key: &str) -> Value {
+    let plan = host.call(
+        "POST",
+        "/ci/plans",
+        json!({
+            "repository":"synthetic/repository","head":"a".repeat(40),"tree":"b".repeat(40),
+            "policy_sha256":"c".repeat(64),"execution_sha256":execution.repeat(64),
+            "checks":[{"check_id":"test","version":"1","kind":"command","argv":["test"]}]
+        }),
+        200,
+    );
+    json!({"revision":revision,"plan_sha256":plan["plan_sha256"],"check_ids":["test"],"operation_key":key})
+}
+
+#[test]
+fn ci_rejects_stale_revision_on_unclaimed_ticket() {
+    let (mut host, _) = Host::new();
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"unclaimed","path":"/task/unclaimed/","title":"Original"}),
+        201,
+    );
+    host.call(
+        "PATCH",
+        "/nodes/unclaimed",
+        json!({"expected_version":1,"title":"Edited"}),
+        200,
+    );
+    let route = "/tasks/unclaimed/ci/requests";
+    let stale = ci_selection(&mut host, "d", 1, "stale");
+    host.call("POST", route, stale, 409);
+    let current = ci_selection(&mut host, "d", 2, "current");
+    host.call("POST", route, current, 200);
+}
+
+#[test]
+fn ci_allows_stale_attempt_to_end_with_current_generation() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/task/ci/requests";
+    let first = ci_selection(&mut host, "d", 1, "first");
+    let request = host.call("POST", route, first, 200);
+    let attempts = format!(
+        "{route}/{}/attempts",
+        request["request_id"].as_str().unwrap()
+    );
+    let run = format!("{attempts}/superseded");
+    host.call(
+        "POST",
+        &attempts,
+        json!({"run_id":"superseded","check_id":"test","attempt":1}),
+        200,
+    );
+    host.call("POST", &run, json!({"state":"leased","generation":1}), 200);
+    let second = ci_selection(&mut host, "e", 1, "second");
+    host.call("POST", route, second, 200);
+    host.call("POST", &run, json!({"state":"running","generation":1}), 409);
+    host.call(
+        "POST",
+        &run,
+        json!({"state":"cancelled","generation":2}),
+        409,
+    );
+    let end = json!({"state":"cancelled","generation":1});
+    let cancelled = host.call("POST", &run, end.clone(), 200);
+    assert_eq!(host.call("POST", &run, end, 200), cancelled);
+}
+
+#[test]
+fn ci_rejects_superseded_binding_with_new_key() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/task/ci/requests";
+    let mut first = ci_selection(&mut host, "d", 1, "first");
+    let request = host.call("POST", route, first.clone(), 200);
+    let second = ci_selection(&mut host, "e", 1, "second");
+    host.call("POST", route, second, 200);
+    assert_eq!(host.call("POST", route, first.clone(), 200), request);
+    first["operation_key"] = json!("new-key");
+    host.call("POST", route, first, 409);
+}

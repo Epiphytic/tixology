@@ -327,7 +327,7 @@ impl Operation<'_> {
                 Err(conflict())
             };
         }
-        if self.effective_work_revision(task)?.unwrap_or(1) != i64::from(input.revision) {
+        if self.ci_work_revision(task)? != i64::from(input.revision) {
             return Err(conflict());
         }
         self.consume_event()?;
@@ -337,8 +337,8 @@ impl Operation<'_> {
             &[json!(id), json!(task), json!(input.revision), plan["repository"].clone(), plan["head"].clone(),
               plan["tree"].clone(), json!(input.plan_sha256), json!(canonical_json(&request)?)],
         )?;
-        if rows.is_empty() && self.ci_request(task, &id).is_err() {
-            return Err(conflict());
+        if rows.is_empty() {
+            self.require_current_ci(task, &id)?;
         }
         self.query(
             "INSERT INTO ticket_ci_request_keys(actor,operation_key,request_id) VALUES (?1,?2,?3)",
@@ -402,14 +402,19 @@ impl Operation<'_> {
         Ok(())
     }
 
+    fn ci_work_revision(&self, task: &str) -> Result<i64, Failure> {
+        match self.effective_work_revision(task)? {
+            Some(revision) => Ok(revision),
+            None => Ok(self.load_node(task)?.version),
+        }
+    }
+
     fn require_current_ci(&self, task: &str, request: &str) -> Result<(), Failure> {
         let row = self.query(
             "SELECT request_id, revision FROM ticket_ci_requests WHERE task_id=?1 ORDER BY sequence DESC LIMIT 1",
             &[json!(task)],
         )?.pop().ok_or_else(conflict)?;
-        if row["request_id"] != request
-            || row["revision"] != self.effective_work_revision(task)?.unwrap_or(1)
-        {
+        if row["request_id"] != request || row["revision"] != self.ci_work_revision(task)? {
             return Err(conflict());
         }
         Ok(())
@@ -532,7 +537,9 @@ impl Operation<'_> {
                 Err(conflict())
             };
         }
-        self.require_current_ci(task, request)?;
+        if matches!(input.state, RunState::Leased | RunState::Running) {
+            self.require_current_ci(task, request)?;
+        }
         let current = self.ci_attempt(request, run, None)?.ok_or_else(not_found)?;
         let allowed = match (current["state"].as_str(), input.state) {
             (Some("queued"), RunState::Leased) => input.generation > 0,
