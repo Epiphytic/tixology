@@ -184,12 +184,20 @@ def check_install_signature(binary, env):
         if not re.fullmatch(r"[0-9a-fA-F]{40}", fingerprint):
             raise ValueError("Expected a 40-digit hexadecimal Developer ID Application fingerprint")
         return  # setup.sh verifies the selected identity on the attested download.
-    signature = subprocess.run(
-        ["/usr/bin/codesign", "--display", "--verbose=4", str(binary)],
-        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
-        env={**env, "LC_ALL": "C"},
-    )
-    if signature.returncode or "Signature=adhoc" not in signature.stderr.splitlines():
+    try:
+        signature = subprocess.run(
+            ["/usr/bin/codesign", "--display", "--verbose=4", str(binary)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+            env={**env, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("Could not inspect the CLI signature. Check codesign and retry adoption.") from error
+    if signature.returncode:
+        raise ValueError(
+            "Could not inspect the CLI signature. Check the installed binary with codesign "
+            "or select a Developer ID using TIX_LOCAL_DEVELOPER_ID_SHA1."
+        )
+    if "Signature=adhoc" not in signature.stderr.splitlines():
         raise ValueError(
             "Keeping the installed CLI because its signature is not confirmed ad hoc. "
             "Set TIX_LOCAL_DEVELOPER_ID_SHA1 to the Developer ID Application fingerprint "
