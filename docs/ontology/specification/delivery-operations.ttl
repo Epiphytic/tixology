@@ -933,6 +933,8 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cliRoleHelp a tx:Capability ;
+    rdfs:comment "Root help lists report and finding on the add command. All three --help forms print identical usage for tix add, including --parent and --stdin, without creating a ticket." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/finding_capture.rs> ;
     rdfs:comment "Reviewer help explains session and binding checks, resuming with the same enrolled reviewer and project, verifying workflow and detached decision receipts, and reusing the exact operation key and input after an interruption." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/role_help/reviewer.txt> ;
     rdfs:comment "Root help lists show and get as aliases of read. List help explains that items contains the current page and total counts all readable matches before pagination. Pass the opaque next_cursor to --cursor with the same filters and signer until it is null. The count can change as matching tickets change." ;
@@ -1105,6 +1107,8 @@ tx:humanDaemonProtocol a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol/tests.rs> .
 
 tx:cli a tx:Capability ;
+    rdfs:comment "Accept finding and report as visible aliases of add for scoped finding capture." ;
+    rdfs:seeAlso tx:scopedFindingCapture ;
     rdfs:seeAlso tx:humanDaemonProtocol ;
     rdfs:seeAlso tx:cliQueueEditing ;
     rdfs:seeAlso tx:supervisorSetupGuide ;

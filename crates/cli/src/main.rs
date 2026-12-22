@@ -395,7 +395,7 @@ enum Command {
     /// Check the current role, revision and local readiness without taking work
     Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
-    #[command(visible_alias = "report")]
+    #[command(visible_aliases = ["report", "finding"])]
     Add(agent::add::CaptureArgs),
     /// Record or reopen a ticket resolution
     Resolve(agent::resolution::ResolveArgs),

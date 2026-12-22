@@ -1,6 +1,39 @@
 use std::process::Command;
 
 #[test]
+fn finding_and_report_help_use_the_canonical_add_usage() {
+    let help = |command: Option<&str>| {
+        let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .env_clear()
+            .args(command)
+            .arg("--help")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let finding = help(Some("finding"));
+    for required in ["Usage: tix add", "--parent", "--stdin"] {
+        assert!(finding.contains(required), "{finding}");
+    }
+    assert_eq!(finding, help(Some("add")));
+    assert_eq!(finding, help(Some("report")));
+    let root = help(None);
+    let listing = root
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some("add"))
+        .expect("top-level help must list add");
+    assert!(
+        listing.contains("finding") && listing.contains("report"),
+        "{listing}"
+    );
+}
+
+#[test]
 fn add_help_advertises_capture_and_input_errors_are_local() {
     let cli = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_tix"));

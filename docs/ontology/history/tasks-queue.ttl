@@ -1392,3 +1392,19 @@ tx:separateWatcherAdviceFromAuthority a tx:Decision ;
     tx:affects tx:sampledReadyQueueAlerts ;
     rdfs:comment "Polling cannot prove continuous readiness between observations. A long acceptance age alone cannot establish a stall. Require repeated evidence and leave any corrective operation with a separately authorized operator." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e3187296bd601094285feef4f8cb024f5bcba0ce/integrations/queue-watcher/watcher.py> .
+
+tx:history tx:includes tx:findingAliasChange .
+
+tx:findingAliasChange a tx:PullRequest ;
+    rdfs:label "fix(cli): make finding an alias for add" ;
+    tx:number 652 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/652> ;
+    tx:workItem "finding-cdd4a43d0c953a271477338335737a95c83761469c4db77063b56f798b94bc2c" ;
+    tx:follows tx:scopedFindingCaptureChange ;
+    tx:affects tx:cli, tx:cliRoleHelp, tx:scopedFindingCapture, tx:repositoryOntologies ;
+    rdfs:comment "List finding alongside report as a visible alias of add. Keep both spellings on the existing capture path and document how to discover the arguments without creating a ticket. Record the merge of PR 651." ;
+    tx:verification "Before the change, tix finding --help failed with an unknown subcommand. All four finding_capture integration tests and 16 tixology ux_cli_tests passed, including identical help output, both aliases in root help and canonical add dispatch for all three spellings." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/crates/cli/tests/finding_capture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/docs/workflow/add-finding.md> .

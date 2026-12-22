@@ -183,7 +183,7 @@ For a long history on an older server, supply a recent `--after` cursor. Use `.c
 to read later changes. The combined modes report an error if the scan
 exceeds its limit. Check the claim and revision before you use a report
 as evidence for the current work. Use `tix renew` to extend a lease.
-Use `tix report` to capture a finding.
+Use `tix add` to [capture a finding](#capture-a-finding).
 
 ## Register a phase and inspect a detached review
 
@@ -233,6 +233,7 @@ again before you prepare a replacement.
 ## Capture a finding
 
 Use `tix add "Finding title"` in a bound turn or supply `--parent ID`.
+The aliases `tix finding` and `tix report` accept the same arguments.
 Use `--dry-run` to check whether the service can create a tix or submit a
 follow-up proposal. [Finding capture reference](../../docs/workflow/add-finding.md).
 
