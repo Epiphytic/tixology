@@ -33,6 +33,10 @@ WITH text_matches AS MATERIALIZED (
           LEFT JOIN task_state state ON state.task_id = blocker.id
           WHERE e.from_id = n.id AND e.kind = 'depends_on'
             AND blocker.id = ?2 ->> '$.blocker' AND state.completed_at IS NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id = e.to_id
+                AND NOT EXISTS (SELECT 1 FROM task_workflow_pins pin WHERE pin.task_id = n.id)
+            )
             AND EXISTS (SELECT 1 FROM json_each(?8) read
                         WHERE substr(blocker.path, 1, length(read.value)) = read.value)
       ))
@@ -123,6 +127,10 @@ WITH text_matches AS MATERIALIZED (
         WHEN EXISTS (
             SELECT 1 FROM edges e LEFT JOIN task_state state ON state.task_id = e.to_id
             WHERE e.from_id = n.id AND e.kind = 'depends_on' AND state.completed_at IS NULL
+            AND NOT EXISTS (
+                SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id = e.to_id
+                AND NOT EXISTS (SELECT 1 FROM task_workflow_pins pin WHERE pin.task_id = n.id)
+            )
         ) OR EXISTS (
             SELECT 1 FROM workflow_phase_members member
             JOIN workflow_blocked_phase_edges blocked ON blocked.consumer_id = member.phase_id

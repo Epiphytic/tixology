@@ -99,6 +99,8 @@ def exercise(host, signer):
         assert call("GET", "/tasks/retained/revision/effective")["completion"] is None
         assert call("GET", "/tasks/retained/status")["status"] == "resolved"
         call("POST", "/tasks/retained/claim", {"lease_seconds": 120}, expect=409)
+        assert call("POST", "/tasks/list", {"path": "/task/blocked/"})["items"][0]["status"] == "open"
+        assert call("POST", "/tasks/list", {"blocker": "retained"})["items"] == []
         call("POST", "/tasks/blocked/claim", {"lease_seconds": 120})
         assert call("GET", "/tasks/blocked/execution-brief")["payload"]["dependencies"] == []
         # The project database is disposable. Simulate loss of current completion
@@ -108,6 +110,8 @@ def exercise(host, signer):
             db.execute("UPDATE task_state SET completed_at=NULL WHERE task_id='replacement'")
             assert db.execute("SELECT task_id FROM task_retained_review_satisfied").fetchall() == []
             assert db.execute("SELECT task_id FROM task_queue_dirty WHERE task_id='stale'").fetchone()
+        assert call("POST", "/tasks/list", {"path": "/task/stale/"})["items"][0]["status"] == "blocked"
+        assert any(item["id"] == "stale" for item in call("POST", "/tasks/list", {"blocker": "retained"})["items"])
         call("POST", "/tasks/stale/claim", {"lease_seconds": 120}, expect=409)
         assert call("POST", route + "/retire", commit) == retired
         git_route, git_decision = accepted("git-only")
