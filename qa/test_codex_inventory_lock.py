@@ -104,7 +104,7 @@ class InventoryLock(unittest.TestCase):
 
     def test_startup_uses_only_the_lock(self):
         skill = (PLUGIN / "skills/phase-dependency-review/SKILL.md").read_text()
-        block = skill.split('tix session run --no-prompt -- bash -eu -c ', 1)[1].split("' worker", 1)[0]
+        block = skill.split('run-session "$slot/loop" -- bash -eu -c ', 1)[1].split("' worker", 1)[0]
         self.assertIn('codex_inventory_lock.py', block)
         self.assertIn('permissions.builder.filesystem={ $inventory_lock =', block)
         self.assertNotIn('credentials/', block)

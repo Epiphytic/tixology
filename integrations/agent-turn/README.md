@@ -1111,8 +1111,16 @@ private delivery channel. See the [host contract](../../docs/workflow/browser-da
 
 ## Pool updates
 
-If the signing session stops during a managed claim, the slot retains its
-admission marker. Stop the slot, enter its worktree, and open a fresh
+Start one-ticket build and native slots outside a signing session with
+`python3 /path/to/agent-turn/scripts/pool_rollout.py run-session /absolute/slot/loop -- COMMAND`.
+Supply the usual enrolled identity and project environment. The wrapper
+starts the command in its own signing session. When that session exits
+with an interrupted first claim, the wrapper tries recovery through a
+fresh signer session. It starts the worker one more time only after the
+server confirms the exact attempt had no assignment and the slot has no
+taint or retained work.
+
+For manual recovery, stop the slot, enter its worktree, and open a fresh
 signing session for the same enrolled signer and project. Run
 `python3 /path/to/agent-turn/scripts/pool_rollout.py recover-admission /absolute/slot/loop`
 inside that session. Recovery records a signed server response and clears

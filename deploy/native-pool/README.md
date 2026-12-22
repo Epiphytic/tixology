@@ -245,5 +245,13 @@ python3 -B qa/test_native_pool_held_wrapper.py --source "$SOURCE_ONLY_POOL" \
 Ordinary native-pool slots use the [managed pool launcher](../../integrations/agent-turn/README.md#pool-updates)
 with Python 3.11 or newer. To drain all running managed slots manually run
 `python3 "$PLUGIN/scripts/pool_rollout.py" drain "$POOL_ROOT"`.
+
+Use `python3 "$PLUGIN/scripts/pool_rollout.py" run-session "$slot/loop" -- COMMAND`
+as the outer launcher for a managed one-ticket native slot. Run it from
+the slot worktree with the enrolled identity and project environment.
+A signing failure during the first claim admits one automatic relaunch
+only after the fresh session confirms that exact attempt was unassigned.
+A retained binding or taint stops automatic recovery.
+
 A held provider launch still requires fresh authorization. An update never
 replays the one-use launch descriptor or extends the ticket limit.
