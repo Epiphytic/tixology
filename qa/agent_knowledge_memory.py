@@ -20,6 +20,22 @@ FIXTURE = json.loads((ROOT / "qa/fixtures/execution-brief-v1.json").read_text())
 DAY = 86_400
 
 
+def check_persisted_memory(state):
+    databases = set(state.rglob("*.sqlite")) | set(state.rglob("*.sqlite3"))
+    assert databases, "no persisted memory database to inspect"
+    # A final SQLite checkpoint can unlink a WAL after discovery. Inspect
+    # the logs first so the database scan also covers checkpointed pages.
+    for path in [*state.rglob("*-wal"), *databases]:
+        try:
+            data = path.read_bytes()
+        except FileNotFoundError:
+            if path.name.endswith("-wal") and path.with_name(path.name[:-4]) in databases:
+                continue
+            raise
+        for name in ("header", "key", "link", "token", "raw", "scope"):
+            assert f"fixture-{name}-sentinel".encode() not in data, (path, name)
+
+
 def run(host, state, signer, predecessor=None):
     def send(method, route, body=None, *, actor=1, expect=200, project=PROJECT):
         return signed(origin, signer, method, project + route, body, actor=actor, expect=expect)
@@ -216,14 +232,7 @@ def run(host, state, signer, predecessor=None):
         send("POST", "/grants/output-reader/revoke")
         assert send("GET", "/memory/m1", actor=4, expect=404) == missing
 
-    files = set(state.rglob("*.sqlite")) | set(state.rglob("*.sqlite3")) | set(state.rglob("*-wal"))
-    for path in files:
-        assert b"fixture-header-sentinel" not in path.read_bytes()
-        assert b"fixture-key-sentinel" not in path.read_bytes()
-        assert b"fixture-link-sentinel" not in path.read_bytes()
-        assert b"fixture-token-sentinel" not in path.read_bytes()
-        assert b"fixture-raw-sentinel" not in path.read_bytes()
-        assert b"fixture-scope-sentinel" not in path.read_bytes()
+    check_persisted_memory(state)
     with closing(sqlite3.connect(project_db(state))) as db:
         assert schema_version(db) == latest_schema_version()
     print(json.dumps({"schema": latest_schema_version(), "upgraded_from": previous_schema}))
