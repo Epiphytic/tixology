@@ -106,7 +106,10 @@ Use a different key for each listener and for the issuer. Set `audience`
 to the intended host identifier. Set `capacity` to an integer from 1 to
 32. In `bindings`, give each approved combination of `project`,
 `policy_sha256`, `check`, `platform`, and `image`. Use an image digest
-with the `sha256:` prefix.
+with the `sha256:` prefix. All bindings for a listener must name the same
+project. Dispatch sequences are scoped to the project. Use separate listeners
+with separate keys for other projects. Drain and reconcile any existing
+multi-project listener before splitting its enrollment.
 
 Apply the configuration with `tix agent configure --root ROOT`. Use
 `tix agent ci-listener --root ROOT ID --input FILE` with an owned mode 0600
@@ -131,3 +134,55 @@ apply `{"action":"reconcile","run":"RUN_ID"}` for that run. Resume after
 all pending operations are reconciled. The daemon records admission and
 recovery state. The host controls the guest and the issuer controls the
 project lease.
+
+## Project dispatch
+
+The project operator approves plans with signed `POST /projects/{project}/ci/plans`.
+Set `execution_sha256` and `policy_sha256` to the `plan_sha256` and
+`policy_sha256` from the CI setup bundle's `ci.lock.json`. In `execution`,
+include the CI setup bundle approval digest as `approval`, the pinned
+`devcontainer` (repository, version, commit and platform), the `image` digest
+and `error_tail_limit`. Copy the platform and the image's digest suffix from
+the lock. For each command check, copy `check_id`, `version` and `argv`
+from the lock and set `kind` to `command`. The project plan digest binds
+this mapping, the full lock plan digest, and the bundle approval. A plan may
+list `optional_checks`. A profiled plan includes at least one required check.
+A request for such a plan includes every required check and can select any
+subset of its optional checks. Selection order fixes dispatch order within the
+request. Existing plans without execution profiles remain readable.
+
+Enroll a listener with signed operator `POST /projects/{project}/ci/listeners`.
+Use its daemon ID as `id`, its `npub` and lowercase hex `principal`, the
+issuer's `issuer_npub` and `issuer_principal`, and the daemon's `audience`,
+`generation`, `capacity` and `bindings`. Set `lease_seconds` from 1 to 900
+and `archive_retention_seconds` from 1 to 31,536,000. The 900-second ceiling
+comes from the daemon assignment contract. Increase the generation
+when changing enrollment or recovering the daemon. When the generation
+changes, outstanding leases from the previous generation count against
+capacity until they expire.
+
+The enrolled listener signs `POST /projects/{project}/ci/ready` with its
+`listener` ID and `generation` to pull one offer. The offer includes the
+frozen request, execution profile, `execution_sha256` and operation ID. The
+poll records listener availability for one minute. The issuer and listener sign the proposed
+assignment using the local listener's assignment format. Submit the signed
+assignment to `POST /projects/{project}/ci/claim` as the listener. A claim
+can lose a race or expire before acceptance. Only start work after project
+claim and daemon admission both succeed. The runner verifies the bundle
+approval, lock plan and policy digests, image and platform and the selected
+command projection before starting the guest. It also requires the selected
+check's timeout plus 10 seconds to fit in the remaining lease. The runner
+reads the timeout from the approved lock. Allow for time spent signing and
+claiming the offer when choosing a lease duration.
+
+Use signed listener `POST /projects/{project}/ci/update` with `run_id`,
+`generation` and `state` to record running, timeout, cancellation or
+infrastructure failure. Stop the guest before reporting termination. A
+listener can report termination for a superseded ticket request while its
+assignment is still valid. Operator cancellation keeps capacity reserved
+until the listener confirms the stop or the lease expires. An
+expired lease or retryable failure can produce a fresh run for the same
+operation, up to three attempts. The ticket's signed
+`GET /tasks/{ticket}/ci/requests/{request}/dispatch` shows current eligibility
+and per-check state. Passing status requires verified passes for the current
+request's required checks.

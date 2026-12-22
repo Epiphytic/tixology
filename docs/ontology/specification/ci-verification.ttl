@@ -601,3 +601,10 @@ tx:ticketArchiveCostProfile a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_ticket_archive_cost.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_cost.py> .
+
+tx:ticketCheckContract rdfs:comment "A profiled plan binds the execution lock, approved bundle and runtime profile. It requires at least one mandatory check. Requests must include all mandatory checks. Dispatch reports a pass only for the current open revision with verified passes for every required check." .
+
+tx:ticketCiState rdfs:comment "Enqueue checks in selection order. Match signed listener polls to operator enrollment and accept claims signed by both issuer and listener. Keep capacity reserved after operator cancellation until stop confirmation or lease expiry. Count previous generation leases until expiry. Retry eligible failures or expired leases under the same operation ID for up to three attempts. Report superseded requests, missing listeners and unmet checks separately." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0146_ticket_ci_dispatch.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/examples/ci_assignment_sign.rs> .

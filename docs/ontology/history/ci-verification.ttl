@@ -1148,3 +1148,23 @@ tx:archiveNativeSelectionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/qa/ticket_archive_access.py>,
         <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/qa/ticket_archive_policy.py>,
         <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/Makefile> .
+
+tx:history tx:includes tx:ticketCiDispatchChange .
+
+tx:ticketCiDispatchChange a tx:PullRequest ;
+    tx:number 678 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/678> ;
+    rdfs:label "feat(ci): dispatch frozen checks to signed project listeners" ;
+    tx:workItem "CI-08" ;
+    tx:follows tx:ticketCiStateChange ;
+    tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:ciListenerAdmission, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Separate offers from signed claims and keep operation identity across retries. Require confirmation or expiry before reusing cancelled capacity. Retain manual control of unassigned attempts. Limit each listener to one project because assignment sequences are project scoped. Record the merges of PRs 676 and 677." ;
+    tx:verification "Nine daemon listener tests passed. Signed qa/ticket_ci_hosts.py exercises covered lease loss, cancellation confirmation and rejection of profiles with only optional checks. Eight concurrent replays took 0.530 seconds on SQLite and 0.047 seconds on local workerd. Approval and submission of the 32-check plan took 0.378 and 0.071 seconds respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/678>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/crates/agentd/src/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/crates/agentd/tests/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/migrations/0146_ticket_ci_dispatch.sql>,
+        <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/qa/ticket_ci_hosts.py> .

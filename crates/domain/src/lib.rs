@@ -330,6 +330,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0143_ticket_archive_quarantine.sql"),
     include_str!("../../../migrations/0144_retained_review_disposition.sql"),
     include_str!("../../../migrations/0145_ticket_ci.sql"),
+    include_str!("../../../migrations/0146_ticket_ci_dispatch.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -938,6 +939,13 @@ fn dispatch_route(
         ("POST", ["ci", "plans"]) if req.route == path => {
             return operation
                 .approve_ci_plan()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["ci", action @ ("listeners" | "ready" | "claim" | "update")])
+            if req.route == path =>
+        {
+            return operation
+                .ci_dispatch_action(action)
                 .map(|body| Reply { status: 200, body });
         }
         (_, ["tasks", id, "ci", rest @ ..]) => {
