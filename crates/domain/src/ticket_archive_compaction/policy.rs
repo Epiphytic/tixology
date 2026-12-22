@@ -114,7 +114,7 @@ impl Operation<'_> {
                     ));
                 }
                 query(self.db,
-                    "UPDATE ticket_archive_compaction SET approved_by=?1,approved_grants=?2,approved_at=?3,
+                    "UPDATE ticket_archive_compaction SET revision=revision+1,approved_by=?1,approved_grants=?2,approved_at=?3,
                      approved_until=?4,paused=1,pending='[]',batch_until=0 WHERE singleton=1",
                     &[principal.clone(),grant_ids,json!(now),json!(input.expires_at)],
                 )?;

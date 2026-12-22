@@ -140,7 +140,10 @@ def exercise_compaction_approval(host, signer):
             call("POST", route + "/approve", approval, expect=403)
             call("POST", route + "/approve", {**approval, "acknowledge_eviction": False}, actor=3, expect=400)
             call("POST", route + "/approve", {**approval, "expires_at": expiry + 1}, actor=3, expect=400)
-            assert call("POST", route + "/approve", approval, actor=3)["paused"]
+            approved = call("POST", route + "/approve", approval, actor=3)
+            assert approved["paused"]
+            call("POST", route + "/resume", pending, expect=409)
+            pending = {"revision": approved["revision"]}
             assert not call("POST", route + "/resume", pending)["paused"]
             assert call("POST", route + "/pause", pending)["paused"]
             assert not call("POST", route + "/resume", pending)["paused"]

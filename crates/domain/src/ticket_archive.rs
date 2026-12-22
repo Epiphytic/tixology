@@ -950,20 +950,26 @@ mod tests {
             .unwrap();
         assert!(commit_candidate(&db, 361, first.id, &first_ref).is_err());
         assert!(reserve(400).is_none()); // Duplicate or early alarm cannot retry upload
-        let second = reserve(420).unwrap();
+        assert!(reserve(420).is_none()); // In-flight reservations are never overwritten
+        let second = reserve(480).unwrap();
         assert_eq!(second.candidates.len(), 1);
         assert_eq!(second.candidates[0].task_id, "second");
-        assert!(commit_candidate(&db, 421, first.id, &first_ref).is_err());
+        assert!(commit_candidate(&db, 481, first.id, &first_ref).is_err());
         let second_ref = reference(&second.candidates[0]);
-        db.0.execute_batch("UPDATE grants SET revoked_at=421 WHERE id='a-task';")
+        db.0.execute_batch("INSERT INTO projected_grant_parents VALUES ('a-task','lost-root');")
             .unwrap();
-        assert!(commit_candidate(&db, 421, second.id, &second_ref).is_err());
+        assert!(commit_candidate(&db, 481, second.id, &second_ref).is_err());
+        db.0.execute_batch("DELETE FROM projected_grant_parents;")
+            .unwrap();
+        db.0.execute_batch("UPDATE grants SET revoked_at=481 WHERE id='a-task';")
+            .unwrap();
+        assert!(commit_candidate(&db, 481, second.id, &second_ref).is_err());
         db.0.execute_batch("UPDATE grants SET revoked_at=NULL WHERE id='a-task';")
             .unwrap();
         assert!(
             commit_candidate(
                 &db,
-                421,
+                481,
                 second.id,
                 &ColdTicketDocument {
                     key_version: 2,
@@ -973,10 +979,10 @@ mod tests {
             .is_err()
         );
         db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
-        commit_candidate(&db, 421, second.id, &second_ref).unwrap();
+        commit_candidate(&db, 481, second.id, &second_ref).unwrap();
         db.0.execute_batch("COMMIT;").unwrap();
-        assert!(commit_candidate(&db, 422, second.id, &second_ref).is_err());
-        assert_eq!(next_deadline(&db, 421).unwrap(), Some(86400));
+        assert!(commit_candidate(&db, 482, second.id, &second_ref).is_err());
+        assert_eq!(next_deadline(&db, 481).unwrap(), Some(86400));
         assert!(reserve(86399).is_none());
         assert_eq!(reserve(86400).unwrap().candidates[0].task_id, "first");
 

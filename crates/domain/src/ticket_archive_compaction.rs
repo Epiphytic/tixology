@@ -94,6 +94,7 @@ fn roots_live(
          AND recipient = ?2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?3)
          AND NOT EXISTS (SELECT 1 FROM revoked_keys WHERE principal = ?2)
          AND parent_id IS NULL AND delegable = 1 AND coalesce(deployment_depth, depth) = 1
+         AND NOT EXISTS (SELECT 1 FROM projected_grant_parents p WHERE p.grant_id = grants.id)
          AND ((branch = '/task/' AND (actions & 7) = 7)
               OR (branch = '/spec/' AND (actions & 3) = 3)
               OR (branch = '/history/' AND (actions & 9) = 9))",
@@ -238,10 +239,10 @@ pub fn reserve_batch(
     let (day, mut items, mut bytes) = usage(db, now)?;
     let byte_limit = settings
         .max_batch_bytes
-        .min(settings.max_daily_bytes - bytes);
+        .min(settings.max_daily_bytes.saturating_sub(bytes).max(0));
     let item_limit = settings
         .max_batch_items
-        .min(settings.max_daily_items - items) as usize;
+        .min(settings.max_daily_items.saturating_sub(items).max(0)) as usize;
     let cursor = config["cursor"].as_str().ok_or_else(changed)?;
     let upper = format!("{}0", &policy.scope[..policy.scope.len() - 1]);
     let lower = cursor.max(&policy.scope);
@@ -313,7 +314,12 @@ pub fn reserve_batch(
     }
     // If the remaining daily charge cannot fit the next document, keep
     // its cursor position and retry no earlier than the next UTC day.
-    let mut next = now.saturating_add(policy.interval_seconds.max(60));
+    let interval = if pending.is_empty() {
+        60
+    } else {
+        BATCH_LIFETIME
+    };
+    let mut next = now.saturating_add(policy.interval_seconds.max(interval));
     if scanned < rows.len().min(scan_limit)
         && candidates.len() < item_limit
         && byte_limit < settings.max_batch_bytes
