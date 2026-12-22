@@ -23,6 +23,7 @@ import stop_supervisor
 from activity import begin_host
 from codex_preflight import native_launch_fds, require_bound_claim_read, signing_preflight, worker_command
 from codex_release_launch import (
+    PendingHookReview,
     REFERENCE, apply_worker_selection, codex_home, public_scope, release_registry, select_launch,
 )
 from command_activity import Capture as CommandCapture, enabled as capture_commands
@@ -285,11 +286,14 @@ def verify_enrolled_signer(binary, expected):
         actual = subprocess.check_output([binary, "pubkey"], text=True, **options).strip()
         if actual != expected:
             raise ValueError("signing session differs from the enrolled signer")
-        binding = os.environ.get("TIXOLOGY_TURN_BINDING")
-        read = ["read", read_binding(Path(binding))["ticket"]] if binding else ["ready"]
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("the enrolled signing session is unavailable") from error
+    binding = os.environ.get("TIXOLOGY_TURN_BINDING")
+    read = ["read", read_binding(Path(binding))["ticket"]] if binding else ["ready"]
+    try:
         subprocess.run([binary, *read], stdout=subprocess.DEVNULL, check=True, **options)
     except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError("cannot verify the enrolled signer in this signing session") from error
+        raise ValueError("signed readiness or assignment read failed for the enrolled signer") from error
 
 
 def main(arguments):
@@ -376,11 +380,12 @@ def main(arguments):
     host_name = Path(host[0]).name
     if options.loop and host_name != "codex":
         require_managed_launch(host)
-    def candidate(command, env, *, fresh=True):
+    def candidate(command, env, *, fresh=True, pool_admission=False):
         return select_launch(
             command, env, lambda: public_scope(binary, env, options.expected_signer),
             allow_fresh=fresh and not env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"),
-            managed_worker=supervised and pool_rollout.GENERATION in env,
+            managed_worker=pool_admission or (supervised and pool_rollout.GENERATION in env),
+            pool_admission=pool_admission,
         )
 
     if supervised:
@@ -400,12 +405,19 @@ def main(arguments):
                 release_registry().cancel(pending.home, pending.selection.reference)
             pending = None
 
-        def preflight():
+        def preflight(*, admission=False):
             nonlocal pending
             discard_pending()
-            pending = candidate(host, os.environ, fresh=not (
-                options.recover_review_handoff or options.resume_stop_once or options.reconcile_stop
-            ))
+            fresh = not (options.recover_review_handoff or options.resume_stop_once or options.reconcile_stop)
+            pool_admission = admission and fresh and (options.managed_pool or pool_rollout.managed(options.loop))
+            if pool_admission and options.expected_signer is not None:
+                verify_enrolled_signer(binary, options.expected_signer)
+            try:
+                pending = candidate(host, os.environ, fresh=fresh, pool_admission=pool_admission)
+            except PendingHookReview:
+                if options.expected_signer is None:
+                    raise ValueError("native hook review wait requires an enrolled signer") from None
+                raise
             signing_preflight(binary, pending.command, worker_hooks=True,
                               expected_signer=options.expected_signer, release=pending.selection)
 
@@ -448,7 +460,8 @@ def main(arguments):
 
         try:
             return serve(binary, options.loop, options.max_tickets, preflight, launch_ticket,
-                         options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop, protocols)
+                         options.recover_review_handoff, options.resume_stop_once, options.reconcile_stop, protocols,
+                         admission_preflight=lambda: preflight(admission=True))
         finally:
             discard_pending()
     if options.loop:

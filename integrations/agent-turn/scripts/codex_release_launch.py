@@ -37,6 +37,10 @@ class Launch:
     flags: tuple = ()
 
 
+class PendingHookReview(ValueError):
+    """Native Codex reports unreviewed hooks for the verified staged alias."""
+
+
 def codex_home(env):
     return Path(env.get("CODEX_HOME") or Path(env.get("HOME", str(Path.home()))) / ".codex").resolve()
 
@@ -139,7 +143,7 @@ def public_scope(binary, env, expected=None):
     return {"origin": origin, "project": project, "signer": signer, "workspace": str(Path.cwd().resolve())}
 
 
-def trusted_hooks(result, cwd, selection):
+def trusted_hooks(result, cwd, selection, *, pending_review=False):
     [entry] = result["data"]
     if Path(entry["cwd"]).resolve() != cwd or entry["errors"]:
         return False
@@ -151,18 +155,23 @@ def trusted_hooks(result, cwd, selection):
     manifest = json.loads(expected_path.read_bytes())["hooks"]
     expected = Counter({event.lower(): sum(len(group["hooks"]) for group in groups)
                         for event, groups in manifest.items()})
-    return (bool(hooks) and Counter(hook["eventName"].lower() for hook in hooks) == expected
-            and all(hook["source"] == "plugin" and hook["enabled"] is True
-                    and hook["trustStatus"] == "trusted"
-                    and Path(hook["sourcePath"]).resolve(strict=True) == expected_path for hook in hooks))
+    if (not hooks or Counter(hook["eventName"].lower() for hook in hooks) != expected
+            or any(hook["source"] != "plugin" or hook["enabled"] is not True
+                   or Path(hook["sourcePath"]).resolve(strict=True) != expected_path for hook in hooks)):
+        return False
+    statuses = {hook["trustStatus"] for hook in hooks}
+    if pending_review and "untrusted" in statuses and statuses <= {"trusted", "untrusted"}:
+        raise PendingHookReview(f"{selection.plugin_id} is pending native hook review")
+    return statuses == {"trusted"}
 
 
-def review_native(command, env, scope, selection, *, hold_options=()):
+def review_native(command, env, scope, selection, *, hold_options=(), pending_review=False):
     """Read native hook trust before startup. Never initialize a thread or write config."""
     cwd = Path(scope["workspace"])
     args = [command[0], *hold_options, *selection.options, "app-server", "--listen", "stdio://"]
     with native_rpc(args, env, cwd) as exchange:
-        return trusted_hooks(exchange("hooks/list", {"cwds": [str(cwd)]}, 2), cwd, selection)
+        return trusted_hooks(exchange("hooks/list", {"cwds": [str(cwd)]}, 2), cwd, selection,
+                             pending_review=pending_review)
 
 
 @contextmanager
@@ -241,7 +250,7 @@ def marketplace_guard(home):
 
 
 def select_launch(command, env, scope, *, registry=None, version=running_version,
-                  review=review_native, allow_fresh=True, managed_worker=False):
+                  review=review_native, allow_fresh=True, managed_worker=False, pool_admission=False):
     child_env = {key: value for key, value in env.items() if key not in (REFERENCE, HOOK_SOURCE, WORKSPACE, PREVIOUS)}
     pin = child_env.pop("TIXOLOGY_CODEX_RELEASE_PIN", None)
     if Path(command[0]).name != "codex":
@@ -304,12 +313,17 @@ def select_launch(command, env, scope, *, registry=None, version=running_version
             reviewed = Launch([command[0], *flags, *command[1:]],
                               {**child_env, HOST_VERSION: host_version, "PYTHONDONTWRITEBYTECODE": "1"},
                               home, selection, flags)
-            if not review(command, reviewed.env, scope, selection, hold_options=hold_options):
+            probe_options = {"hold_options": hold_options}
+            if pool_admission and not exact and selection.pending:
+                probe_options["pending_review"] = True
+            if not review(command, reviewed.env, scope, selection, **probe_options):
                 raise ValueError(f"{selection.plugin_id} hooks are not trusted for this workspace")
             break
         except (OSError, ValueError, KeyError, AttributeError, TypeError, subprocess.SubprocessError) as error:
             if selection is not None:
                 registry.cancel(home, selection.reference)
+            if pool_admission:
+                raise
             if pin is not None:
                 raise ValueError(f"hold pinned Codex launch: {error}") from None
             if follow:
