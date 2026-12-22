@@ -1434,6 +1434,8 @@ tx:protectTicketArchiveReference a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/migrations/0137_ticket_archive_documents.sql>,
         <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/crates/domain/src/ticket_archive_document.rs> .
 
+tx:history tx:includes tx:ticketArchiveEligibilityChange .
+
 tx:ticketArchiveEligibilityChange a tx:PullRequest ;
     rdfs:label "feat(archive): index replay references and recheck eligibility before compaction" ;
     tx:number 632 ; tx:state "open" ;
