@@ -228,3 +228,29 @@ for that version. The native HTTP host returns 503 for new receipts until
 a CI archive storage adapter is available. The shared SQLite transaction
 is exercised with an authenticated local fixture. Run the Worker qualification
 with `PYTHONDONTWRITEBYTECODE=1 uv run --no-project qa/ticket_ci_receipts.py`.
+
+## Host-side PR review launch
+
+The host supervisor invokes `tixology_agentd::ci_review::run` with the
+already reserved listener assignment, approved account and executable pins,
+frozen request, exact diff bytes, and preapproved public test evidence for
+the same head and tree. Use `render_prompt` before freezing the check to
+compute the exact prompt bytes and digest. The credential is retrieved by
+the supervisor from the pinned reviewer's native Claude credential custody
+and supplied only to the native CLI process.
+
+Use an owned 0700 directory for the durable attempt journal. The live
+callback checks the exact persisted listener reservation with
+`ci_listener::reservation_is_current` and checks the issuer's authorization
+and exact current PR base and head. The callback reports cancellation or
+staleness immediately. The launcher keeps an attempt marker and a run
+marker so retries require a new attempt number and run ID, even after a
+host restart.
+
+Claude runs with tools and inherited configuration disabled, in a private
+empty working directory. Only the rendered prompt, including the diff data
+and public test evidence, goes on stdin. The launcher emits the verified
+native model and the bounded public decision to the supervisor after
+checking the session and terminal result. The supervisor controls archive
+and receipt publication. Antigravity stays unavailable until its effective
+Neon model can be independently verified from the native run.
