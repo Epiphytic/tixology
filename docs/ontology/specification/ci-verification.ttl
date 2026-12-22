@@ -318,6 +318,9 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "The memory conformance scan checks SQLite write-ahead logs before database files so the final scan includes checkpointed pages. Exercise file removal and redaction checks in the unit suite without launching a host." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_memory.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_memory.py> ;
     rdfs:comment "Run signed ticket archive policy and access checks on both conformance hosts. Require exactly one host selection. Bare --native selects the default SQLite server, --native PATH selects a specific executable and --worker selects local workerd." ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveAccess ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_policy.py>,
