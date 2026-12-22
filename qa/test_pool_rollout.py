@@ -67,6 +67,8 @@ class AdmissionRecoveryTests(unittest.TestCase):
             loop.mkdir(parents=True, mode=0o700)
             broker = Mock()
             with patch.object(roll, "broker_run", broker):
+                with self.assertRaisesRegex(ValueError, "managed build-pool or native-pool"):
+                    roll.run_session(Path(tmp).resolve(), sys.executable, ["launch"])
                 with patch.dict(os.environ, {"TIXOLOGY_SESSION_SOCKET": "/fixture"}):
                     with self.assertRaisesRegex(ValueError, "outside any signing session"):
                         roll.run_session(loop, sys.executable, ["launch"])
@@ -74,6 +76,14 @@ class AdmissionRecoveryTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "reconcile the retained"):
                     roll.run_session(loop, sys.executable, ["launch"])
                 (loop / ".pool-claiming").unlink()
+                retained = loop / "claim-retained"
+                retained.mkdir()
+                binding = retained / "binding.json"
+                binding.touch()
+                with self.assertRaisesRegex(ValueError, "reconcile the retained"):
+                    roll.run_session(loop, sys.executable, ["launch"])
+                binding.unlink()
+                retained.rmdir()
                 broker.assert_not_called()
             roll.request(loop, "immediate")
             launch = Mock()
@@ -180,6 +190,12 @@ class AdmissionRecoveryTests(unittest.TestCase):
                 cmd.return_value["outcome"] = "unassigned"
                 with self.assertRaisesRegex(ValueError, "own first attempt"):
                     roll.recover_admission(loop, "tix", expected_run="missing")
+                roll.write(loop, ".pool-claiming", ["g", 2])
+                roll.write(loop, ".pool-admission-operation", {**record, "count": 2, "run": "fixture"})
+                with self.assertRaisesRegex(ValueError, "own first attempt"):
+                    roll.recover_admission(loop, "tix", expected_run="fixture")
+                roll.write(loop, ".pool-claiming", ["g", 1])
+                roll.write(loop, ".pool-admission-operation", record)
                 with patch.object(roll, "public_scope", return_value={**scope, "signer": "c"*64}):
                     with self.assertRaisesRegex(ValueError, "original signer"):
                         roll.recover_admission(loop, "tix")
