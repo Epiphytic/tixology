@@ -1,4 +1,7 @@
+use sha2::{Digest, Sha256};
 use worker::{Bucket, Conditional};
+
+use crate::ci_log::{LogError, LogStore, RunScope};
 
 use super::{
     ArchiveError, ArchiveKeyRing, ArchiveKeys, ArchiveRecord, MAX_PAYLOAD, OVERHEAD,
@@ -48,15 +51,7 @@ impl<'a> ArchiveBucket<'a> {
             BucketKeys::Single(keys) => keys.seal(record, bytes)?,
             BucketKeys::Ring(keys) => keys.seal(record, bytes)?,
         };
-        self.bucket
-            .put(&reference.key, envelope)
-            .only_if(Conditional {
-                etag_does_not_match: Some("*".into()),
-                ..Default::default()
-            })
-            .execute()
-            .await
-            .map_err(|_| ArchiveError::Storage)?;
+        put_envelope(self.bucket, &reference.key, envelope).await?;
         if self.read(record, &reference).await? != bytes {
             return Err(ArchiveError::Integrity);
         }
@@ -76,22 +71,123 @@ impl<'a> ArchiveBucket<'a> {
         if keys.object_reference(&binding) != *reference {
             return Err(ArchiveError::Integrity);
         }
-        let object = self
-            .bucket
-            .get(&reference.key)
-            .execute()
-            .await
-            .map_err(|_| ArchiveError::Storage)?
-            .ok_or(ArchiveError::Missing)?;
-        if !(OVERHEAD as u64..=(MAX_PAYLOAD + OVERHEAD) as u64).contains(&object.size()) {
-            return Err(ArchiveError::Integrity);
-        }
-        let envelope = object
-            .body()
-            .ok_or(ArchiveError::Missing)?
-            .bytes()
-            .await
-            .map_err(|_| ArchiveError::Storage)?;
+        let envelope = read_envelope(self.bucket, &reference.key, MAX_PAYLOAD + OVERHEAD).await?;
         keys.open(record, reference, &envelope)
     }
+}
+
+/// A dedicated prefix makes abandoned objects discoverable after a process
+/// crash. Policy and run ownership come from the trusted run record.
+pub struct RunLogBucket<'a> {
+    bucket: &'a Bucket,
+    scope: RunScope,
+    prefix: String,
+}
+
+impl<'a> RunLogBucket<'a> {
+    pub fn new(bucket: &'a Bucket, scope: RunScope) -> Result<Self, ArchiveError> {
+        let digest = Sha256::digest(scope.binding()?);
+        Ok(Self {
+            bucket,
+            scope,
+            prefix: format!("ci-logs/v1/{}/", hex::encode(digest)),
+        })
+    }
+
+    fn key(&self, key: &str) -> Result<String, ArchiveError> {
+        let valid = key.strip_prefix("v1/").is_some_and(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        });
+        if !valid {
+            return Err(ArchiveError::Invalid);
+        }
+        Ok(format!("{}{key}", self.prefix))
+    }
+
+    /// Call while holding exclusive ownership of an abandoned scope after
+    /// checking that its run has no retained manifest. Each page starts at
+    /// the beginning because an earlier page has already been deleted.
+    pub async fn cleanup_abandoned(
+        &self,
+        authorized: impl FnOnce(&RunScope) -> bool,
+    ) -> Result<(), LogError> {
+        if !authorized(&self.scope) {
+            return Err(LogError::Denied);
+        }
+        loop {
+            let page = self
+                .bucket
+                .list()
+                .prefix(&self.prefix)
+                .limit(100)
+                .execute()
+                .await
+                .map_err(|_| ArchiveError::Storage)?;
+            let objects = page.objects();
+            if objects.is_empty() && page.truncated() {
+                return Err(ArchiveError::Storage.into());
+            }
+            for object in objects {
+                let full_key = object.key();
+                let key = full_key
+                    .strip_prefix(&self.prefix)
+                    .ok_or(ArchiveError::Integrity)?;
+                self.delete(key).await?;
+            }
+            if !page.truncated() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+impl LogStore for RunLogBucket<'_> {
+    async fn put_if_absent(&self, key: &str, envelope: Vec<u8>) -> Result<(), ArchiveError> {
+        put_envelope(self.bucket, &self.key(key)?, envelope).await
+    }
+
+    async fn get(&self, key: &str, limit: usize) -> Result<Vec<u8>, ArchiveError> {
+        read_envelope(self.bucket, &self.key(key)?, limit).await
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), ArchiveError> {
+        self.bucket
+            .delete(self.key(key)?)
+            .await
+            .map_err(|_| ArchiveError::Storage)
+    }
+}
+
+async fn put_envelope(bucket: &Bucket, key: &str, envelope: Vec<u8>) -> Result<(), ArchiveError> {
+    bucket
+        .put(key, envelope)
+        .only_if(Conditional {
+            etag_does_not_match: Some("*".into()),
+            ..Default::default()
+        })
+        .execute()
+        .await
+        .map_err(|_| ArchiveError::Storage)?;
+    Ok(())
+}
+
+async fn read_envelope(bucket: &Bucket, key: &str, limit: usize) -> Result<Vec<u8>, ArchiveError> {
+    let object = bucket
+        .get(key)
+        .execute()
+        .await
+        .map_err(|_| ArchiveError::Storage)?
+        .ok_or(ArchiveError::Missing)?;
+    if !(OVERHEAD as u64..=limit as u64).contains(&object.size()) {
+        return Err(ArchiveError::Integrity);
+    }
+    object
+        .body()
+        .ok_or(ArchiveError::Missing)?
+        .bytes()
+        .await
+        .map_err(|_| ArchiveError::Storage)
 }

@@ -642,3 +642,18 @@ tx:ticketCiState a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0145_ticket_ci.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_hosts.py> .
+
+tx:ticketArchiveObjects rdfs:seeAlso tx:ciLogArchive ;
+    rdfs:comment "CI archives store encrypted log chunks and an ordered manifest outside the task document." .
+
+tx:ticketCheckContract rdfs:comment "Keep up to the configured number of error lines per stream, ten by default. Apply the limit again across the run in archive order and fit the JSON array including escapes into the remaining signed payload budget." .
+
+tx:ciLogArchive a tx:Capability ;
+    rdfs:label "Archive and verify scoped CI logs" ;
+    tx:partOf tx:ticketArchiveObjects ;
+    rdfs:seeAlso tx:ticketCheckContract ;
+    rdfs:comment "Redact supplied secret literals across input boundaries before storing output, tool and diagnostic streams. Bind the manifest to project, task revision, run, attempt, policy and retention deadline. Require caller authorization and unexpired retention before retrieval. Complete verification requires the completion marker and successful validation of every ordered chunk. Receipt admission remains separate." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/r2.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/examples/workerd_archive.rs> .
