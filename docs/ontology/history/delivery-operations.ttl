@@ -4554,7 +4554,9 @@ tx:history tx:includes tx:codexCurrentReleaseChange .
 
 tx:codexCurrentReleaseChange a tx:PullRequest ;
     rdfs:label "fix(codex): mirror verified releases at current and qualify Codex 0.179.0" ;
-    tx:number 629 ; tx:state "open" ;
+    tx:number 629 ; tx:state "merged" ;
+    tx:mergeCommit commit:0fffb3deb0f66ae4d533a684105f3068fa9601ff ;
+    tx:mergedAt "2026-12-22T00:43:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/629> ;
     tx:follows tx:codexPoolLaunchContinuityChange, tx:phaseRelease1481 ;
     tx:affects tx:codexManagedReleaseRetention, tx:codexManagedReleaseLaunch, tx:codexStablePluginStaging, tx:codexRetainedUpgradeQualification, tx:codexPluginReleaseSelectionQualification, tx:repositoryOntologies ;

@@ -523,6 +523,11 @@ impl DurableObject for Project {
             return probe::run(&self.storage, &sql);
         }
         #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "POST" && input.route == "/_archive-projection-probe" {
+            let bucket = self.env.bucket("ARCHIVE_PROJECTION_FIXTURE")?;
+            return probe::archive_projection(&self.storage, &sql, &bucket).await;
+        }
+        #[cfg(feature = "storage-probe")]
         let fail_alarm = input.fail_alarm;
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "GET" && input.route == "/_watch-instance" {

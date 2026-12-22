@@ -40,9 +40,14 @@ never-read classification. A missing or ambiguous historical timestamp
 excludes the ticket until a conservative baseline or reliable timestamp
 can be established.
 
-A successful authorized foreground ticket detail read qualifies. List and
-search summaries, dependency traversal, export, delivery, and scheduled
-scans do not qualify. Persist one minute of conservative coverage before
+An authorized detail read with the exact signed query
+`GET /nodes/{id}?access=foreground` qualifies. The CLI adds it for terminal
+output or when the caller passes `tix read ID --record-access`. Plain GETs,
+redirected CLI output without the flag, dashboards, list and search
+summaries, dependency traversal, export, delivery and scheduled scans do
+not qualify. Nostr and DPoP proofs authenticate this query. Bearer and workload
+identity requests receive the usual detail without recording access.
+Older hosts serve the same detail and ignore the opt-in. Persist one minute of conservative coverage before
 returning a payload when prior coverage has elapsed. Reuse a valid
 coverage interval without a write. Reopen and completion transitions use
 the existing domain transaction and invalidate any in-flight source
@@ -140,24 +145,34 @@ The native maintenance timer and the Durable Object alarm use the same
 archive deadline and batch logic. Clamp the worker alarm deadline to
 the next second, run one due batch, and rearm from the committed next
 deadline. An overdue callback cannot loop through missed intervals.
-No access coverage is recorded by this phase. A completion-time match
-is only a threshold match, and every scanned row remains excluded
-from eviction until authoritative coverage and retention checks exist.
-Before enabling those checks, verify indexed per-row retention lookups,
-including RDF pins on task revision context. The cold pointer must
+Migration 136 stores access coverage under the current policy generation.
+Reconfiguration or revocation makes old coverage unknown. Completed
+tickets without coverage in this generation remain excluded. A first
+qualifying read establishes a conservative baseline through one minute
+from server time. Unknown completion remains excluded even after a read.
+Native SQLite takes its writer lock before reading details that request
+coverage. Both hosts record the coverage in the same transaction as the
+successful read and perform no per-read replay insertion. Previews retain
+explicit holds, residual leases, unresolved detached work, detached
+receipts, workflow and lifecycle evidence and mapped RDF claim pins.
+The report labels remaining candidates `candidates_pending_replay_check`.
+A final swap must verify payload readers and replay dependencies, including
+transition and attempt receipts, claim history, finding capture, phase plan
+receipts and handoff responses. Missing replay evidence blocks eviction. The cold pointer must
 preserve the logical node version and the FTS, agent context, knowledge
 search, duplicate signals and claims derived from the hot projection.
 
 ## Operator interface
 
 The project-scoped endpoints are `GET /archive/policy`,
-`PUT /archive/policy`, `GET /archive/preview`, and
-`POST /archive/{approve,pause,resume,revoke}`. Send `scope` when
+`PUT /archive/policy`, `GET /archive/preview`,
+`PUT /archive/holds/{id}`, and `POST /archive/{approve,pause,resume,revoke}`. Send `scope` when
 configuring and optionally `inactivity_seconds`, `interval_seconds`
 and `batch_size`. Approval requires the generation returned by
 configuration and an absolute Unix-seconds `expires_at`. Pause, resume
-and revoke use an empty JSON object. Preview reports completion-time
-exclusions only. A scheduled preview stores its report, cursor checkpoint
+and revoke use an empty JSON object. Set or release a scoped hold with
+`{"held": true}` or `{"held": false}`. Previews report candidates pending replay checks and
+exclusions, including unknown access, recent access and retention. A scheduled preview stores its report, cursor checkpoint
 and next deadline separately in the same transaction.
 
 The focused domain tests use 512 SQLite task rows, including 65 closed

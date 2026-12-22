@@ -124,10 +124,15 @@ fn ux_phase_queue_refuses_every_explicit_status() {
 fn read_help_get_is_a_visible_alias_for_the_same_command() {
     for name in ["read", "show", "get"] {
         let options = Options::try_parse_from(["tix", name, "ticket-1"]).unwrap();
-        assert!(matches!(options.command, Command::Read { id } if id == "ticket-1"));
+        assert!(matches!(options.command, Command::Read { id, .. } if id == "ticket-1"));
     }
     let help = Options::try_parse_from(["tix", "--help"]).err().unwrap();
     assert!(help.to_string().contains("[aliases: show, get]"));
+}
+
+#[test]
+fn read_accepts_explicit_foreground_access_with_redirected_output() {
+    assert!(Options::try_parse_from(["tix", "read", "ticket-1", "--record-access"]).is_ok());
 }
 
 #[test]

@@ -649,8 +649,15 @@ produce draft JSON. Use tix add to create a task."#)]
     ///
     /// Use tix comments ID to read comments and recorded turn updates.
     /// Task acceptance criteria are under .document.acceptance_criteria.
+    /// Terminal output records foreground archive access when supported.
+    /// Pipes and redirected output record it only with --record-access.
     #[command(visible_aliases = ["show", "get"])]
-    Read { id: String },
+    Read {
+        id: String,
+        /// Record this foreground access even when stdout is redirected
+        #[arg(long)]
+        record_access: bool,
+    },
     /// Attach or list references owned by a record
     #[command(subcommand)]
     Reference(claim_commands::ReferenceCommand),
@@ -1432,9 +1439,12 @@ impl Command {
                 format!("/exports/{format}"),
                 Some(read_json(&file)?),
             ),
-            Self::Read { id } => {
+            Self::Read { id, record_access } => {
                 validate_id(&id)?;
-                claim_commands::pages::node_request(&id)
+                claim_commands::pages::detail_request(
+                    &id,
+                    record_access || io::stdout().is_terminal(),
+                )
             }
             Self::Delegate { file } => {
                 Request::new(Method::POST, "/grants", Some(read_json(&file)?))
@@ -2950,9 +2960,9 @@ fn run(
         Command::Priority(args) => {
             return task_commands::priority(args, &origin, &project, &credentials);
         }
-        Command::Read { id } => {
+        Command::Read { id, record_access } => {
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)
-                .read(&id);
+                .read(&id, record_access || io::stdout().is_terminal());
         }
         Command::Phase(PhaseCommand::Status { id }) => {
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)

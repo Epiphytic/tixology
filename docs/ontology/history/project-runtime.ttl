@@ -1409,3 +1409,27 @@ tx:previewBeforeTicketEviction a tx:Decision ;
     rdfs:comment "Completion time cannot establish inactivity when access and retention evidence is missing. Exclude these rows and keep the storage adapter separate until document consumers, trigger effects, authorization and rollback are qualified." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1954129a57a7ee83e87541cf4b1679d7afbd275a/docs/automatic-ticket-archive.md#first-implementation-phase>,
         <https://github.com/Epiphytic/tixology/blob/1954129a57a7ee83e87541cf4b1679d7afbd275a/crates/ticket-archive/README.md> .
+
+tx:history tx:includes tx:ticketArchiveProjectionChange .
+
+tx:ticketArchiveProjectionChange a tx:PullRequest ;
+    rdfs:label "feat(archive): track qualifying reads and verify reversible ticket projection" ;
+    tx:number 630 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/630> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:serverArchivePreviewChange ;
+    tx:affects tx:runtime, tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:repositoryOntologies ;
+    rdfs:comment "Add authenticated foreground coverage, scoped holds and indexed retention checks. Extend all four rewind fixtures through 0137. Qualify atomic projection and restore with a separate local storage probe. Keep the production scheduler in preview mode. Reconcile the merge of PR 628." ;
+    tx:verification "Signed policy retry and access tests passed on native SQLite and local workerd. The local R2 fixture projected 6,336 document bytes to 170 and restored the exact original. Six archive domain tests, 16 schema tests and Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/qa/ticket_archive_access.py>,
+        <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/qa/ticket_archive_projection.py>,
+        <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/Makefile> .
+
+tx:protectTicketArchiveReference a tx:Decision ;
+    rdfs:label "Keep the verified object reference until exact restoration" ;
+    tx:recordedIn tx:ticketArchiveProjectionChange ;
+    tx:affects tx:ticketArchiveProjection ;
+    rdfs:comment "Splitting a projection or restore across independent writes could strand the ticket without its payload or reference. Use single-statement swaps and protect the reference from ordinary deletion, replacement and update." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/migrations/0137_ticket_archive_documents.sql>,
+        <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/crates/domain/src/ticket_archive_document.rs> .

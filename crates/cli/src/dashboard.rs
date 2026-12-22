@@ -410,7 +410,10 @@ fn read_url(request: &Request, origin: &str, project: &str) -> Result<url::Url> 
         ("GET", ["watch"]) | ("POST", ["exports", "jsonld"]) => true,
         _ => false,
     };
-    if !allowed || !tixology::is_read_only(request.method.as_str(), &request.route) {
+    if !allowed
+        || !tixology::is_read_only(request.method.as_str(), &request.route)
+        || tixology::is_foreground_node_detail(request.method.as_str(), &request.route)
+    {
         return Err(input_error(
             "dashboard requires an allowed read-only request",
         ));
@@ -528,6 +531,7 @@ mod tests {
     #[test]
     fn the_dashboard_transport_excludes_unrelated_read_endpoints() {
         for route in [
+            "/nodes/t?access=foreground",
             "/tasks/t/context",
             "/history/t",
             "/proposals",
