@@ -62,9 +62,16 @@ Hash exact stored manifest bytes. The manifest binds the run ID, ordered chunk
 digests, lengths and completion marker. Verify the manifest and every chunk
 before accepting success. Apply project retention and access policy on reads.
 Store the signed metadata, bounded summary and archive reference on the run.
-Use the last 10 redacted error lines by default, configurable from 0 to 20.
-Set truncated when dropping or shortening lines to fit the configured or byte
-limits. Never truncate identity fields or verdicts. Fail closed on overflow.
+Keep the last 10 redacted error lines per log stream in the archive summary
+by default, configurable from 0 to 20. For the signed receipt, combine the
+retained lines in archive order and apply the configured limit once across
+the whole run. Also limit the canonical JSON array to the bytes remaining
+after accounting for every other field in the 8192-byte signed payload.
+Count the array brackets, string quotes, separators, and escapes. Set
+truncated when dropping or shortening lines to fit either limit. Never
+truncate identity fields or verdicts. Fail closed if the remaining budget
+cannot hold an empty array or if the complete payload still exceeds its
+limit.
 
 ## Signed bytes
 

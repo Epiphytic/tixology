@@ -153,6 +153,39 @@ impl Line {
     }
 }
 
+impl LogSummary {
+    /// Select the run-wide signed receipt tail in archive order. The budget
+    /// is what remains for the canonical JSON array after sizing every
+    /// other field of the signed payload, including the error_tail key.
+    pub fn receipt_tail(&self, limit: usize, array_budget: usize) -> Result<Self, ArchiveError> {
+        if limit > MAX_SUMMARY_LINES || array_budget < 2 {
+            return Err(ArchiveError::Invalid);
+        }
+
+        let mut bytes = 2;
+        let mut retained = 0;
+        for line in self.lines.iter().rev().take(limit) {
+            let string_bytes = 2 + line
+                .bytes()
+                .map(|byte| match byte {
+                    b'"' | b'\\' | b'\x08' | b'\x0c' | b'\n' | b'\r' | b'\t' => 2,
+                    0..=31 => 6,
+                    _ => 1,
+                })
+                .sum::<usize>();
+            bytes += string_bytes + usize::from(retained != 0);
+            if bytes > array_budget {
+                break;
+            }
+            retained += 1;
+        }
+        Ok(Self {
+            lines: self.lines[self.lines.len() - retained..].to_vec(),
+            truncated: self.truncated || retained < self.lines.len(),
+        })
+    }
+}
+
 /// Feed only already-redacted bytes. Matches ASCII case-insensitive error,
 /// failed, fatal and panic substrings in LF-delimited lines. Lines are ordered
 /// by LF (or the last bytes on termination), in archive order.
@@ -235,28 +268,6 @@ impl SummaryCollector {
         }
         let mut lines: Vec<_> = self.kept.into_iter().flatten().collect();
         lines.sort_unstable_by_key(|(order, _)| *order);
-        if lines.len() > MAX_SUMMARY_LINES {
-            lines.drain(..lines.len() - MAX_SUMMARY_LINES);
-            self.truncated = true;
-        }
-        // Bound canonical JSON for error_tail, including quotes, commas,
-        // brackets and the remaining escapes after control sanitization.
-        let mut encoded_bytes = 2;
-        let retain = lines
-            .iter()
-            .rev()
-            .take_while(|(_, line)| {
-                encoded_bytes += 3
-                    + line.len()
-                    + line
-                        .bytes()
-                        .filter(|byte| matches!(byte, b'"' | b'\\'))
-                        .count();
-                encoded_bytes <= 8192
-            })
-            .count();
-        self.truncated |= retain < lines.len();
-        lines.drain(..lines.len() - retain);
         LogSummary {
             lines: lines.into_iter().map(|(_, line)| line).collect(),
             truncated: self.truncated,

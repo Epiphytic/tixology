@@ -302,7 +302,9 @@ fn configured_summary_bounds_lines_bytes_and_no_error() {
     assert!(summary.truncated);
     assert!(!summary.lines.is_empty());
     assert!(summary.lines.iter().all(|line| line.len() <= 256));
-    let escaped = summary
+    let receipt = summary.receipt_tail(20, 8192).unwrap();
+    assert!(receipt.truncated);
+    let escaped = receipt
         .lines
         .iter()
         .map(|line| line.len() + 3 + line.matches('"').count())
@@ -362,4 +364,26 @@ fn combined_archive_order_redacts_secret_across_stream_ids() {
         .unwrap();
         assert_eq!(bytes, b"******");
     })
+}
+
+#[test]
+fn receipt_tail_caps_the_combined_run_and_accounts_for_json_escapes() {
+    let mut collector = SummaryCollector::new(2).unwrap();
+    collector.push(Stream::Stdout, b"error stdout one\nerror stdout two\n");
+    collector.push(Stream::Stderr, b"error stderr one\nerror \"\\\"\n");
+    let summary = collector.finish();
+    assert_eq!(summary.lines.len(), 4);
+    let receipt = summary.receipt_tail(2, 8192).unwrap();
+    assert_eq!(receipt.lines, ["error stderr one", "error \"\\\""]);
+    assert!(receipt.truncated);
+
+    let last_json_array_bytes = 2 + 2 + 9 + 3;
+    let receipt = summary.receipt_tail(2, last_json_array_bytes).unwrap();
+    assert_eq!(receipt.lines, ["error \"\\\""]);
+    assert!(receipt.truncated);
+    let receipt = summary.receipt_tail(2, last_json_array_bytes - 1).unwrap();
+    assert!(receipt.lines.is_empty());
+    assert!(receipt.truncated);
+    assert!(summary.receipt_tail(2, 1).is_err());
+    assert!(summary.receipt_tail(21, 8192).is_err());
 }
