@@ -593,7 +593,7 @@ tx:ticketCheckContract a tx:Capability ;
     rdfs:label "Define and test signed ticket checks offline" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:comment "Version 1 specifies an ordered request, immutable run attempts and a signed DSSE envelope. Bind the listener, source, plan, check, execution environment, outcome and archive manifest. Keep a bounded error tail in the result. Require complete evidence for success and an explicit approval with no blocking findings for a passing review." ;
-    rdfs:comment "The synthetic vectors test the wire format. The verifier accepts nonpassing outcomes and rejects a passing result for an unstarted container. They grant no admission or merge authority." ;
+    rdfs:comment "The synthetic vectors test the wire format and grant no admission or merge authority. The verifier checks integer encoding, UTC dates, unique check IDs and outcome consistency. It rejects success for an unstarted container. It checks author and reviewer npubs and rejects self-review, a mismatched reviewer or approval with blocking findings." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/v1.schema.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/vectors.py> ;

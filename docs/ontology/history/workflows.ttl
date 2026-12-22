@@ -783,9 +783,9 @@ tx:ticketCheckContractChange a tx:PullRequest ;
     tx:workItem "CI-01", "PR-01" ;
     tx:affects tx:agentWorkflows, tx:ticketCheckContract, tx:repositoryOntologies ;
     rdfs:comment "Use one versioned contract for command checks and independent review. Bind each result to the request and archive manifest. Require an explicit approval for a passing review. Record the merge of PR 668." ;
-    tx:verification "Six offline interoperability tests passed with synthetic identities. They cover nonpassing attempts and rejection of success before container start. No live admission or merge was exercised." ;
+    tx:verification "Eight offline interoperability tests passed with synthetic identities. They cover nonpassing attempts, unstarted containers, invalid signed fields, duplicate checks, reviewer identity and blocking findings. No live admission or merge was exercised." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/669>,
-        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/v1.schema.json>,
-        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/vectors.py>,
-        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/test_contract.py> .
+        <https://github.com/Epiphytic/tixology/blob/9c1a85961d1cb7542461d5af809f81a2461ad798/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/9c1a85961d1cb7542461d5af809f81a2461ad798/docs/checks/v1.schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/9c1a85961d1cb7542461d5af809f81a2461ad798/docs/checks/vectors.py>,
+        <https://github.com/Epiphytic/tixology/blob/9c1a85961d1cb7542461d5af809f81a2461ad798/docs/checks/test_contract.py> .
