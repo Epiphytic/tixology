@@ -186,7 +186,9 @@ the pinned consumer. For `revoke`, the helper must revoke that operation's
 credential before it exits successfully.
 
 The supervisor records operation metadata in the state directory before it
-calls the helper. An incomplete operation prevents subsequent operations for
+calls the helper. If a revocation cannot start, the supervisor retains it
+for the next sweep. If the helper starts and the result is uncertain, the
+operation stays pending. An incomplete operation prevents subsequent operations for
 that account. Stop the supervisors that use the account. Resolve the
 operation in the provider and in the credential store before you remove the
 pending record. Start the supervisors again after the custodian verifies the

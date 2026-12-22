@@ -23,6 +23,7 @@ use std::{
 
 #[path = "delegated.rs"]
 mod delegated;
+use delegated::Revocation;
 
 const NS: &str = "urn:tixology:secret-recipe:";
 const MAX_ISSUANCES: usize = 1024;
@@ -369,15 +370,16 @@ impl Recipe {
         Ok(output)
     }
 
-    fn revoke(&self, handle: Option<&str>, operation: &str) {
+    fn revoke(&self, handle: Option<&str>, operation: &str) -> Revocation {
         if let Provider::Delegated(helper) = &self.provider {
-            if handle.is_some() && helper.revoke(operation).is_err() {
+            let result = handle.map_or(Revocation::Complete, |_| helper.revoke(operation));
+            if result == Revocation::Uncertain {
                 audit("revoke_failed", operation, &self.version);
             }
-            return;
+            return result;
         }
         let (Some(invocation), Some(handle)) = (&self.revoke, handle) else {
-            return;
+            return Revocation::Complete;
         };
         let result = (|| -> io::Result<()> {
             let mut child = command(invocation, operation)
@@ -395,6 +397,7 @@ impl Recipe {
         if result.is_err() {
             audit("revoke_failed", operation, &self.version);
         }
+        Revocation::Complete
     }
 }
 
@@ -570,8 +573,16 @@ fn issue(
                     current.expires_at > time
                         && current.revoke_handle.as_deref().map(String::as_str) == Some(handle)
                 });
-                if !shared_live {
-                    recipe.revoke(Some(handle), &operation);
+                if !shared_live && recipe.revoke(Some(handle), &operation) == Revocation::Deferred {
+                    issued.insert(
+                        binding.request_id.clone(),
+                        Issued {
+                            frame: frame.clone(),
+                            expires_at: i64::MIN,
+                            revoke_handle: result.revoke_handle.take().map(Zeroizing::new),
+                            operation,
+                        },
+                    );
                 }
             }
             outcome(target, binding, &recipe.version, "unavailable");
@@ -623,12 +634,22 @@ fn prune(
             retired.insert(id.clone());
         }
     }
+    let mut deferred = Vec::new();
     for current in revocations(issued, &retired, time) {
-        if let Some(recipe) = recipes.get(&current.frame.binding().reference) {
-            recipe.revoke(
+        let binding = current.frame.binding();
+        if let Some(recipe) = recipes.get(&binding.reference)
+            && recipe.revoke(
                 current.revoke_handle.as_ref().map(|handle| handle.as_str()),
                 &current.operation,
-            );
+            ) == Revocation::Deferred
+        {
+            deferred.push(binding.request_id.clone());
+        }
+    }
+    for id in deferred {
+        retired.remove(&id);
+        if let Some(current) = issued.get_mut(&id) {
+            current.expires_at = i64::MIN;
         }
     }
     for id in retired {

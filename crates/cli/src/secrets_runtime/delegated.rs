@@ -89,30 +89,61 @@ impl Helper {
     pub(super) fn issue(&self, operation: &str, deadline: i64) -> Output<ProviderResult> {
         let cutoff = cutoff(now()?, deadline)?;
         let mut command = self.command(operation, Action::Issue)?;
-        self.journal.apply(operation, Action::Issue, || {
-            let child = command
-                .stdout(Stdio::piped())
-                .env("TIX_SECRET_EXPIRES_BY", cutoff.to_string())
-                .spawn()
-                .map_err(|_| unavailable())?;
-            let bytes = provider_output(child, Some(cutoff)).map_err(|_| unavailable())?;
-            let mut result = resolve(&bytes, now()?, cutoff)?;
-            Ok(ProviderResult {
-                bundle: Bundle::Value {
-                    value: std::mem::take(&mut *result.value),
-                },
-                expires_at: Some(result.expires_at),
-                revoke_handle: Some(operation.to_owned()),
+        self.journal
+            .run(operation, Action::Issue, || {
+                let child = command
+                    .stdout(Stdio::piped())
+                    .env("TIX_SECRET_EXPIRES_BY", cutoff.to_string())
+                    .spawn()
+                    .map_err(|_| RunFailure::Deferred)?;
+                let bytes =
+                    provider_output(child, Some(cutoff)).map_err(|_| RunFailure::Uncertain)?;
+                let timestamp = now().map_err(|_| RunFailure::Uncertain)?;
+                let mut result =
+                    resolve(&bytes, timestamp, cutoff).map_err(|_| RunFailure::Uncertain)?;
+                Ok(ProviderResult {
+                    bundle: Bundle::Value {
+                        value: std::mem::take(&mut *result.value),
+                    },
+                    expires_at: Some(result.expires_at),
+                    revoke_handle: Some(operation.to_owned()),
+                })
             })
-        })
+            .map_err(|_| unavailable())
     }
 
-    pub(super) fn revoke(&self, operation: &str) -> Output<()> {
-        let mut command = self.command(operation, Action::Revoke)?;
-        self.journal.apply(operation, Action::Revoke, || {
-            let child = command.spawn().map_err(|_| unavailable())?;
-            wait_until(child, provider_deadline(None), true).map_err(|_| unavailable())
-        })
+    pub(super) fn revoke(&self, operation: &str) -> Revocation {
+        let Ok(mut command) = self.command(operation, Action::Revoke) else {
+            return Revocation::Deferred;
+        };
+        match self.journal.run(operation, Action::Revoke, || {
+            let child = command.spawn().map_err(|_| RunFailure::Deferred)?;
+            wait_until(child, provider_deadline(None), true).map_err(|_| RunFailure::Uncertain)
+        }) {
+            Ok(()) | Err(RunFailure::Recorded) => Revocation::Complete,
+            Err(RunFailure::Deferred) => Revocation::Deferred,
+            Err(RunFailure::Uncertain) => Revocation::Uncertain,
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum Revocation {
+    Complete,
+    Deferred,
+    Uncertain,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RunFailure {
+    Recorded,
+    Deferred,
+    Uncertain,
+}
+
+impl From<CliError> for RunFailure {
+    fn from(_: CliError) -> Self {
+        Self::Deferred
     }
 }
 
@@ -233,12 +264,25 @@ impl Account {
         Ok(())
     }
 
+    #[cfg(test)]
     fn apply<T>(
         &self,
         operation: &str,
         action: Action,
         execute: impl FnOnce() -> Output<T>,
     ) -> Output<T> {
+        self.run(operation, action, || {
+            execute().map_err(|_| RunFailure::Uncertain)
+        })
+        .map_err(|_| unavailable())
+    }
+
+    fn run<T>(
+        &self,
+        operation: &str,
+        action: Action,
+        execute: impl FnOnce() -> std::result::Result<T, RunFailure>,
+    ) -> std::result::Result<T, RunFailure> {
         self.check_directory()?;
         let guard = OpenOptions::new()
             .read(true)
@@ -251,7 +295,7 @@ impl Account {
         private_file(&guard)?;
         guard.try_lock().map_err(|_| unavailable())?;
         let record_path = self.directory.join(format!("{}.json", self.key));
-        match OpenOptions::new()
+        let previous = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&record_path)
@@ -260,26 +304,43 @@ impl Account {
                 private_file(&file)?;
                 let data = read_limited(file, MAX_CONFIG).map_err(|_| unavailable())?;
                 let last: Record = serde_json::from_slice(&data).map_err(|_| unavailable())?;
-                if last.pending
-                    || (last.operation == operation
-                        && (last.action == action || action == Action::Issue))
-                {
-                    return Err(unavailable());
+                if last.pending {
+                    return Err(RunFailure::Deferred);
                 }
+                if last.operation == operation && (last.action == action || action == Action::Issue)
+                {
+                    return Err(RunFailure::Recorded);
+                }
+                Some(last)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(unavailable()),
-        }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => return Err(RunFailure::Deferred),
+        };
         let mut record = Record {
             operation: operation.to_owned(),
             action,
             pending: true,
         };
         self.write_record(&record_path, &record)?;
-        let result = execute()?;
-        record.pending = false;
-        self.write_record(&record_path, &record)?;
-        Ok(result)
+        match execute() {
+            Ok(result) => {
+                record.pending = false;
+                self.write_record(&record_path, &record)
+                    .map_err(|_| RunFailure::Uncertain)?;
+                Ok(result)
+            }
+            Err(RunFailure::Deferred) => {
+                if let Some(previous) = previous {
+                    self.write_record(&record_path, &previous)?;
+                } else {
+                    fs::remove_file(&record_path)
+                        .and_then(|()| File::open(&self.directory)?.sync_all())
+                        .map_err(|_| unavailable())?;
+                }
+                Err(RunFailure::Deferred)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn write_record(&self, path: &Path, record: &Record) -> Output<()> {
@@ -325,6 +386,185 @@ mod tests {
             key: "fixture".into(),
         };
         (root, account)
+    }
+
+    fn revoke_fixture(program: &str, root: &Path, account: Account) -> Helper {
+        let config = serde_json::from_value(json!({
+            "consent":true,"provider":"fixture","account":"fixture",
+            "allowlist":root.join("unused"),"allowlist_sha256":"unused",
+            "state_directory":root,"argv_sha256":"unused","sha256":"unused",
+        }))
+        .unwrap();
+        let command = serde_json::from_value(json!({
+            "argv":[program],
+            "sha256":hex::encode(Sha256::digest(fs::read(program).unwrap())),
+            "timeout_seconds":30,
+        }))
+        .unwrap();
+        Helper {
+            config,
+            command,
+            journal: account,
+        }
+    }
+
+    fn prune_fixture(
+        helper: Helper,
+        target: &Target<'_>,
+        time: i64,
+    ) -> (BTreeMap<String, Recipe>, HashMap<String, Issued>) {
+        let binding = SecretBinding {
+            deployment: target.deployment.clone(),
+            ticket: "fixture".into(),
+            worker: target.key.clone(),
+            lease_generation: "a".repeat(64),
+            reference: "fixture".into(),
+            manager: target.key.clone(),
+            checkout_generation: "b".repeat(64),
+            request_id: "fixture-revoke".into(),
+            expires_at: time + 60,
+            recipient: None,
+        };
+        let event = target.sign(&binding, "").unwrap();
+        let recipes = BTreeMap::from([(
+            "fixture".into(),
+            Recipe {
+                version: "test".into(),
+                recipients: BTreeSet::new(),
+                provider: Provider::Delegated(helper),
+                revoke: None,
+                idempotent: false,
+                preemptive: false,
+                scoped_recipient: true,
+            },
+        )]);
+        let issued = HashMap::from([(
+            "fixture-revoke".into(),
+            Issued {
+                frame: SecretFrame::Request { binding, event },
+                expires_at: time,
+                revoke_handle: Some(Zeroizing::new("fixture-operation".into())),
+                operation: "fixture-operation".into(),
+            },
+        )]);
+        (recipes, issued)
+    }
+
+    #[test]
+    fn deferred_revocation_retains_claim_loss_until_pending_and_contention_clear() {
+        use std::{io::BufRead, net::TcpListener};
+        let (_root, account) = fixture();
+        let root = account.directory.clone();
+        let lock = root.join("fixture.lock");
+        let record = root.join("fixture.json");
+        let helper = revoke_fixture("/usr/bin/true", &root, account);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let denied = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut request = io::BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                assert!(request.read_line(&mut line).unwrap() > 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            request.read_exact(&mut vec![0; length]).unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                )
+                .unwrap();
+        });
+        let credentials = Credentials::Nostr(Zeroizing::new("02".repeat(32)));
+        let target = Target::new(&origin, "fixture", &credentials).unwrap();
+        let time = now().unwrap();
+        let (recipes, mut issued) = prune_fixture(helper, &target, time + 60);
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&lock)
+            .unwrap();
+        guard.try_lock().unwrap();
+        prune(&target, &recipes, &mut issued, time);
+        denied.join().unwrap();
+        assert_eq!(issued.len(), 1);
+        assert!(!record.exists());
+        drop(guard);
+        let mut pending = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&record)
+            .unwrap();
+        pending
+            .write_all(br#"{"operation":"interrupted","action":"issue","pending":true}"#)
+            .unwrap();
+        drop(pending);
+        prune(&target, &recipes, &mut issued, time + 1);
+        assert_eq!(issued.len(), 1);
+        assert!(fs::read_to_string(&record).unwrap().contains("interrupted"));
+        fs::remove_file(&record).unwrap();
+        prune(&target, &recipes, &mut issued, time + 2);
+        assert!(issued.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(record).unwrap()).unwrap(),
+            json!({"operation":"fixture-operation","action":"revoke","pending":false})
+        );
+    }
+
+    #[test]
+    fn failed_spawn_restores_the_prior_account_record() {
+        let (_root, account) = fixture();
+        let path = account.directory.join("fixture.json");
+        let revoke = || {
+            account.run::<()>("fixture-operation", Action::Revoke, || {
+                assert!(
+                    Command::new("/nonexistent/tix-fixture-helper")
+                        .spawn()
+                        .is_err()
+                );
+                Err(RunFailure::Deferred)
+            })
+        };
+        assert_eq!(revoke(), Err(RunFailure::Deferred));
+        assert!(!path.exists());
+        account
+            .apply("fixture-operation", Action::Issue, || Ok(()))
+            .unwrap();
+        let prior = fs::read(&path).unwrap();
+        assert_eq!(revoke(), Err(RunFailure::Deferred));
+        assert_eq!(fs::read(&path).unwrap(), prior);
+        account
+            .apply("fixture-operation", Action::Revoke, || Ok(()))
+            .unwrap();
+    }
+
+    #[test]
+    fn failed_launched_revocation_leaves_a_durable_fence() {
+        let (_root, account) = fixture();
+        let root = account.directory.clone();
+        let helper = revoke_fixture("/usr/bin/false", &root, account);
+        let credentials = Credentials::Nostr(Zeroizing::new("02".repeat(32)));
+        let target = Target::new("http://127.0.0.1:1", "fixture", &credentials).unwrap();
+        let time = now().unwrap();
+        let (recipes, mut issued) = prune_fixture(helper, &target, time);
+        prune(&target, &recipes, &mut issued, time);
+        assert!(issued.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&fs::read(root.join("fixture.json")).unwrap()).unwrap(),
+            json!({"operation":"fixture-operation","action":"revoke","pending":true})
+        );
     }
 
     #[test]
