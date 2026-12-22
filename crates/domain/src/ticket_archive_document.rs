@@ -327,8 +327,7 @@ pub fn read_ticket_document(
 
 /// Requires a serialized caller-owned SQLite transaction and an authenticated
 /// R2 readback. The caller also revalidates the policy, retention, and access
-/// before invoking this storage primitive. The runtime scheduler does not yet
-/// invoke it.
+/// before invoking this storage primitive.
 pub(crate) fn compact_ticket_document(
     db: &dyn Db,
     cold: &ColdTicketDocument,
