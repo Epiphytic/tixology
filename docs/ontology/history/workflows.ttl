@@ -833,14 +833,17 @@ tx:ciProfileSetupChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ciImageQualificationChange .
 
-tx:ciImageQualificationChange a tx:Change ;
-    rdfs:label "Qualify a local offline CLI build image" ;
+tx:ciImageQualificationChange a tx:PullRequest ;
+    tx:number 672 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/672> ;
+    rdfs:label "feat(ci): qualify an offline non-root Tix build image" ;
     tx:workItem "CI-03" ;
     tx:follows tx:ciProfileSetupChange ;
     tx:affects tx:ciProfileSetup, tx:ciImageQualification, tx:repositoryOntologies ;
     rdfs:comment "Disable UID rewriting in both profiles to preserve the image user. Separate dependency preparation from offline compilation. Bind local qualification to the reviewed receipt and keep unattended authorization separate. Record the merge of PR 671." ;
     tx:verification "Five image tests and six profile tests passed. Before rebase two uncached ARM64 builds produced the same image digest. The non-root offline build of the tix binary took 111 seconds. This exercise did not compare linked binary bytes." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/README.md>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/672>,
+        <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/README.md>,
         <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/Containerfile>,
         <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/prebuild.py>,
         <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/test_prebuild.py>,
