@@ -693,6 +693,14 @@ mod tests {
         };
         let fixture = qualify_projection(&db, &original, &cold).unwrap();
         let req = fixture.request;
+        let restore = Request {
+            method: "POST".into(),
+            route: "/archive/restore/projection-example".into(),
+            body: json!({"operation_id":"restore-1","node_version":3,"original_digest":cold.original_digest}).to_string().into_bytes(),
+            principal: req.principal.clone(), event_id: "2".repeat(64),
+            now: req.now, valid_until: req.valid_until, operator: req.operator.clone(),
+        };
+        assert_eq!(crate::dispatch(&db, &restore).err().unwrap().status, 503);
         db.0.execute_batch(
             "INSERT INTO ticket_archive_policy(singleton,generation,settings,configured_by,configured_grants,paused)
              VALUES (1,1,'{\"scope\":\"/task/\"}','fixture','[]',1)",
@@ -729,6 +737,115 @@ mod tests {
         db.0.execute_batch("DELETE FROM revoked_keys;").unwrap();
         assert_eq!(finish("nostr", None, Some(&original)).unwrap().body, bearer);
         assert_eq!(coverage().len(), 1);
+    }
+
+    #[test]
+    fn signed_restore_rolls_back_and_replays_exact_receipt() {
+        use crate::ticket_archive_restore::{finish_restore, prepare_restore};
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        for migration in crate::MIGRATIONS {
+            db.0.execute_batch(migration).unwrap();
+        }
+        let original = projection_fixture_document();
+        let cold = ColdTicketDocument {
+            task_id: "projection-example".into(),
+            node_version: 3,
+            completed_at: 200,
+            object_key: format!("v1/{}", "9".repeat(64)),
+            key_version: 1,
+            original_digest: ticket_document_digest(&original),
+        };
+        let fixture = qualify_projection(&db, &original, &cold).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO ticket_archive_policy(singleton,generation,settings,configured_by,
+                                                configured_grants,paused)
+             VALUES (1,1,'{}','fixture','[]',0);
+             INSERT INTO ticket_archive_compaction(singleton,revision,preview_generation,
+                  settings,configured_by,configured_grants,approved_by,approved_grants,
+                  approved_at,approved_until,paused,batch_until,pending)
+             VALUES (1,1,1,'{}','fixture','[]','reviewer','[]',100,500,0,500,'[1]');
+             INSERT INTO ticket_archive_compaction_usage VALUES (1,0,1,1024);",
+        )
+        .unwrap();
+        let mut request = fixture.request;
+        request.method = "POST".into();
+        request.route = "/archive/restore/projection-example".into();
+        request.event_id = "8".repeat(64);
+        request.body = json!({"operation_id":"restore-1","node_version":3,"original_digest":cold.original_digest}).to_string().into_bytes();
+        let finish = |request: &Request, bytes| {
+            finish_restore(&db, request, "fixture", None, None, &cold, bytes)
+        };
+        assert!(prepare_restore(&db, &request, "fixture", None, None).is_ok());
+        assert_eq!(crate::dispatch(&db, &request).err().unwrap().status, 503);
+        db.0.execute(
+            "INSERT INTO revoked_keys VALUES(?1,300)",
+            [&request.principal],
+        )
+        .unwrap();
+        assert_eq!(finish(&request, None).err().unwrap().status, 403);
+        db.0.execute_batch("DELETE FROM revoked_keys;").unwrap();
+        assert_eq!(finish(&request, None).err().unwrap().status, 503);
+        db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        assert!(finish(&request, Some("{}")).is_err());
+        db.0.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(pointer(&db, &cold.task_id).unwrap(), Some(cold.clone()));
+        db.0.execute_batch(
+            "CREATE TRIGGER fail_receipt BEFORE INSERT ON ticket_archive_restore_receipts
+             BEGIN SELECT RAISE(ABORT, 'interrupted receipt'); END;
+             BEGIN IMMEDIATE;",
+        )
+        .unwrap();
+        assert!(finish(&request, Some(&original)).is_err());
+        db.0.execute_batch("ROLLBACK; DROP TRIGGER fail_receipt; BEGIN IMMEDIATE;")
+            .unwrap();
+        assert_eq!(pointer(&db, &cold.task_id).unwrap(), Some(cold.clone()));
+        let fences = || {
+            db.0.query_row(
+                "SELECT p.generation,p.paused,c.paused,c.pending,c.batch_until,
+                    c.approved_by,u.items,u.bytes
+             FROM ticket_archive_policy p,ticket_archive_compaction c,
+                  ticket_archive_compaction_usage u",
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, i64>(6)?,
+                        row.get::<_, i64>(7)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            fences(),
+            (1, 0, 0, "[1]".into(), 500, Some("reviewer".into()), 1, 1024)
+        );
+        let receipt = finish(&request, Some(&original)).unwrap().body;
+        db.0.execute_batch("COMMIT;").unwrap();
+        assert_eq!(fences(), (2, 1, 1, "[]".into(), 0, None, 1, 1024));
+        assert!(receipt.get("document").is_none());
+        assert_eq!(pointer(&db, &cold.task_id).unwrap(), None);
+        assert_eq!(source(&db, &cold.task_id).unwrap()["document"], original);
+        assert_eq!(crate::dispatch(&db, &request).unwrap().body, receipt);
+        request.event_id = "7".repeat(64);
+        request.now += 1;
+        assert_eq!(finish(&request, None).unwrap().body, receipt);
+        request.body =
+            json!({"operation_id":"other","node_version":3,"original_digest":cold.original_digest})
+                .to_string()
+                .into_bytes();
+        assert_eq!(finish(&request, Some(&original)).err().unwrap().status, 409);
+        db.0.execute(
+            "UPDATE nodes SET document='{}',version=version+1,task_open=1 WHERE id=?1",
+            [&cold.task_id],
+        )
+        .unwrap();
+        assert_eq!(source(&db, &cold.task_id).unwrap()["document"], "{}");
     }
 
     #[test]

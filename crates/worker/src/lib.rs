@@ -575,21 +575,46 @@ impl DurableObject for Project {
             self.publish(&projection_events).await;
             return self.subscribe_relay(input, &sql, &snapshot);
         }
+        use tixology_domain::ticket_archive_restore::{self, RestorePreparation};
+        let restoring = ticket_archive_restore::is_route(&input.method, &input.route);
         let mut recovered_archive = None;
-        if input.method == "GET" && input.route.starts_with("/nodes/") {
+        if restoring || (input.method == "GET" && input.route.starts_with("/nodes/")) {
             let now = unix_seconds();
-            let pointer = snapshot.reconcile(&Sqlite(&sql), now).and_then(|()| {
-                tixology_domain::ticket_archive_document::archive_detail_pointer(
-                    &Sqlite(&sql),
-                    &input.to_domain(now),
+            let db = Sqlite(&sql);
+            if let Err(failure) = snapshot.reconcile(&db, now) {
+                return failure_response(failure);
+            }
+            let request = input.to_domain(now);
+            let pointer = if restoring {
+                match ticket_archive_restore::prepare_restore(
+                    &db,
+                    &request,
                     &input.project,
                     input.evidence.as_ref(),
                     input.credential_expires_at,
-                )
-            });
-            let pointer = match pointer {
-                Ok(pointer) => pointer,
-                Err(failure) => return failure_response(failure),
+                ) {
+                    Ok(RestorePreparation::Fetch(pointer)) => Some(pointer),
+                    Ok(RestorePreparation::Replay(reply)) => {
+                        self.publish(&projection_events).await;
+                        let response = Response::from_json(&reply.body)?.with_status(reply.status);
+                        response
+                            .headers()
+                            .set("Cache-Control", "private, no-store")?;
+                        return Ok(response);
+                    }
+                    Err(failure) => return failure_response(failure),
+                }
+            } else {
+                match tixology_domain::ticket_archive_document::archive_detail_pointer(
+                    &db,
+                    &request,
+                    &input.project,
+                    input.evidence.as_ref(),
+                    input.credential_expires_at,
+                ) {
+                    Ok(pointer) => pointer,
+                    Err(failure) => return failure_response(failure),
+                }
             };
             if let Some(pointer) = pointer {
                 if !projection_events.is_empty() {
@@ -653,6 +678,17 @@ impl DurableObject for Project {
                 let db = Sqlite(&sql);
                 let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
                     if let Some((pointer, original)) = &recovered_archive {
+                        if restoring {
+                            return ticket_archive_restore::finish_restore(
+                                &db,
+                                &input,
+                                &project,
+                                evidence.as_ref(),
+                                credential_expires_at,
+                                pointer,
+                                original.as_deref(),
+                            );
+                        }
                         return tixology_domain::ticket_archive_document::finish_archive_detail(
                             &db,
                             &input,
