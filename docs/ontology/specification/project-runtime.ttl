@@ -1190,6 +1190,8 @@ tx:ticketArchivePreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_policy.py> .
 
 tx:ticketArchiveObjects a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveKeyRecovery ;
+    rdfs:comment "The R2 adapter accepts a single key pair or a versioned key ring. Rotation preserves earlier objects and selects the write version explicitly." ;
     rdfs:label "Verify encrypted ticket objects and recover payloads with caller-supplied keys" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:offlineColdArchiveQualification,
@@ -1244,3 +1246,15 @@ tx:ticketArchiveEligibility a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
+
+tx:ticketArchiveKeyRecovery a tx:Capability ;
+    rdfs:label "Recover ticket objects with versioned archive keys" ;
+    tx:partOf tx:ticketArchiveObjects ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/README.md#rotation-and-offline-recovery> ;
+    rdfs:comment "Load separate encryption and naming streams of exactly 32 bytes each. Reject duplicate versions or an unavailable active version. Only the selected active version can seal objects. Without an active version the ring can recover but cannot write. Read only the version in the trusted reference. Report MissingKey for unavailable versions and Integrity for failed authentication." ;
+    rdfs:comment "Offline recovery takes a trusted record and reference and a bounded ciphertext stream. Return bytes only after authenticating the complete object and checking its digest. Recovery needs no bucket connection. The caller retains responsibility for secret custody and manifest trust." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/r2.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/envelope.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/examples/workerd_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/workerd.mjs> .
