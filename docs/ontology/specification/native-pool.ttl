@@ -971,6 +971,8 @@ tx:nativePoolQuickStart a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_quickstart.py> .
 
 tx:managedPoolUpdate a tx:Capability ;
+    rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
+    rdfs:comment "For managed one-ticket slots the run-session wrapper can reconcile an interrupted first admission under a fresh signing session before restarting the worker once. Preserve the existing stop and handoff requirements for retained work." ;
     rdfs:seeAlso tx:observeSignedNativeSlotCapacity ;
     rdfs:label "Drain and restart managed pool workers between assignments" ;
     tx:partOf tx:supervisedWorkerLoop ;
@@ -987,3 +989,21 @@ tx:managedPoolUpdate a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
+
+tx:managedClaimAdmissionRecovery a tx:Capability ;
+    rdfs:label "Recover an interrupted managed claim using an exact server outcome" ;
+    tx:partOf tx:managedPoolUpdate ;
+    rdfs:seeAlso tx:migrations, tx:managedCodexSignerPreflight,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#pool-updates> ;
+    rdfs:comment "When client and server advertise managed-claim-admission-v1, persist the operation, generation, count and scope digest before a bound claim-next request. Key the server outcome by signing principal and operation. Record an assignment in the claim transaction. A cancellation records an unassigned fence against late acquisition or reports the committed assignment without releasing it. Repeated cancellation returns the same outcome. Reject acquisition at expiry and cancellation at or beyond 24 hours after expiry." ;
+    rdfs:comment "On a stopped build or native slot, recover-admission requires the matching signer, project and workspace. Keep legacy, ambiguous, assigned or bound attempts fenced. Save the exact unassigned receipt before clearing the interrupted markers and preserve taints. Automatic recovery requires the same wrapper run, its first attempt, one remaining ticket, no taint or retained work and a verified unassigned response in a fresh session. Limit the wrapper to one relaunch." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/worker_loop.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_claim_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
