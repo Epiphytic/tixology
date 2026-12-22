@@ -522,12 +522,43 @@
                     "advisory": {
                       "type": "integer",
                       "minimum": 0
+                    },
+                    "observed": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "harness",
+                            "harness_version",
+                            "model"
+                          ],
+                          "properties": {
+                            "harness": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
+                            },
+                            "harness_version": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
+                            },
+                            "model": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "verdict",
                     "blocking",
-                    "advisory"
+                    "advisory",
+                    "observed"
                   ]
                 }
               ]

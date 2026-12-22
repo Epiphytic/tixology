@@ -17,9 +17,10 @@ trusted versioned plan. Pin toolchain, command argv, environment, inputs,
 network policy and OCI digest by platform. Hash the canonical resolved plan
 and policy separately. Never evaluate a shell fragment supplied by a ticket.
 A command runs with its exact argv. A review launches the assigned Claude Code
-Opus or Antigravity Neon session on the same isolated source. Record the exact
-observed harness, version and model in check and require equality to the pinned
-request. Hash the exact UTF-8 rendered prompt and the exact archived diff bytes
+Opus or Antigravity Neon session on the same isolated source. Keep the pinned
+assignment in check. Record the reported harness, version and model in
+review.observed. An observed mismatch requires infrastructure_error and
+execution_failure. Use null if unavailable and require execution_failure. Hash the exact UTF-8 rendered prompt and the exact archived diff bytes
 with SHA-256. No model fallback. Pin the inputs and invocation. Model responses
 can differ between identical invocations.
 

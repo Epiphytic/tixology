@@ -100,6 +100,11 @@ def verify(request, envelope):
     require(review is not None and check["author"] != check["reviewer"])
     require(check["reviewer"] == run["listener"])
     verdict = review["verdict"]
+    expected = {field: check[field] for field in ("harness", "harness_version", "model")}
+    if review["observed"] != expected:
+        require(verdict == "execution_failure")
+        if review["observed"] is not None:
+            require(code == "infrastructure_error")
     if verdict == "approved":
         require(code == "passed" and review["blocking"] == 0)
     elif verdict == "execution_failure":
@@ -131,7 +136,9 @@ def fixtures():
                    exit_code=0, signal=None, result_code="passed",
                    archive=dict(manifest=manifest, sha256=content, complete=True),
                    error_tail=[], truncated=False, summary="Approved" if i else "Tests passed",
-                   review=dict(verdict="approved", blocking=0, advisory=1) if i else None)
+                   review=dict(verdict="approved", blocking=0, advisory=1,
+                               observed={k: check[k] for k in ("harness", "harness_version", "model")})
+                   if i else None)
         envelopes.append(seal(dict(_type="https://in-toto.io/Statement/v1",
                                    predicateType="https://tixology.org/check/v1",
                                    subject=[dict(name=manifest, digest=dict(sha256=content))],

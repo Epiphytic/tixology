@@ -118,5 +118,17 @@ class Contract(unittest.TestCase):
                     verify(request, seal(statement))
 
 
+    def test_observed_mismatch_only_records_failure(self):
+        statement = json.loads(base64.b64decode(self.runs[1]["payload"]))
+        run = statement["predicate"]
+        run["review"]["observed"] = dict(harness="claude-code", harness_version="2.1.356",
+                                         model="unexpected")
+        with self.assertRaises((ValueError, ValidationError)):
+            verify(self.request, seal(statement))
+        run["result_code"] = "infrastructure_error"
+        run["review"]["verdict"] = "execution_failure"
+        verify(self.request, seal(statement))
+
+
 if __name__ == '__main__':
     unittest.main()
