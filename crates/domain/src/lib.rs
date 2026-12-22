@@ -315,6 +315,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0133_scoped_secret_recipients.sql"),
     include_str!("../../../migrations/0134_human_condition_gates.sql"),
     include_str!("../../../migrations/0135_ticket_archive_policy.sql"),
+    include_str!("../../../migrations/0136_ticket_archive_access.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -610,6 +611,9 @@ fn dispatch_route(
             ) => Some(*action),
             _ => None,
         };
+        if let ("PUT", ["archive", "holds", id]) = (req.method.as_str(), parts) {
+            return operation.set_ticket_archive_hold(id);
+        }
         if let Some(action) = archive {
             return operation.ticket_archive(action);
         }
@@ -716,6 +720,13 @@ fn dispatch_route(
         }
         ("GET", ["nodes", id]) => {
             let mut body = operation.get_node(id)?;
+            if tixology::is_foreground_node_detail(&req.method, &req.route)
+                && let Some(path) = body["path"]
+                    .as_str()
+                    .filter(|path| path.starts_with("/task/"))
+            {
+                operation.record_archive_access(id, path)?;
+            }
             if req
                 .route
                 .split_once('?')

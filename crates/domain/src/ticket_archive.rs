@@ -3,13 +3,15 @@ use serde_json::{Value, json};
 
 use crate::{Db, Failure, Operation, Reply};
 
-pub const TICKET_ARCHIVE_SCHEMA_VERSION: u32 = 135;
+pub const TICKET_ARCHIVE_SCHEMA_VERSION: u32 = 136;
 const DAY: i64 = 86_400;
 fn scan_sql(first_page: bool) -> String {
     let lower_comparison = if first_page { ">=" } else { ">" };
     format!(
-        "SELECT n.path, s.completed_at FROM nodes n
+        "SELECT n.id, n.path, s.completed_at, access.policy_generation, access.covered_until
+         FROM nodes n
          LEFT JOIN task_state s ON s.task_id = n.id
+         LEFT JOIN ticket_archive_access access ON access.task_id = n.id
          WHERE n.task_open = 0 AND substr(n.path,1,6) = '/task/'
             AND n.path {lower_comparison} ?1 AND n.path < ?2
          ORDER BY n.path LIMIT ?3"
@@ -128,10 +130,13 @@ fn batch(db: &dyn Db, row: &Value, policy: &Policy, now: i64) -> Result<(Value, 
         &[json!(lower), json!(upper), json!(policy.batch_size + 1)],
     )?;
     let cap = policy.batch_size as usize;
+    let policy_generation = row["generation"].clone();
     let mut scanned = 0;
     let mut unknown_completion = 0;
     let mut within_threshold = 0;
     let mut unknown_access = 0;
+    let mut retained = 0;
+    let mut eligible = 0;
     let mut last = "";
     for row in rows.iter().take(cap) {
         scanned += 1;
@@ -142,13 +147,30 @@ fn batch(db: &dyn Db, row: &Value, policy: &Policy, now: i64) -> Result<(Value, 
         {
             None => unknown_completion += 1,
             Some(time) if now - time <= policy.inactivity_seconds => within_threshold += 1,
-            Some(_) => unknown_access += 1,
+            Some(time) => {
+                let access = row["covered_until"]
+                    .as_i64()
+                    .filter(|coverage| (1..=now.saturating_add(60)).contains(coverage));
+                if let Some(access) =
+                    access.filter(|_| row["policy_generation"] == policy_generation)
+                {
+                    if now.saturating_sub(time.max(access)) <= policy.inactivity_seconds {
+                        within_threshold += 1;
+                    } else if archive_retained(db, &row["id"])? {
+                        retained += 1;
+                    } else {
+                        eligible += 1;
+                    }
+                } else {
+                    unknown_access += 1;
+                }
+            }
         }
     }
     let report = json!({
-        "scanned": scanned, "archived": 0, "failed": 0,
+        "scanned": scanned, "eligible": eligible, "archived": 0, "failed": 0,
         "exclusions": { "unknown_completion": unknown_completion,
-            "within_threshold": within_threshold, "unknown_access": unknown_access }
+            "within_threshold": within_threshold, "unknown_access": unknown_access, "retained": retained }
     });
     Ok((
         report,
@@ -199,7 +221,98 @@ pub fn run_ticket_archive_preview(db: &dyn Db, now: i64) -> Result<(), Failure> 
     Ok(())
 }
 
+// Keep even an expired residual lease. Normal completion removes it, so a
+// lease on a closed node is ambiguous until maintenance clears the row.
+fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
+    let row = query(db, 
+        "SELECT
+        EXISTS (SELECT 1 FROM ticket_archive_holds WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_leases WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_detached_review WHERE task_id = ?1 AND state <> 'completed')
+        OR EXISTS (SELECT 1 FROM task_detached_review_receipts WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_workflow_pins WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_lifecycle_pins WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_lifecycle_review_evidence WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_work_state WHERE task_id = ?1 AND pending_revision IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM rdf_linked_claim_context WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM rdf_linked_claim_link_gaps WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_revision_context WHERE task_id = ?1)
+        AS retained", std::slice::from_ref(id))?.pop().ok_or_else(Failure::internal)?;
+    match row["retained"].as_i64() {
+        Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(Failure::internal()),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ArchiveHold {
+    held: bool,
+}
+
 impl Operation<'_> {
+    pub(super) fn record_archive_access(&self, id: &str, path: &str) -> Result<(), Failure> {
+        let Some((row, policy)) = state(self.db)? else {
+            return Ok(());
+        };
+        if !path.starts_with(&policy.scope) {
+            return Ok(());
+        }
+        // A repeated detail read updates coverage only after the existing
+        // minute expires. Policy changes invalidate previous coverage.
+        query(
+            self.db,
+            "INSERT INTO ticket_archive_access(task_id, policy_generation, covered_until)
+             SELECT n.id, ?2, ?3 FROM nodes n JOIN task_state s ON s.task_id=n.id
+             WHERE n.id=?1 AND n.task_open=0 AND s.completed_at BETWEEN 1 AND ?4
+             ON CONFLICT(task_id) DO UPDATE SET
+                policy_generation=excluded.policy_generation, covered_until=excluded.covered_until
+             WHERE ticket_archive_access.policy_generation <> excluded.policy_generation
+                OR ticket_archive_access.covered_until <= ?4",
+            &[
+                json!(id),
+                row["generation"].clone(),
+                json!(self.req.now.saturating_add(60)),
+                json!(self.req.now),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn set_ticket_archive_hold(&self, id: &str) -> Result<Reply, Failure> {
+        self.project_administrator_grants()?;
+        let (row, policy) =
+            state(self.db)?.ok_or_else(|| Failure::new(404, "archive policy is disabled"))?;
+        let node = self.load_node(id)?;
+        if !node.path.starts_with(&policy.scope) {
+            return Err(Failure::new(404, "task outside archive policy scope"));
+        }
+        let ArchiveHold { held } = self.parse()?;
+        self.consume_event()?;
+        let statement = if held {
+            "INSERT OR IGNORE INTO ticket_archive_holds VALUES (?1)"
+        } else {
+            "DELETE FROM ticket_archive_holds WHERE task_id=?1"
+        };
+        query(self.db, statement, &[json!(id)])?;
+        query(
+            self.db,
+            "INSERT INTO ticket_archive_policy_audit VALUES (?1, ?2, ?3, ?4, ?5)",
+            &[
+                json!(self.req.event_id),
+                row["generation"].clone(),
+                json!(self.req.principal),
+                json!(format!("{}:{id}", if held { "hold" } else { "release" })),
+                json!(self.req.now),
+            ],
+        )?;
+        Ok(Reply {
+            status: 200,
+            body: json!({ "id": id, "held": held }),
+        })
+    }
+
     pub(super) fn ticket_archive(&self, action: &str) -> Result<Reply, Failure> {
         let actor_grants = self.project_administrator_grants()?;
         let reply = |body| Ok(Reply { status: 200, body });
@@ -348,6 +461,86 @@ mod tests {
         }
         call(&db, 100, "POST", "/bootstrap", json!({"recipient":ACCOUNT})).unwrap();
         db
+    }
+
+    #[test]
+    fn foreground_archive_coverage_is_scoped_coalesced_and_generation_bound() {
+        let db = fixture(MIGRATIONS.len());
+        db.0.execute_batch(
+            "INSERT INTO nodes(id,path,title,document,version,task_open) VALUES
+             ('old','/task/covered/old/','Old','null',1,0),
+             ('outside','/task/outside/','Outside','null',1,0);
+             INSERT INTO task_state(task_id,completed_at) VALUES ('old',100),('outside',100);",
+        )
+        .unwrap();
+        let policy = "/archive/policy";
+        let preview = "/archive/preview";
+        let foreground = "/nodes/old?access=foreground";
+        call(&db, 200, "GET", foreground, Value::Null).unwrap();
+        call(
+            &db,
+            200,
+            "PUT",
+            policy,
+            json!({"scope":"/task/covered/", "inactivity_seconds":10}),
+        )
+        .unwrap();
+
+        let before = db.0.total_changes();
+        call(&db, 200, "GET", "/nodes/old", Value::Null).unwrap();
+        call(
+            &db,
+            200,
+            "GET",
+            "/nodes/outside?access=foreground",
+            Value::Null,
+        )
+        .unwrap();
+        assert_eq!(db.0.total_changes(), before);
+        assert_eq!(
+            call(&db, 200, "GET", preview, Value::Null).unwrap().body["exclusions"]["unknown_access"],
+            1
+        );
+
+        for now in 200..260 {
+            call(&db, now, "GET", foreground, Value::Null).unwrap();
+        }
+        assert_eq!(db.0.total_changes(), before + 1);
+        assert_eq!(
+            call(&db, 270, "GET", preview, Value::Null).unwrap().body["exclusions"]["within_threshold"],
+            1
+        );
+        assert_eq!(
+            call(&db, 271, "GET", preview, Value::Null).unwrap().body["eligible"],
+            1
+        );
+
+        db.0.execute(
+            "UPDATE task_state SET completed_at=271 WHERE task_id='old'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            call(&db, 281, "GET", preview, Value::Null).unwrap().body["exclusions"]["within_threshold"],
+            1
+        );
+        call(
+            &db,
+            282,
+            "PUT",
+            policy,
+            json!({"scope":"/task/", "inactivity_seconds":10}),
+        )
+        .unwrap();
+        assert_eq!(
+            call(&db, 282, "GET", preview, Value::Null).unwrap().body["exclusions"]["unknown_access"],
+            2
+        );
+        call(&db, 282, "GET", foreground, Value::Null).unwrap();
+        assert_eq!(
+            call(&db, 282, "GET", preview, Value::Null).unwrap().body["exclusions"]["within_threshold"],
+            1
+        );
     }
 
     #[test]
