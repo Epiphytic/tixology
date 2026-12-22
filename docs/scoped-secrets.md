@@ -186,8 +186,8 @@ the pinned consumer. For `revoke`, the helper must revoke that operation's
 credential before it exits successfully.
 
 The supervisor records operation metadata in the state directory before it
-calls the helper. It keeps the operation ID in a private `.revoke` record
-until the helper confirms revocation. If a revocation cannot start, the
+calls the helper for issuance or revocation. It keeps the operation ID in a private `.revoke` record
+until the helper confirms revocation or the supervisor verifies that issuance did not start. If a revocation cannot start, the
 running supervisor retains it for the next sweep. If the helper starts and
 the result is uncertain, the operation stays pending.
 

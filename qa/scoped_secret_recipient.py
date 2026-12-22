@@ -218,6 +218,16 @@ def exercise(origin, signer, cli, broker, root, *, delegated=False):
             time.sleep(0.1)
         else:
             raise AssertionError(("scoped provider never acquired checkout", provider.poll()))
+        if delegated:
+            account = hashlib.sha256(b"synthetic\nfixture").hexdigest()
+            marker = private(state_directory / f"{account}-fixture.revoke", "synthetic-operation")
+            try:
+                duplicate = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
+                out, err = duplicate.communicate(timeout=5)
+                assert duplicate.returncode == 0, err
+                assert json.loads(out)["status"] == "reused"
+            finally:
+                marker.unlink()
         left, right = socket.socketpair()
         stack.enter_context(left)
         with right:

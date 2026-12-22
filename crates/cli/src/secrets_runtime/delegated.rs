@@ -91,11 +91,21 @@ impl Helper {
         let mut command = self.command(operation, Action::Issue)?;
         self.journal
             .run(operation, Action::Issue, || {
-                let child = command
+                let (marker, created) = self.journal.record_revocation(operation)?;
+                if !created {
+                    return Err(RunFailure::Deferred);
+                }
+                let child = match command
                     .stdout(Stdio::piped())
                     .env("TIX_SECRET_EXPIRES_BY", cutoff.to_string())
                     .spawn()
-                    .map_err(|_| RunFailure::Deferred)?;
+                {
+                    Ok(child) => child,
+                    Err(_) => {
+                        self.journal.finish_revocation(&marker)?;
+                        return Err(RunFailure::Deferred);
+                    }
+                };
                 let bytes =
                     provider_output(child, Some(cutoff)).map_err(|_| RunFailure::Uncertain)?;
                 let timestamp = now().map_err(|_| RunFailure::Uncertain)?;
@@ -532,6 +542,55 @@ mod tests {
             },
         )]);
         (recipes, issued)
+    }
+
+    #[test]
+    fn successful_issue_survives_supervisor_exit() {
+        let (_root, account) = fixture();
+        if let Some(path) = env::var_os("TIX_TEST_DELEGATED_ISSUE_EXIT") {
+            let root = PathBuf::from(path);
+            let mut helper = revoke_fixture(
+                "/usr/bin/printf",
+                &root,
+                Account {
+                    directory: root.clone(),
+                    key: "fixture".into(),
+                },
+            );
+            let expiry = now().unwrap() + 20;
+            let argv = [
+                "/usr/bin/printf",
+                "%s",
+                &json!({"value":"synthetic","expires_at":expiry}).to_string(),
+            ];
+            helper.command = serde_json::from_value(json!({
+                "argv":argv,"sha256":hex::encode(Sha256::digest(fs::read(argv[0]).unwrap())),
+                "timeout_seconds":30,
+            }))
+            .unwrap();
+            helper.config.allowlist = root.join("allowed.json");
+            let data = br#"{"version":1,"providers":["fixture"]}"#;
+            helper.config.allowlist_sha256 = hex::encode(Sha256::digest(data));
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&helper.config.allowlist)
+                .unwrap()
+                .write_all(data)
+                .unwrap();
+            assert!(helper.issue("issued-before-exit", expiry).is_ok());
+            std::process::exit(43);
+        }
+        let status = Command::new(env::current_exe().unwrap())
+            .args(["--exact","secrets_runtime::manager::delegated::tests::successful_issue_survives_supervisor_exit"])
+            .env("TIX_TEST_DELEGATED_ISSUE_EXIT", &account.directory).status().unwrap();
+        assert_eq!(status.code(), Some(43));
+        assert!(account.check_reconciled().is_err());
+        let root = account.directory.clone();
+        let helper = revoke_fixture("/usr/bin/true", &root, account);
+        assert!(helper.revoke("issued-before-exit", "fixture") == Revocation::Complete);
+        helper.check_reconciled().unwrap();
     }
 
     #[test]

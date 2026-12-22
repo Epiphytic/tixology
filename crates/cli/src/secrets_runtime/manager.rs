@@ -710,17 +710,28 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
         let recipe = recipes.get(&checkout.reference).ok_or_else(|| {
             input_error(format!("missing private recipe for {}", checkout.reference))
         })?;
-        if let Provider::Delegated(helper) = &recipe.provider {
-            helper.check_reconciled()?;
-        }
         recipients.insert(checkout.reference.clone(), recipe.recipients.clone());
         if recipe.scoped_recipient {
             scoped.insert(checkout.reference.clone(), recipe.preemptive);
         }
     }
     let _signals = crate::session::SignalHandler::install()?;
-    let Some(mut managed) =
-        Supervision::start(target, checkouts, recipe_digest, recipients, scoped)?
+    let check_reconciled = |recipients: &BTreeMap<String, BTreeSet<String>>| {
+        for reference in recipients.keys() {
+            if let Provider::Delegated(helper) = &recipes[reference].provider {
+                helper.check_reconciled()?;
+            }
+        }
+        Ok(())
+    };
+    let Some(mut managed) = Supervision::start(
+        target,
+        checkouts,
+        recipe_digest,
+        recipients,
+        scoped,
+        check_reconciled,
+    )?
     else {
         return Ok(());
     };
