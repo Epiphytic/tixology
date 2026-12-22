@@ -1174,7 +1174,9 @@ tx:ticketCiDispatchChange a tx:PullRequest ;
 tx:history tx:includes tx:ciReceiptAdmissionChange .
 
 tx:ciReceiptAdmissionChange a tx:PullRequest ;
-    tx:number 680 ; tx:state "open" ;
+    tx:number 680 ; tx:state "merged" ;
+    tx:mergeCommit commit:9b7c4a564169802c21f63aa8eb46bf328cea2a8f ;
+    tx:mergedAt "2026-12-22T23:39:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/680> ;
     rdfs:label "feat(ci): verify signed listener receipts against archived logs" ;
     tx:workItem "CI-09" ;
@@ -1189,3 +1191,18 @@ tx:ciReceiptAdmissionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a75acb60141b3deb256d5f52131efc29e45143fd/crates/domain/src/ticket_ci/receipt/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/a75acb60141b3deb256d5f52131efc29e45143fd/crates/ticket-archive/tests/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/a75acb60141b3deb256d5f52131efc29e45143fd/qa/ticket_ci_receipts.py> .
+
+tx:history tx:includes tx:reservedPrReviewChange .
+
+tx:reservedPrReviewChange a tx:Change ;
+    rdfs:label "Launch restricted Opus reviews for reserved CI assignments" ;
+    tx:workItem "PR-02" ;
+    tx:follows tx:ciListenerAdmissionChange, tx:ticketCheckContractChange ;
+    tx:affects tx:ciListenerAdmission, tx:reservedPrReview, tx:repositoryOntologies ;
+    rdfs:comment "Keep source and test evidence in the approved prompt. Require explicit public decisions from the pinned session. Reserve run and attempt identifiers durably to prevent duplicate launch after restart. Defer Antigravity until the effective Neon model can be verified. Record the merges of PRs 679 and 680." ;
+    tx:verification "The agent daemon suite passed with synthetic fixtures including a spawned restricted mock. No live model or Neon session was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4005b5543e2ea9102d58b273420beff356f4d2d2/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/4005b5543e2ea9102d58b273420beff356f4d2d2/crates/agentd/src/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4005b5543e2ea9102d58b273420beff356f4d2d2/crates/agentd/src/ci_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4005b5543e2ea9102d58b273420beff356f4d2d2/crates/agentd/src/ci_review/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4005b5543e2ea9102d58b273420beff356f4d2d2/crates/agentd/tests/ci_review.rs> .
