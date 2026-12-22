@@ -367,7 +367,11 @@ impl Client<'_> {
                 return Err(input_error("turn binding does not match ticket"));
             }
             keystore::load_lease(self.origin, self.project, field(&data, "claim")?)?
-                .ok_or_else(|| input_error("bound lease has expired"))?
+                .ok_or_else(|| {
+                    input_error(format!(
+                        "bound lease is unavailable or expired. Check signed status with `tix status {id}` and verify the claimant and generation against the original turn binding. For a live claim, select the original signer and set TIXOLOGY_TURN_BINDING to the original binding file before launching `tix session run`."
+                    ))
+                })?
         } else {
             read_token(token_file).map_err(input_error)?
         };
@@ -1720,6 +1724,65 @@ mod queue_snapshot_tests {
 #[cfg(test)]
 mod bound_claim_tests {
     use super::*;
+
+    #[test]
+    fn missing_bound_lease_explains_how_to_check_the_claim() {
+        const TEST: &str =
+            "agent::bound_claim_tests::missing_bound_lease_explains_how_to_check_the_claim";
+        if env::var_os("TIX_TEST_BOUND_LEASE_CHILD").is_none() {
+            let directory = tempfile::tempdir().unwrap();
+            let binding = directory.path().join("binding.json");
+            std::fs::write(
+                &binding,
+                json!({"project":"fixture", "ticket":"job", "claim":"a".repeat(64)}).to_string(),
+            )
+            .unwrap();
+            let child = std::process::Command::new(env::current_exe().unwrap())
+                .args(["--exact", TEST])
+                .env_clear()
+                .env("TIX_TEST_BOUND_LEASE_CHILD", "1")
+                .env("TIX_TEST_LEASE_STORE", directory.path())
+                .env("TIXOLOGY_TURN_BINDING", binding)
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success() && stdout.contains("1 passed"),
+                "{}{}",
+                stdout,
+                String::from_utf8_lossy(&child.stderr)
+            );
+            return;
+        }
+
+        let credentials = Credentials::Jwt {
+            token: Zeroizing::new("fixture".into()),
+            dpop_secret: None,
+        };
+        for args in [["tix", "heartbeat", "job"], ["tix", "complete", "job"]] {
+            let options = Options::try_parse_from(args).unwrap();
+            let (code, error) = dispatch(
+                options.command,
+                "http://127.0.0.1:1",
+                "fixture",
+                &credentials,
+            )
+            .err()
+            .expect("missing bound lease must fail");
+            assert_eq!(code, 2);
+            let error = error.to_string();
+            for guidance in [
+                "unavailable or expired",
+                "signed status with `tix status job`",
+                "claimant and generation",
+                "original signer",
+                "TIXOLOGY_TURN_BINDING",
+                "tix session run",
+            ] {
+                assert!(error.contains(guidance), "missing {guidance:?}: {error}");
+            }
+        }
+    }
 
     #[test]
     fn context_pages_bound_claim_reads_exact_paginated_context_and_never_returns_a_token() {
