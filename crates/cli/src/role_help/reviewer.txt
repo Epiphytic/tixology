@@ -15,15 +15,19 @@ Resume an assigned review
   tix session check
   tix credentials binding
   tix workflow status demo-17
-  tix review inspect demo-17 --operation-id demo-17-review-1
 
   Resume with the same enrolled reviewer and original project. If the
   signing session has ended, check the worktree binding from an operator
   shell and reopen it with that reviewer. Check the current workflow pin
-  and artifact before continuing. For a detached review, inspect the
-  receipt using the original operation ID. For a lost reply, verify the
-  original operation outcome before retrying and preserve the operation key
+  and artifact before continuing. For an interrupted workflow review, use
+  .receipts and .attempt_receipts in the status response when available.
+  Verify the original decision before retrying with the same operation key
   and exact input.
+
+Read back a detached review
+  tix review inspect demo-17 --operation-id demo-17-review-1
+
+  Use the original detached review operation ID to inspect the receipt.
 
 Record a review decision
   tix workflow review demo-17 ontology \

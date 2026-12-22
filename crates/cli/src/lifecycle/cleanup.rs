@@ -139,6 +139,8 @@ pub(super) struct Group {
 
 pub(super) const OUTSIDE: &str = "Open a separate terminal outside tix session run and run tix credentials cleanup-status there. Run tix credentials gc there to retry cleanup.";
 
+pub(super) const RETRY: &str = "Resolve the reported issues, then run tix credentials gc.";
+
 pub(super) fn groups(pending: &[Pending]) -> Vec<Group> {
     let mut counts = BTreeMap::new();
     for record in pending {
@@ -178,7 +180,7 @@ pub(super) fn warning(pending: &[Pending]) -> Option<String> {
         .join(", ");
     (!pending.is_empty()).then(|| {
         format!(
-            "Credential cleanup pending for {} records ({counts}). {OUTSIDE}",
+            "Credential cleanup pending for {} records ({counts}). Inspect with tix credentials cleanup-status. {RETRY}",
             pending.len()
         )
     })
@@ -230,8 +232,26 @@ fn cleanup_groups_safe_stages_without_references() {
     );
     let warning = warning(&pending).unwrap();
     assert!(warning.contains("lease removal: 2"));
-    assert!(warning.contains("outside"));
+    assert!(warning.contains("tix credentials cleanup-status"));
     assert!(!warning.contains("never-print"));
+}
+
+#[test]
+fn pending_warning_keeps_locked_records_visible_in_the_operator_shell() {
+    let records: Vec<_> = (0..30)
+        .map(|id| {
+            Pending::worker(&format!("historical-worker-{id}"), Stage::WorkerRemoval)
+                .with_error(&failure("macOS Keychain locked or access denied"))
+        })
+        .collect();
+    let diagnostic = warning(&records).unwrap();
+    assert!(diagnostic.contains("30 records"));
+    assert!(diagnostic.contains("worker removal: 30 (keychain locked or access denied)"));
+    assert!(diagnostic.contains("tix credentials cleanup-status"));
+    assert!(diagnostic.contains("tix credentials gc"));
+    assert!(!diagnostic.contains("separate terminal"), "{diagnostic}");
+    assert!(!diagnostic.contains("historical-worker"));
+    assert!(warning(&[]).is_none());
 }
 
 #[test]

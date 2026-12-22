@@ -525,7 +525,7 @@ fn operator_hint(
                     .is_some_and(|id| validate_id(id).is_ok()) =>
         {
             Some(
-                "The phase ID may be unknown or outside the signer's readable scope. Check the active binding with tix credentials binding. Run tix phase list --json and compare the readable .items[].path entries with the canonical path from tix read TASK. Pass the registered .items[].id to phase status. Check phase membership with tix list --phase PHASE --json --include-completed and follow .next_cursor for more results. For tickets outside a phase, use tix graph dependencies --task TASK.",
+                "The phase ID may be unknown or outside the signer's readable scope. Check the active binding with tix credentials binding. Run tix phase list --json and compare the readable .items[].path entries with the canonical path from tix read TASK. Pass the registered .items[].id to phase status. Check phase membership with tix list --phase PHASE --json --include-completed and pass .next_cursor to --cursor for more results. For tickets outside a phase, use tix graph dependencies --task TASK.",
             )
         }
         StatusCode::NOT_FOUND if route.starts_with("/phases/") && !phase_plan => {
