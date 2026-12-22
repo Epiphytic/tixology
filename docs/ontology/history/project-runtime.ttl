@@ -1591,7 +1591,9 @@ tx:history tx:includes tx:ticketArchiveWorkerAlarmChange .
 
 tx:ticketArchiveWorkerAlarmChange a tx:PullRequest ;
     rdfs:label "feat(archive): compact approved tickets from Worker alarms" ;
-    tx:number 639 ; tx:state "open" ;
+    tx:number 639 ; tx:state "merged" ;
+    tx:mergeCommit commit:91bbbb7c4a4d3d13ad57920a179a8f9c4788401f ;
+    tx:mergedAt "2026-12-22T01:39:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/639> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveCompactionChange ;
@@ -1608,3 +1610,26 @@ tx:verifyWorkerUploadsIndividually a tx:Decision ;
     rdfs:comment "Foreground access or revocation during storage operations can invalidate a reservation. Release project order during uploads and allow each verified ticket to proceed only if it remains eligible." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/72a4894c3bdcd7445e134466e717f640683b6208/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/72a4894c3bdcd7445e134466e717f640683b6208/crates/worker/src/archive.rs> .
+
+tx:history tx:includes tx:ticketArchiveRestoreChange .
+
+tx:ticketArchiveRestoreChange a tx:PullRequest ;
+    rdfs:label "feat(archive): restore exact documents under signed operator authority" ;
+    tx:number 640 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/640> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveWorkerAlarmChange ;
+    tx:affects tx:ticketArchiveProjection, tx:ticketArchiveRestore, tx:ticketArchiveCompaction, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add signed Worker restore and bounded receipt replay with migration 0142. Invalidate approval and outstanding reservations in the restore transaction. Extend four rewind fixtures and reconcile PR 639." ;
+    tx:verification "Signed local workerd R2 restore and scheduling tests passed, including conflicting requests, concurrent detail access, missing keys, corrupt objects and receipt replay after removing storage. All 15 SQLite archive tests and 16 schema replay checks passed, along with signed native access and Clippy." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/qa/ticket_archive_projection.py>,
+        <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/crates/domain/src/ticket_archive_document.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/qa/ticket_archive_worker.py> .
+
+tx:commitArchiveRestoreWithReceipt a tx:Decision ;
+    rdfs:label "Record a replayable restore receipt in the same transaction" ;
+    tx:recordedIn tx:ticketArchiveRestoreChange ;
+    tx:affects tx:ticketArchiveRestore, tx:ticketArchiveCompaction ;
+    rdfs:comment "An interrupted receipt write must leave the cold reference and approvals intact. A lost reply after commit can be recovered from metadata under current authority without repeating the restore." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/crates/domain/src/ticket_archive_restore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/migrations/0142_ticket_archive_restore_receipts.sql> .
