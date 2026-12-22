@@ -213,7 +213,7 @@ impl Operation<'_> {
         Ok((deadline < i64::MAX).then_some(deadline))
     }
 
-    fn project_administrator_grants(&self) -> Result<Vec<String>, Failure> {
+    pub(super) fn project_administrator_grants(&self) -> Result<Vec<String>, Failure> {
         if self.req.principal == self.req.operator && !crate::deployment::owns_project(self.db)? {
             return Ok(Vec::new());
         }

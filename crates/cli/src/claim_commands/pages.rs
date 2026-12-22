@@ -76,8 +76,8 @@ impl<'a> Connection<'a> {
         }
     }
 
-    pub(crate) fn read(self, target: &str) -> Output<()> {
-        self.run(|exchange| read_node(target, exchange))
+    pub(crate) fn read(self, target: &str, record_access: bool) -> Output<()> {
+        self.run(|exchange| read_node(target, record_access, exchange))
     }
 
     pub(crate) fn phase_status(self, id: &str) -> Output<()> {
@@ -125,7 +125,16 @@ impl<'a> Connection<'a> {
 }
 
 pub(crate) fn node_request(id: &str) -> Request {
-    Request::new(Method::GET, format!("/nodes/{id}"), None)
+    detail_request(id, false)
+}
+
+pub(crate) fn detail_request(id: &str, record_access: bool) -> Request {
+    let query = if record_access {
+        "?access=foreground"
+    } else {
+        ""
+    };
+    Request::new(Method::GET, format!("/nodes/{id}{query}"), None)
 }
 
 fn json_reply(bytes: &[u8]) -> Output<Value> {
@@ -144,12 +153,12 @@ fn matches_node(record: &Value, id: &str, path: Option<&str>) -> bool {
         })
 }
 
-fn read_node(target: &str, exchange: &mut Exchange<'_>) -> Output<Vec<u8>> {
+fn read_node(target: &str, record_access: bool, exchange: &mut Exchange<'_>) -> Output<Vec<u8>> {
     let path = target.starts_with('/').then_some(target);
     let missing = if path.is_some_and(task_path) {
         None
     } else if validate_id(target).is_ok() {
-        match exchange(node_request(target)) {
+        match exchange(detail_request(target, record_access)) {
             Ok(bytes) => return Ok(bytes),
             Err(error) if error.status == Some(http::StatusCode::NOT_FOUND) => {
                 Some(error.diagnostic)
@@ -170,7 +179,8 @@ fn read_node(target: &str, exchange: &mut Exchange<'_>) -> Output<Vec<u8>> {
         let Some((id, path)) = find_task(target, path, exchange)? else {
             return Ok(None);
         };
-        let body = exchange(node_request(&id)).map_err(|error| error.diagnostic)?;
+        let body =
+            exchange(detail_request(&id, record_access)).map_err(|error| error.diagnostic)?;
         if !matches_node(&json_reply(&body)?, &id, Some(&path)) {
             return Err(failure("tix changed during lookup; retry with an exact ID"));
         }

@@ -130,6 +130,15 @@ pub fn is_rdf_cursor_query(route: &str) -> bool {
         )
 }
 
+/// Match the exact opt-in query for a signed foreground detail read.
+pub fn is_foreground_node_detail(method: &str, route: &str) -> bool {
+    method == "GET"
+        && route
+            .strip_prefix("/nodes/")
+            .and_then(|suffix| suffix.strip_suffix("?access=foreground"))
+            .is_some_and(|id| !id.is_empty() && !id.contains(['/', '?']))
+}
+
 /// Classify requests before checking credentials that are limited to reads.
 pub fn is_read_only(method: &str, route: &str) -> bool {
     let path = route.split('?').next().unwrap_or_default();

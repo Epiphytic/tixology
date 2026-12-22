@@ -297,6 +297,7 @@ impl Store {
         let cursor_metadata_write =
             request.method == "POST" && tixology::is_rdf_cursor_query(&request.route);
         let behavior = if read_only
+            && !tixology::is_foreground_node_detail(&request.method, &request.route)
             && !cursor_metadata_write
             && self.cold_root.is_none()
             && evidence.is_none()
@@ -656,12 +657,26 @@ fn maintain_project(
     } else {
         None
     };
+    let archive_deadline = if version >= tixology_domain::TICKET_ARCHIVE_SCHEMA_VERSION {
+        let (deadline, error) = tixology_domain::maintain_ticket_archive(&db, now);
+        if let Some(error) = error {
+            eprintln!(
+                "ticket archive preview for {}: {}",
+                path.display(),
+                error.body
+            );
+        }
+        deadline
+    } else {
+        None
+    };
     let next = lease_deadline
         .into_iter()
         .chain(action_deadline)
         .chain(rdf_deadline)
         .chain(memory_deadline)
         .chain(invitation_deadline)
+        .chain(archive_deadline)
         .min();
     #[cfg(feature = "workflow-role-preview")]
     let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {

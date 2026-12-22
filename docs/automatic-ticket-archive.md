@@ -1,0 +1,187 @@
+# Automatic ticket archive design
+
+The project Durable Object owns archive policy, work progress, and audit
+records in its SQLite database. An installation with no policy stays
+disabled. This change uses disposable SQLite and local workerd resources.
+Live enablement requires a separate operational decision.
+
+## Policy and timer
+
+Use one policy per project with a canonical task subtree, an eight-hour
+default inactivity threshold, a one-minute default timer, and a default
+limit of 16 scanned tickets. Bounds are 1 second to 365 days of inactivity,
+1 second to 24 hours between wakes, and 1 to 64 scanned tickets. Require
+verified project administrator authority for configuration, dry run and
+pause or resume. Require independent approval from a different verified
+principal for unattended execution. Bind approval to the project, exact
+policy generation, both principals and an expiry of at most 30 days.
+Recheck supporting authority and current generation before any swap.
+Configuration and restore clear approval and pause. Approval revocation
+also advances the generation. Audit principal IDs, generation and actions without logging payloads.
+Keep batch counts in the latest scheduled report.
+
+Preview and scheduling share an indexed, bounded scan in canonical path
+and stable ID order, within the approved subtree. The preview reports the
+next batch’s counts and exclusions without moving
+the cursor. After each pass, clear the cursor so temporarily ineligible
+tickets can be reconsidered. The project alarm uses the minimum of the
+archive, existing project, watch and mirror deadlines. Each wake handles
+at most one archive batch. A disabled, expired or paused policy supplies
+no archive deadline. Add the deadline to existing rearm paths and test
+that overdue wakes and alarm retries remain bounded.
+
+## Completion, access and retention
+
+Require both `nodes.task_open = 0` and a known `task_state.completed_at`.
+Archive only when time is strictly past the later of completion and
+access coverage plus the policy threshold. Normalize stored completion
+seconds and host time explicitly. Review existing rows before allowing a
+never-read classification. A missing or ambiguous historical timestamp
+excludes the ticket until a conservative baseline or reliable timestamp
+can be established.
+
+An authorized detail read with the exact signed query
+`GET /nodes/{id}?access=foreground` qualifies. The CLI adds it for terminal
+output or when the caller passes `tix read ID --record-access`. Plain GETs,
+redirected CLI output without the flag, dashboards, list and search
+summaries, dependency traversal, export, delivery and scheduled scans do
+not qualify. Nostr and DPoP proofs authenticate this query. Bearer and workload
+identity requests receive the usual detail without recording access.
+Older hosts serve the same detail and ignore the opt-in. Persist one minute of conservative coverage before
+returning a payload when prior coverage has elapsed. Reuse a valid
+coverage interval without a write. Reopen and completion transitions use
+the existing domain transaction and invalidate any in-flight source
+snapshot. Compaction rechecks the current access coverage, open state,
+completion, node version, payload fingerprint, and policy approval.
+
+Use current authorization and domain checks, including active
+`task_leases` and claim state, unresolved `task_detached_review*` rows,
+`task_workflow_pins`, applicable RDF pins, and replay receipts. Add an
+explicit archive hold keyed by task ID and restrict it to the authorized
+operator. Map every retention check to its lookup and status before
+enabling any swap. If a source or state cannot be interpreted, exclude
+that ticket. Never treat an absent mapping as proof of eligibility.
+
+## Payload and storage phases
+
+Keep project metadata, permissions, ancestry, dependencies, and audit
+history in their existing tables. Use a sidecar keyed by node ID and
+revision for the versioned object pointer, digest and key version.
+Do not write a pointer into `nodes.document`. That column drives FTS,
+knowledge search, task claim eligibility and other triggers. First add
+a payload accessor and inventory direct readers, including export, mirror,
+federation and the replay path. Before eviction, define the hot projection
+and dependencies for each document-derived index. Qualify the migration
+and an atomic swap against a real Durable Object SQLite snapshot with
+all triggers. Until the trigger and projection tests pass, the scheduler
+may preview and report but must not evict hot payloads.
+
+Snapshot candidate IDs, revisions and digests under the existing project
+ordering boundary. Release SQLite and the ordering guard before R2 work.
+Encrypt with authenticated encryption from an established library.
+Use a distinct opaque object name bound to project, ID, revision, content
+digest and key version. Use conditional create, verify by authenticated
+readback, and reuse an existing object only after verification. The
+archive binding is dedicated to archive data, with retention controls
+and no overwrite or deletion capability in the scheduler. It is separate
+from Terraform state. Unsupported bindings, keys or envelope versions
+disable compaction.
+
+Reenter the ordering boundary and use a short synchronous SQLite
+transaction, without R2 I/O, to recheck source state and apply verified
+swaps. Savepoint-isolate row failures and commit manifest, cursor and
+successful swaps together. On interruption, existing objects can be
+reverified and reused. A read fetches cold bytes only after existing
+authorization, then rechecks current authorization and the pointer
+before returning. Restore authenticates the archived revision, preserves
+the current authorization and graph metadata, revokes unattended
+approval, and writes hot payload and audit evidence atomically. Retain
+objects during rollback.
+
+## Recovery and qualification
+
+Keep versioned encryption and naming keys in archive-specific server key
+custody outside SQLite and R2. The manifest stores only key IDs and
+authenticated evidence. The recovery operator needs access to a SQLite
+snapshot and separately backed-up keys. Maintain decryption access to old
+keys until applicable retention and restore checks complete. Exercise
+wrong-key, missing-object, stale-revision, interrupted restore and
+successful recovery with disposable keys before enabling live operations.
+
+First implement and verify policy validation, dry run, durable cursor and
+bounded alarm integration through the actual SQLite and local workerd
+hosts. Test time boundaries and denied access before implementation.
+Verification for subsequent compaction includes real schema trigger and
+index effects, concurrent foreground read and reopen, policy revocation
+mid-stage, interrupted batch retry, authenticated local R2 recovery, and
+write and storage measurements with workload sizes. The R2 adapter and
+key recovery, domain retention and access mapping, and trigger-safe
+payload representation can proceed in parallel with disjoint ownership.
+
+## First implementation phase
+
+Store all policy durations, expiry, cursor deadlines and completion inputs
+as integer seconds. Use the existing project-administrator authority
+decision over verified principal IDs. Compare the actual identity keys of
+the configurator and approver. A delegation does not change the verified
+principal's identity. Cap approval by the administrator grant and
+credential deadlines when present. Record the selected root grants for each
+principal and verify those grants and key revocation before each preview
+wake. Approval always pauses until a separate resume. Preview wakes use no
+payload material. Before eviction, revalidate both principals and their
+authority chains at compaction against current deployment projection.
+
+The archive policy migration is owned by the policy phase. Configuration,
+approval, revocation and resume each use the host's existing serialized
+write transaction. Configuration resets approval, pause and cursor in the
+same operation that advances the generation. Invalid policy settings
+disable scheduling. A partial completed-task path index supports a
+scope-bounded keyset scan. Canonical paths are unique, making a path
+cursor sufficient. The scan reads at most one lookahead row after the
+configured limit and reads no document bytes. A final short page clears
+the cursor. The next pass cannot start before the policy interval.
+
+The native maintenance timer and the Durable Object alarm use the same
+archive deadline and batch logic. Clamp the worker alarm deadline to
+the next second, run one due batch, and rearm from the committed next
+deadline. An overdue callback cannot loop through missed intervals.
+Migration 136 stores access coverage under the current policy generation.
+Reconfiguration or revocation makes old coverage unknown. Completed
+tickets without coverage in this generation remain excluded. A first
+qualifying read establishes a conservative baseline through one minute
+from server time. Unknown completion remains excluded even after a read.
+Native SQLite takes its writer lock before reading details that request
+coverage. Both hosts record the coverage in the same transaction as the
+successful read and perform no per-read replay insertion. Previews retain
+explicit holds, residual leases, unresolved detached work, detached
+receipts, workflow and lifecycle evidence and mapped RDF claim pins.
+The report labels remaining candidates `candidates_pending_replay_check`.
+A final swap must verify payload readers and replay dependencies, including
+transition and attempt receipts, claim history, finding capture, phase plan
+receipts and handoff responses. Missing replay evidence blocks eviction. The cold pointer must
+preserve the logical node version and the FTS, agent context, knowledge
+search, duplicate signals and claims derived from the hot projection.
+
+## Operator interface
+
+The project-scoped endpoints are `GET /archive/policy`,
+`PUT /archive/policy`, `GET /archive/preview`,
+`PUT /archive/holds/{id}`, and `POST /archive/{approve,pause,resume,revoke}`. Send `scope` when
+configuring and optionally `inactivity_seconds`, `interval_seconds`
+and `batch_size`. Approval requires the generation returned by
+configuration and an absolute Unix-seconds `expires_at`. Pause, resume
+and revoke use an empty JSON object. Set or release a scoped hold with
+`{"held": true}` or `{"held": false}`. Previews report candidates pending replay checks and
+exclusions, including unknown access, recent access and retention. A scheduled preview stores its report, cursor checkpoint
+and next deadline separately in the same transaction.
+
+The focused domain tests use 512 SQLite task rows, including 65 closed
+paths. They assert the completed-path index plan, the 64-row limit,
+continuation across wakes, exact eight-hour exclusion, unknown timestamp
+exclusion and approval expiry. The signed integration harness checks
+permission denial, independent approval, read-only preview, revocation
+and an independent timer wake on native SQLite and local workerd. Run
+`qa/ticket_archive_policy.py` with `PYTHONPATH=crates/native/scripts`,
+using either `--native` or `--worker`. The harness builds the fixture signer
+and local host as needed. Use `--signer PATH` and `--native PATH` to
+select existing test binaries.

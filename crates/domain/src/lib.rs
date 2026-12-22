@@ -69,6 +69,11 @@ mod task_priority;
 mod task_progress;
 mod task_resolution;
 mod task_revisions;
+mod ticket_archive;
+pub mod ticket_archive_document;
+pub use ticket_archive::{
+    TICKET_ARCHIVE_SCHEMA_VERSION, maintain_ticket_archive, next_ticket_archive_deadline,
+};
 mod ticket_duplicates;
 pub mod ticket_fields;
 mod ticket_list;
@@ -310,6 +315,9 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0132_task_turn_tail.sql"),
     include_str!("../../../migrations/0133_scoped_secret_recipients.sql"),
     include_str!("../../../migrations/0134_human_condition_gates.sql"),
+    include_str!("../../../migrations/0135_ticket_archive_policy.sql"),
+    include_str!("../../../migrations/0136_ticket_archive_access.sql"),
+    include_str!("../../../migrations/0137_ticket_archive_documents.sql"),
     include_str!("../../../migrations/0138_managed_claim_admission.sql"),
 ];
 
@@ -592,6 +600,27 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if req.route == path {
+        let archive = match (req.method.as_str(), parts) {
+            ("GET", ["archive", "policy"]) => Some("read"),
+            ("PUT", ["archive", "policy"]) => Some("configure"),
+            ("GET", ["archive", "preview"]) => Some("preview"),
+            (
+                "POST",
+                [
+                    "archive",
+                    action @ ("approve" | "pause" | "resume" | "revoke"),
+                ],
+            ) => Some(*action),
+            _ => None,
+        };
+        if let ("PUT", ["archive", "holds", id]) = (req.method.as_str(), parts) {
+            return operation.set_ticket_archive_hold(id);
+        }
+        if let Some(action) = archive {
+            return operation.ticket_archive(action);
+        }
+    }
     if let ["tasks", task, "managed-commands", rest @ ..] = parts
         && req.route == path
     {
@@ -700,6 +729,19 @@ fn dispatch_route(
         }
         ("GET", ["nodes", id]) => {
             let mut body = operation.get_node(id)?;
+            // Only request-bound proofs authenticate the exact foreground
+            // query. A bearer or SVID read still receives the ordinary detail.
+            if tixology::is_foreground_node_detail(&req.method, &req.route)
+                && matches!(
+                    operation.mechanism,
+                    Some("nostr" | "jwt_dpop" | "oidc_dpop")
+                )
+                && let Some(path) = body["path"]
+                    .as_str()
+                    .filter(|path| path.starts_with("/task/"))
+            {
+                operation.record_archive_access(id, path)?;
+            }
             if req
                 .route
                 .split_once('?')
