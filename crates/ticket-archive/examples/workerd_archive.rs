@@ -1,4 +1,6 @@
-use tixology_ticket_archive::{ArchiveKeys, ArchiveRecord, r2::ArchiveBucket};
+use tixology_ticket_archive::{
+    ArchiveError, ArchiveKeys, ArchiveRecord, MAX_PAYLOAD, r2::ArchiveBucket,
+};
 use worker::*;
 
 #[event(fetch)]
@@ -39,11 +41,28 @@ async fn fetch(_: Request, env: Env, _: Context) -> Result<Response> {
         b"private payload"
     );
     bucket.put(path, vec![0; raw.len()]).execute().await?;
-    assert!(
-        archive
-            .put_verified(&record, b"private payload")
-            .await
-            .is_err()
+    assert!(matches!(
+        archive.put_verified(&record, b"private payload").await,
+        Err(ArchiveError::Integrity)
+    ));
+    let mut wrong = first.reference().clone();
+    wrong.key_version += 1;
+    assert_eq!(
+        archive.read(&record, &wrong).await,
+        Err(ArchiveError::Integrity)
+    );
+    bucket
+        .put(path, vec![0; MAX_PAYLOAD + 42])
+        .execute()
+        .await?;
+    assert_eq!(
+        archive.read(&record, first.reference()).await,
+        Err(ArchiveError::Integrity)
+    );
+    bucket.delete(path).await?;
+    assert_eq!(
+        archive.read(&record, first.reference()).await,
+        Err(ArchiveError::Missing)
     );
     Response::ok("verified")
 }

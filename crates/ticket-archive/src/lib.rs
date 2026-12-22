@@ -24,6 +24,8 @@ pub enum ArchiveError {
     Storage,
 }
 
+/// Persist this record in the trusted manifest. Encoding and decoding each
+/// revalidate deserialized values before using them for object access.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ArchiveRecord {
     project: String,

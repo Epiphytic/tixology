@@ -17,7 +17,10 @@ existing ciphertext. An invalid or missing object fails verification.
 The caller owns policy, authorization, manifest integrity, storage retention,
 key selection and the SQLite transaction. The crate does not register a
 Worker route or a bucket. Verify behavior against the intended deployed
-binding before allowing production compaction.
+binding before allowing production compaction. If an object is corrupt, retain it
+for diagnosis. For a still-hot record, stage and verify a replacement under
+a new authorized key version before changing the manifest. Recovery of an
+already-cold record requires a verified backup of the original payload.
 
 ## Local verification
 

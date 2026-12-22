@@ -16,7 +16,6 @@ serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 worker = { version = "0.9", optional = true }
 
-
 [[example]]
 name = "workerd_archive"
 crate-type = ["cdylib"]
