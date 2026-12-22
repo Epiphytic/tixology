@@ -3554,3 +3554,27 @@ tx:recheckManagedAdmission a tx:Decision ;
     tx:affects tx:observeSignedNativeSlotCapacity, tx:observeScopedNativeQueueEligibility ;
     rdfs:comment "A claim attempt can create and remove its admission marker during the queue read. Discard the sample if directory evidence changes even when the marker is absent at both checks." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/424ce5888a2b7afda7ee34f4e4fff741c72fe28f/qa/test_native_pool_slot_capacity.py> .
+
+tx:history tx:includes tx:managedClaimAdmissionRecoveryChange .
+
+tx:managedClaimAdmissionRecoveryChange a tx:PullRequest ;
+    rdfs:label "fix(agents): recover interrupted managed claims before restarting idle workers" ;
+    tx:number 631 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/631> ;
+    tx:workItem "managed-interrupted-admission-recovery" ;
+    tx:follows tx:managedPoolUpdateChange, tx:managedPoolIdleObservationChange ;
+    tx:affects tx:managedPoolUpdate, tx:managedClaimAdmissionRecovery, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add signer-scoped admission receipts in migration 0138 and negotiate support before using them. Agent-turn 0.34.3 records the exact attempt and supports manual reconciliation and one bounded worker relaunch. Extend the four rewind fixtures and both host conformance targets." ;
+    tx:verification "Signed admission checks passed on native SQLite and local workerd. The 15 pool tests covered fresh sessions, both layouts, retained evidence and bounded retry. Also passed 16 schema tests, 41 release and telemetry tests, six lock checks and 22 inventory tests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/qa/managed_claim_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/migrations/0138_managed_claim_admission.sql>,
+        <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/qa/test_workflow_working_role_schema.py> .
+
+tx:fenceLateManagedClaims a tx:Decision ;
+    rdfs:label "Fence late acquisition before retrying an interrupted claim" ;
+    tx:recordedIn tx:managedClaimAdmissionRecoveryChange ;
+    tx:affects tx:managedClaimAdmissionRecovery ;
+    rdfs:comment "An empty ready list cannot show whether an earlier request is still in flight. Cancel the exact operation under the same principal and require its unassigned receipt before admitting new work." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/04f428f74cd8995b07efbab769b8b5fa4b52c7a9/integrations/agent-turn/scripts/pool_rollout.py> .

@@ -70,7 +70,7 @@ else
   tix ready | jq -e --arg id "$TASK" 'map(.id) == [$id]' >/dev/null
   domain=$(jq -er '.origin | capture("^https://(?<host>[A-Za-z0-9.-]+)(:[0-9]+)?/?$").host' "$slot/enrollment.json")
 fi
-tix session run --no-prompt -- bash -eu -c '
+python3 -B "$PLUGIN/scripts/pool_rollout.py" run-session "$slot/loop" -- bash -eu -c '
   socket=$(printf %s "$TIXOLOGY_SESSION_SOCKET" | jq -Rs .)
   lock_options=()
   if [[ $(uname -s) == Darwin ]]; then
@@ -393,6 +393,12 @@ For operator maintenance run the following from outside the worker.
 ```sh
 python3 "$PLUGIN/scripts/pool_rollout.py" drain "$slot/loop"
 ```
+
+Start build and native slots outside a signing session with the
+`pool_rollout.py run-session` wrapper shown above. It can reopen the same
+signer session once if the server confirms the first attempt had no
+assignment. Keep the same enrolled signer, target and worktree available
+to the wrapper and its child processes.
 
 Pass the pool root to drain every slot. Only use `immediate` for an emergency.
 It stops the worker process group and can leave an interrupted claim.

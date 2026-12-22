@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import stat
 import sys
@@ -18,6 +19,9 @@ import uuid
 from codex_release_launch import public_scope
 
 RESTART = 75
+ADMISSION_INTERRUPTED = 76
+SESSION_RUN = "TIXOLOGY_POOL_SESSION_RUN"
+SESSION_RESPAWN = "TIXOLOGY_POOL_SESSION_RESPAWN"
 ADMISSION = "managed-claim-admission-v1"
 OPERATION = re.compile(r"[1-9][0-9]{0,18}-[a-f0-9]{32}")
 GENERATION = "TIXOLOGY_POOL_GENERATION"
@@ -130,16 +134,33 @@ def scope_digest(scope):
     return hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def recover_admission(loop, binary):
+def admission_record(loop):
+    fence = read(loop, ".pool-claiming")
+    marker = read(loop, ".pool-admission-operation")
+    required = {"generation", "count", "operation", "scope_digest"}
+    if (not isinstance(marker, dict) or not required <= marker.keys() <= (required | {"run"})
+            or fence != [marker["generation"], marker["count"]]
+            or not isinstance(marker["operation"], str) or not OPERATION.fullmatch(marker["operation"])):
+        raise ValueError("no managed admission operation to reconcile. Preserve the existing marker")
+    return marker
+
+
+def retained_binding(loop):
+    return any(loop.glob("claim-*/binding.json"))
+
+
+def auto_recovery_blocked(loop):
+    return (taint(loop) or retained_binding(loop) or read(loop, ".pool-admitted") is not None
+            or read(loop, ".pool-drained") is not None)
+
+
+def recover_admission(loop, binary, expected_run=None):
     with lock(loop, "supervisor"), lock(loop):
-        fence = read(loop, ".pool-claiming")
-        marker = read(loop, ".pool-admission-operation")
-        if (not isinstance(marker, dict) or marker.keys() != {"generation", "count", "operation", "scope_digest"}
-                or fence != [marker["generation"], marker["count"]]
-                or not isinstance(marker["operation"], str) or not OPERATION.fullmatch(marker["operation"])):
-            raise ValueError("no managed admission operation to reconcile. Preserve the existing marker")
-        if any(loop.glob("claim-*/binding.json")):
+        marker = admission_record(loop)
+        if retained_binding(loop):
             raise ValueError("reconcile the claim binding before admission recovery")
+        if expected_run and (auto_recovery_blocked(loop) or marker.get("run") != expected_run or marker["count"] != 1):
+            raise ValueError("automatic admission recovery requires its own first attempt and no taint")
         if scope_digest(public_scope(binary, os.environ)) != marker["scope_digest"]:
             raise ValueError("recovery requires the original signer, project and workspace")
         operation = marker["operation"]
@@ -151,6 +172,62 @@ def recover_admission(loop, binary):
         (loop / ".pool-claiming").unlink()
         (loop / ".pool-admission-operation").unlink()
         sync_directory(loop)
+
+
+
+def broker_run(binary, command, env):
+    no_prompt = ["--no-prompt"] if sys.platform == "darwin" else []
+    arguments = [binary, "session", "run", *no_prompt, "--", *command]
+    with subprocess.Popen(arguments, env=env) as child:
+        previous = signal.signal(signal.SIGTERM, lambda *_: child.terminate())
+        try:
+            return child.wait()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+
+def run_session(loop, binary, command):
+    if not managed(loop):
+        raise ValueError("select a managed build-pool or native-pool slot")
+    if not command or os.environ.get("TIXOLOGY_SESSION_SOCKET") or os.environ.get("TIXOLOGY_SESSION_CAPABILITY"):
+        raise ValueError("start the managed slot from outside any signing session")
+    binary = shutil.which(binary)
+    if binary is None:
+        raise ValueError("managed slot signing CLI is unavailable")
+    run = uuid.uuid4().hex
+    env = {**os.environ, SESSION_RUN: run}
+    env.pop(SESSION_RESPAWN, None)
+    with lock(loop, "session-supervisor"):
+        with lock(loop, "supervisor"), lock(loop):
+            # A sidecar without a fence precedes the POST or follows a settled
+            # attempt. Historical receipts and stale sidecars never prove recovery.
+            if read(loop, ".pool-claiming") is not None or retained_binding(loop):
+                raise ValueError("reconcile the retained admission or binding before relaunch")
+        result = broker_run(binary, command, env)
+        if result != ADMISSION_INTERRUPTED:
+            return result
+        with lock(loop, "supervisor"), lock(loop):
+            try:
+                marker = admission_record(loop)
+            except ValueError:
+                return result
+            if marker.get("run") != run or marker["count"] != 1 or auto_recovery_blocked(loop):
+                return result
+        recovery = [sys.executable, "-B", __file__, "recover-admission", str(loop),
+                    "--binary", binary, "--expected-run", run]
+        if broker_run(binary, recovery, env):
+            return result
+        operation = marker["operation"]
+        with lock(loop, "supervisor"), lock(loop):
+            expected = {"admission": marker, "response": {"operation": operation, "outcome": "unassigned"}}
+            if (read(loop, ".pool-unassigned-" + operation) != expected or auto_recovery_blocked(loop)
+                    or read(loop, ".pool-claiming") is not None):
+                return result
+        return broker_run(binary, command, {**env, SESSION_RESPAWN: "1"})
+
+
+class AdmissionInterrupted(RuntimeError):
+    pass
 
 
 
@@ -227,11 +304,18 @@ class Gate:
                         write(self.loop, ".pool-admission-operation", {
                             "generation": self.generation, "count": completed + 1,
                             "operation": operation, "scope_digest": scope_digest(scope),
+                            "run": (os.getenv(SESSION_RUN) if self.allow_recovery and
+                                    os.getenv("TIXOLOGY_POOL_REMAINING") == "1" else None),
                         })
                     else:
                         (self.loop / ".pool-admission-operation").unlink(missing_ok=True)
                     write(self.loop, ".pool-claiming", [self.generation, completed + 1])
-                result = acquire(operation) if scope else acquire()
+                try:
+                    result = acquire(operation) if scope else acquire()
+                except (ValueError, OSError, subprocess.SubprocessError) as error:
+                    if scope:
+                        raise AdmissionInterrupted("managed admission was interrupted") from error
+                    raise
                 with lock(self.loop):
                     if result is not None:
                         write(self.loop, ".pool-admitted", [self.generation, completed + 1])
@@ -305,6 +389,9 @@ def supervise(loop, binary, launch, limit=None):
         while True:
             generation = uuid.uuid4().hex
             with lock(loop):
+                if first and os.getenv(SESSION_RESPAWN) == "1" and (
+                        auto_recovery_blocked(loop) or read(loop, ".pool-claiming") is not None):
+                    return ADMISSION_INTERRUPTED
                 initial = fingerprint.current()
                 # All requests up to this point precede the fresh generation.
                 taint(loop)
@@ -338,10 +425,23 @@ def supervise(loop, binary, launch, limit=None):
 
 
 def main():
+    if sys.argv[1:2] == ["run-session"]:
+        parser = argparse.ArgumentParser(description="Start a managed slot with one verified admission recovery")
+        parser.add_argument("--binary", default="tix")
+        parser.add_argument("path", type=Path)
+        parser.add_argument("command", nargs=argparse.REMAINDER)
+        args = parser.parse_args(sys.argv[2:])
+        if args.path.name != "loop":
+            parser.error("select one private slot loop")
+        try:
+            raise SystemExit(run_session(args.path, args.binary, args.command))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Hold managed slot: {error}\n")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=(*MODES, "recover-admission"))
     parser.add_argument("path", type=Path, help="absolute loop directory or pool root")
     parser.add_argument("--binary", default="tix")
+    parser.add_argument("--expected-run", help=argparse.SUPPRESS)
     args = parser.parse_args()
     root = args.path
     if not root.is_absolute() or root.is_symlink():
@@ -350,7 +450,7 @@ def main():
         if root.name != "loop":
             parser.error("select one private slot loop for recovery")
         try:
-            recover_admission(root, args.binary)
+            recover_admission(root, args.binary, args.expected_run)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Hold admission recovery: {error}\n")
         print(f"{root}: signed unassigned admission confirmed")
