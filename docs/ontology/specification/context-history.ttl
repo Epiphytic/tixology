@@ -468,7 +468,6 @@ tx:claimExecutionBrief a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md#get-an-execution-brief-ak05> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_preview_gate.py> .
 
 tx:authenticatedMemoryEligibility a tx:Capability ;

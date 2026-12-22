@@ -647,8 +647,7 @@ tx:workflowPackageValidation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/closeout_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/integration_conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/rework_conformance.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/task_authorization_conformance.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/workflow_package.rs> .
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/task_authorization_conformance.rs> .
 
 tx:workflowSingleParentIntegrationPreview a tx:Capability ;
     rdfs:label "Record scoped single-parent Git integration evidence for a standalone tix" ;
@@ -757,7 +756,6 @@ tx:workflowPinMigration a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_enrollment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_packages.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_pin_migrations.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0024_workflow_pin_migrations.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0025_workflow_reviewed_pin_migrations.sql> ;
