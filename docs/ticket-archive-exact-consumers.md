@@ -48,12 +48,24 @@ still reads an unrelated subtree and completed task status, and rejects an
 unauthorized subtree root. The SQLite suite also checks that an interrupted
 proposal remains pending and succeeds after exact restoration.
 
-The export guard runs at most one indexed sidecar query per group of 128
-selected task IDs and stops at the first hit. SQLite's query plan seeks
-the sidecar by its primary key. An in-memory profile running 100
-iterations of 512 IDs took 42.5 ms with all hot IDs and 42.0 ms when the
-last batch contained a cold hit. This measures the guard only, without
-document serialization or storage I/O.
+The queries that load selected nodes also check the archive table by
+primary key. The depth-zero SQLite test used five SQL statements and
+497 VM steps both before and after adding 5,000 deeper nodes and 5,000
+unrelated nodes. Loading the 5,002 readable nodes in the forest took
+43 statements and 130,698 VM steps. The previous batch guard used
+83 statements and 91,119 VM steps for the same forest. The indexed check
+reduces calls to the database and increases work per returned row.
+
+To measure the selected-node query on in-memory SQLite, run
+
+```sh
+cargo test --locked --manifest-path crates/domain/Cargo.toml --lib \
+  profile_exact_export_node_batches -- --ignored --nocapture
+```
+
+In a local debug build, 100 iterations of 512 nodes in four batches took
+168.4 ms for hot nodes and 167.2 ms with one archived node in the last
+batch. The measurement includes node loading and excludes graph serialization.
 
 Exact consumer hydration can replace these temporary failures later.
 Ordinary foreground detail hydration is a separate host path. Direct
