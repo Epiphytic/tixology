@@ -4764,15 +4764,17 @@ tx:localChatGptConversationChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/681> ;
     rdfs:label "feat(cli): support explicit local ChatGPT plan sign-in for Codex" ;
     tx:workItem "AUTH-04" ;
-    tx:affects tx:cli, tx:localChatGptConversation, tx:repositoryOntologies ;
-    rdfs:comment "Keep renewable credentials in local custody. Separate ChatGPT plan usage from configured API access. Record pending refresh and conversation operations to prevent silent replay after interruption. Disable request and stream retries. Pass XAUTHORITY to the browser launcher and flush verified output before draining the transport so shutdown failures preserve the reply. Raise the frame limit only for ChatGPT turns to handle many small streamed deltas while preserving byte and time limits. Record the merges of PRs 679 and 680." ;
-    tx:verification "Five synthetic ChatGPT CLI tests, eleven OIDC tests and 25 transport tests passed. A synthetic transport regression collected 4200 extra deltas and completed a subsequent turn with fresh output. One live OpenCode test was ignored. CLI and transport Clippy passed. Early exit smoke checks passed. No live ChatGPT sign-in was exercised." ;
+    tx:affects tx:cli, tx:localChatGptConversation, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Keep renewable credentials in local custody. Separate ChatGPT plan usage from configured API access. Record pending refresh and conversation operations to prevent silent replay after interruption. Disable request and stream retries, image viewing and image generation. Include the agent transport manifest and source in CLI release inputs because the CLI now depends on that crate. Pass XAUTHORITY to the browser launcher and flush verified output before draining the transport so shutdown failures preserve the reply. Raise the frame limit only for ChatGPT turns to handle many small streamed deltas while preserving byte and time limits. Record the merges of PRs 679 and 680." ;
+    tx:verification "Five synthetic ChatGPT CLI tests, eleven OIDC tests and 25 transport tests passed. A synthetic transport regression collected 4200 extra deltas and completed a subsequent turn with fresh output. One live OpenCode test was ignored. CLI and transport Clippy passed. Early exit smoke checks passed. Release input and image tool regressions failed before the fixes and passed afterward. No live ChatGPT sign-in was exercised." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/681>,
+        <https://github.com/Epiphytic/tixology/blob/cc4bb695cc39645de60fe9dd8b4c5f1d43a0ebf4/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/cc4bb695cc39645de60fe9dd8b4c5f1d43a0ebf4/.github/scripts/test_release_inputs.py>,
         <https://github.com/Epiphytic/tixology/blob/2db0863691948b57cc3f8698bef193fe57a9bcd9/docs/chatgpt-local.md>,
         <https://github.com/Epiphytic/tixology/blob/2db0863691948b57cc3f8698bef193fe57a9bcd9/crates/cli/src/chatgpt.rs>,
         <https://github.com/Epiphytic/tixology/blob/2db0863691948b57cc3f8698bef193fe57a9bcd9/crates/cli/src/oidc.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2db0863691948b57cc3f8698bef193fe57a9bcd9/crates/agent-transport/src/chatgpt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01dcee8436d38f0dbab8e268aae600971fea47b4/crates/agent-transport/src/chatgpt.rs>,
         <https://github.com/Epiphytic/tixology/blob/4354a9e19217596d715d173905de3c84744c2eeb/crates/agent-transport/src/wire.rs>,
         <https://github.com/Epiphytic/tixology/blob/4354a9e19217596d715d173905de3c84744c2eeb/crates/agent-transport/src/lib.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2db0863691948b57cc3f8698bef193fe57a9bcd9/crates/agent-transport/tests/native.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2db0863691948b57cc3f8698bef193fe57a9bcd9/crates/agent-transport/tests/fixtures/chatgpt.py> .
+        <https://github.com/Epiphytic/tixology/blob/01dcee8436d38f0dbab8e268aae600971fea47b4/crates/agent-transport/tests/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/01dcee8436d38f0dbab8e268aae600971fea47b4/crates/agent-transport/tests/fixtures/chatgpt.py> .

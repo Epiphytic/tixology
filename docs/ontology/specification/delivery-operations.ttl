@@ -1374,7 +1374,7 @@ tx:localChatGptConversation a tx:Capability ;
     rdfs:label "Authorize a local Codex conversation with a ChatGPT plan" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/chatgpt-local.md> ;
-    rdfs:comment "Require browser consent and plan authorization. Store registration and tokens in the operating-system credential store. Serialize account refresh and block reuse after an uncertain refresh. Pass only the access token to the local stdio app-server. Allow XAUTHORITY in the browser launcher environment and exclude access tokens from it. Disable tools, plugins, request retries and stream retries. Avoid API fallback. Flush verified output before draining the transport. Bind the private conversation directory to the account, worktree and model. Allow up to 16384 frames per ChatGPT turn while retaining the 16 MiB byte budget and configured deadline. Refuse automatic resume after an uncertain turn. Logout revokes the renewable session and preserves registration metadata." ;
+    rdfs:comment "Require browser consent and plan authorization. Store registration and tokens in the operating-system credential store. Serialize account refresh and block reuse after an uncertain refresh. Pass only the access token to the local stdio app-server. Allow XAUTHORITY in the browser launcher environment and exclude access tokens from it. Disable tools including image viewing and generation. Disable plugins, request retries and stream retries. Avoid API fallback. Flush verified output before draining the transport. Bind the private conversation directory to the account, worktree and model. Allow up to 16384 frames per ChatGPT turn while retaining the 16 MiB byte budget and configured deadline. Refuse automatic resume after an uncertain turn. Logout revokes the renewable session and preserves registration metadata." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/chatgpt.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/oidc.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
@@ -1386,3 +1386,5 @@ tx:localChatGptConversation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/oidc.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/fixtures/chatgpt.py> .
+
+tx:cliReleasePublication rdfs:comment "Include crates/agent-transport/Cargo.toml and crates/agent-transport/src in the CLI release inputs." .
