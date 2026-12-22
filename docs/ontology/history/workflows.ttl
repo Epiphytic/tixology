@@ -815,7 +815,9 @@ tx:nativeNeonReadinessChange a tx:PullRequest ;
 tx:history tx:includes tx:ciProfileSetupChange .
 
 tx:ciProfileSetupChange a tx:PullRequest ;
-    tx:number 671 ; tx:state "open" ;
+    tx:number 671 ; tx:state "merged" ;
+    tx:mergeCommit commit:c1657081197ebe1f38a983cc337e246d6b51c542 ;
+    tx:mergedAt "2026-12-22T22:36:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/671> ;
     rdfs:label "feat(ci): generate and verify locked offline check profiles" ;
     tx:workItem "CI-02" ;
@@ -828,3 +830,19 @@ tx:ciProfileSetupChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a10b54444d0689b2a8b2ca14d749c842d9896fc6/integrations/agent-turn/skills/ci-setup/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/a10b54444d0689b2a8b2ca14d749c842d9896fc6/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
         <https://github.com/Epiphytic/tixology/blob/a10b54444d0689b2a8b2ca14d749c842d9896fc6/integrations/agent-turn/skills/ci-setup/test_lock.py> .
+
+tx:history tx:includes tx:ciImageQualificationChange .
+
+tx:ciImageQualificationChange a tx:Change ;
+    rdfs:label "Qualify a local offline CLI build image" ;
+    tx:workItem "CI-03" ;
+    tx:follows tx:ciProfileSetupChange ;
+    tx:affects tx:ciProfileSetup, tx:ciImageQualification, tx:repositoryOntologies ;
+    rdfs:comment "Disable UID rewriting in both profiles to preserve the image user. Separate dependency preparation from offline compilation. Bind local qualification to the reviewed receipt and keep unattended authorization separate. Record the merge of PR 671." ;
+    tx:verification "Five image tests and six profile tests passed. Before rebase two uncached ARM64 builds produced the same image digest. The non-root offline build of the tix binary took 111 seconds. This exercise did not compare linked binary bytes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/Containerfile>,
+        <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/prebuild.py>,
+        <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/.devcontainer/tix-ci/test_prebuild.py>,
+        <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/c6789487d96390f6c25d95f71be300c5300aabbb/integrations/agent-turn/skills/ci-setup/test_lock.py> .
