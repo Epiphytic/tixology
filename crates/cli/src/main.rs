@@ -2226,6 +2226,17 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Chatgpt(action) = &options.command {
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match action.run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
     if let Command::Secrets(claim_commands::SecretsCommand::Runtime(runtime)) = &options.command
         && let Err((code, error)) = runtime.fence_controller_channel()
     {
@@ -2338,17 +2349,6 @@ fn main() -> ExitCode {
         return match lifecycle::collect_explicit(true)
             .and_then(|report| writeln!(io::stdout().lock(), "{report}").map_err(failure))
         {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Chatgpt(action) = &options.command {
-        #[cfg(target_os = "macos")]
-        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
-        return match action.run() {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));

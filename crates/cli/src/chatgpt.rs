@@ -1,7 +1,15 @@
 //! Local Sign in with ChatGPT for an explicitly selected account.
 use std::{
     collections::BTreeMap,
+    ffi::{CStr, OsStr},
+    fs::{self, DirBuilder, OpenOptions},
+    io::{self, Read},
     net::TcpListener,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    },
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::Duration,
 };
@@ -41,6 +49,19 @@ pub(crate) enum Action {
     },
     /// Sign out of one local ChatGPT registration
     Logout { account: String },
+    /// Run one local Codex turn using this ChatGPT registration
+    Run {
+        account: String,
+        /// Canonical path to the trusted local Codex executable
+        #[arg(long)]
+        executable: PathBuf,
+        /// Owned private directory dedicated to this conversation
+        #[arg(long)]
+        home: PathBuf,
+        /// Explicit model ID
+        #[arg(long)]
+        model: String,
+    },
     /// Show the selected registration's local sign-in state
     Status { account: String },
 }
@@ -59,6 +80,12 @@ impl Action {
             } => login(account),
             Self::Login { .. } => Err(input_error("explicit ChatGPT plan consent is required")),
             Self::Logout { account } => logout(account),
+            Self::Run {
+                account,
+                executable,
+                home,
+                model,
+            } => run_turn(account, executable, home, model),
             Self::Status { account } => {
                 let (_, record) = open_account(account)?;
                 let record = record.ok_or_else(rejected)?;
@@ -274,8 +301,71 @@ fn accept(
     })
 }
 
+fn account_lock(key: &str) -> Output<fs::File> {
+    let mut buffer = vec![0_u8; 64 * 1024];
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut result = std::ptr::null_mut();
+    // SAFETY: The passwd output and storage are valid until the contained path is copied.
+    let uid = unsafe { libc::geteuid() };
+    let status = unsafe {
+        libc::getpwuid_r(
+            uid,
+            entry.as_mut_ptr(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut result,
+        )
+    };
+    if status != 0 || result.is_null() {
+        return Err(rejected());
+    }
+    // SAFETY: Successful getpwuid_r initialized the returned C string in buffer.
+    let home = unsafe { CStr::from_ptr((*result).pw_dir) };
+    let home = Path::new(OsStr::from_bytes(home.to_bytes()));
+    if !home.is_absolute() {
+        return Err(rejected());
+    }
+    let directory = home
+        .canonicalize()
+        .map_err(|_| rejected())?
+        .join(".tix-chatgpt");
+    match DirBuilder::new().mode(0o700).create(&directory) {
+        Ok(()) => (),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => (),
+        Err(_) => return Err(rejected()),
+    }
+    let metadata = directory.symlink_metadata().map_err(|_| rejected())?;
+    if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o7777 != 0o700 {
+        return Err(rejected());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(directory.join(key))
+        .map_err(|_| rejected())?;
+    let metadata = file.metadata().map_err(|_| rejected())?;
+    if !metadata.is_file()
+        || metadata.uid() != uid
+        || metadata.mode() & 0o7777 != 0o600
+        || metadata.nlink() != 1
+    {
+        return Err(rejected());
+    }
+    crate::recovery_budget::lock_file(
+        &file,
+        Duration::from_secs(3),
+        "chatgpt_account_lock",
+        "ChatGPT account is in use; retry after the other operation completes",
+    )?;
+    Ok(file)
+}
+
 fn stable_host() -> Output<String> {
-    let _lock = crate::federation::profile_lock("chatgpt-host-identity")?;
+    let _lock = account_lock("host-identity")?;
     if let Some(value) = keystore::chatgpt_session("host-identity")? {
         let host = std::str::from_utf8(&value).map_err(|_| rejected())?;
         if host.starts_with("urn:uuid:") && host.len() == 45 {
@@ -302,7 +392,7 @@ fn stable_host() -> Output<String> {
 
 fn open_account(label: &str) -> Output<(std::fs::File, Option<Account>)> {
     keystore::profile_name(label)?;
-    let lock = crate::federation::profile_lock(&format!("chatgpt-account-{label}"))?;
+    let lock = account_lock(&format!("account-{label}"))?;
     let record = keystore::chatgpt_session(&format!("account-{label}"))?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(|_| rejected()))
         .transpose()?;
@@ -475,7 +565,6 @@ fn refresh(
     Ok(updated)
 }
 
-#[allow(dead_code)] // Used by the local app-server adapter.
 fn access(label: &str) -> Output<(String, Zeroizing<String>)> {
     let host = stable_host()?;
     let (_lock, current) = open_account(label)?;
@@ -527,6 +616,47 @@ fn access(label: &str) -> Output<(String, Zeroizing<String>)> {
         hex::encode(Sha256::digest(identity)),
         Zeroizing::new(tokens.access_token.clone()),
     ))
+}
+
+fn run_turn(label: &str, executable: &Path, home: &Path, model: &str) -> Output<()> {
+    use tixology_agent_transport::{Engine, Launch, Session, TurnOutcome};
+    const MAX_PROMPT: u64 = 64 * 1024;
+    let mut prompt = String::new();
+    io::stdin()
+        .lock()
+        .take(MAX_PROMPT + 1)
+        .read_to_string(&mut prompt)
+        .map_err(|_| input_error("expected a UTF-8 prompt on standard input"))?;
+    if prompt.trim().is_empty() || prompt.len() as u64 > MAX_PROMPT {
+        return Err(input_error("expected a nonempty prompt of at most 64 KiB"));
+    }
+    let worktree = std::env::current_dir()
+        .and_then(|cwd| cwd.canonicalize())
+        .map_err(failure)?;
+    let launch = Launch {
+        engine: Engine::Codex,
+        executable: executable.into(),
+        worktree,
+        home: home.into(),
+        model: model.to_owned(),
+        plugins: Vec::new(),
+        loopback: None,
+        startup_timeout: Duration::from_secs(30),
+        turn_timeout: Duration::from_secs(300),
+    };
+    let (account, token) = access(label)?;
+    let mut session = Session::start_chatgpt(&launch, &account, &token).map_err(failure)?;
+    drop(token);
+    let turn = session.submit(&prompt).map_err(failure)?;
+    let completed = session.wait(&turn).map_err(failure)?;
+    if completed.outcome != TurnOutcome::Succeeded {
+        return Err(failure("ChatGPT plan turn did not complete"));
+    }
+    let output = session
+        .chatgpt_output()
+        .ok_or_else(|| failure("ChatGPT plan returned no verified turn output"))?;
+    println!("{output}");
+    Ok(())
 }
 
 #[cfg(test)]
