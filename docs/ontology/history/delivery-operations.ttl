@@ -4533,3 +4533,17 @@ tx:scopeCodexPoolStartup a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/setup.sh>,
         <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/integrations/agent-turn/scripts/codex_release_launch.py>,
         <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/integrations/agent-turn/scripts/codex_inventory_lock.py> .
+
+tx:history tx:includes tx:phaseRelease1481 .
+
+tx:phaseRelease1481 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.48.1" ;
+    tx:number 627 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/627> ;
+    tx:follows tx:phaseRelease1480, tx:codexPoolLaunchContinuityChange, tx:localScheduledArchiveChange, tx:managedPoolIdleObservationChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.48.1 release candidate for Codex hook continuity, scoped signer lock access, local archive qualification and fresh managed worker observation. Reconcile the merge of PR 624." ;
+    tx:verification "Prepare phase release run 50932310754 succeeded at 67daa40c. At 5116f437 phase.validate returned v1.48.1 and PR 627. The generated notes match the three first-parent commits since v1.48.0 in order, covering PRs 625, 626 and 624." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50932310754>,
+        <https://github.com/Epiphytic/tixology/blob/5116f437cf548b9eaba3212dc2098ccbea92c814/releases/v1.48.1.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.48.0...67daa40c5d71741b6c08ccf31606bc11535c8859> .
