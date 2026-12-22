@@ -244,3 +244,61 @@ fn gc_dry_run_reports_inventory_without_mutation_or_keychain_access() {
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
     assert!(!keychain.exists());
 }
+
+#[test]
+fn dashboard_registers_its_reader_before_attempting_to_load_the_key() {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let state = tempfile::tempdir().unwrap();
+    let directory = state.path().join("tixology/credentials");
+    fs::create_dir_all(&directory).unwrap();
+    let inventory = directory.join(format!("{}.json", hex::encode(Sha256::digest(b""))));
+    let identity = state.path().join("viewer.json");
+    let profile = "agent-00000000000000000000000001";
+    let public = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    fs::write(
+        &identity,
+        serde_json::json!({"profile":profile,"public_key":public}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        &inventory,
+        serde_json::json!({
+            "workers": {
+                profile: {
+                    "public_key":public,"created":1,"processes":{},
+                    "origin":"http://127.0.0.1:1","project":"fixture",
+                    "dashboard_branches":["/task/review/"]
+                }
+            },
+            "leases": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let child = cli()
+        .current_dir(state.path())
+        .env("XDG_STATE_HOME", state.path())
+        .args([
+            "--origin",
+            "http://127.0.0.1:2",
+            "dashboard",
+            "review",
+            "--viewer-identity",
+        ])
+        .arg(&identity)
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("dashboard target differs")
+    );
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+    assert!(data["workers"][profile]["processes"][&pid].is_string());
+}

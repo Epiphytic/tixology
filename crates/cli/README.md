@@ -778,6 +778,9 @@ Select the profile with `--viewer-profile`.
 Replace `review` with the ID of a readable phase or task.
 The CLI opens the dashboard in the system browser on `127.0.0.1`.
 Stop the CLI to close the dashboard session.
+The running dashboard keeps its reader key available. After the dashboard
+stops, routine credential cleanup can remove an unused reader key.
+Provision a new reader identity if cleanup removed the previous key.
 
 The phase view shows up to 128 readable tix and their visible prerequisites.
 The phase view shows the latest completed command that the service supplies for each tix.

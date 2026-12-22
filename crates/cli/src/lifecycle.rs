@@ -418,19 +418,26 @@ pub(crate) struct DashboardReader {
 
 pub(crate) fn dashboard_reader(pointer: &crate::agent::Pointer) -> Result<DashboardReader> {
     inventory(false, |inventory, _| {
-        Ok(inventory
+        let Some(worker) = inventory
             .workers
-            .get(&pointer.profile)
+            .get_mut(&pointer.profile)
             .filter(|worker| {
                 worker.public_key == pointer.public_key
                     && worker.worktree.is_none()
                     && !worker.dashboard_branches.is_empty()
             })
-            .map(|worker| DashboardReader {
-                origin: worker.origin.clone(),
-                project: worker.project.clone(),
-                branches: worker.dashboard_branches.clone(),
-            }))
+        else {
+            return Ok(None);
+        };
+        // Attach while the pin and inventory lock still protect the reader.
+        let pid = std::process::id();
+        worker.processes.insert(pid, worker_process_identity(pid)?);
+        worker.launch_until = None;
+        Ok(Some(DashboardReader {
+            origin: worker.origin.clone(),
+            project: worker.project.clone(),
+            branches: worker.dashboard_branches.clone(),
+        }))
     })?
     .flatten()
     .ok_or_else(|| input_error("select a provisioned dashboard reader with --viewer-identity"))
@@ -1403,6 +1410,48 @@ mod worktree_tests {
         );
         assert_eq!(inventory.workers.len(), 1);
         assert!(!scopes.exists());
+    }
+
+    #[test]
+    fn dashboard_readers_use_standard_worker_retirement() {
+        let time = LAUNCH_WINDOW + 1;
+        let mut inventory = Inventory::default();
+        let profile = format!("agent-{:026x}", 1);
+        let mut worker = test_worker("reader", None);
+        worker.dashboard_branches.insert("/task/review/".into());
+        let pid = std::process::id();
+        let live_stamp = worker_process_identity(pid).unwrap();
+        worker.processes.insert(pid, live_stamp);
+        inventory.workers.insert(profile.clone(), worker);
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                time,
+                |_| unreachable!(),
+                |_, _| panic!("live reader")
+            ),
+            0
+        );
+        inventory
+            .workers
+            .get_mut(&profile)
+            .unwrap()
+            .processes
+            .insert(pid, "other process start".into());
+        let plan = cleanup::plan(&inventory, time);
+        assert_eq!(plan["counts"]["eligible"], 1);
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                time,
+                |_| unreachable!(),
+                |name, pin| {
+                    assert_eq!((name, pin), (profile.as_str(), "reader"));
+                    Ok(())
+                }
+            ),
+            1
+        );
     }
 
     #[test]

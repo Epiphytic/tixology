@@ -364,7 +364,6 @@ pub(super) enum PlanReason {
     LaunchWindow,
     EnrollmentRecovery,
     RegistrationUnavailable,
-    DashboardReader,
     SharedPublicKey,
     UnrecognizedReference,
     InspectionFailed,
@@ -434,9 +433,6 @@ pub(super) fn worker_reason(
     }
     if shared.contains(&worker.public_key) {
         return Ok(PlanReason::SharedPublicKey);
-    }
-    if !worker.dashboard_branches.is_empty() {
-        return Ok(PlanReason::DashboardReader);
     }
     if let Some(worktree) = &worker.worktree {
         if worktree.survives()? {
