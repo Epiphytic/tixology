@@ -1515,7 +1515,9 @@ tx:history tx:includes tx:ticketArchiveDetailChange .
 
 tx:ticketArchiveDetailChange a tx:PullRequest ;
     rdfs:label "feat(archive): authorize and recheck ticket detail reads across R2 fetches" ;
-    tx:number 635 ; tx:state "open" ;
+    tx:number 635 ; tx:state "merged" ;
+    tx:mergeCommit commit:67ac3222f2467906e7df8fe0c1e80f577f0ee6a5 ;
+    tx:mergedAt "2026-12-22T01:17:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/635> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveKeyRecoveryChange ;
