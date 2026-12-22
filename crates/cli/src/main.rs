@@ -909,7 +909,7 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
     #[command(
         subcommand,
         visible_alias = "subagents",
-        after_long_help = "Start with tix context to inspect signing scope. Use tix subagent new --help to provision an identity with scoped grants. The project bootstrap grant IDs are root-task, root-spec, and root-history. You still need live delegation authority to use a parent grant."
+        after_long_help = "Start with tix context to inspect signing scope. Use tix subagent provision --help to provision an identity with scoped grants. The project bootstrap grant IDs are root-task, root-spec, and root-history. You still need live delegation authority to use a parent grant."
     )]
     Subagent(agent::SubagentCommand),
     /// Apply an authenticated hook update from standard input
@@ -3172,6 +3172,71 @@ mod tests {
 
     use super::{Duration, watch_runtime::configure_watch_keepalive};
     use socket2::SockRef;
+
+    #[test]
+    fn subagent_provision_alias_parses_as_new() {
+        use super::{Command, Options, agent::SubagentCommand};
+        use clap::Parser;
+
+        for group in ["subagent", "subagents"] {
+            for action in ["new", "provision"] {
+                let options = Options::try_parse_from([
+                    "tix",
+                    group,
+                    action,
+                    "--operation",
+                    "retry-123",
+                    "--grant",
+                    "claim:/task/jobs/",
+                    "--identity-out",
+                    "identity.json",
+                ])
+                .unwrap_or_else(|error| panic!("{group} {action}: {error}"));
+                assert!(matches!(
+                    options.command,
+                    Command::Subagent(SubagentCommand::New(_))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn subagent_provision_help_describes_alias_and_retries() {
+        use super::Options;
+        use clap::{Parser, error::ErrorKind};
+
+        for group in ["subagent", "subagents"] {
+            let help = Options::try_parse_from(["tix", group, "--help"])
+                .err()
+                .expect("group help");
+            assert_eq!(help.kind(), ErrorKind::DisplayHelp);
+            let help = help.to_string();
+            assert!(
+                help.lines().any(
+                    |line| line.trim_start().starts_with("new ") && line.contains("provision]")
+                ),
+                "{help}"
+            );
+
+            for action in ["new", "provision"] {
+                let help = Options::try_parse_from(["tix", group, action, "--help"])
+                    .err()
+                    .expect("provisioning help");
+                assert_eq!(help.kind(), ErrorKind::DisplayHelp);
+                let help = help
+                    .to_string()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(
+                    help.contains("same signer, arguments, and --operation"),
+                    "{help}"
+                );
+                assert!(help.contains("public signer reference for --identity-file"));
+                assert!(help.contains("replacing any existing file"));
+            }
+        }
+    }
 
     #[test]
     fn neighborhood_command_accepts_scoped_checksum_arguments() {

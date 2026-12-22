@@ -41,6 +41,11 @@ pub(crate) enum QueueCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum SubagentCommand {
+    /// Provision a subagent signer with scoped grants
+    #[command(
+        visible_alias = "provision",
+        after_long_help = "Retry with the same signer, arguments, and --operation value. Keep the same origin and project."
+    )]
     New(NewAgent),
     /// Revoke grants you provisioned to this signer in the selected project
     #[command(
@@ -70,7 +75,7 @@ pub(crate) struct NewAgent {
     grant: Vec<String>,
     #[arg(long)]
     nogrants: bool,
-    /// Write an explicitly selectable, public signer reference
+    /// Write a public signer reference for --identity-file after successful provisioning, replacing any existing file
     #[arg(long)]
     identity_out: Option<PathBuf>,
 }
