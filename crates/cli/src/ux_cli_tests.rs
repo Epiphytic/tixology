@@ -24,6 +24,20 @@ fn ux_stage_one_accepts_json_flags_and_watch_queue() {
 }
 
 #[test]
+fn finding_aliases_keep_the_canonical_add_dispatch() {
+    for spelling in ["add", "report", "finding"] {
+        let args = ["tix", spelling, "Finding", "--parent", "ticket", "--stdin"]
+            .into_iter()
+            .map(std::ffi::OsString::from)
+            .collect();
+        let matches = cli_matches(args).unwrap();
+        assert_eq!(matches.subcommand_name(), Some("add"));
+        let options = Options::from_arg_matches(&matches).unwrap();
+        assert!(matches!(options.command, Command::Add(_)));
+    }
+}
+
+#[test]
 fn ux_stage_one_keeps_queue_and_status_on_the_watch_route() {
     let args = Options::try_parse_from(["tix", "watch", "--queue", "tasks"]).unwrap();
     let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
