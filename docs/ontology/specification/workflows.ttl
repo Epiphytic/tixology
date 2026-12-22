@@ -600,3 +600,16 @@ tx:ticketCheckContract a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/checks/test_contract.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/examples.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/invalid.json> .
+
+tx:localSubscriptionTestPilot
+    rdfs:comment "Allow Antigravity only for a local readiness check. Reject proposals, allocation and remote tests for this provider." .
+
+tx:nativeNeonReadiness a tx:Capability ;
+    rdfs:label "Probe local Antigravity readiness" ;
+    tx:partOf tx:localSubscriptionTestPilot ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md> ;
+    rdfs:comment "Check the claim before and after a successful native probe. Require the local account home and an explicit Neon selection. Invoke agy in a temporary directory with only HOME, USER and PATH. Require a successful one-turn READY response to the fixed prompt. This does not establish the served model, provider account or billing mode." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/harness.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_harness.py> .
