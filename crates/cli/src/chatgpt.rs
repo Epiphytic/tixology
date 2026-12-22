@@ -1,9 +1,9 @@
 //! Local Sign in with ChatGPT for an explicitly selected account.
 use std::{
     collections::BTreeMap,
-    ffi::{CStr, OsStr},
+    ffi::{CStr, OsStr, OsString},
     fs::{self, DirBuilder, OpenOptions},
-    io::{self, Read},
+    io::{self, Read, Write},
     net::TcpListener,
     os::unix::{
         ffi::OsStrExt,
@@ -424,6 +424,35 @@ fn save_account(label: &str, account: &Account) -> Output<()> {
     keystore::store_chatgpt_session(&format!("account-{label}"), &bytes)
 }
 
+fn browser_command(url: &Url, read_env: impl Fn(&str) -> Option<OsString>) -> Command {
+    let mut launcher = Command::new(if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "/usr/bin/xdg-open"
+    });
+    launcher
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .arg(url.as_str())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    for name in [
+        "HOME",
+        "DISPLAY",
+        "XAUTHORITY",
+        "WAYLAND_DISPLAY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "LANG",
+    ] {
+        if let Some(value) = read_env(name) {
+            launcher.env(name, value);
+        }
+    }
+    launcher
+}
+
 fn login(label: &str) -> Output<()> {
     let host = stable_host()?;
     let (_lock, previous) = open_account(label)?;
@@ -466,30 +495,7 @@ fn login(label: &str) -> Output<()> {
             query.append_pair("agent_name_hint", APP);
         }
     }
-    let mut launcher = Command::new(if cfg!(target_os = "macos") {
-        "/usr/bin/open"
-    } else {
-        "/usr/bin/xdg-open"
-    });
-    launcher
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        .arg(url.as_str())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    for name in [
-        "HOME",
-        "DISPLAY",
-        "WAYLAND_DISPLAY",
-        "XDG_RUNTIME_DIR",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "LANG",
-    ] {
-        if let Some(value) = std::env::var_os(name) {
-            launcher.env(name, value);
-        }
-    }
+    let mut launcher = browser_command(&url, |name| std::env::var_os(name));
     let mut browser = launcher
         .spawn()
         .map_err(|_| failure("could not open system browser"))?;
@@ -676,14 +682,50 @@ fn run_turn(label: &str, executable: &Path, home: &Path, model: &str) -> Output<
         .chatgpt_output()
         .ok_or_else(|| failure("ChatGPT plan returned no verified turn output"))?
         .to_owned();
-    session.drain().map_err(failure)?;
-    println!("{output}");
-    Ok(())
+    finish_turn(&output, io::stdout().lock(), || {
+        session.drain().map_err(failure)
+    })
+}
+
+fn finish_turn(
+    output: &str,
+    mut stdout: impl Write,
+    drain: impl FnOnce() -> Output<()>,
+) -> Output<()> {
+    writeln!(stdout, "{output}").map_err(failure)?;
+    stdout.flush().map_err(failure)?;
+    drop(stdout);
+    drain()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chatgpt_browser_inherits_xauthority_and_excludes_access_tokens() {
+        let command = browser_command(&Url::parse(AUTHORIZE).unwrap(), |name| match name {
+            "XAUTHORITY" => Some("/fixture/xauth".into()),
+            "ACCESS_TOKEN" => Some("fixture-secret".into()),
+            _ => None,
+        });
+        let env: BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            env.get(OsStr::new("XAUTHORITY")),
+            Some(&Some(OsStr::new("/fixture/xauth")))
+        );
+        assert!(!env.contains_key(OsStr::new("ACCESS_TOKEN")));
+    }
+
+    #[test]
+    fn chatgpt_verified_answer_survives_teardown_failure() {
+        let mut stdout = Vec::new();
+        let result = finish_turn("verified answer", &mut stdout, || {
+            Err(failure("teardown failed"))
+        });
+        assert!(result.is_err());
+        assert_eq!(stdout, b"verified answer\n");
+    }
 
     #[test]
     fn chatgpt_verified_subject_is_separate_from_opaque_access_and_plan_scope() {
