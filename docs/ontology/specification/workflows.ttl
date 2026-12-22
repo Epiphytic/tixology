@@ -657,3 +657,16 @@ tx:ciLogArchive a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/r2.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/examples/workerd_archive.rs> .
+
+tx:localAgentListenerService rdfs:seeAlso tx:ciListenerAdmission ;
+    rdfs:comment "The local daemon can reserve host capacity for scoped CI assignments. The host controls guest execution and the issuer controls the project lease." .
+
+tx:ciListenerAdmission a tx:Capability ;
+    rdfs:label "Admit and reconcile local CI assignments" ;
+    tx:partOf tx:localAgentListenerService ;
+    rdfs:comment "Require distinct issuer and listener signatures, matching audience, project, policy, check, platform and image, a current generation, increasing sequence and a valid lease of at most 15 minutes. Reserve only in ready mode within capacity. Expose status, pause, drain, resume, finish, revoke and reconciliation through local control. Reject missing, corrupt or stale required checkpoints on startup." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli/tests.rs> .

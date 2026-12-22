@@ -874,7 +874,9 @@ tx:ticketCiStateChange a tx:PullRequest ;
 tx:history tx:includes tx:ciLogArchiveChange .
 
 tx:ciLogArchiveChange a tx:PullRequest ;
-    tx:number 674 ; tx:state "open" ;
+    tx:number 674 ; tx:state "merged" ;
+    tx:mergeCommit commit:7c47bdb30eff209c3baff82479e198cd66f21125 ;
+    tx:mergedAt "2026-12-22T22:47:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/674> ;
     rdfs:label "feat(archive): stream and verify scoped CI logs" ;
     tx:workItem "CI-05" ;
@@ -888,3 +890,17 @@ tx:ciLogArchiveChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/src/r2.rs>,
         <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/tests/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/examples/workerd_archive.rs> .
+
+tx:history tx:includes tx:ciListenerAdmissionChange .
+
+tx:ciListenerAdmissionChange a tx:Change ;
+    rdfs:label "Admit scoped CI assignments in the local agent daemon" ;
+    tx:workItem "CI-06" ;
+    tx:follows tx:ticketCheckContractChange ;
+    tx:affects tx:localAgentListenerService, tx:ciListenerAdmission, tx:repositoryOntologies ;
+    rdfs:comment "Check both signatures before reserving capacity. Persist generations and active operations so a restart requires reconciliation of outstanding work. Keep the control socket and signing keys on the host. Record the merge of PR 674." ;
+    tx:verification "The agent daemon suite including four CI listener tests, all-target Clippy and eight CLI agent tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4a7f78b5dd5204b20e5697c5201950bd5cba120a/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/4a7f78b5dd5204b20e5697c5201950bd5cba120a/crates/agentd/src/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4a7f78b5dd5204b20e5697c5201950bd5cba120a/crates/agentd/tests/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4a7f78b5dd5204b20e5697c5201950bd5cba120a/crates/cli/src/agent_cli/tests.rs> .
