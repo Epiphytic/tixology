@@ -369,6 +369,13 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
             else:
                 invoke("consume", "publish" if reference == "build" else "build", code=1)
                 invoke("exec", reference, "--", "/usr/bin/false", code=2)
+                if phase == "delegated":
+                    account = hashlib.sha256(b"synthetic\nfixture").hexdigest()
+                    lock_path = Path(policy).parent / "delegated-state" / f"{account}.lock"
+                    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+                    with os.fdopen(descriptor, "r+") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        invoke("consume", reference, code=1)
                 invoke("consume", reference)
                 if phase == "delegated":
                     invoke("consume", reference)
