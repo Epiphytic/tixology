@@ -814,13 +814,17 @@ tx:nativeNeonReadinessChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ciProfileSetupChange .
 
-tx:ciProfileSetupChange a tx:Change ;
-    rdfs:label "Prepare and verify locked CI profiles" ;
+tx:ciProfileSetupChange a tx:PullRequest ;
+    tx:number 671 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/671> ;
+    rdfs:label "feat(ci): generate and verify locked offline check profiles" ;
     tx:workItem "CI-02" ;
     tx:follows tx:ticketCheckContractChange ;
     tx:affects tx:ticketCheckContract, tx:ciProfileSetup, tx:repositoryOntologies ;
-    rdfs:comment "Use the setup skill for discovery and keep command selection outside the listener. Require independent approval of the generated bundle. Remove 21 duplicate specification statements without changing the RDF graph. Consolidate adjacent comments into paragraphs to free 12 additional statements while retaining the text and links. Record the merge of PR 670." ;
-    tx:verification "Three offline tests passed using repository Cargo inputs and a Python fixture. They cover repeatability, approval, input changes, existing edits and invalid profiles." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/7a82dc98414ea553f303f23560d79ac031b09b04/integrations/agent-turn/skills/ci-setup/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/7a82dc98414ea553f303f23560d79ac031b09b04/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
-        <https://github.com/Epiphytic/tixology/blob/7a82dc98414ea553f303f23560d79ac031b09b04/integrations/agent-turn/skills/ci-setup/test_lock.py> .
+    rdfs:comment "Use the setup skill for discovery and keep command selection outside the listener. Require independent approval of the generated bundle. Remove 21 duplicate specification statements without changing the RDF graph. Consolidate adjacent comments into paragraphs to free 72 additional statements while retaining the text and links. Record the merge of PR 670." ;
+    tx:verification "Five offline tests passed using repository Cargo inputs and a Python fixture. They cover repeatability, approval, input changes, existing edits and invalid profiles. All eight plugin discovery tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/671>,
+        <https://github.com/Epiphytic/tixology/blob/6d297b3c5e14c093abc653591d5acc3b0ad45c42/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/6d297b3c5e14c093abc653591d5acc3b0ad45c42/integrations/agent-turn/skills/ci-setup/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/b40018f1db835f102509a11440716e81ae0c288b/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/b40018f1db835f102509a11440716e81ae0c288b/integrations/agent-turn/skills/ci-setup/test_lock.py> .
