@@ -1,4 +1,4 @@
-"""Run a native subscription turn locally and selected unit tests on a trusted SSH host."""
+"""Run a native subscription turn locally and selected Python or Rust tests on a trusted SSH host."""
 
 import argparse
 import hashlib
@@ -48,23 +48,55 @@ def infer(model, prompt):
 def source(root, name):
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*[.]py", name):
         raise ValueError("invalid module")
-    path = root / name
-    if not stat.S_ISREG(path.lstat().st_mode):
+    return bounded_file(root / name)
+
+
+def rust_source(root, name):
+    if not re.fullmatch(r"crates/(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9_-]+[.]rs", name):
+        raise ValueError("select a Rust module under crates")
+    # Keep each parent pinned during traversal, even if the worktree changes.
+    directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        *parents, leaf = name.split("/")
+        for part in parents:
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        return bounded_file(leaf, directory)
+    except OSError as error:
+        raise ValueError("cannot open Rust module") from error
+    finally:
+        os.close(directory)
+
+
+def bounded_file(path, directory=None):
+    if not stat.S_ISREG(os.stat(path, dir_fd=directory, follow_symlinks=False).st_mode):
         raise ValueError("regular file required")
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("regular file required")
         data = stream.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise ValueError("module too large")
     return data
 
 
-def runner(image):
+def runner(image, rust=False):
     if not re.fullmatch("[a-f0-9]{64}", image):
         raise ValueError("expected full image ID")
-    return ["podman", "run", "--rm", "--pull=never", "--network=none", "--read-only",
+    flags = ["podman", "run", "--rm", "--pull=never", "--network=none", "--read-only",
             "--user=ubuntu", "--cap-drop=all", "--security-opt=no-new-privileges",
             "--memory=2g", "--cpus=2", "--pids-limit=128", "--timeout=120",
-            "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=64m", "--workdir=/tmp",
+            "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m", "--workdir=/tmp"]
+    if rust:
+        return flags + [
+            "--tmpfs=/work:rw,nosuid,nodev,exec,size=128m,mode=1777",
+            "-i", "--entrypoint=/bin/sh", image, "-ec",
+            "tar -xf - && rustc --test --edition=2024 module.rs -o /work/tests && "
+            "/work/tests --color never > results && "
+            "grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' results"]
+    return flags + [
             "-i", "--entrypoint=/bin/sh", image, "-ec",
             "mkdir suite && cd suite && tar -xf - && python3 -B -c 'import unittest as u; "
             'suite=u.defaultTestLoader.discover("."); '
@@ -89,20 +121,25 @@ def claim(ticket):
             "generation": status["generation"], "expires": status["expires_at"], "revision": revision}
 
 
-def dispatch(host, image, files, ssh_config):
+def dispatch(host, image, files, ssh_config, rust_test=None):
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]{0,62}", host):
         raise ValueError("expected trusted SSH alias")
-    if not 1 <= len(files) <= 20 or not any(f.startswith("test_") for f in files):
+    if rust_test is not None:
+        if files:
+            raise ValueError("select only one Rust module")
+        entries = {"module.rs": rust_source(HERE.parents[1], rust_test)}
+    elif not 1 <= len(files) <= 20 or not any(f.startswith("test_") for f in files):
         raise ValueError("select a bounded suite with tests")
+    else:
+        entries = {name: source(HERE, name) for name in sorted(set(files))}
     payload = io.BytesIO()
     with tarfile.open(fileobj=payload, mode="w") as archive:
-        for name in sorted(set(files)):
-            data = source(HERE, name)
+        for name, data in entries.items():
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
             archive.addfile(entry, io.BytesIO(data))
     result = subprocess.run(["ssh", "-F", ssh_config, "-a", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
-                             "-oClearAllForwardings=yes", host, shlex.join(runner(image))],
+                             "-oClearAllForwardings=yes", host, shlex.join(runner(image, rust=rust_test is not None))],
                             timeout=150, input=payload.getvalue(), stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     result.check_returncode()
@@ -140,9 +177,9 @@ def preflight(ticket, model, policy):
     check(ticket, model, policy)
 
 
-def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null"):
+def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null", rust_test=None):
     preflight(ticket, model, policy)
-    digest = dispatch(host, image, files, ssh_config)
+    digest = dispatch(host, image, files, ssh_config, rust_test)
     check(ticket, model, policy)
     return digest
 
@@ -153,6 +190,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--propose", metavar="INSTRUCTION")
     mode.add_argument("--preflight", action="store_true")
+    mode.add_argument("--rust-test", metavar="MODULE")
     parser.add_argument("--policy", required=True)
     parser.add_argument("--host")
     parser.add_argument("--image")
@@ -176,6 +214,6 @@ if __name__ == "__main__":
         elif args.propose:
             print(propose(args.ticket, args.model, args.files, args.propose, policy).decode())
         elif args.host and args.image and args.ssh_config:
-            print(pilot(args.ticket, args.model, args.host, args.image, args.files, policy, args.ssh_config))
+            print(pilot(args.ticket, args.model, args.host, args.image, args.files, policy, args.ssh_config, args.rust_test))
         else:
             parser.error("give --propose or --host, --image and --ssh-config")

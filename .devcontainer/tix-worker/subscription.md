@@ -71,3 +71,49 @@ An empty suite or a test failure returns a nonzero exit code.
 The pilot discards remote logs. Reproduce failures locally.
 This digest identifies the input. It does not certify the remote result.
 The operator must verify host cleanup and arrange independent review.
+
+## Run one Rust module
+
+For a module that uses only the Rust standard library, select one file under
+`crates/`. Use an image that contains the Rust compiler and linker.
+Do not specify Python files in this mode.
+
+```sh
+pilot --host "$HOST_ALIAS" --ssh-config "$SSH_CONFIG" --image "$IMAGE" \
+  --rust-test crates/agent-session/src/model_access.rs
+```
+
+The pilot sends one regular file of at most 64 KiB as `module.rs`.
+It rejects symbolic links. The container compiles the file with Rust 2024
+and runs its unit tests. It requires at least one passing test. An ignored test does not count.
+Run the Cargo suite separately to check the crate integration.
+
+## Native admission interface
+
+Use the [model access ledger](../../crates/agent-session/src/model_access.rs)
+at the admission authority. The Rust interface does not read credentials.
+The Python pilot still checks its separate operator policy.
+
+1. Authenticate the user and tenant. Verify the provider, model, host, task,
+   claim generation and mode against independent policy.
+2. Construct an approval with the authorized placement and both expiration
+   times in Unix milliseconds. The Python policy uses Unix seconds.
+3. Use one synchronized ledger for each concurrency limit. Check readiness.
+   Call `start` to reserve a slot. A readiness check does not reserve a slot.
+4. Check the grant against the current binding before use. Revoke it when
+   the claim changes or ends. A renewal requires a new approval for the
+   same binding and placement. It cannot extend past either expiration.
+5. After a process restart, require a new admission. The ledger is in memory.
+   The grant ID is a local index. Never use it as a network credential.
+
+| Mode | Interface and restrictions |
+| --- | --- |
+| Native subscription | Keep the user's sign-in and renewal in the official local runtime. The pilot uses Codex CLI. Use [Claude Code](https://code.claude.com/docs/en/legal-and-compliance) and [Antigravity](https://antigravity.google/docs/faq/) only through supported interfaces. |
+| Delegated OAuth | Require explicit client consent and provider approval for the placement. Review the [OpenAI client restrictions](https://developers.openai.com/siwc/token-sharing-open-source/) before enabling an adapter. A local sign-in gives no remote permission. |
+| API | Require explicit billing approval and an authorized connector reference. Never select this mode after a subscription failure. |
+
+The ledger uses the Rust standard library. It adds no SDK or token reader.
+Do not use third-party adapters that extract native session credentials or
+call private subscription endpoints. Store only logical references on tickets.
+The ledger authorizes operations. Provider adapters must perform renewal
+and stop the associated processes on revocation.

@@ -2,6 +2,7 @@
 
 mod authority;
 pub mod capture;
+pub mod model_access;
 mod process;
 
 pub use authority::{AuthorityConfig, ClaimBinding, TixAuthority};
