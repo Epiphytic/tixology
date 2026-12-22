@@ -84,6 +84,12 @@ impl Listener {
         {
             return Err("invalid CI listener enrollment".into());
         }
+        if self.bindings[1..]
+            .iter()
+            .any(|binding| binding.project != self.bindings[0].project)
+        {
+            return Err("CI listener bindings must use one project".into());
+        }
         Ok(())
     }
 }

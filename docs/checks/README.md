@@ -106,7 +106,10 @@ Use a different key for each listener and for the issuer. Set `audience`
 to the intended host identifier. Set `capacity` to an integer from 1 to
 32. In `bindings`, give each approved combination of `project`,
 `policy_sha256`, `check`, `platform`, and `image`. Use an image digest
-with the `sha256:` prefix.
+with the `sha256:` prefix. All bindings for a listener must name the same
+project. Dispatch sequences are scoped to the project. Use separate listeners
+with separate keys for other projects. Drain and reconcile any existing
+multi-project listener before splitting its enrollment.
 
 Apply the configuration with `tix agent configure --root ROOT`. Use
 `tix agent ci-listener --root ROOT ID --input FILE` with an owned mode 0600

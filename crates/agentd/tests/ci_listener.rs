@@ -46,6 +46,18 @@ fn listener(secret: &str) -> Listener {
     }
 }
 
+#[test]
+fn listener_enrollment_uses_one_project_sequence_scope() {
+    let mut enrolled = listener(LISTENER);
+    let mut additional = binding();
+    additional.check = "lint".into();
+    enrolled.bindings.push(additional);
+    enrolled.validate().unwrap();
+
+    enrolled.bindings[1].project = "another-project".into();
+    assert!(enrolled.validate().is_err());
+}
+
 fn assignment(generation: u64, sequence: u64) -> Assignment {
     let now: u64 = SystemTime::now()
         .duration_since(UNIX_EPOCH)
