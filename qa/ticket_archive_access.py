@@ -2,17 +2,46 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from hashlib import sha256
 from http.client import HTTPConnection
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import sleep
+from time import sleep, time
 from urllib.parse import urlsplit
 
-from run import native, suite_worker
+from run import JWT_CONFIG, native, suite_worker
 from workflow_rework_profile import signed
 from signing import OPERATOR, authorize, build_signer
+from workflow_role_matching import ec, es256
 
 PROJECT = "/projects/archive-access-fixture"
+
+
+def check_bearer_detail(call, origin, route):
+    config = json.loads(JWT_CONFIG)
+    issuer, subject = config["issuer"], "archive-access-reader"
+    principal = sha256(b"tixology/jwt-principal/v1")
+    for field in (issuer, subject, PROJECT.rsplit("/", 1)[-1]):
+        encoded = field.encode()
+        principal.update(len(encoded).to_bytes(8, "big"))
+        principal.update(encoded)
+    call("POST", "/grants", {
+        "id": "archive-detail-reader", "parent_id": "root-task",
+        "recipient": "jwt:" + principal.hexdigest(), "branch": "/task/old/",
+        "actions": ["read"], "delegable": False,
+    }, expect=201)
+    now = int(time())
+    token = es256(ec.derive_private_key(1, ec.SECP256R1()),
+                  {"alg": "ES256", "kid": "fixture", "typ": "at+jwt"},
+                  {"iss": issuer, "aud": [config["audience"]], "sub": subject,
+                   "iat": now - 1, "exp": now + 60})
+    target = urlsplit(origin)
+    with closing(HTTPConnection(target.hostname, target.port, timeout=5)) as conn:
+        conn.request("GET", PROJECT + route, headers={"Authorization": "Bearer " + token})
+        response = conn.getresponse()
+        assert response.status == 200
+        assert json.loads(response.read())["id"] == "old"
 
 
 def exercise(host, signer):
@@ -45,6 +74,9 @@ def exercise(host, signer):
             response = conn.getresponse()
             assert response.status == 401, response.read()
         assert exclusions()["unknown_access"] == 1
+        check_bearer_detail(call, origin, "/nodes/old?access=foreground")
+        assert exclusions()["unknown_access"] == 1
+
         def foreground(_):
             return call("GET", "/nodes/old?access=foreground")["id"]
 
