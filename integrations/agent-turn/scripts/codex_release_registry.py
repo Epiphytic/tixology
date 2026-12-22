@@ -527,6 +527,61 @@ def session_receipt(codex_home, session):
         return value["refs"][reference]["receipt"] if reference else None
 
 
+def managed_link(path):
+    return path.is_symlink() and re.fullmatch(r"release-[a-f0-9]{40}", os.readlink(path))
+
+
+def publish_current(state, value):
+    """Mirror the registry while holding stage.lock. Never select a release through this link."""
+    link = state / "current"
+    existing = None
+    if os.path.lexists(link):
+        if not managed_link(link):
+            raise ValueError("current is not a managed release link")
+        existing = os.readlink(link)
+    sha = value["active"]
+    if sha is None:
+        if existing:
+            link.unlink()
+            sync_directory(state)
+        return None
+    if sha in value["rejected"]:
+        raise ValueError("current release is rejected")
+    root, _ = verify(state, anchor(state, sha))
+    if existing != root.name:
+        temporary = state / (".current-" + uuid.uuid4().hex)
+        temporary.symlink_to(root.name, target_is_directory=True)
+        try:
+            os.replace(temporary, link)
+            sync_directory(state)
+        finally:
+            temporary.unlink(missing_ok=True)
+    return str(root)
+
+
+def repair_current(codex_home):
+    with locked(codex_home) as state:
+        if state is None:
+            raise ValueError("managed release state is unavailable")
+        return publish_current(state, registry(state))
+
+
+def refresh_current(state, value):
+    # A mirror failure must never undo a committed rejection or activation.
+    try:
+        publish_current(state, value)
+    except (OSError, ValueError, TypeError) as error:
+        import sys
+        link = state / "current"
+        try:
+            if managed_link(link) and os.readlink(link)[8:] in value["rejected"]:
+                link.unlink()
+                sync_directory(state)
+        except OSError as cleanup:
+            print(f"tix: Could not remove rejected current link: {cleanup}", file=sys.stderr)
+        print(f"tix: Could not refresh current release link: {error}", file=sys.stderr)
+
+
 def mark_good(codex_home, reference):
     """Promote only the current nonrejected candidate after startup verification."""
     with locked(codex_home) as state:
@@ -538,6 +593,12 @@ def mark_good(codex_home, reference):
         if sha in value["rejected"]:
             raise ValueError("rejected release cannot become active")
         if value["active"] == sha:
+            try:
+                if exact_link(state / "current", "release-" + sha):
+                    return True
+            except OSError:
+                pass
+            refresh_current(state, value)
             return True
         staged = pending(state, value["rejected"])
         if staged is None or staged["commit"] != sha:
@@ -554,6 +615,7 @@ def mark_good(codex_home, reference):
             raise ValueError("managed release alias changed")
         value["previous"], value["active"] = value["active"], sha
         write_registry(state, value)
+        refresh_current(state, value)
         return True
 
 
@@ -565,6 +627,7 @@ def reject(codex_home, reference):
         value = registry(state)
         sha = get_reference(value, reference)["receipt"]["commit"]
         if sha in value["rejected"]:
+            refresh_current(state, value)
             return
         value["rejected"].append(sha)
         if value["active"] == sha:
@@ -572,6 +635,7 @@ def reject(codex_home, reference):
         elif value["previous"] == sha:
             value["previous"] = None
         write_registry(state, value)
+        refresh_current(state, value)
 
 
 def process_status(identity):
@@ -658,6 +722,14 @@ def collect_locked(state, value):
             retained[path.name] = ["live hook"]
         except (OSError, ValueError):
             retained[path.name] = ["ownership or release inventory could not be verified"]
+    for link in state.glob(".current-*"):
+        try:
+            if re.fullmatch(r"\.current-[a-f0-9]{32}", link.name) and managed_link(link):
+                link.unlink()
+                sync_directory(state)
+                removed.append(link.name)
+        except OSError:
+            retained[link.name] = ["current link debris could not be safely removed"]
     debris = [(path, True) for path in state.glob(".stage-*")]
     debris.extend((path, False) for path in state.glob(".registry-*"))
     runtime = state / "native-cache"
@@ -735,10 +807,11 @@ def cancel(codex_home, reference):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("collect",))
+    parser.add_argument("command", choices=("collect", "repair-current"))
     parser.add_argument("codex_home", type=Path)
     args = parser.parse_args()
     try:
-        print(json.dumps(collect(args.codex_home), indent=2, sort_keys=True))
+        operation = collect if args.command == "collect" else repair_current
+        print(json.dumps(operation(args.codex_home), indent=2, sort_keys=True))
     except (OSError, ValueError) as error:
         parser.exit(1, f"Hold managed Codex releases: {error}\n")

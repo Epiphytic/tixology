@@ -122,6 +122,106 @@ class ReleaseRegistry(unittest.TestCase):
         self.assertFalse((self.state / f"release-{FIRST}").exists())
         self.assertEqual(finish(self.home, old.reference, retained=False)["removed"], [])
 
+    def test_current_tracks_verified_activation_and_rollback_without_moving_hooks(self):
+        link = self.state / "current"
+        self.publish(FIRST, "v1.2.3")
+        first = self.launch()
+        self.assertFalse(os.path.lexists(link))
+        mark_good(self.home, first.reference)
+        self.assertEqual(os.readlink(link), f"release-{FIRST}")
+        old_hook = first.hook_path.read_bytes()
+        self.publish(SECOND, "v1.3.0")
+        second = self.launch()
+        self.assertEqual(os.readlink(link), f"release-{FIRST}")
+        mark_good(self.home, second.reference)
+        self.assertEqual(os.readlink(link), f"release-{SECOND}")
+        self.assertEqual(first.hook_path.read_bytes(), old_hook)
+        reject(self.home, second.reference)
+        self.assertEqual(os.readlink(link), f"release-{FIRST}")
+        reject(self.home, first.reference)
+        self.assertFalse(os.path.lexists(link))
+
+    def test_current_repair_verifies_active_and_preserves_unrelated_files(self):
+        import codex_release_registry as registry
+        self.publish(FIRST, "v1.2.3")
+        first = self.launch()
+        mark_good(self.home, first.reference)
+        link = self.state / "current"
+        link.unlink(missing_ok=True)
+        self.assertEqual(registry.repair_current(self.home), str(self.state / f"release-{FIRST}"))
+        link.unlink()
+        link.write_text("operator")
+        with self.assertRaisesRegex(ValueError, "current"):
+            registry.repair_current(self.home)
+        self.assertEqual(link.read_text(), "operator")
+        link.unlink()
+        link.symlink_to("../unrelated")
+        with self.assertRaisesRegex(ValueError, "current"):
+            registry.repair_current(self.home)
+        self.assertEqual(os.readlink(link), "../unrelated")
+        link.unlink()
+        (self.state / f"release-{FIRST}/manifest.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            registry.repair_current(self.home)
+        self.assertFalse(os.path.lexists(link))
+
+    def test_interrupted_current_replace_keeps_selection_and_repairs_on_next_activation(self):
+        self.publish(FIRST, "v1.2.3")
+        mark_good(self.home, self.launch().reference)
+        self.publish(SECOND, "v1.3.0")
+        second = self.launch()
+        link = self.state / "current"
+        replace = os.replace
+
+        def fail_link(src, dst):
+            if dst == link:
+                raise OSError("interrupted link update")
+            replace(src, dst)
+
+        with patch("codex_release_registry.os.replace", side_effect=fail_link):
+            self.assertTrue(mark_good(self.home, second.reference))
+        self.assertEqual(os.readlink(link), f"release-{FIRST}")
+        self.assertFalse(list(self.state.glob(".current-*")))
+        self.assertEqual(json.loads((self.state / "registry.json").read_text())["active"], SECOND)
+        self.assertTrue(mark_good(self.home, second.reference))
+        self.assertEqual(os.readlink(link), f"release-{SECOND}")
+
+    def test_invalid_rollback_clears_rejected_current(self):
+        self.publish(FIRST, "v1.2.3")
+        mark_good(self.home, self.launch().reference)
+        self.publish(SECOND, "v1.3.0")
+        second = self.launch()
+        mark_good(self.home, second.reference)
+        (self.state / f"release-{FIRST}/manifest.json").write_text("{}")
+        reject(self.home, second.reference)
+        self.assertFalse(os.path.lexists(self.state / "current"))
+        with self.assertRaises(ValueError):
+            self.launch()
+
+    def test_current_repeated_activation_and_parallel_repair(self):
+        import codex_release_registry as registry
+        self.publish(FIRST, "v1.2.3")
+        first = self.launch()
+        mark_good(self.home, first.reference)
+        with patch.object(registry, "verify", side_effect=AssertionError("already active")):
+            self.assertTrue(mark_good(self.home, first.reference))
+        link = self.state / "current"
+        link.unlink()
+        link.symlink_to(f"release-{SECOND}")
+        self.assertEqual(self.launch().receipt["commit"], FIRST)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(lambda n: registry.repair_current(self.home) if n % 2
+                          else mark_good(self.home, first.reference), range(8)))
+        self.assertEqual(os.readlink(link), f"release-{FIRST}")
+        debris = self.state / (".current-" + "a" * 32)
+        debris.symlink_to(f"release-{FIRST}")
+        foreign = self.state / (".current-" + "b" * 32)
+        foreign.symlink_to("../outside")
+        collect(self.home)
+        self.assertFalse(os.path.lexists(debris))
+        self.assertTrue(foreign.is_symlink())
+        self.assertTrue(link.is_dir())
+
     def test_rejected_release_restores_previous_good(self):
         self.publish(FIRST, "v1.2.3")
         mark_good(self.home, self.launch().reference)

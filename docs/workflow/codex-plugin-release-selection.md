@@ -320,6 +320,24 @@ for activation.
 
 ### Retain and retire managed releases
 
+The shell path `$CODEX_HOME/tixology-releases/current` follows the last
+verified activation or rollback. With the default home, inspect it with
+`readlink ~/.codex/tixology-releases/current`. Staging alone leaves it
+unchanged. An interrupted update can leave this link stale. To rebuild
+it from the active registry entry, run the following from a trusted
+release checkout.
+
+```sh
+python3 -I -B integrations/agent-turn/scripts/codex_release_registry.py repair-current "${CODEX_HOME:-$HOME/.codex}"
+```
+
+For an interactive shell shortcut use `alias tcodex='tix codex'`.
+The enrolled launcher verifies the selected release independently and
+keeps hook paths tied to the session. Never use the moving link for
+hook commands or as evidence of trust. Older sessions that started from
+the canonical marketplace cache still depend on those exact files.
+Avoid a native marketplace refresh until those sessions have exited.
+
 The staging helper writes a private digest anchor at
 `tixology-releases/release-COMMIT.json`. It records the verified bundle
 identity and the staged manifest and marketplace digests. The launcher holds
