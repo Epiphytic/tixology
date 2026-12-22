@@ -44,7 +44,7 @@ enum Provider {
     Command(Vec<String>),
     File(PathBuf),
     Ciphertext(String),
-    Delegated(delegated::Helper),
+    Delegated(Box<delegated::Helper>),
 }
 
 #[derive(Deserialize)]
@@ -145,7 +145,7 @@ fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
             if !scoped_recipient || preemptive || idempotent || revoke.is_some() {
                 return Err(invalid_recipe());
             }
-            provider = Provider::Delegated(delegated::Helper::configured(args, &config)?);
+            provider = Provider::Delegated(Box::new(delegated::Helper::configured(args, &config)?));
         }
         if !fields.is_empty()
             || recipients.is_empty()
