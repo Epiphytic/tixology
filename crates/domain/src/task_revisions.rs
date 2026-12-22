@@ -531,6 +531,7 @@ impl Operation<'_> {
                 "DELETE FROM task_leases WHERE task_id = ?1 AND EXISTS (
                      SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
                      WHERE e.from_id = ?1 AND e.kind = 'depends_on' AND d.completed_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id=e.to_id)
                  )",
                 &[json!(node.id)],
             )?;

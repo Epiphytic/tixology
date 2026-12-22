@@ -327,6 +327,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0141_ticket_archive_compaction.sql"),
     include_str!("../../../migrations/0142_ticket_archive_restore_receipts.sql"),
     include_str!("../../../migrations/0143_ticket_archive_quarantine.sql"),
+    include_str!("../../../migrations/0144_retained_review_disposition.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -399,6 +400,12 @@ fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
     if method == "POST" && route.starts_with("archive/restore/") {
         return ticket_archive_restore::MAX_BODY_BYTES;
+    }
+    if method == "POST"
+        && (route.ends_with("/detached-review/retire")
+            || route.ends_with("/detached-review/retire-authorization"))
+    {
+        return 64 * 1024;
     }
     if route.starts_with("dashboard/") {
         return 2048;
@@ -1294,8 +1301,16 @@ fn dispatch_route(
                 "tasks",
                 _,
                 "detached-review",
-                "submit" | "hold" | "acquire" | "decision" | "resume" | "closeout"
-                | "recovery-approval" | "checkpoint",
+                "submit"
+                | "hold"
+                | "acquire"
+                | "decision"
+                | "resume"
+                | "closeout"
+                | "recovery-approval"
+                | "checkpoint"
+                | "retire-authorization"
+                | "retire",
             ],
         ) if req.route == path => false,
         ("GET", ["tasks", id, "preflight"]) => {
@@ -1741,6 +1756,12 @@ fn dispatch_route(
             | ["registry", "mirror", "import"]
             | ["registry", "mirror", "checkpoint", "register" | "import"]
             | ["tasks", _, "complete"]
+            | [
+                "tasks",
+                _,
+                "detached-review",
+                "retire" | "retire-authorization"
+            ]
     ) {
         operation.consume_event()?;
     }
@@ -2039,6 +2060,10 @@ fn dispatch_route(
         ["tasks", id, "detached-review", "acquire"] => operation.acquire_detached_review(id),
         ["tasks", id, "detached-review", "decision"] => operation.decide_detached_review(id),
         ["tasks", id, "detached-review", "resume"] => operation.resume_detached_review(id),
+        ["tasks", id, "detached-review", "retire-authorization"] => {
+            operation.authorize_retained_disposition(id)
+        }
+        ["tasks", id, "detached-review", "retire"] => operation.retire_retained_review(id),
         ["tasks", id, "detached-review", "closeout"] => operation.close_detached_review(id),
         ["tasks", id, "turn"] => operation.update_turn(id),
         ["tasks", id, "review-readiness", turn_id, "acquire"] => {

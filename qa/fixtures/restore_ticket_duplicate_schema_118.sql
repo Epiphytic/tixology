@@ -1,5 +1,10 @@
--- Undo migrations 128 through 143 before replaying the older schema.
+-- Undo migrations 128 through 144 before replaying the older schema.
 DROP TABLE IF EXISTS ticket_archive_restore_receipts;
+DROP TRIGGER IF EXISTS task_retained_review_resolution_change;
+DROP TRIGGER IF EXISTS task_retained_review_replacement_completion;
+DROP TRIGGER IF EXISTS task_retained_review_replacement_revision;
+DROP VIEW IF EXISTS task_retained_review_satisfied;
+DROP TABLE IF EXISTS task_retained_review_dispositions;
 DROP TABLE IF EXISTS ticket_archive_compaction_failures;
 DROP TABLE IF EXISTS ticket_archive_compaction_usage;
 DROP TABLE IF EXISTS ticket_archive_compaction;

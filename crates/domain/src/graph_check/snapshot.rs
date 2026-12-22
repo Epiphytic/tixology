@@ -199,6 +199,8 @@ pub(super) fn load(
          WHERE kind = 'depends_on' AND from_id IN (SELECT value FROM json_each(?2))
            AND NOT EXISTS (
                 SELECT 1 FROM task_state WHERE task_id = to_id AND completed_at IS NOT NULL
+           ) AND NOT EXISTS (
+                SELECT 1 FROM task_retained_review_satisfied disposition WHERE disposition.task_id = to_id
            ) LIMIT ?1",
         limits.relationships,
         Some(&unfinished),
@@ -240,7 +242,9 @@ pub(super) fn load(
     } else {
         operation
             .query(
-                "SELECT n.id, state.completed_at IS NOT NULL AS completed
+                "SELECT n.id, state.completed_at IS NOT NULL OR EXISTS
+                  (SELECT 1 FROM task_retained_review_satisfied disposition WHERE disposition.task_id = n.id)
+                  AS completed
              FROM nodes n LEFT JOIN task_state state ON state.task_id = n.id
              WHERE n.path >= '/task/' AND n.path < '/task0'
                AND n.id IN (SELECT value FROM json_each(?1))",

@@ -564,7 +564,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
     let queue_schema = db
         .query(
             "SELECT name FROM sqlite_schema
-         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty', 'task_deferrals', 'managed_stream_watch_dirty')",
+         WHERE name IN ('task_queue_dirty', 'workflow_blocked_phase_edges', 'task_workflow_pins', 'task_detached_review', 'workflow_dispatch_dirty', 'task_deferrals', 'managed_stream_watch_dirty', 'task_retained_review_satisfied')",
             &[],
         )
         .map_err(|_| Failure::internal())?;
@@ -604,6 +604,14 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
         } else {
             ""
         };
+        let retirement_gate = if queue_schema
+            .iter()
+            .any(|row| row["name"] == "task_retained_review_satisfied")
+        {
+            "AND NOT EXISTS (SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id=e.to_id)"
+        } else {
+            ""
+        };
         rows.extend(
             db.query(
                 &format!(
@@ -613,7 +621,7 @@ pub fn drain_watch_events(db: &dyn Db) -> Result<Vec<WatchEvent>, Failure> {
                AND NOT EXISTS (SELECT 1 FROM task_leases l WHERE l.task_id = n.id)
                AND NOT EXISTS (
                    SELECT 1 FROM edges e LEFT JOIN task_state d ON d.task_id = e.to_id
-                   WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL
+                   WHERE e.from_id = n.id AND e.kind = 'depends_on' AND d.completed_at IS NULL {retirement_gate}
                )
              ORDER BY n.id"
                 ),

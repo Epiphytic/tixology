@@ -116,7 +116,7 @@ impl Operation<'_> {
             .is_empty())
     }
 
-    fn check_replacement(&self, source: &str, target: &str) -> Result<(), Failure> {
+    pub(super) fn check_replacement(&self, source: &str, target: &str) -> Result<(), Failure> {
         let reached = self.query(
             "WITH RECURSIVE reachable(id) AS (
                  SELECT ?1
@@ -287,13 +287,53 @@ impl Operation<'_> {
                 self.query("UPDATE nodes SET task_open = 1 WHERE id = ?1", &[json!(id)])?;
                 self.record_local_import_revision(id, false)?;
             }
-            _ => {
-                self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
-                self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
-                self.record_local_import_revision(id, false)?;
-            }
+            _ => self.close_unsuccessful_resolution(id)?,
         }
         self.read_task_resolution(id)
+    }
+
+    pub(super) fn save_retained_supersession(
+        &self,
+        node: &StoredNode,
+        replacement: Option<&str>,
+        reason: &str,
+        evidence: &[String],
+        digest: &str,
+    ) -> Result<(), Failure> {
+        let id = &node.id;
+        let outcome = if replacement.is_some() {
+            "superseded"
+        } else {
+            "obsolete"
+        };
+        self.enforce_lifecycle_outcome(id, outcome)?;
+        self.require_mutation(&node.path)?;
+        self.query(
+            "INSERT INTO task_resolution_events
+                 (task_id,sequence,event_id,actor,outcome,target_id,reason,evidence,
+                  node_version,request_digest,recorded_at)
+             SELECT ?1,coalesce(max(sequence),0)+1,?2,?3,?4,?5,?6,?7,?8,?9,?10
+             FROM task_resolution_events WHERE task_id=?1",
+            &[
+                json!(id),
+                json!(self.req.event_id),
+                json!(self.req.principal),
+                json!(outcome),
+                json!(replacement),
+                json!(reason),
+                json!(json!(evidence).to_string()),
+                json!(node.version),
+                json!(digest),
+                json!(self.now_micros),
+            ],
+        )?;
+        self.close_unsuccessful_resolution(id)
+    }
+
+    fn close_unsuccessful_resolution(&self, id: &str) -> Result<(), Failure> {
+        self.query("UPDATE nodes SET task_open = 0 WHERE id = ?1", &[json!(id)])?;
+        self.query("DELETE FROM task_leases WHERE task_id = ?1", &[json!(id)])?;
+        self.record_local_import_revision(id, false)
     }
 
     pub(super) fn read_task_resolution(&self, id: &str) -> Result<Value, Failure> {

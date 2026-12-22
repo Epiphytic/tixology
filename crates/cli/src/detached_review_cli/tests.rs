@@ -143,3 +143,125 @@ fn ux_stage_two_completed_state_requires_exact_receipt_and_never_replays() {
         }
     }
 }
+
+#[test]
+fn resume_recovers_exact_receipt_after_a_disconnect_without_resubmitting() {
+    let args = ResumeArgs {
+        id: "task".into(),
+        handoff_operation_id: "held".into(),
+        operation_id: "resume-once".into(),
+        evidence: "The blocker is cleared.".into(),
+    };
+    let actor = principal(3);
+    let receipt = json!({
+        "task_id":"task","handoff_operation_id":"held","state":"requeued",
+        "resume_actor":actor,"resume_evidence":args.evidence,
+    });
+    let mut calls = 0;
+    assert_eq!(
+        args.resume(&actor, |request| {
+            calls += 1;
+            match calls {
+                1 => {
+                    assert_eq!(request.method.as_str(), "POST");
+                    assert_eq!(request.route, "/tasks/task/detached-review/resume");
+                    Err(unknown_outcome("disconnect"))
+                }
+                2 => {
+                    assert_eq!(request.method.as_str(), "GET");
+                    assert_eq!(
+                        request.route,
+                        "/tasks/task/detached-review/receipts/resume-once"
+                    );
+                    success(receipt.clone())
+                }
+                _ => panic!("unexpected request"),
+            }
+        })
+        .unwrap(),
+        receipt
+    );
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn retirement_rejects_mismatched_receipt_without_git_or_resubmit() {
+    let actor = principal(3);
+    let mut calls = 0;
+    let body = json!({
+        "handoff_operation_id":"handoff","revision":3,"generation":"a".repeat(64),
+        "review_generation":"b".repeat(64),"artifact_head":"c".repeat(40),
+        "replacement_id":"fixed","replacement_revision":5,"replacement_generation":"d".repeat(64),
+        "reason":"Superseded with evidence.","evidence":["Signed review and tests."],
+    });
+    let args = DispositionArgs {
+        id: "task".into(),
+        binding: "unused.json".into(),
+        trusted_main: "origin/main".into(),
+        operation_id: "retire".into(),
+    };
+    let error = args
+        .disposition(
+            &actor,
+            body.clone(),
+            DispositionTarget::Retire("approval".into()),
+            |request| {
+                calls += 1;
+                if calls == 1 {
+                    assert_eq!(request.route, "/tasks/task/detached-review/retire");
+                    return Err(unknown_outcome("disconnect"));
+                }
+                assert_eq!(calls, 2);
+                assert_eq!(request.route, "/tasks/task/detached-review/receipts/retire");
+                success(json!({
+                    "task_id":"task","operation_id":"retire","coordinator":actor,"state":"retired",
+                    "merge_commit":null,"retirement_binding":body,
+                    "authorization":{"operation_id":"different-approval"},
+                }))
+            },
+        )
+        .unwrap_err();
+    assert!(
+        error
+            .1
+            .to_string()
+            .contains("inspect the exact retire receipt")
+    );
+}
+
+#[test]
+fn git_replacement_requires_exact_tree_and_ancestry_to_the_trusted_ref() {
+    let repo = tempfile::tempdir().unwrap();
+    let repo = repo.path();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(repo)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "replacement"]);
+    let landed = git(&["rev-parse", "HEAD"]);
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    git(&["switch", "-q", "-c", "unlanded"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "unlanded same tree"]);
+    let unlanded = git(&["rev-parse", "HEAD"]);
+    assert!(verify_git_replacement(repo, "main", &landed, &tree).is_ok());
+    assert!(verify_git_replacement(repo, "main", &landed, &"c".repeat(40)).is_err());
+    assert!(verify_git_replacement(repo, "main", &unlanded, &tree).is_err());
+}

@@ -20,6 +20,245 @@ pub(crate) enum Command {
     },
     /// Complete an independently accepted detached handoff
     Closeout(CloseoutArgs),
+    /// Release a held detached review and requeue the ticket
+    Resume(ResumeArgs),
+    /// Independently authorize retirement in favor of an exact completed replacement
+    RetireAuthorize {
+        #[command(flatten)]
+        args: DispositionArgs,
+        /// Public key of the distinct coordinator who may commit this disposition
+        #[arg(long)]
+        coordinator: String,
+    },
+    /// Retire a superseded accepted handoff without recording it as landed
+    Retire {
+        #[command(flatten)]
+        args: DispositionArgs,
+        /// Operation ID from the independent retirement authorization
+        #[arg(long)]
+        authorization_operation_id: String,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct ResumeArgs {
+    id: String,
+    /// Exact hold operation ID from review inspect
+    #[arg(long)]
+    handoff_operation_id: String,
+    /// Distinct operation ID retained for signed receipt readback
+    #[arg(long)]
+    operation_id: String,
+    /// Evidence that the hold can be released
+    #[arg(long)]
+    evidence: String,
+}
+
+impl ResumeArgs {
+    fn resume(
+        &self,
+        actor: &str,
+        mut send: impl FnMut(Request) -> Result<Reply, CliError>,
+    ) -> Result<Value, CliError> {
+        for id in [&self.id, &self.handoff_operation_id, &self.operation_id] {
+            validate_id(id).map_err(input_error)?;
+        }
+        if self.handoff_operation_id == self.operation_id
+            || self.evidence.trim().is_empty()
+            || self.evidence.len() > 16_384
+        {
+            return Err(input_error(
+                "resume requires a distinct operation ID and 1 to 16384 bytes of evidence",
+            ));
+        }
+        submit_and_read_receipt(
+            &self.id,
+            &self.operation_id,
+            "resume",
+            json!({
+                "handoff_operation_id": self.handoff_operation_id,
+                "operation_id": self.operation_id,
+                "evidence": self.evidence,
+            }),
+            |receipt| {
+                receipt["task_id"] == self.id
+                    && receipt["handoff_operation_id"] == self.handoff_operation_id
+                    && receipt["state"] == "requeued"
+                    && receipt["resume_actor"] == actor
+                    && receipt["resume_evidence"] == self.evidence
+            },
+            &mut send,
+        )
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct DispositionArgs {
+    id: String,
+    /// JSON file binding the retained handoff, exact replacement completion, reason and evidence
+    #[arg(long, value_name = "FILE")]
+    binding: std::path::PathBuf,
+    /// Distinct operation ID retained for signed receipt readback
+    #[arg(long)]
+    operation_id: String,
+    /// Local ref trusted as main for verification of a Git replacement
+    #[arg(long, value_name = "REF", default_value = "origin/main")]
+    trusted_main: String,
+}
+
+enum DispositionTarget {
+    Authorize(String),
+    Retire(String),
+}
+
+impl DispositionArgs {
+    fn read_binding(&self) -> Result<Value, CliError> {
+        use std::io::Read;
+        let file = std::fs::File::open(&self.binding).map_err(input_error)?;
+        let mut bytes = Vec::new();
+        file.take(65_537)
+            .read_to_end(&mut bytes)
+            .map_err(input_error)?;
+        if bytes.len() > 65_536 {
+            return Err(input_error("retirement binding is larger than 65536 bytes"));
+        }
+        serde_json::from_slice(&bytes).map_err(input_error)
+    }
+
+    fn disposition(
+        &self,
+        actor: &str,
+        binding: Value,
+        target: DispositionTarget,
+        mut send: impl FnMut(Request) -> Result<Reply, CliError>,
+    ) -> Result<Value, CliError> {
+        validate_id(&self.id).map_err(input_error)?;
+        validate_id(&self.operation_id).map_err(input_error)?;
+        let shared = [
+            "handoff_operation_id",
+            "revision",
+            "generation",
+            "review_generation",
+            "artifact_head",
+            "reason",
+            "evidence",
+        ];
+        let ticket = [
+            "replacement_id",
+            "replacement_revision",
+            "replacement_generation",
+        ];
+        let git = ["replacement_commit", "replacement_tree"];
+        let exact_fields = |replacement: &[&str]| {
+            binding.as_object().is_some_and(|fields| {
+                fields.len() == shared.len() + replacement.len()
+                    && shared
+                        .iter()
+                        .chain(replacement)
+                        .all(|field| fields.contains_key(*field))
+            })
+        };
+        if exact_fields(&git) {
+            let invalid = || input_error("Git replacement requires a full commit and tree");
+            verify_git_replacement(
+                std::path::Path::new("."),
+                &self.trusted_main,
+                binding["replacement_commit"].as_str().ok_or_else(invalid)?,
+                binding["replacement_tree"].as_str().ok_or_else(invalid)?,
+            )?;
+        } else if !exact_fields(&ticket) {
+            return Err(input_error(
+                "binding JSON requires the exact retained handoff, reason and evidence plus either replacement_id, replacement_revision and replacement_generation or replacement_commit and replacement_tree",
+            ));
+        }
+        let mut body = binding.clone();
+        body["operation_id"] = json!(self.operation_id);
+        let action = match &target {
+            DispositionTarget::Authorize(coordinator) => {
+                check_principal(coordinator).map_err(input_error)?;
+                if coordinator == actor {
+                    return Err(input_error(
+                        "retirement authorization requires a distinct coordinator",
+                    ));
+                }
+                body["coordinator"] = json!(coordinator);
+                "retire-authorization"
+            }
+            DispositionTarget::Retire(approval) => {
+                validate_id(approval).map_err(input_error)?;
+                if approval == &self.operation_id {
+                    return Err(input_error(
+                        "retirement needs an operation ID distinct from its authorization",
+                    ));
+                }
+                body["authorization_operation_id"] = json!(approval);
+                "retire"
+            }
+        };
+        submit_and_read_receipt(
+            &self.id,
+            &self.operation_id,
+            action,
+            body,
+            |receipt| {
+                receipt["task_id"] == self.id
+                    && receipt["operation_id"] == self.operation_id
+                    && match target {
+                        DispositionTarget::Authorize(coordinator) => {
+                            receipt["approver"] == actor
+                                && receipt["coordinator"] == coordinator
+                                && receipt["binding"] == binding
+                        }
+                        DispositionTarget::Retire(approval) => {
+                            receipt["coordinator"] == actor
+                                && receipt["state"] == "retired"
+                                && receipt.get("merge_commit").is_some_and(Value::is_null)
+                                && receipt["retirement_binding"] == binding
+                                && receipt["authorization"]["operation_id"] == approval
+                        }
+                    }
+            },
+            &mut send,
+        )
+    }
+}
+
+fn submit_and_read_receipt(
+    id: &str,
+    operation: &str,
+    action: &str,
+    body: Value,
+    verify: impl FnOnce(&Value) -> bool,
+    send: &mut impl FnMut(Request) -> Result<Reply, CliError>,
+) -> Result<Value, CliError> {
+    let base = format!("/tasks/{id}/detached-review");
+    let recover = || {
+        unknown_outcome(format!(
+            "inspect the exact {action} receipt with tix review inspect {id} --operation-id {operation} using the same signer before retrying"
+        ))
+    };
+    let posted = match send(Request::post(format!("{base}/{action}"), body)) {
+        Ok(reply) if (200..300).contains(&reply.status) => reply.body,
+        Ok(reply) if (400..500).contains(&reply.status) && !matches!(reply.status, 408 | 429) => {
+            let detail = reply
+                .body
+                .as_ref()
+                .and_then(|body| body["error"].as_str())
+                .unwrap_or("inspect the current detached review and verify scoped authority");
+            return Err(failure(format!(
+                "HTTP {}: {action} rejected: {detail}",
+                reply.status
+            )));
+        }
+        _ => None,
+    };
+    let receipt = send(get(format!("{base}/receipts/{operation}")))
+        .and_then(Reply::ok)
+        .map_err(|_| recover())?;
+    if !verify(&receipt) || posted.is_some_and(|post| post != receipt) {
+        return Err(recover());
+    }
+    Ok(receipt)
 }
 
 #[derive(Args)]
@@ -65,6 +304,50 @@ fn commit(value: &str) -> Result<String, &'static str> {
         .map_err(|_| "expected a full 40- or 64-digit lowercase hexadecimal commit")
 }
 
+fn local_git(repo: &std::path::Path, args: &[&str]) -> Result<std::process::Output, CliError> {
+    std::process::Command::new("git")
+        .current_dir(repo)
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
+        .args(["-c", "advice.graftFileDeprecated=false"])
+        .args(args)
+        .output()
+        .map_err(|_| input_error("cannot run local Git for landing verification"))
+}
+
+fn resolve_git_object(repo: &std::path::Path, spec: &str) -> Result<String, CliError> {
+    let out = local_git(repo, &["rev-parse", "--verify", "--end-of-options", spec])?;
+    if !out.status.success() || !out.stderr.is_empty() {
+        return Err(input_error(
+            "fetch the reviewed commit and specify an unambiguous local landing ref",
+        ));
+    }
+    commit(String::from_utf8_lossy(&out.stdout).trim()).map_err(input_error)
+}
+
+fn verify_git_replacement(
+    repo: &std::path::Path,
+    trusted_main: &str,
+    replacement: &str,
+    tree: &str,
+) -> Result<(), CliError> {
+    commit(replacement).map_err(input_error)?;
+    commit(tree).map_err(input_error)?;
+    let main = resolve_git_object(repo, &format!("{trusted_main}^{{commit}}"))?;
+    if resolve_git_object(repo, &format!("{replacement}^{{commit}}"))? != replacement
+        || resolve_git_object(repo, &format!("{replacement}^{{tree}}"))? != tree
+        || !local_git(repo, &["merge-base", "--is-ancestor", replacement, &main])?
+            .status
+            .success()
+    {
+        return Err(input_error(
+            "Git replacement must have the exact bound tree and be an ancestor of the trusted main ref",
+        ));
+    }
+    Ok(())
+}
+
 impl Command {
     pub(crate) fn run(
         self,
@@ -90,6 +373,37 @@ impl Command {
                     ));
                 }
                 value
+            }
+            Self::RetireAuthorize { args, coordinator } => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.disposition(
+                    &actor,
+                    args.read_binding()?,
+                    DispositionTarget::Authorize(coordinator),
+                    send,
+                )?
+            }
+            Self::Retire {
+                args,
+                authorization_operation_id,
+            } => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.disposition(
+                    &actor,
+                    args.read_binding()?,
+                    DispositionTarget::Retire(authorization_operation_id),
+                    send,
+                )?
+            }
+            Self::Resume(args) => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.resume(&actor, send)?
             }
             Self::Closeout(args) => {
                 let actor = credentials
@@ -147,26 +461,8 @@ impl Closeout {
             .ok_or_else(invalid)?;
         let artifact =
             commit(review["artifact_head"].as_str().ok_or_else(invalid)?).map_err(input_error)?;
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(repo)
-                .env("GIT_NO_REPLACE_OBJECTS", "1")
-                .env("GIT_NO_LAZY_FETCH", "1")
-                .env("GIT_GRAFT_FILE", "/dev/null")
-                .args(["-c", "advice.graftFileDeprecated=false"])
-                .args(args)
-                .output()
-                .map_err(|_| input_error("cannot run local Git for landing verification"))
-        };
-        let resolve = |spec: &str| {
-            let out = git(&["rev-parse", "--verify", "--end-of-options", spec])?;
-            if !out.status.success() || !out.stderr.is_empty() {
-                return Err(input_error(
-                    "fetch the reviewed commit and specify an unambiguous local landing ref",
-                ));
-            }
-            commit(String::from_utf8_lossy(&out.stdout).trim()).map_err(input_error)
-        };
+        let git = |args: &[&str]| local_git(repo, args);
+        let resolve = |spec: &str| resolve_git_object(repo, spec);
         if reference.trim().is_empty() || resolve(&format!("{artifact}^{{commit}}"))? != artifact {
             return Err(invalid());
         }
@@ -183,7 +479,7 @@ impl Closeout {
             "ancestor"
         } else {
             return Err(input_error(
-                "cannot verify landing by ancestry or exact tree equality",
+                "cannot verify landing by ancestry or exact tree equality; if independently verified replacement work completed, inspect the retained handoff before using tix review retire-authorize",
             ));
         };
         let digest = Sha256::digest(
