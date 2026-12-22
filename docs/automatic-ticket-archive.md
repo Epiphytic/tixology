@@ -193,7 +193,7 @@ The existing archive configuration and approval still govern previews.
 The compaction policy is absent by default and starts paused whenever
 configured or approved.
 
-Use the signed project API:
+The signed project API supports these operations.
 
 - `PUT /archive/compaction` accepts `expected_revision` (zero for the
   first configuration), `preview_generation`, and a `settings` object.
@@ -205,8 +205,8 @@ Use the signed project API:
   delegable project roots on tasks, specs and history. Deployment
   operator access without stored roots can administer previews and
   can pause or revoke compaction, but cannot enable it. The approval
-  advances the compaction revision and is limited to 30 days and cannot outlast preview approval or the
-  applicable signed credential limits. Every reservation and commit
+  advances the compaction revision. It expires within 30 days or sooner
+  if preview approval or either credential expires. Every reservation and commit
   rechecks grant validity, revocation and credential deadlines.
 - `POST /archive/compaction/{resume,pause,revoke}` accepts
   `{"revision": current_revision}`. Resume requires live approval
@@ -230,8 +230,8 @@ coverage remains ineligible.
 A reservation scans one indexed keyset page, charges the UTC-day count
 and plaintext bytes, and advances the scan cursor in the same transaction.
 Maximum limits are four objects and 2 MiB per reservation, and 64 objects
-and 32 MiB per UTC day. Empty scans are at least 60 seconds apart. A batch with uploads is valid
-for 120 seconds, and another reservation cannot replace it during that
+and 32 MiB per UTC day. Empty scans are at least 60 seconds apart. A batch
+with uploads is valid for 120 seconds, and another reservation cannot replace it during that
 window. Expired or superseded reservations cannot commit. A transient upload
 failure leaves the hot ticket intact. The next scan cycle reconsiders
 it, subject to the limits. Reconfiguration does not reset daily usage.
