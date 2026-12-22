@@ -13,7 +13,9 @@ workflow-role-preview = ["tixology-workflow/workflow-role-preview"]
 bech32 = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tixology = { path = "../..", features = ["rdf"] }
-tixology-identity = { path = "../identity" }
+tixology-identity = { path = "../identity", features = ["checks"] }
+tixology-ticket-archive = { path = "../ticket-archive" }
+hex = "0.4"
 tixology-workflow = { path = "../workflow", features = ["managed-events"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

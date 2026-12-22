@@ -108,8 +108,10 @@ to the intended host identifier. Set `capacity` to an integer from 1 to
 `policy_sha256`, `check`, `platform`, and `image`. Use an image digest
 with the `sha256:` prefix. All bindings for a listener must name the same
 project. Dispatch sequences are scoped to the project. Use separate listeners
-with separate keys for other projects. Drain and reconcile any existing
-multi-project listener before splitting its enrollment.
+with separate keys for other projects. Before upgrading, use the existing
+daemon to drain and reconcile any multi-project listener, then split its
+enrollment. The upgraded daemon rejects mixed-project configurations at
+startup.
 
 Apply the configuration with `tix agent configure --root ROOT`. Use
 `tix agent ci-listener --root ROOT ID --input FILE` with an owned mode 0600
@@ -186,3 +188,43 @@ operation, up to three attempts. The ticket's signed
 `GET /tasks/{ticket}/ci/requests/{request}/dispatch` shows current eligibility
 and per-check state. Passing status requires verified passes for the current
 request's required checks.
+
+## Receipt admission
+
+An operator-approved plan may include `review_accounts`. Each key is a
+`pr_review` check ID. Its value contains `author` and `reviewer`, the
+stable account identifiers corresponding to the npubs in that check.
+Use provider-qualified identifiers from trusted account records, such as
+`github/12345`. The operator attests to the correspondence when approving
+the plan. The server dispatches a review only when this mapping identifies
+two distinct accounts and the assigned listener is the reviewer.
+
+The archive writer uses the assigned run scope, the frozen policy digest,
+and the retention deadline in UTC seconds. Calculate that deadline as
+`floor(assignment.issued_at / 1000) + archive_retention_seconds`. Use the
+archive manifest object's key as the signed manifest name. Apply the approved
+summary limit to the authenticated log using
+`Statement::error_tail_array_budget` and `LogSummary::receipt_tail`. Budget
+with the JSON encoding of `truncated` set to false first. If truncation is
+required, recompute with true and keep the shorter tail if the extra byte
+would otherwise allow a complete tail.
+
+The listener signs the full check statement using the `checks` feature in
+`tixology-identity`, then makes an authenticated
+`POST /projects/{project}/ci/receipts` with exactly `run_id`,
+`archive_key_version`, and `envelope`. Send the envelope as a JSON string
+containing its exact UTF-8 DSSE document. The server uses the active key version
+from its archive configuration to authenticate the retained manifest and
+every ordered chunk, then rechecks the current request, lease, listener
+generation, and authorization in its write transaction. A successful response
+contains the run ID and outcome. The same signed envelope and manifest key
+version replay that outcome. A different envelope for that run conflicts.
+The archive, signed summary, and immutable outcome must agree before the
+check contributes to CI status.
+
+The Worker uses the `TIXOLOGY_TICKET_ARCHIVE` bucket,
+`TIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION`, and the encryption and naming keys
+for that version. The native HTTP host returns 503 for new receipts until
+a CI archive storage adapter is available. The shared SQLite transaction
+is exercised with an authenticated local fixture. Run the Worker qualification
+with `PYTHONDONTWRITEBYTECODE=1 uv run --no-project qa/ticket_ci_receipts.py`.

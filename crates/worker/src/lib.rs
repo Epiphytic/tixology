@@ -552,6 +552,10 @@ impl DurableObject for Project {
             .await;
         }
         #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "POST" && input.route == "/_ci-log-probe" {
+            return archive::write_ci_log_fixture(&self.env, &input.project, &input.body).await;
+        }
+        #[cfg(feature = "storage-probe")]
         let fail_alarm = input.fail_alarm;
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "GET" && input.route == "/_watch-instance" {
@@ -576,6 +580,48 @@ impl DurableObject for Project {
         if input.method == "GET" && input.route == "/secrets/relay" {
             self.publish(&projection_events).await;
             return self.subscribe_relay(input, &sql, &snapshot);
+        }
+        use tixology_domain::ticket_ci_receipt::{self, Preparation as CiReceiptPreparation};
+        let receiving_ci = ticket_ci_receipt::is_route(&input.method, &input.route);
+        let mut verified_ci_log = None;
+        if receiving_ci {
+            let now_micros = js_sys::Date::now() as i64 * 1000;
+            let db = Sqlite(&sql);
+            if let Err(failure) = snapshot.reconcile(&db, now_micros / 1_000_000) {
+                return failure_response(failure);
+            }
+            let request = input.to_domain(now_micros / 1_000_000);
+            let pending = match ticket_ci_receipt::prepare(
+                &db,
+                &request,
+                &input.project,
+                now_micros,
+                input.credential_expires_at,
+            ) {
+                Ok(CiReceiptPreparation::Read(pending)) => pending,
+                Ok(CiReceiptPreparation::Replay(reply)) => {
+                    self.publish(&projection_events).await;
+                    let response = Response::from_json(&reply.body)?.with_status(reply.status);
+                    response
+                        .headers()
+                        .set("Cache-Control", "private, no-store")?;
+                    return Ok(response);
+                }
+                Err(failure) => return failure_response(failure),
+            };
+            if !projection_events.is_empty() {
+                self.publish(&projection_events).await;
+                projection_events.clear();
+            }
+            drop(order);
+            verified_ci_log =
+                archive::verify_ci_log(&self.env, &pending, unix_seconds() as u64).await;
+            order = self.transaction_order.lock().await;
+            let fresh = match self.current_deployment(&sql, &input.project).await {
+                Ok(snapshot) => snapshot,
+                Err(error) => return error.response(),
+            };
+            (snapshot, projection_events) = self.persist_authority(fresh).await?;
         }
         use tixology_domain::ticket_archive_restore::{self, RestorePreparation};
         let restoring = ticket_archive_restore::is_route(&input.method, &input.route);
@@ -679,6 +725,16 @@ impl DurableObject for Project {
                 }
                 let db = Sqlite(&sql);
                 let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
+                    if receiving_ci {
+                        return ticket_ci_receipt::admit(
+                            &db,
+                            &input,
+                            &project,
+                            now_millis * 1000,
+                            credential_expires_at,
+                            verified_ci_log.as_ref(),
+                        );
+                    }
                     if let Some((pointer, original)) = &recovered_archive {
                         if restoring {
                             return ticket_archive_restore::finish_restore(
@@ -744,7 +800,7 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
-                if recovered_archive.is_some() {
+                if receiving_ci || recovered_archive.is_some() {
                     response
                         .headers()
                         .set("Cache-Control", "private, no-store")?;

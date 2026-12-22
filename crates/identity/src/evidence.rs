@@ -16,6 +16,8 @@ use sha2::{Digest, Sha256};
 
 use super::event_hex;
 
+#[cfg(feature = "checks")]
+pub mod checks;
 pub mod registry;
 
 pub const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
@@ -314,10 +316,14 @@ pub(super) fn open_payload(
     }
     let key = trusted_key()?;
     let sig = decode(&envelope.signatures[0].sig)?;
-    let sig = Signature::try_from(sig.as_slice()).map_err(|_| Error::Signature)?;
-    key.verify_raw(&preauth_digest(&payload), &sig)
-        .map_err(|_| Error::Signature)?;
+    verify_payload_signature(&payload, &key, &sig)?;
     Ok(payload)
+}
+
+fn verify_payload_signature(payload: &[u8], key: &VerifyingKey, sig: &[u8]) -> Result<(), Error> {
+    let sig = Signature::try_from(sig).map_err(|_| Error::Signature)?;
+    key.verify_raw(&preauth_digest(payload), &sig)
+        .map_err(|_| Error::Signature)
 }
 
 /// Validate exactly one DSSE signature against the public key selected by trusted authority.

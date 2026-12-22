@@ -1,0 +1,246 @@
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    future::Future,
+    task::{Context, Poll, Waker},
+};
+
+use rusqlite::{Connection, params};
+use tixology_identity::evidence::checks::{Statement, sign_run};
+use tixology_ticket_archive::{
+    ArchiveError, ArchiveKeyRing, ArchiveKeys,
+    ci_log::{LogStore, LogWriter, Stream, verify_log},
+};
+
+use super::*;
+use crate::authority::rdf_validation_tests::Sqlite;
+
+const NOW: i64 = 1_767_225_661;
+
+#[derive(Default)]
+struct Archive(RefCell<BTreeMap<String, Vec<u8>>>);
+
+impl LogStore for Archive {
+    async fn put_if_absent(&self, key: &str, envelope: Vec<u8>) -> Result<(), ArchiveError> {
+        self.0.borrow_mut().entry(key.into()).or_insert(envelope);
+        Ok(())
+    }
+
+    async fn get(&self, key: &str, limit: usize) -> Result<Vec<u8>, ArchiveError> {
+        let storage = self.0.borrow();
+        let value = storage.get(key).ok_or(ArchiveError::Missing)?;
+        if value.len() > limit {
+            return Err(ArchiveError::Integrity);
+        }
+        Ok(value.clone())
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), ArchiveError> {
+        self.0.borrow_mut().remove(key);
+        Ok(())
+    }
+}
+
+fn ready<T>(future: impl Future<Output = T>) -> T {
+    match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => panic!("in-memory archive unexpectedly yielded"),
+    }
+}
+
+#[test]
+fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exact_receipt() {
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    db.0.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    for migration in crate::MIGRATIONS {
+        db.0.execute_batch(migration).unwrap();
+    }
+    let secret = format!("{:064x}", 1);
+    let signer = tixology_identity::public_key(&secret).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../../docs/checks/examples.json")).unwrap();
+    let mut check_request: CheckRequest =
+        serde_json::from_value(fixture["request"].clone()).unwrap();
+    check_request.ticket = "ticket".into();
+    check_request.checks.truncate(1);
+    let issued = (NOW - 50) * 1000;
+    let expiry = (NOW + 50) * 1000;
+    let dev = json!({"repository":"example/image","commit":"d".repeat(40),"version":"1","platform":"linux/amd64"});
+    let image = format!("sha256:{}", "3".repeat(64));
+    let run_id = "f".repeat(64);
+    let scope = RunScope {
+        project: check_request.project.clone(),
+        ticket: check_request.ticket.clone(),
+        revision: 1,
+        run_id: run_id.clone(),
+        attempt: 1,
+        policy: check_request.policy_sha256.clone(),
+        retain_until: (issued / 1000 + 100) as u64,
+    };
+    let store = Archive::default();
+    let keys =
+        ArchiveKeyRing::new(Some(1), [ArchiveKeys::new(1, [17; 32], [29; 32]).unwrap()]).unwrap();
+    let (manifest, summary) = ready(async {
+        let mut writer = LogWriter::new(&store, &keys, scope.clone(), vec![], 1).unwrap();
+        writer
+            .push(Stream::Stderr, b"error first\nerror final\n")
+            .await
+            .unwrap();
+        writer.finish(true).await.unwrap()
+    });
+    let mut predicate = serde_json::to_value(&check_request).unwrap();
+    let fields = predicate.as_object_mut().unwrap();
+    for field in ["version", "state", "checks"] {
+        fields.remove(field);
+    }
+    fields.extend(json!({
+        "request_sha256":check_request.digest().unwrap(), "check":check_request.checks[0],
+        "run_id":run_id, "attempt":1,
+        "listener":"npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d",
+        "generation":1, "container":"worker", "image":image, "devcontainer":dev,
+        "started_at":"2026-01-01T00:00:30Z","stopped_at":"2026-01-01T00:01:00Z",
+        "exit_code":0, "signal":null, "result_code":"passed",
+        "archive":{"manifest":manifest.object.key,"sha256": ::hex::encode(manifest.sha256),"complete":true},
+        "error_tail":summary.lines,"truncated":summary.truncated,"summary":"Completed.","review":null,
+    }).as_object().unwrap().clone());
+    let statement: Statement = serde_json::from_value(json!({
+        "_type":"https://in-toto.io/Statement/v1",
+        "predicateType":"https://tixology.org/check/v1",
+        "subject":[{"name":manifest.object.key,"digest":{"sha256": ::hex::encode(manifest.sha256)}}],
+        "predicate":predicate,
+    })).unwrap();
+    let assignment = json!({
+        "listener_principal":signer,"issuer_principal":"b".repeat(64),"devcontainer":dev,"error_tail_limit":1,
+        "signed":{"assignment":{"issued_at":issued,"request_sha256":check_request.digest().unwrap(),
+                                 "binding":{"image":image}}},
+    });
+    db.0.execute(
+        "INSERT INTO nodes(id,path,title) VALUES ('ticket','/task/ticket/','CI fixture')",
+        [],
+    )
+    .unwrap();
+    db.0.execute(
+        "INSERT INTO ticket_ci_plans(digest,document) VALUES (?1,'{}')",
+        [&check_request.plan_sha256],
+    )
+    .unwrap();
+    db.0.execute(
+        "INSERT INTO ticket_ci_requests(request_id,task_id,revision,repository,head,tree,plan_digest,document)
+         VALUES ('req-1','ticket',1,?1,?2,?3,?4,?5)",
+        params![check_request.repository,check_request.head,check_request.tree,check_request.plan_sha256,
+                serde_json::to_string(&check_request).unwrap()],
+    ).unwrap();
+    db.0.execute(
+        "INSERT INTO ticket_ci_dispatch VALUES('req-1',0,'unit','operation',1)",
+        [],
+    )
+    .unwrap();
+    db.0.execute("INSERT INTO ticket_ci_listeners(id,principal,generation,document) VALUES ('fixture',?1,1,'{}')", [&signer]).unwrap();
+    db.0.execute("INSERT INTO ticket_ci_runs(run_id,request_id,check_id,attempt) VALUES (?1,'req-1','unit',1)", [&run_id]).unwrap();
+    db.0.execute(
+        "INSERT INTO ticket_ci_assignments(run_id,listener_id,generation,sequence,expires_at,archive_retention_seconds,document)
+         VALUES (?1,'fixture',1,1,?2,100,?3)", params![run_id,expiry,assignment.to_string()],
+    ).unwrap();
+    db.0.execute(
+        "INSERT INTO ticket_ci_run_transitions VALUES (?1,1,'queued',0,?2),(?1,2,'leased',1,?2),(?1,3,'running',1,?2)",
+        params![run_id,issued*1000],
+    ).unwrap();
+    let envelope =
+        String::from_utf8(sign_run(&secret, &check_request, &statement).unwrap()).unwrap();
+    let mut request = Request {
+        method: "POST".into(),
+        route: "/ci/receipts".into(),
+        principal: signer.clone(),
+        event_id: "a".repeat(64),
+        now: NOW,
+        valid_until: NOW + 60,
+        operator: "b".repeat(64),
+        body: json!({"run_id":run_id,"archive_key_version":1,"envelope":envelope})
+            .to_string()
+            .into_bytes(),
+    };
+    let prepare_receipt =
+        |request: &Request| prepare(&db, request, "example", NOW * 1_000_000, None);
+    let pending = match prepare_receipt(&request).unwrap() {
+        Preparation::Read(pending) => pending,
+        Preparation::Replay(_) => panic!("no receipt exists"),
+    };
+    assert_eq!(pending.scope, scope);
+    assert_eq!(pending.manifest, manifest);
+    assert_eq!(
+        admit(&db, &request, "example", NOW * 1_000_000, None, None)
+            .err()
+            .unwrap()
+            .status,
+        503
+    );
+    let proof = ready(verify_log(
+        &store,
+        &keys,
+        &scope,
+        &manifest,
+        NOW as u64,
+        1,
+        |_| true,
+    ))
+    .unwrap();
+    db.0.execute("UPDATE ticket_ci_listeners SET generation=2", [])
+        .unwrap();
+    assert_eq!(
+        admit(
+            &db,
+            &request,
+            "example",
+            NOW * 1_000_000,
+            None,
+            Some(&proof)
+        )
+        .err()
+        .unwrap()
+        .status,
+        409
+    );
+    db.0.execute("UPDATE ticket_ci_listeners SET generation=1", [])
+        .unwrap();
+    assert_eq!(
+        admit(&db, &request, "example", expiry * 1000, None, Some(&proof))
+            .err()
+            .unwrap()
+            .status,
+        409
+    );
+    let operation = Operation::new(&db, &request, "example", NOW * 1_000_000);
+    assert_ne!(
+        operation.ci_dispatch_status("ticket", "req-1").unwrap()["state"],
+        "passed"
+    );
+    db.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let receipt = admit(
+        &db,
+        &request,
+        "example",
+        NOW * 1_000_000,
+        None,
+        Some(&proof),
+    )
+    .unwrap();
+    db.0.execute_batch("COMMIT").unwrap();
+    assert_eq!(
+        operation.ci_dispatch_status("ticket", "req-1").unwrap()["state"],
+        "passed"
+    );
+    assert_eq!(
+        admit(&db, &request, "example", NOW * 1_000_000, None, None)
+            .unwrap()
+            .body,
+        receipt.body
+    );
+    let mut conflicting = read_input(&request).unwrap();
+    conflicting.envelope.push(' ');
+    request.body = json!({"run_id":run_id,"archive_key_version":1,"envelope":conflicting.envelope})
+        .to_string()
+        .into_bytes();
+    assert_eq!(prepare_receipt(&request).err().unwrap().status, 409);
+    request.principal = "0".repeat(64);
+    assert_eq!(prepare_receipt(&request).err().unwrap().status, 403);
+}

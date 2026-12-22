@@ -1,9 +1,11 @@
 mod dispatch;
+pub mod receipt;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tixology_identity::evidence::checks::{Check, Devcontainer};
 
 use crate::{
     Failure, Operation, Reply, Value,
@@ -26,6 +28,23 @@ struct Plan {
     checks: Vec<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     optional_checks: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    review_accounts: BTreeMap<String, ReviewAccounts>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewAccounts {
+    author: String,
+    reviewer: String,
+}
+
+impl ReviewAccounts {
+    fn valid(&self) -> bool {
+        identifier(&self.author)
+            && identifier(&self.reviewer)
+            && !self.author.eq_ignore_ascii_case(&self.reviewer)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -35,15 +54,6 @@ struct Execution {
     devcontainer: Devcontainer,
     image: String,
     error_tail_limit: u8,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Devcontainer {
-    repository: String,
-    commit: String,
-    version: String,
-    platform: String,
 }
 
 impl Execution {
@@ -59,29 +69,6 @@ impl Execution {
                 .is_some_and(|h| hex(h, 64))
             && self.error_tail_limit <= 20
     }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Check {
-    Command {
-        check_id: String,
-        version: String,
-        argv: Vec<String>,
-    },
-    PrReview {
-        check_id: String,
-        version: String,
-        pr: i32,
-        base: String,
-        diff_sha256: String,
-        author: String,
-        reviewer: String,
-        harness: String,
-        model: String,
-        harness_version: String,
-        prompt_sha256: String,
-    },
 }
 
 #[derive(Deserialize)]
@@ -110,57 +97,6 @@ fn hex(value: &str, length: usize) -> bool {
 fn unique_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> bool {
     let mut seen = BTreeSet::new();
     ids.into_iter().all(|id| identifier(id) && seen.insert(id)) && (1..=32).contains(&seen.len())
-}
-
-impl Check {
-    fn id(&self) -> &str {
-        match self {
-            Self::Command { check_id, .. } | Self::PrReview { check_id, .. } => check_id,
-        }
-    }
-
-    fn valid(&self) -> bool {
-        match self {
-            Self::Command { version, argv, .. } => {
-                identifier(version)
-                    && (1..=32).contains(&argv.len())
-                    && argv.iter().all(|arg| {
-                        (1..=256).contains(&arg.chars().count()) && !arg.contains(char::from(0))
-                    })
-            }
-            Self::PrReview {
-                version,
-                pr,
-                base,
-                diff_sha256,
-                author,
-                reviewer,
-                harness,
-                model,
-                harness_version,
-                prompt_sha256,
-                ..
-            } => {
-                identifier(version)
-                    && *pr > 0
-                    && hex(base, 40)
-                    && hex(diff_sha256, 64)
-                    && hex(prompt_sha256, 64)
-                    && author != reviewer
-                    && [author, reviewer].iter().all(|key| {
-                        key.strip_prefix("npub1").is_some_and(|payload| {
-                            payload.len() == 58
-                                && payload
-                                    .bytes()
-                                    .all(|byte| b"023456789acdefghjklmnpqrstuvwxyz".contains(&byte))
-                        })
-                    })
-                    && [harness, model, harness_version]
-                        .iter()
-                        .all(|id| identifier(id))
-            }
-        }
-    }
 }
 
 fn digest(document: &str) -> String {
@@ -215,6 +151,12 @@ impl Operation<'_> {
             || !hex(&plan.execution_sha256, 64)
             || !unique_ids(plan.checks.iter().map(Check::id))
             || !plan.checks.iter().all(Check::valid)
+            || !plan.review_accounts.iter().all(|(id, accounts)| {
+                accounts.valid()
+                    && plan.checks.iter().any(
+                        |check| matches!(check, Check::PrReview { check_id, .. } if check_id == id),
+                    )
+            })
             || (!plan.optional_checks.is_empty()
                 && (!unique_ids(plan.optional_checks.iter().map(String::as_str))
                     || !plan
@@ -537,7 +479,7 @@ impl Operation<'_> {
     fn ci_receipt(&self, request: &str, run: &str) -> Result<Value, Failure> {
         let mut row = self
             .query(
-                "SELECT r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.envelope
+                "SELECT r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.archive_key_version,c.verified_outcome,c.envelope
              FROM ticket_ci_runs r JOIN ticket_ci_receipts c USING(run_id)
              WHERE r.request_id=?1 AND r.run_id=?2",
                 &[json!(request), json!(run)],
@@ -686,5 +628,25 @@ impl Operation<'_> {
             &[json!(run), json!(state), json!(generation), json!(self.now_micros)],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_checks_require_a_valid_author_key_at_plan_approval() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../docs/checks/examples.json")).unwrap();
+        let mut review = fixture["request"]["checks"][1].clone();
+        assert!(
+            serde_json::from_value::<Check>(review.clone())
+                .unwrap()
+                .valid()
+        );
+        let author = review["author"].as_str().unwrap();
+        review["author"] = json!(format!("{}q", &author[..author.len() - 1]));
+        assert!(!serde_json::from_value::<Check>(review).unwrap().valid());
     }
 }

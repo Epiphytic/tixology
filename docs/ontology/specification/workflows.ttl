@@ -631,7 +631,7 @@ tx:ciImageQualification a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_prebuild.py> .
 
 tx:ticketCheckContract rdfs:seeAlso tx:ticketCiState ;
-    rdfs:comment "The domain stores Ready for CI requests and their attempts separately from the ticket document. Receipt submission returns 503 pending verification support." .
+    rdfs:comment "The domain stores Ready for CI requests and their attempts separately from the ticket document. The Worker accepts verified receipts at the project endpoint. New receipts on native HTTP and submissions to the legacy task endpoint return 503." .
 
 tx:ticketCiState a tx:Capability ;
     rdfs:label "Store scoped CI requests and attempt history" ;
@@ -664,7 +664,7 @@ tx:localAgentListenerService rdfs:seeAlso tx:ciListenerAdmission ;
 tx:ciListenerAdmission a tx:Capability ;
     rdfs:label "Admit and reconcile local CI assignments" ;
     tx:partOf tx:localAgentListenerService ;
-    rdfs:comment "Reject enrollment when listener bindings span multiple projects. Require distinct issuer and listener signatures, matching audience, project, policy, check, platform and image, a current generation, increasing sequence and a valid lease of at most 15 minutes. Reserve only in ready mode within capacity. Expose status, pause, drain, resume, finish, revoke and reconciliation through local control. Acknowledge a new generation only after persisting the registry and advancing the watermark in the accepted configuration. On startup recover a registry ahead of the watermark and reject missing, corrupt or stale required checkpoints." ;
+    rdfs:comment "Reject enrollment and startup when listener bindings span multiple projects. Drain, reconcile and split mixed-project enrollments using the existing daemon before upgrade. Require distinct issuer and listener signatures, matching audience, project, policy, check, platform and image, a current generation, increasing sequence and a valid lease of at most 15 minutes. Reserve only in ready mode within capacity. Expose status, pause, drain, resume, finish, revoke and reconciliation through local control. Acknowledge a new generation only after persisting the registry and advancing the watermark in the accepted configuration. On startup recover a registry ahead of the watermark and reject missing, corrupt or stale required checkpoints." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_listener.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/files.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon.rs>,

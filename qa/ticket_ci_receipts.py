@@ -1,0 +1,180 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["coincurve==21.0.0", "bech32==1.2.0", "jsonschema==4.25.1"]
+# ///
+"""Publish disposable scoped CI logs and qualify signed receipt admission in workerd."""
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import subprocess
+import sys
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from time import perf_counter, time
+
+from coincurve import PrivateKey
+from run import ROOT, cargo_target, worker
+
+sys.path.insert(0, str(ROOT / "crates/native/scripts"))
+sys.path.insert(0, str(ROOT / "docs/checks"))
+from signing import OPERATOR, build_signer
+from ticket_ci_hosts import ci_claim, npub
+from workflow_rework_profile import signed
+
+from vectors import canonical, seal
+
+
+def exercise(origin, signer, assignment_signer):
+    project = "ci-fixture"
+    listener_key = PrivateKey.from_int(2)
+    listener = listener_key.public_key_xonly.format().hex()
+
+    def send(method, path, body=None, **options):
+        return signed(origin, signer, method, f"/projects/{project}{path}", body, **options)
+
+    send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    send("POST", "/nodes", {"id": "ticket", "path": "/task/ticket/", "title": "Receipt test"}, expect=201)
+    policy = "c" * 64
+    devcontainer = {"repository": "example/image", "commit": "d" * 40, "platform": "fixture", "version": "1"}
+    image = "sha256:" + "e" * 64
+    execution = {"devcontainer": devcontainer, "image": image, "error_tail_limit": 10, "approval": "9" * 64}
+    check = {"check_id": "check", "version": "1", "kind": "command", "argv": ["fixture"]}
+    approved = send("POST", "/ci/plans", {
+        "repository": "example/code", "head": "a" * 40, "tree": "b" * 40, "policy_sha256": policy,
+        "execution_sha256": "d" * 64, "execution": execution, "checks": [check],
+    })
+    request_route = "/tasks/ticket/ci/requests"
+    request = send("POST", request_route, {
+        "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+    })
+    detail = request_route + "/" + request["request_id"]
+    retention = 600
+    send("POST", "/ci/listeners", {
+        "id": "fixture-listener", "principal": listener, "npub": npub(listener),
+        "issuer_principal": OPERATOR, "issuer_npub": npub(OPERATOR), "audience": "fixture-host",
+        "capacity": 1, "generation": 1, "archive_retention_seconds": retention, "lease_seconds": 60,
+        "bindings": [{"project": project, "policy_sha256": policy, "check": "check",
+                      "platform": "fixture", "image": image}],
+    })
+
+    def receipt(complete, chunks):
+        offer = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 1}, actor=2)
+        assignment = offer["assignment"]
+        run = assignment["run"]
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
+        send("POST", "/ci/update", {"run_id": run, "state": "running", "generation": 1}, actor=2)
+        archive = send("POST", "/_ci-log-probe", {
+            "ticket": "ticket", "revision": 1, "run_id": run, "attempt": offer["attempt"], "policy": policy,
+            "retain_until": assignment["issued_at"] // 1000 + retention, "complete": complete, "chunks": chunks,
+        })
+        digest = bytes(archive["sha256"]).hex()
+        name = archive["object"]["key"]
+
+        def utc(seconds):
+            return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        outcome = "passed" if complete else "infrastructure_error"
+        predicate = {key: value for key, value in request.items() if key not in ("checks", "state", "version")}
+        predicate.update(
+            request_sha256=assignment["request_sha256"], check=check, run_id=run, attempt=offer["attempt"],
+            listener=npub(listener), generation=1, container="fixture", image=image, devcontainer=devcontainer,
+            started_at=utc(assignment["issued_at"] // 1000), stopped_at=utc(int(time())),
+            exit_code=0, signal=None, result_code=outcome, error_tail=["error fixture tail"],
+            truncated=False, summary="Fixture check", review=None,
+            archive={"manifest": name, "sha256": digest, "complete": complete},
+        )
+
+        def submission(value, signer_key=listener_key, key_version=1):
+            statement = {"_type": "https://in-toto.io/Statement/v1",
+                         "predicateType": "https://tixology.org/check/v1",
+                         "subject": [{"name": value["archive"]["manifest"], "digest": {"sha256": value["archive"]["sha256"]}}],
+                         "predicate": value}
+            return {"run_id": run, "archive_key_version": key_version,
+                    "envelope": canonical(seal(statement, signer_key)).decode()}
+
+        exact = submission(predicate)
+        send("POST", "/ci/receipts", exact, actor=3, expect=403)
+        send("POST", "/ci/receipts", submission(predicate, PrivateKey.from_int(1)), actor=2, expect=400)
+        send("POST", "/ci/receipts", submission({**predicate, "generation": 2}), actor=2, expect=400)
+        send("POST", "/ci/receipts", submission(predicate, key_version=2), actor=2, expect=503)
+        send("POST", "/ci/receipts", submission({**predicate, "error_tail": ["invented"]}), actor=2, expect=400)
+        missing = {**predicate, "archive": {**predicate["archive"], "manifest": "v1/" + "a" * 64}}
+        send("POST", "/ci/receipts", submission(missing), actor=2, expect=503)
+        assert send("GET", detail + "/dispatch")["state"] != "passed"
+        start = perf_counter()
+        expected = send("POST", "/ci/receipts", exact, actor=2)
+        ms = (perf_counter() - start) * 1000
+        assert expected == {"run_id": run, "outcome": outcome}
+        assert send("POST", "/ci/receipts", exact, actor=2) == expected
+        send("POST", "/ci/receipts", submission({**predicate, "summary": "conflict"}), actor=2, expect=409)
+        assert send("GET", detail + "/runs/" + run)["archive_sha256"] == digest
+        assert (send("GET", detail + "/dispatch")["state"] == "passed") == complete
+        print(f"{outcome}: {chunks + 1} chunks, {chunks * 243 * len(b'ordinary test output' + bytes([10])) + 19} bytes, admission {ms:.1f} ms")
+
+    receipt(False, 1)
+    receipt(True, 64)
+
+    review = {
+        "check_id": "review", "version": "1", "kind": "pr_review", "pr": 7, "base": "f" * 40,
+        "diff_sha256": "1" * 64, "prompt_sha256": "2" * 64,
+        "author": npub(OPERATOR), "reviewer": npub(listener), "harness": "claude-code",
+        "model": "claude-opus-5-6", "harness_version": "2.1.356",
+    }
+    plan = {
+        "repository": "example/code", "head": "a" * 40, "tree": "b" * 40, "policy_sha256": policy,
+        "execution_sha256": "d" * 64, "execution": execution, "checks": [review],
+    }
+    mapping = {"review": {"author": "github/100", "reviewer": "github/200"}}
+    send("POST", "/ci/plans", {**plan, "review_accounts": {"review": {
+        "author": "github/100", "reviewer": "GITHUB/100",
+    }}}, expect=400)
+    send("POST", "/ci/plans", {**plan, "review_accounts": mapping, "checks": [
+        {**review, "author": review["author"][:-1] + "q"},
+    ]}, expect=400)
+    for actor, name in [(2, "fixture-listener"), (3, "other-reviewer")]:
+        key = PrivateKey.from_int(actor).public_key_xonly.format().hex()
+        send("POST", "/ci/listeners", {
+            "id": name, "principal": key, "npub": npub(key),
+            "issuer_principal": OPERATOR, "issuer_npub": npub(OPERATOR), "audience": "fixture-host",
+            "capacity": 1, "generation": 2, "archive_retention_seconds": retention, "lease_seconds": 60,
+            "bindings": [{"project": project, "policy_sha256": policy, "check": "review",
+                          "platform": "fixture", "image": image}],
+        })
+    for mapped in (False, True):
+        approved = send("POST", "/ci/plans", {**plan, **({"review_accounts": mapping} if mapped else {})})
+        new_request = send("POST", request_route, {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["review"],
+        })
+        assert send("POST", "/ci/ready", {"listener": "other-reviewer", "generation": 2}, actor=3)["assignment"] is None
+        ready = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 2}, actor=2)
+        if mapped:
+            assert ready["assignment"]["actor"] == npub(listener)
+            assert ready["request"] == new_request
+        else:
+            assert ready["assignment"] is None
+
+
+def main():
+    signer = build_signer()
+    manifest = ROOT / "qa/Cargo.toml"
+    subprocess.run(["cargo", "build", "--locked", "--manifest-path", manifest, "--example",
+                    "ci_assignment_sign"], check=True)
+    assignment_signer = cargo_target(manifest) / "debug/examples/ci_assignment_sign"
+    directory = ROOT / "crates/worker"
+    subprocess.run(["worker-build", "--release", "--locked", "--out-dir", "build/ci-receipts",
+                    "--features", "storage-probe"], cwd=directory, check=True)
+    config = (directory / "wrangler.toml").read_text().replace(
+        '[build]\ncommand = "worker-build --release --locked"\n', "",
+    ).replace('main = "build/worker/shim.mjs"', 'main = "build/ci-receipts/worker/shim.mjs"')
+    config += '\n[[r2_buckets]]\nbinding = "TIXOLOGY_TICKET_ARCHIVE"\nbucket_name = "ci-receipts-fixture"\n'
+    config += '\n[vars]\nTIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION = "1"\n'
+    config += f'TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_1 = "{bytes([31] * 32).hex()}"\n'
+    config += f'TIXOLOGY_ARCHIVE_NAMING_KEY_1 = "{bytes([51] * 32).hex()}"\n'
+    with NamedTemporaryFile(mode="w", suffix=".toml", dir=directory) as settings, TemporaryDirectory() as state:
+        settings.write(config)
+        settings.flush()
+        with worker(Path(state), config=Path(settings.name)) as origin:
+            exercise(origin, signer, assignment_signer)
+
+
+if __name__ == "__main__":
+    main()

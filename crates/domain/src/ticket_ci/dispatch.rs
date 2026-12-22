@@ -234,7 +234,9 @@ impl Operation<'_> {
             &format!("SELECT q.request_id,q.task_id,q.document,d.operation_id,d.check_id,
                     coalesce(r.attempt,0)+1 AS attempt,a.run_id AS previous_run,s.generation AS previous_generation,
                     b.value AS binding,json_extract(p.document,'$.execution') AS execution,
-                    json_extract(p.document,'$.execution_sha256') AS execution_sha256
+                    json_extract(p.document,'$.execution_sha256') AS execution_sha256,
+                    EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
+                        WHERE map.key=d.check_id) AS independent_reviewer
                 FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)
                 JOIN ticket_ci_plans p ON p.digest=q.plan_digest
                 JOIN nodes n ON n.id=q.task_id AND n.task_open=1
@@ -249,7 +251,10 @@ impl Operation<'_> {
                         WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)
                     AND coalesce(r.attempt,0)<?2
                     AND (receipt.run_id IS NULL OR receipt.verified_outcome IN ('timeout','infrastructure_error'))
-                    AND coalesce(json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer'),?7)=?7
+                    AND (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer') IS NULL
+                         OR (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer')=?7
+                             AND EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
+                                 WHERE map.key=d.check_id)))
                     AND (r.run_id IS NULL OR s.state IN ('timeout','infrastructure_error')
                          OR receipt.verified_outcome IN ('timeout','infrastructure_error')
                          OR (s.state IN ('leased','running') AND a.expires_at<=?3))
@@ -395,6 +400,7 @@ impl Operation<'_> {
         record["bundle_approval"] = execution["approval"].clone();
         record["devcontainer"] = execution["devcontainer"].clone();
         record["error_tail_limit"] = execution["error_tail_limit"].clone();
+        record["independent_reviewer"] = json!(candidate["independent_reviewer"] == 1);
         let record = canonical_json(&record)?;
         self.consume_event()?;
         if let Some(run) = candidate["previous_run"].as_str() {
@@ -524,8 +530,10 @@ impl Operation<'_> {
                    AND json_extract(b.value,'$.policy_sha256')=json_extract(q.document,'$.policy_sha256')
                    AND json_extract(b.value,'$.image')=json_extract(p.document,'$.execution.image')
                    AND json_extract(b.value,'$.platform')=json_extract(p.document,'$.execution.devcontainer.platform')
-                   AND coalesce(json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer'),
-                       json_extract(l.document,'$.npub'))=json_extract(l.document,'$.npub')
+                   AND (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer') IS NULL
+                        OR (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer')=json_extract(l.document,'$.npub')
+                            AND EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
+                                WHERE map.key=d.check_id)))
              ) LIMIT 1",
             &[json!(request), json!(self.now_micros / 1000 - LISTENER_FRESHNESS_MS)],
         )?.is_empty();

@@ -209,3 +209,101 @@ mod tests {
         }
     }
 }
+
+pub(super) async fn verify_ci_log(
+    env: &Env,
+    pending: &tixology_domain::ticket_ci_receipt::PendingReceipt,
+    now: u64,
+) -> Option<tixology_ticket_archive::ci_log::VerifiedLog> {
+    use tixology_ticket_archive::{ci_log::verify_log, r2::RunLogBucket};
+
+    let version = env
+        .var("TIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION")
+        .ok()?
+        .to_string();
+    if version.parse::<u32>().ok()? != pending.manifest.object.key_version {
+        return None;
+    }
+    let version = pending.manifest.object.key_version;
+    let encryption = key(env, "ENCRYPTION", version)?;
+    let naming = key(env, "NAMING", version)?;
+    let keys =
+        ArchiveKeyRing::new(None, [ArchiveKeys::new(version, encryption, naming).ok()?]).ok()?;
+    let bucket = env.bucket(BUCKET).ok()?;
+    let store = RunLogBucket::new(&bucket, pending.scope.clone()).ok()?;
+    verify_log(
+        &store,
+        &keys,
+        &pending.scope,
+        &pending.manifest,
+        now,
+        pending.summary_limit,
+        |_| true,
+    )
+    .await
+    .ok()
+}
+
+#[cfg(feature = "storage-probe")]
+pub(super) async fn write_ci_log_fixture(
+    env: &Env,
+    project: &str,
+    body: &[u8],
+) -> worker::Result<worker::Response> {
+    use tixology_ticket_archive::{
+        ci_log::{LogWriter, RunScope, Stream},
+        r2::RunLogBucket,
+    };
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        ticket: String,
+        revision: u64,
+        run_id: String,
+        attempt: u32,
+        policy: String,
+        retain_until: u64,
+        complete: bool,
+        chunks: usize,
+    }
+
+    let input: Input = serde_json::from_slice(body)?;
+    if !(1..=1000).contains(&input.chunks) {
+        return worker::Response::error("invalid diagnostic chunk count", 400);
+    }
+    let scope = RunScope {
+        project: project.into(),
+        ticket: input.ticket,
+        revision: input.revision,
+        run_id: input.run_id,
+        attempt: input.attempt,
+        policy: input.policy,
+        retain_until: input.retain_until,
+    };
+    let invalid = |_| worker::Error::RustError("cannot write fixture archive".into());
+    let key_missing = || worker::Error::RustError("CI fixture key unavailable".into());
+    let bucket = env.bucket(BUCKET)?;
+    let store = RunLogBucket::new(&bucket, scope.clone()).map_err(invalid)?;
+    let keys = ArchiveKeyRing::new(
+        Some(1),
+        [ArchiveKeys::new(
+            1,
+            key(env, "ENCRYPTION", 1).ok_or_else(key_missing)?,
+            key(env, "NAMING", 1).ok_or_else(key_missing)?,
+        )
+        .map_err(invalid)?],
+    )
+    .map_err(invalid)?;
+    let mut writer = LogWriter::new(&store, &keys, scope, vec![], 10).map_err(invalid)?;
+    let chunk = b"ordinary test output\n".repeat(243);
+    for _ in 0..input.chunks {
+        writer.push(Stream::Stdout, &chunk).await.map_err(invalid)?;
+    }
+    writer
+        .push(Stream::Stderr, b"error fixture tail\n")
+        .await
+        .map_err(invalid)?;
+    let (reference, _) = writer.finish(input.complete).await.map_err(invalid)?;
+    worker::Response::from_json(&reference)
+}

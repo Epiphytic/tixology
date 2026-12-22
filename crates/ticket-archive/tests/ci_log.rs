@@ -404,3 +404,138 @@ fn late_error_matches_remain_visible_in_bounded_lines() {
     assert!(summary.lines[1].contains("error: real"));
     assert!(summary.lines.iter().all(|line| line.len() <= 256));
 }
+
+#[test]
+fn authenticated_log_recomputes_summary_for_bound_partial_manifest() {
+    use tixology_ticket_archive::ci_log::verify_log;
+
+    ready(async {
+        let keys = keys();
+        let store = Store::default();
+        let scope = scope();
+        let mut writer = LogWriter::new(&store, &keys, scope.clone(), vec![], 10).unwrap();
+        writer
+            .push(Stream::Stdout, b"error first\nerror second\n")
+            .await
+            .unwrap();
+        let (reference, _) = writer.finish(false).await.unwrap();
+        let verified = verify_log(&store, &keys, &scope, &reference, 100, 1, |_| true)
+            .await
+            .unwrap();
+        assert_eq!(verified.scope(), &scope);
+        assert_eq!(verified.reference(), &reference);
+        assert_eq!(verified.summary_limit(), 1);
+        assert_eq!(verified.summary().lines, ["error second"]);
+        assert!(verified.summary().truncated);
+        let mut forged = reference.clone();
+        forged.complete = true;
+        assert!(
+            verify_log(&store, &keys, &scope, &forged, 100, 1, |_| true)
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn maximum_manifest_reads_concurrently_and_visits_in_archive_order() {
+    use std::future::poll_fn;
+    use tixology_ticket_archive::ci_log::MAX_CHUNKS;
+
+    struct Delayed<'a> {
+        store: &'a Store,
+        in_flight: Cell<usize>,
+        peak: Cell<usize>,
+        next: Cell<usize>,
+    }
+
+    impl LogStore for Delayed<'_> {
+        async fn get(&self, key: &str, limit: usize) -> Result<Vec<u8>, ArchiveError> {
+            let index = self.next.get();
+            self.next.set(index + 1);
+            self.in_flight.set(self.in_flight.get() + 1);
+            self.peak.set(self.peak.get().max(self.in_flight.get()));
+            // Earlier reads sometimes finish after later reads.
+            let mut delay = 1 + (3 - index % 4);
+            poll_fn(|cx| {
+                delay -= 1;
+                if delay == 0 {
+                    Poll::Ready(())
+                } else {
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }
+            })
+            .await;
+            let result = self.store.get(key, limit).await;
+            self.in_flight.set(self.in_flight.get() - 1);
+            result
+        }
+
+        async fn put_if_absent(&self, _: &str, _: Vec<u8>) -> Result<(), ArchiveError> {
+            unreachable!("verification is read-only")
+        }
+
+        async fn delete(&self, _: &str) -> Result<(), ArchiveError> {
+            unreachable!("verification is read-only")
+        }
+    }
+
+    let store = Store::default();
+    let keys = keys();
+    let scope = scope();
+    let reference = ready(async {
+        let mut writer = LogWriter::new(&store, &keys, scope.clone(), vec![], 0).unwrap();
+        for position in 0..MAX_CHUNKS {
+            writer
+                .push(Stream::Stdout, &position.to_be_bytes())
+                .await
+                .unwrap();
+        }
+        writer.finish(true).await.unwrap().0
+    });
+    let delayed = Delayed {
+        store: &store,
+        in_flight: Cell::new(0),
+        peak: Cell::new(0),
+        next: Cell::new(0),
+    };
+    let mut position = 0;
+    let mut read = std::pin::pin!(read_log(
+        &delayed,
+        &keys,
+        &scope,
+        &reference,
+        100,
+        |_| true,
+        |_, bytes| {
+            assert_eq!(bytes, (position as usize).to_be_bytes());
+            position += 1;
+            Ok(())
+        },
+    ));
+    let started = std::time::Instant::now();
+    let mut polls = 0;
+    loop {
+        polls += 1;
+        match read.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Pending => {}
+            Poll::Ready(result) => {
+                result.unwrap();
+                break;
+            }
+        }
+    }
+    assert_eq!(delayed.next.get(), MAX_CHUNKS + 1);
+    assert!(
+        (2..=16).contains(&delayed.peak.get()),
+        "unexpected peak {}",
+        delayed.peak.get()
+    );
+    assert!(polls < MAX_CHUNKS, "too many rounds of I/O: {polls}");
+    eprintln!(
+        "{MAX_CHUNKS} chunks, {} concurrent reads, {polls} polls in {:?}",
+        delayed.peak.get(),
+        started.elapsed()
+    );
+}
