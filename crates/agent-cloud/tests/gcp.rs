@@ -353,25 +353,38 @@ fn expiry_settles_only_successful_exact_native_delete() {
     hash.update(b"tixology/gce/instance/v1\0");
     hash.update(serde_json::to_vec(&request.owner).unwrap());
     let name = format!("tix-{}", &format!("{:x}", hash.finalize())[..59]);
-    fake.0.borrow_mut().operation = json!({
-        "status": "DONE", "operationType": "delete",
-        "targetId": "102", "targetLink": link(&format!("zones/us-central1-a/instances/{name}")),
-        "zone": link("zones/us-central1-a")
-    });
-    assert!(compute.lookup(&lookup, deadline()).is_none());
-    fake.0.borrow_mut().operation["targetId"] = json!("101");
-    assert_eq!(
-        compute.lookup(&lookup, deadline()).unwrap().evidence,
-        Evidence::Absent
-    );
-    let current = Lookup {
-        mode: LookupMode::Current,
-        ..lookup
-    };
-    assert_eq!(
-        compute.lookup(&current, deadline()).unwrap().evidence,
-        Evidence::Absent
-    );
+    for action in ["delete", "compute.instances.deferredDelete"] {
+        fake.0.borrow_mut().operation = json!({
+            "status": "DONE", "operationType": action,
+            "targetId": "102", "targetLink": link(&format!("zones/us-central1-a/instances/{name}")),
+            "zone": link("zones/us-central1-a")
+        });
+        assert!(compute.lookup(&lookup, deadline()).is_none());
+        fake.0.borrow_mut().operation["targetId"] = json!("101");
+        fake.0.borrow_mut().operation["error"] = json!({"errors": [{"code": "ERROR"}]});
+        assert!(compute.lookup(&lookup, deadline()).is_none());
+        fake.0
+            .borrow_mut()
+            .operation
+            .as_object_mut()
+            .unwrap()
+            .remove("error");
+        assert_eq!(
+            compute
+                .lookup(&lookup, deadline())
+                .unwrap_or_else(|| panic!("{action} did not settle"))
+                .evidence,
+            Evidence::Absent
+        );
+        let current = Lookup {
+            mode: LookupMode::Current,
+            ..lookup.clone()
+        };
+        assert_eq!(
+            compute.lookup(&current, deadline()).unwrap().evidence,
+            Evidence::Absent
+        );
+    }
     assert_eq!(fake.0.borrow().writes, 0);
 }
 

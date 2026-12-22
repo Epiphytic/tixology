@@ -351,7 +351,10 @@ impl<T: ComputeTransport> Compute<T> {
         operations["items"]
             .as_array()?
             .iter()
-            .any(|op| self.operation_matches(op, name, id, "delete"))
+            .any(|op| {
+                self.operation_matches(op, name, id, "delete")
+                    || self.operation_matches(op, name, id, "compute.instances.deferredDelete")
+            })
             .then(|| snapshot(lookup, Evidence::Absent, deadline))?
     }
 }
