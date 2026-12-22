@@ -69,6 +69,10 @@ mod task_priority;
 mod task_progress;
 mod task_resolution;
 mod task_revisions;
+mod ticket_archive;
+pub use ticket_archive::{
+    TICKET_ARCHIVE_SCHEMA_VERSION, maintain_ticket_archive, next_ticket_archive_deadline,
+};
 mod ticket_duplicates;
 pub mod ticket_fields;
 mod ticket_list;
@@ -310,6 +314,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0132_task_turn_tail.sql"),
     include_str!("../../../migrations/0133_scoped_secret_recipients.sql"),
     include_str!("../../../migrations/0134_human_condition_gates.sql"),
+    include_str!("../../../migrations/0135_ticket_archive_policy.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -591,6 +596,24 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if req.route == path {
+        let archive = match (req.method.as_str(), parts) {
+            ("GET", ["archive", "policy"]) => Some("read"),
+            ("PUT", ["archive", "policy"]) => Some("configure"),
+            ("GET", ["archive", "preview"]) => Some("preview"),
+            (
+                "POST",
+                [
+                    "archive",
+                    action @ ("approve" | "pause" | "resume" | "revoke"),
+                ],
+            ) => Some(*action),
+            _ => None,
+        };
+        if let Some(action) = archive {
+            return operation.ticket_archive(action);
+        }
+    }
     if let ["tasks", task, "managed-commands", rest @ ..] = parts
         && req.route == path
     {
