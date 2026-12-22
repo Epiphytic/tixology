@@ -43,6 +43,9 @@ tx:leaseRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs> .
 
 tx:subagentProvisioning a tx:Capability ;
+    rdfs:comment "Accept provision as a visible alias of new under both subagent and subagents. All four forms dispatch to the same provisioning command. Help tells operators to retry with the same signer, arguments, --operation, origin and project. After successful provisioning, --identity-out writes a public signer reference for --identity-file and replaces an existing file." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     rdfs:label "Retry-safe provisioning and issuer-scoped revocation" ;
     rdfs:comment "An assigned child normally receives project read access and can write and claim within its tix subtree. A queue worker receives only the explicit action and branch pairs. The issuer must be able to delegate each grant. The nogrants option prevents onward delegation for every issued grant. Each provisioning request binds its operation key and exact request digest to the authenticated issuer. The tix, assignment and grants commit together and an identical signed retry returns the prior result. The CLI records the provisioning operation, expected public identity and project scope in its managed inventory. It uses a deterministic keystore entry and can write a public profile pointer pinned to its signing key. The issuing signer can atomically revoke their provisioned grants for an assignee. Descendants lose authority through the existing grant chain and a holder losing all claim access loses its live lease." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs>,
@@ -134,6 +137,7 @@ tx:claimedTicketRevisions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/2897bbee4019ef59960f21bfc1dcbfa3206ae9d9/qa/workflow_staged_closeout.py> .
 
 tx:handoff a tx:Capability ;
+    rdfs:seeAlso tx:subagentProvisioning ;
     rdfs:label "Atomic scoped handoff and reassignment" ;
     rdfs:comment "POST /tasks/handoff takes parent_id, task, assignee, grants and idempotency_key. It creates a direct child, assigns it and issues the requested attenuated grants in one transaction. For an eligible protected child, grant access to the session key and assign the child to its stable worker. Replay reports blocked if the attestation has lost eligibility. The nested task can set its priority at creation. Grants can cover other trees. The handoff can issue grants in the task tree only within the child path. Retrying with the same caller, key and exact request bytes uses the saved result and requires fresh authentication. Reusing the key with different bytes returns 409. An authorized POST /tasks/{id}/reassign revokes original handoff lineages, including grants on other trees. While leased, reassignment requires an acknowledged revision or authorized force takeover. The original assigner with write access or a writer on the direct parent path can reassign an unfinished tix. Independent grants survive. The new assignee needs its own claim access." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#2c-persist-role-handoffs-and-evidence>,

@@ -80,7 +80,11 @@ tix graph dependencies --task "$id" --depth 1 --include-completed |
 Project bootstrap creates the grant IDs `root-task`, `root-spec` and
 `root-history`. Knowing an ID confers no authority. See the
 [delegation example](../../docs/authority.md#bootstrap-and-handoff).
-Use `tix subagent new --help` to provision a scoped identity.
+Use `tix subagent provision --help` to provision a scoped identity.
+The existing `tix subagent new` command accepts the same options. If you
+omit `--operation`, save the ID printed before provisioning. To retry,
+pass that ID with `--operation` and reuse the same signer, origin, project
+and arguments.
 
 An authorized closer can use `tix review closeout "$id" --landed origin/main`
 after fetching the trusted integration ref and reviewed commit. For a squash,

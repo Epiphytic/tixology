@@ -293,6 +293,8 @@ tx:standaloneMacSigning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:cliReleasePublication a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51015332363> ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.49.1> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50989497971> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.49.0> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50889875692> ;
@@ -939,6 +941,9 @@ tx:release a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release.rs> .
 
 tx:cliRoleHelp a tx:Capability ;
+    rdfs:comment "Subagent group help lists provision as an alias for new and points to tix subagent provision --help for scoped grants and retry instructions." ;
+    rdfs:seeAlso tx:subagentProvisioning ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     rdfs:comment "Root help lists report and finding on the add command. All three --help forms print identical usage for tix add, including --parent and --stdin, without creating a ticket." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/finding_capture.rs> ;
     rdfs:comment "Reviewer help explains session and binding checks, resuming with the same enrolled reviewer and project, verifying workflow and detached decision receipts, and reusing the exact operation key and input after an interruption." ;
