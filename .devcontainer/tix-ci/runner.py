@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import selectors
+import uuid
 import subprocess
 import tarfile
 import tempfile
@@ -52,7 +53,7 @@ def prepare(root, bundle, binding):
             entry.mode = 0o755 if meta["executable"] else 0o644
             tar.addfile(entry, io.BytesIO(data))
     return dict(check, policy=doc["policy"], platform=plan["platform"], image=binding["image"],
-                execution=doc["plan_sha256"], run=binding["run"]), snapshot.getvalue()
+                execution=doc["plan_sha256"], policy_sha256=doc["policy_sha256"], run=binding["run"]), snapshot.getvalue()
 
 
 def create_args(plan, image_id):
@@ -65,8 +66,9 @@ def create_args(plan, image_id):
     # cannot turn any nonzero exit into a pass.
     wrapper = """import os, subprocess, sys
 code = subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL)
+if code != 0:
+    os.write(2, b'\\x00TIXSIG' + bytes([max(0, -code)]))
 if code < 0:
-    os.write(2, b'\\x00TIXSIG' + bytes([-code]))
     code = 128 - code
 sys.exit(code)
 """
@@ -102,26 +104,33 @@ def stream(cid, data, timeout, emit, cancelled):
             sel.register(proc.stdout, selectors.EVENT_READ, "stdout")
             sel.register(proc.stderr, selectors.EVENT_READ, "stderr")
             while sel.get_map() or proc.poll() is None:
-                if cancelled():
-                    return "cancelled", {}
-                if time.monotonic() >= deadline:
-                    return "timeout", {}
+                stopped = cancelled()
+                if stopped or time.monotonic() >= deadline:
+                    if trailer:
+                        emit("stderr", trailer)
+                    return ("cancelled" if stopped else "timeout"), {}
                 for key, _ in sel.select(0.1):
                     chunk = os.read(key.fd, 65536)
                     if chunk:
                         if key.data == "stderr":
-                            trailer = (trailer + chunk)[-8:]
+                            chunk, trailer = (trailer + chunk)[:-8], (trailer + chunk)[-8:]
+                            if not chunk:
+                                continue
                         emit(key.data, chunk)
                         hashes[key.data].update(chunk)
                     else:
                         sel.unregister(key.fileobj)
+            marker = trailer.startswith(b"\x00TIXSIG") and len(trailer) == 8 and proc.returncode != 0
+            if trailer and not marker:
+                emit("stderr", trailer)
+                hashes["stderr"].update(trailer)
             state = json.loads(control("inspect", "--format", "{{json .State}}", cid))
             if state["Running"] or state.get("OOMKilled") or state.get("Error"):
                 return "infrastructure_error", {}
             code = state["ExitCode"]
             if code != proc.returncode:
                 return "infrastructure_error", {}
-            if trailer.startswith(b"\x00TIXSIG") and len(trailer) == 8 and code == 128 + trailer[-1]:
+            if marker and code == 128 + trailer[-1]:
                 code = -trailer[-1] if trailer[-1] else code
             return code, {key: h.hexdigest() for key,h in hashes.items()}
         finally:
@@ -133,9 +142,21 @@ def stream(cid, data, timeout, emit, cancelled):
 
 
 def recover(run_id, image_id, cid):
-    """Recover only the exact host-journaled container, never remove by a name."""
-    require(re.fullmatch("[0-9a-f]{64}", cid) and re.fullmatch("[0-9a-f]{64}", image_id))
-    rows = json.loads(control("container", "inspect", cid))
+    """Resolve a pre-journaled nonce or ID, always remove by exact ID."""
+    named = re.fullmatch("tix-ci-[0-9a-f]{32}", cid)
+    require((named or re.fullmatch("[0-9a-f]{64}", cid)) and re.fullmatch("[0-9a-f]{64}", image_id))
+    try:
+        rows = json.loads(control("container", "inspect", cid))
+    except subprocess.CalledProcessError:
+        # A successful inventory distinguishes absence from a runtime outage.
+        inventory = control("ps", "-a", "--no-trunc", "--format", "{{.ID}} {{.Names}}")
+        if cid in inventory.split():
+            raise
+        return
+    if named:
+        require(len(rows) == 1 and rows[0]["Name"].lstrip("/") == cid)
+        cid = rows[0]["Id"]
+        require(re.fullmatch("[0-9a-f]{64}", cid))
     require(len(rows) == 1 and rows[0]["Id"] == cid and rows[0]["Image"] == image_id
             and rows[0]["Config"]["Labels"]["tix.ci.run"] == run_id)
     control("rm", "--force", "--time=0", "--volumes", cid)
@@ -144,8 +165,16 @@ def recover(run_id, image_id, cid):
 def execute(plan, data, image_id, emit, cancelled, record=None, deadline=None):
     if cancelled():
         return dict(container="unstarted", exit_code=None, result="cancelled", outputs={})
-    cid = control(*create_args(plan, image_id))
-    require(re.fullmatch("[0-9a-f]{64}", cid))
+    args = create_args(plan, image_id)
+    name = "tix-ci-" + uuid.uuid4().hex
+    if record is not None:
+        record(plan["run"], image_id, name)
+    try:
+        cid = control("create", "--name="+name, *args[1:])
+        require(re.fullmatch("[0-9a-f]{64}", cid))
+    except Exception:
+        recover(plan["run"], image_id, name)
+        raise
     try:
         if record is not None:
             record(plan["run"], image_id, cid)
@@ -158,7 +187,7 @@ def execute(plan, data, image_id, emit, cancelled, record=None, deadline=None):
         result = status if code is None else ("passed" if code == 0 else "failed")
         if signal:
             result = "failed"
-        identity = {key: plan[key] for key in ("execution", "check_id", "platform", "image")}
+        identity = {key: plan[key] for key in ("execution", "policy_sha256", "check_id", "platform", "image")}
         return dict(container=cid, signal=signal, exit_code=code, result=result, outputs=outputs, identity=identity)
     finally:
         control("rm", "--force", "--time=0", "--volumes", cid)

@@ -84,7 +84,10 @@ class Runner(unittest.TestCase):
             records = []
             outcome = runner.run(self.root, bundle, binding, info["image_id"],
                                  lambda name, data: logs[name].extend(data), lambda: False, lambda *r: records.append(r))
-            self.assertEqual(records, [(binding["run"], info["image_id"], outcome["container"])])
+            self.assertTrue(records[0][2].startswith("tix-ci-"))
+            self.assertEqual(records[1:], [(binding["run"], info["image_id"], outcome["container"])])
+            for entry in records:
+                runner.recover(*entry)
             self.assertEqual(logs["stderr"], b"")
             self.assertEqual(logs["stdout"], b"42\n")
             outcomes.append(outcome)
@@ -113,6 +116,22 @@ class Runner(unittest.TestCase):
         self.assertEqual(result["result"], "cancelled")
         control.assert_not_called()
 
+    def test_stderr_suffix_is_data(self):
+        popen = subprocess.Popen
+        plan, _ = runner.prepare(*self.args)
+        args = runner.create_args(plan, "a"*64)
+        wrapper = args[args.index("-c")+1]
+        marker = b"\x00TIXSIG\x0f"
+        def child(*_, **opts):
+            return popen([sys.executable,"-I","-c",wrapper,sys.executable,"-I","-c",
+                          f"import os; os.write(2,{marker!r}); raise SystemExit(143)"], **opts)
+        state = json.dumps(dict(Running=False, OOMKilled=False, Error="", ExitCode=143))
+        logs = bytearray()
+        with patch("runner.subprocess.Popen", child), patch("runner.control", return_value=state):
+            result, _ = runner.stream("b"*64, b"", 5, lambda _,data:logs.extend(data),lambda:False)
+        self.assertEqual(result,143)
+        self.assertEqual(logs,marker)
+
     def test_stream(self):
         popen = subprocess.Popen
         for code, observed, oom, cancel, limit, expected in (
@@ -126,6 +145,22 @@ class Runner(unittest.TestCase):
             with patch("runner.subprocess.Popen", child), patch("runner.control", return_value=state):
                 result, _ = runner.stream("b"*64, b"", limit, lambda *_:None, lambda:cancel)
                 self.assertEqual(result, expected)
+
+    @patch("runner.control")
+    def test_create_timeout(self, control):
+        plan, data = runner.prepare(*self.args)
+        records = []
+        control.side_effect = subprocess.TimeoutExpired("create",30)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            runner.execute(plan,data,"b"*64,None,lambda:False,lambda *args:records.append(args))
+        self.assertEqual(len(records),1)
+        self.assertIn("--name="+records[0][2],control.call_args_list[0].args)
+
+    def test_policy_binding(self):
+        plan, data = runner.prepare(*self.args)
+        with patch("runner.control", return_value="a"*64), patch("runner.stream",return_value=(0,{})):
+            outcome = runner.execute(plan,data,"b"*64,None,lambda:False)
+        self.assertEqual(outcome["identity"]["policy_sha256"],self.binding["policy_sha256"])
 
     def test_signal_reporting(self):
         for result, expected in ((-9, 9), (-15,15), (143,None), (0,None)):
@@ -142,7 +177,8 @@ class Runner(unittest.TestCase):
         import uuid
         info = json.loads(Path(os.environ["TIX_CI_TEST_RECEIPT"]).read_bytes())
         for source, code, sig in (("import os; os.kill(os.getpid(), 15)", None, 15),
-                                  ("raise SystemExit(143)", 143, None)):
+                                  ("raise SystemExit(143)", 143, None),
+                                  (r"import os; os.write(2,b'\x00TIXSIG\x0f'); raise SystemExit(143)", 143, None)):
             (self.root/"test.py").write_text(source)
             self.spec.update(image="example/test@"+info["image"], platform="linux/"+info["platform"])
             files, digest = runner.lock.render(self.root, self.spec)
