@@ -544,6 +544,58 @@ mod tests {
     }
 
     #[test]
+    fn archive_retains_holds_rdf_context_and_residual_leases() {
+        let db = fixture(MIGRATIONS.len());
+        db.0.execute_batch(
+            "INSERT INTO nodes(id,path,title,document,version,task_open) VALUES
+            ('keep','/task/keep/','Keep','null',1,0);
+            INSERT INTO task_state(task_id,completed_at) VALUES ('keep',100);",
+        )
+        .unwrap();
+        call(
+            &db,
+            200,
+            "PUT",
+            "/archive/policy",
+            json!({"scope":"/task/", "inactivity_seconds":1}),
+        )
+        .unwrap();
+        call(
+            &db,
+            200,
+            "GET",
+            "/nodes/keep?access=foreground",
+            Value::Null,
+        )
+        .unwrap();
+        let check = || {
+            call(&db, 262, "GET", "/archive/preview", Value::Null)
+                .unwrap()
+                .body
+        };
+        assert_eq!(check()["eligible"], 1);
+
+        let hold = "/archive/holds/keep";
+        call(&db, 262, "PUT", hold, json!({"held":true})).unwrap();
+        assert_eq!(check()["exclusions"]["retained"], 1);
+        call(&db, 262, "PUT", hold, json!({"held":false})).unwrap();
+        assert_eq!(check()["eligible"], 1);
+
+        db.0.execute("INSERT INTO rdf_linked_claim_context VALUES ('keep')", [])
+            .unwrap();
+        assert_eq!(check()["exclusions"]["retained"], 1);
+        db.0.execute("DELETE FROM rdf_linked_claim_context", [])
+            .unwrap();
+        db.0.execute(
+            "INSERT INTO task_leases(task_id,owner,token,claimed_at,expires_at)
+             VALUES ('keep','fixture','fixture',150,151)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(check()["exclusions"]["retained"], 1);
+    }
+
+    #[test]
     fn archive_policy_starts_disabled_and_requires_project_authority() {
         let db = fixture(MIGRATIONS.len());
         let route = "/archive/policy";

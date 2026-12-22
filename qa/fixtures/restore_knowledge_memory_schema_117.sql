@@ -1,4 +1,6 @@
 -- Undo migrations 128 through 135 before replaying the older schema.
+DROP TABLE IF EXISTS ticket_archive_holds;
+DROP TABLE IF EXISTS ticket_archive_access;
 DROP INDEX IF EXISTS ticket_archive_completed_path;
 DROP TABLE IF EXISTS ticket_archive_policy_audit;
 DROP TABLE IF EXISTS ticket_archive_policy;
