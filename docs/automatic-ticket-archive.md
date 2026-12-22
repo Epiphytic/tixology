@@ -247,3 +247,53 @@ reserve, release it while performing bounded authenticated R2 writes,
 then enter a fresh serialized transaction to commit each verified
 candidate. Upload failures or authority errors must not pass a locator to
 the commit primitive. The domain does not enable any live host.
+
+## Worker runtime
+
+Cloudflare Workers qualify for unattended compaction only when all of
+these settings are present in that deployment.
+
+- `TIXOLOGY_ARCHIVE_COMPACTION` is exactly `1`.
+- `TIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION` is a positive canonical decimal
+  version from 1 through 4294967295.
+- `TIXOLOGY_TICKET_ARCHIVE` binds a dedicated private R2 bucket. Exclude
+  archive objects from lifecycle expiration and restrict update and
+  delete access to the archive operation's designated operators.
+- `TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_<version>` and
+  `TIXOLOGY_ARCHIVE_NAMING_KEY_<version>` are the two independent
+  32-byte secrets for that version, each encoded as 64 lowercase hex
+  characters.
+- `TIXOLOGY_COLD_ROOT` configures the deployment authority. The Worker
+  can obtain and apply a complete authority snapshot for the project.
+
+Enable the signed policy and independent approval described above before
+resuming any project. Deployment settings alone confer no project
+approval. Pause all affected projects through signed policy before
+removing the gate or rotating the write version. Keep older key pairs
+available for existing cold tickets and retain separate encrypted
+backups. The read path uses the version in each ticket's stored locator.
+
+The first eligible project wake reserves up to four tickets. The Worker
+gives each conditional upload and authenticated readback a combined
+10-second deadline. It performs these operations without the serialized
+project lock. The Worker then checks fresh deployment authority and
+commits each verified locator in a separate transaction. The transaction
+rechecks the signed approval and the ticket's current eligibility before
+changing its hot document. A timeout, failure, revocation, reopen or
+conflicting foreground access leaves that candidate's document in the
+project. Uploaded objects may be left without a locator. A future
+reservation can reuse an identical authenticated object. The original
+reservation's charge still counts against its UTC-day quota. Preview
+continues to run independently.
+
+The local Worker qualification uses disposable authorization, SQLite
+state and Miniflare R2. Run it from the repository root.
+
+```sh
+PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_worker.py
+```
+
+The qualification covers the default-off gate, exact-document reads
+after confirmed R2 readback, corrupted pre-existing objects, simulated
+upload timeouts, and access and authority changes during the upload
+window.
