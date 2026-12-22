@@ -855,7 +855,9 @@ tx:ciImageQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:ticketCiStateChange .
 
 tx:ticketCiStateChange a tx:PullRequest ;
-    tx:number 673 ; tx:state "open" ;
+    tx:number 673 ; tx:state "merged" ;
+    tx:mergeCommit commit:a5f5d35e8fc05019e6aff2733ad3af927e7a021a ;
+    tx:mergedAt "2026-12-22T22:44:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/673> ;
     rdfs:label "feat(ci): persist Ready for CI requests and immutable attempts" ;
     tx:workItem "CI-04" ;
@@ -871,15 +873,18 @@ tx:ticketCiStateChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ciLogArchiveChange .
 
-tx:ciLogArchiveChange a tx:Change ;
-    rdfs:label "Archive redacted CI streams and bound receipt summaries" ;
+tx:ciLogArchiveChange a tx:PullRequest ;
+    tx:number 674 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/674> ;
+    rdfs:label "feat(archive): stream and verify scoped CI logs" ;
     tx:workItem "CI-05" ;
     tx:follows tx:ticketCheckContractChange ;
     tx:affects tx:ticketCheckContract, tx:ticketArchiveObjects, tx:ciLogArchive, tx:repositoryOntologies ;
-    rdfs:comment "Keep full logs in encrypted archive storage. Distinguish partial reads from complete verification and limit the combined error tail by line count and encoded JSON size. Preserve late error matches in long lines." ;
+    rdfs:comment "Keep full logs in encrypted archive storage. Distinguish partial reads from complete verification and limit the combined error tail by line count and encoded JSON size. Preserve late error matches in long lines. Record the merge of PR 673." ;
     tx:verification "Fifteen archive tests and nine contract tests passed. The local workerd example passed on an earlier revision." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/docs/checks/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/src/ci_log.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/src/r2.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/tests/ci_log.rs>,
-        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/examples/workerd_archive.rs> .
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/674>,
+        <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/src/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/src/r2.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/tests/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d612bccbf1ef6d71cc159a9cdd9d97a213d4fe34/crates/ticket-archive/examples/workerd_archive.rs> .
