@@ -1174,7 +1174,9 @@ tx:ticketCiDispatchChange a tx:PullRequest ;
 tx:history tx:includes tx:ciReceiptAdmissionChange .
 
 tx:ciReceiptAdmissionChange a tx:PullRequest ;
-    tx:number 680 ; tx:state "open" ;
+    tx:number 680 ; tx:state "merged" ;
+    tx:mergeCommit commit:9b7c4a564169802c21f63aa8eb46bf328cea2a8f ;
+    tx:mergedAt "2026-12-22T23:39:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/680> ;
     rdfs:label "feat(ci): verify signed listener receipts against archived logs" ;
     tx:workItem "CI-09" ;

@@ -4739,7 +4739,9 @@ tx:delegatedCredentialHelperChange a tx:PullRequest ;
 tx:history tx:includes tx:credentialCleanupAuditChange .
 
 tx:credentialCleanupAuditChange a tx:PullRequest ;
-    tx:number 679 ; tx:state "open" ;
+    tx:number 679 ; tx:state "merged" ;
+    tx:mergeCommit commit:2fa8cfdfcdbe457ee0e09a6ba6b43af222e49009 ;
+    tx:mergedAt "2026-12-22T23:42:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/679> ;
     rdfs:label "fix(cli): audit and safely retire obsolete worker credentials" ;
     tx:workItem "macos-retired-nostr-key-cleanup" ;
@@ -4754,3 +4756,17 @@ tx:credentialCleanupAuditChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/659682b8e6980e6a1effa45c83be61d6e842d5b0/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/659682b8e6980e6a1effa45c83be61d6e842d5b0/crates/cli/tests/credential_ux.rs>,
         <https://github.com/Epiphytic/tixology/blob/659682b8e6980e6a1effa45c83be61d6e842d5b0/qa/worktree_identities.py> .
+
+tx:history tx:includes tx:localChatGptConversationChange .
+
+tx:localChatGptConversationChange a tx:Change ;
+    rdfs:label "Authorize local Codex conversations through named ChatGPT registrations" ;
+    tx:workItem "AUTH-04" ;
+    tx:affects tx:cli, tx:localChatGptConversation, tx:repositoryOntologies ;
+    rdfs:comment "Keep renewable credentials in local custody. Separate ChatGPT plan usage from configured API access. Record pending refresh and conversation operations to prevent silent replay after interruption. Record the merges of PRs 679 and 680." ;
+    tx:verification "Three synthetic ChatGPT CLI tests, eleven OIDC tests and 24 transport tests passed. One live OpenCode test was ignored. CLI and transport Clippy passed with warnings denied before rebase. Early exit smoke checks passed. No live ChatGPT sign-in was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f842dcfcdcf3340619e7411cac4aca1fff7d6ed7/docs/chatgpt-local.md>,
+        <https://github.com/Epiphytic/tixology/blob/f842dcfcdcf3340619e7411cac4aca1fff7d6ed7/crates/cli/src/chatgpt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f842dcfcdcf3340619e7411cac4aca1fff7d6ed7/crates/cli/src/oidc.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f842dcfcdcf3340619e7411cac4aca1fff7d6ed7/crates/agent-transport/src/chatgpt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f842dcfcdcf3340619e7411cac4aca1fff7d6ed7/crates/agent-transport/tests/native.rs> .
