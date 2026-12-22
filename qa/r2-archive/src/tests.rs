@@ -987,6 +987,10 @@ fn scheduled_archive_recovers_from_isolated_r2() {
         .execute_batch("DROP TRIGGER reject_restore;")
         .unwrap();
     assert_eq!(recovered.restore(Role::Operator, &plan), Ok(1));
+    assert_eq!(
+        recovered.set_paused(Role::Operator, false),
+        Err(Error::Forbidden)
+    );
     assert_eq!(recovered.restore(Role::Operator, &plan), Ok(0));
     assert_eq!(
         recovered.read(Role::Reader, "scope/a"),
@@ -1130,8 +1134,7 @@ fn interrupted_scheduled_swap_retries_with_existing_verified_objects() {
     fixture
         .db
         .execute_batch(
-            "CREATE TRIGGER interrupt_batch BEFORE UPDATE OF body ON items
-        WHEN OLD.id = 'scope/b' AND NEW.body IS NULL
+            "CREATE TRIGGER interrupt_batch BEFORE INSERT ON manifests
         BEGIN SELECT RAISE(ABORT, 'interrupted batch'); END;",
         )
         .unwrap();
@@ -1148,4 +1151,63 @@ fn interrupted_scheduled_swap_retries_with_existing_verified_objects() {
     assert_eq!(hot_payloads(&fixture), 0);
     assert_eq!(fixture.bucket.count(), 2);
     assert_eq!(fixture.tick().unwrap(), None);
+}
+
+#[test]
+fn failed_swap_does_not_starve_later_rows_and_restore_revokes_approval() {
+    let mut fixture = Fixture::new().unwrap();
+    for id in ["scope/a", "scope/b"] {
+        fixture
+            .seed(id, &header(Kind::CompletedTicket), PRIVATE)
+            .unwrap();
+    }
+    let generation = fixture
+        .configure(
+            Role::Operator,
+            &Policy {
+                scope: "scope/".into(),
+                batch_size: 1,
+                interval_ms: 1000,
+                ..Policy::default()
+            },
+        )
+        .unwrap();
+    fixture
+        .approve_policy(Role::Approver, generation, NOW_MS + 10_000)
+        .unwrap();
+    fixture.set_paused(Role::Operator, false).unwrap();
+    fixture
+        .db
+        .execute_batch(
+            "CREATE TRIGGER reject_first AFTER UPDATE OF body ON items
+         WHEN OLD.id = 'scope/a' AND NEW.body IS NULL
+         BEGIN SELECT RAISE(FAIL, 'rejected row'); END;",
+        )
+        .unwrap();
+    let failed = fixture.tick().unwrap().unwrap();
+    assert_eq!(
+        (failed.archived, failed.failed, failed.manifest),
+        (0, 1, None)
+    );
+    assert_eq!(hot_payloads(&fixture), 2);
+    fixture.advance_to(NOW_MS + 1000).unwrap();
+    let next = fixture.tick().unwrap().unwrap();
+    assert_eq!((next.archived, next.failed), (1, 0));
+    let manifest = fixture
+        .load_plan(Role::Operator, next.manifest.unwrap())
+        .unwrap();
+
+    assert_eq!(fixture.restore(Role::Operator, &manifest), Ok(1));
+    assert_eq!(
+        fixture.set_paused(Role::Operator, false),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        fixture.approve_policy(Role::Approver, generation, NOW_MS + 10_000),
+        Err(Error::Changed)
+    );
+    fixture
+        .approve_policy(Role::Approver, generation + 1, NOW_MS + 10_000)
+        .unwrap();
+    assert_eq!(fixture.set_paused(Role::Operator, false), Ok(()));
 }

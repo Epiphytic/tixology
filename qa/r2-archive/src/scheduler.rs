@@ -245,8 +245,12 @@ impl Fixture {
             match self.validate_item(&self.db, item, duration) {
                 Ok(Stored {
                     body: Some(body), ..
-                }) => match self.bucket.put_exact(&item.object, &body) {
-                    Ok(()) => staged.push(item),
+                }) => match self
+                    .bucket
+                    .put_exact(&item.object, &body)
+                    .and_then(|()| self.verify_cold(item))
+                {
+                    Ok(verified) => staged.push((item, (verified.len() + OVERHEAD) as u64)),
                     Err(_) => report.failed += 1,
                 },
                 Ok(_) | Err(Error::Changed) => report.changed += 1,
@@ -254,22 +258,27 @@ impl Fixture {
             }
         }
 
-        let db = self.begin_restore()?;
+        let mut db = self.begin_restore()?;
         let now = Self::now(&db)?;
         if !state.approved(now) || schedule(&db)?.as_ref() != Some(&state) {
             return Ok(None);
         }
         let mut applied = Vec::new();
         let mut encrypted_bytes = 0;
-        for item in staged {
+        for (item, stored_bytes) in staged {
             match self.validate_item(&db, item, duration) {
                 Ok(Stored { body: Some(_), .. }) => {
-                    let Ok(body) = self.verify_cold(item) else {
+                    let mut row = db.savepoint()?;
+                    if Self::swap(&row, item).is_err() {
+                        // FAIL can leave a partial statement applied. Undo it
+                        // before permitting the batch cursor to advance.
+                        row.rollback()?;
+                        row.commit()?;
                         report.failed += 1;
                         continue;
-                    };
-                    Self::swap(&db, item)?;
-                    encrypted_bytes += (body.len() + OVERHEAD) as u64;
+                    }
+                    row.commit()?;
+                    encrypted_bytes += stored_bytes;
                     applied.push(item.clone());
                 }
                 Ok(_) | Err(Error::Changed) => report.changed += 1,

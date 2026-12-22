@@ -860,7 +860,11 @@ impl Fixture {
                 "UPDATE metadata SET approval_epoch = approval_epoch + 1",
                 [],
             )?;
-            db.execute("UPDATE archive_policy SET paused = 1", [])?;
+            db.execute(
+                "UPDATE archive_policy
+                 SET paused = 1, approved_until = NULL, generation = generation + 1",
+                [],
+            )?;
         }
         db.commit()?;
         Ok(changed)
