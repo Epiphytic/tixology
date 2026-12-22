@@ -104,7 +104,8 @@ class AdmissionTests(unittest.TestCase):
         with patch.object(s.subprocess, "Popen") as factory, patch.object(s.os, "killpg") as kill:
             child = factory.return_value.__enter__.return_value
             child.wait.side_effect = subprocess.TimeoutExpired("helper", 180)
-            with self.assertRaisesRegex(ValueError, "^helper_timeout$"):
+            with patch.object(s.time, "monotonic", side_effect=[0, 1, 2, 183]), \
+                    self.assertRaisesRegex(ValueError, "^helper_timeout$"):
                 self.run_gate(self.ok)
             kill.assert_called_once_with(child.pid, s.signal.SIGKILL)
 
@@ -121,3 +122,25 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^rate_limit$"):
                 self.run_gate(error)
         self.assertFalse(self.done.exists())
+
+    def test_exiting_group_does_not_mask_success(self):
+        with patch.object(s.os, "killpg", side_effect=PermissionError):
+            self.run_gate(self.ok)
+        self.assertEqual(self.done.read_text(), "yes\n")
+
+    def test_interrupt_reaps_detached_children(self):
+        import signal
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            previous = signal.getsignal(sig)
+            with patch.object(s.subprocess, "Popen") as factory, patch.object(s.os, "killpg") as kill:
+                child = factory.return_value.__enter__.return_value
+                def interrupt(timeout):
+                    handler = signal.getsignal(sig)
+                    self.assertTrue(callable(handler))
+                    handler(sig, None)
+                    return 0
+                child.wait.side_effect = interrupt
+                with self.assertRaisesRegex(ValueError, "^helper_interrupted$"):
+                    self.run_gate(self.ok)
+                kill.assert_called_once_with(child.pid, signal.SIGKILL)
+            self.assertEqual(signal.getsignal(sig), previous)

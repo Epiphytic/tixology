@@ -201,7 +201,7 @@ def category(error):
 def public_reason(error):
     allowed = {"login_required", "timeout", "invalid_key", "billing", "missing_model",
                "rate_limit", "unclassified", "unexpected_response", "invalid_helper",
-               "stale", "helper_timeout", "helper_failed"}
+               "stale", "helper_timeout", "helper_failed", "helper_interrupted"}
     return str(error) if type(error) is ValueError and str(error) in allowed else "admission_failed"
 
 
@@ -235,19 +235,43 @@ def allocate(ticket, model, policy):
     with tempfile.TemporaryFile() as script:
         script.write(program)
         script.seek(0)
-        with subprocess.Popen(["/bin/sh", f"/dev/fd/{script.fileno()}"], cwd=path.parent,
-                              env=model_env(), pass_fds=(script.fileno(),),
-                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL) as child:
-            try:
-                status = child.wait(timeout=180)
-            except subprocess.TimeoutExpired:
-                raise ValueError("helper_timeout") from None
-            finally:
+        interrupted = False
+
+        def stop(*_):
+            nonlocal interrupted
+            interrupted = True
+
+        previous = {}
+        try:
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                previous[sig] = signal.signal(sig, stop)
+            if interrupted:
+                raise ValueError("helper_interrupted")
+            with subprocess.Popen(["/bin/sh", f"/dev/fd/{script.fileno()}"], cwd=path.parent,
+                                  env=model_env(), pass_fds=(script.fileno(),),
+                                  start_new_session=True, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
                 try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                    deadline = time.monotonic() + 180
+                    while not interrupted:
+                        try:
+                            status = child.wait(timeout=0.2)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if time.monotonic() >= deadline:
+                                raise ValueError("helper_timeout") from None
+                finally:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        # macOS may deny signals to a group of exiting processes.
+                        if child.poll() is None:
+                            child.kill()
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+        if interrupted:
+            raise ValueError("helper_interrupted")
     if status:
         raise ValueError("helper_failed")
 
