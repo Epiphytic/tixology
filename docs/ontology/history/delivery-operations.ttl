@@ -4578,6 +4578,8 @@ tx:keepCurrentOutsideSelection a tx:Decision ;
 tx:history tx:includes tx:phaseRelease1490 .
 
 tx:phaseRelease1490 a tx:PullRequest ;
+    tx:verification "Release run 50960505988 failed quality and native Codex checks at be94f37c. GitHub skipped publication. No v1.49.0 tag or release existed when preparation resumed at 874db73e." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50960505988/attempts/1> ;
     rdfs:label "chore(release): complete phase v1.49.0" ;
     tx:number 646 ; tx:state "merged" ;
     tx:mergeCommit commit:be94f37cd88a9f9df58165cf07aa521674ab8274 ;
@@ -4630,3 +4632,17 @@ tx:managedAdmissionQualificationChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50960505988/attempts/1>,
         <https://github.com/Epiphytic/tixology/blob/67848f8a1ed87f7cfab3b36dc87df99b784aa888/qa/bound_claim_next.py>,
         <https://github.com/Epiphytic/tixology/blob/67848f8a1ed87f7cfab3b36dc87df99b784aa888/qa/codex_release_registry_native.py> .
+
+tx:history tx:includes tx:phaseRelease1490AfterQualityFix .
+
+tx:phaseRelease1490AfterQualityFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete corrected phase v1.49.0" ;
+    tx:number 650 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/650> ;
+    tx:follows tx:phaseRelease1490, tx:codexAdoptionSigningChange, tx:managedAdmissionQualificationChange, tx:boundedArchiveExportChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare a corrected candidate at the unpublished v1.49.0 version. Regenerate the comparison from v1.48.1 through the merge of PR 649. Include the first candidate merge and the signing, qualification and export fixes. Record the merge of PR 649 and the failed release checks for PR 646." ;
+    tx:verification "Preparation run 50965262585 succeeded at 874db73e. At 0f885489 phase.validate selected v1.49.0 and PR 650 and verified all 4,033 bytes of notes for 22 first-parent commits. All six phase tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50965262585>,
+        <https://github.com/Epiphytic/tixology/blob/0f885489669464d2ea2041ec064a3f44ad25ab00/releases/v1.49.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.48.1...874db73e791b6d6989f563795a0b72d619dcca94> .

@@ -1706,7 +1706,9 @@ tx:history tx:includes tx:boundedArchiveExportChange .
 
 tx:boundedArchiveExportChange a tx:PullRequest ;
     rdfs:label "fix(export): check archived documents during indexed node reads" ;
-    tx:number 649 ; tx:state "open" ;
+    tx:number 649 ; tx:state "merged" ;
+    tx:mergeCommit commit:874db73e791b6d6989f563795a0b72d619dcca94 ;
+    tx:mergedAt "2026-12-22T03:40:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/649> ;
     tx:workItem "finding-be2e83bbecd6c22b3f81282c68d4e005b57952c89663b15903370c532d54141f" ;
     tx:follows tx:ticketArchiveExactConsumersChange ;
