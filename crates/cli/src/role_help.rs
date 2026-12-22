@@ -36,6 +36,21 @@ mod tests {
     use clap::Parser;
 
     #[test]
+    fn reviewer_help_explains_resume_with_an_existing_signer_and_receipt() {
+        let help = page(&["tix", "help", "reviewer"]).unwrap();
+        for guide in [
+            "tix session check",
+            "tix credentials binding",
+            "tix review inspect",
+            "same enrolled reviewer",
+            "operation key",
+            "before retrying",
+        ] {
+            assert!(help.contains(guide), "{help}");
+        }
+    }
+
+    #[test]
     fn role_examples_parse_without_executing() {
         for (name, page) in TOPICS {
             let commands: Vec<_> = page

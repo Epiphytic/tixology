@@ -139,9 +139,21 @@ pub(crate) enum TicketCommand {
     /// Append an informational comment
     Comment { id: String, comment: String },
     /// Read comments and turn updates as JSON
-    #[command(
-        after_help = "Examples:\n  tix comments ID --latest 5 | jq '.updates[]'\n  tix comments ID --latest --turns-only\n  Use the returned .cursor with --after to read subsequent updates. The cursor includes ordinary comments even when only turn updates are shown."
-    )]
+    #[command(after_help = r#"JSON fields:
+  .updates      Comments and recorded turn updates in increasing sequence order.
+  .cursor       Numeric position reached by this response. Save it for the next read,
+                even when .updates is empty. With --turns-only, it also advances past
+                filtered ordinary comments.
+  .next_cursor  Numeric position for the next page when more updates are already
+                available, or null otherwise. Keep .cursor for a later poll.
+
+Examples:
+  tix comments ID --latest 5 | jq '.updates[]'
+  tix comments ID --latest --turns-only
+  tix comments ID --after 7
+  tix comments ID --cursor 7
+
+Replace 7 with the returned .next_cursor to continue paging or .cursor to poll for later updates. --cursor aliases --after here. The opaque cursor from tix list is for that command."#)]
     #[command(name = "comments")]
     CommentsPaged(pages::Comments),
     #[command(skip)]

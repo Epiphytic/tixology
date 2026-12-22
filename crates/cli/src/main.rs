@@ -326,8 +326,9 @@ enum MirrorCommand {
 enum PhaseCommand {
     /// List readable registered phases as JSON with .items and .next_after
     #[command(
-        after_long_help = r#"List phase IDs, then continue using the returned .next_after ID.
+        after_long_help = r#"List readable phase IDs and registered task paths. Continue using the returned .next_after ID.
   tix phase list --json | jq -r '.items[].id'
+  tix phase list --json | jq -r '.items[] | [.id, .path] | @tsv'
   tix phase list --after release"#
     )]
     List {
@@ -356,8 +357,15 @@ enum PhaseCommand {
         digest: String,
     },
     /// Report signed task counts, capacity and worker evidence
+    #[command(
+        after_help = r#"Find the registered phase ID and match the phase path to the ticket's canonical path.
+  tix phase list --json | jq -r '.items[] | [.id, .path] | @tsv'
+  tix list --phase PHASE --json --include-completed
+  tix read TASK
+  tix graph dependencies --task TASK"#
+    )]
     Status {
-        /// Phase ID
+        /// Registered phase ID from tix phase list
         id: String,
     },
 }
@@ -864,6 +872,7 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
         /// Read the token from a file or standard input (-), overriding TIXOLOGY_LEASE_TOKEN
         #[arg(long, value_name = "FILE")]
         token_file: Option<std::path::PathBuf>,
+        /// Lease duration from 1 to 3600 seconds
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
@@ -3250,6 +3259,65 @@ mod agent_command_tests {
             vec!["tix", "stale", "--phase", "release", "--retry-limit", "65"],
         ] {
             assert!(Options::try_parse_from(arguments).is_err());
+        }
+    }
+
+    #[test]
+    fn comments_cursor_alias_uses_the_same_bounded_sequence() {
+        use claim_commands::TicketCommand;
+
+        for flag in ["--after", "--cursor"] {
+            let options =
+                Options::try_parse_from(["tix", "comments", "ticket", flag, "7"]).unwrap();
+            let Command::Ticket(TicketCommand::CommentsPaged(args)) = options.command else {
+                panic!("expected comments");
+            };
+            assert_eq!(args.request().unwrap().route, "/tasks/ticket/turns?after=7");
+            for invalid in ["opaque", "-1", "9007199254740992"] {
+                assert!(
+                    Options::try_parse_from(["tix", "comments", "ticket", flag, invalid]).is_err()
+                );
+            }
+        }
+        assert!(
+            Options::try_parse_from(
+                ["tix", "comments", "ticket", "--after", "7", "--cursor", "8",]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn help_explains_comment_fields_and_heartbeat_bounds() {
+        let comments = Options::try_parse_from(["tix", "comments", "--help"])
+            .err()
+            .unwrap()
+            .to_string();
+        for field in [
+            ".updates",
+            ".cursor",
+            ".next_cursor",
+            "ordinary comments",
+            "--cursor",
+        ] {
+            assert!(comments.contains(field), "{comments}");
+        }
+        let heartbeat = Options::try_parse_from(["tix", "heartbeat", "--help"])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(heartbeat.contains("1 to 3600 seconds"), "{heartbeat}");
+        for bound in ["1", "3600"] {
+            assert!(
+                Options::try_parse_from(["tix", "heartbeat", "ticket", "--lease-seconds", bound])
+                    .is_ok()
+            );
+        }
+        for invalid in ["0", "3601"] {
+            assert!(
+                Options::try_parse_from(["tix", "heartbeat", "ticket", "--lease-seconds", invalid])
+                    .is_err()
+            );
         }
     }
 

@@ -273,7 +273,7 @@ pub(crate) struct Unavailable;
 
 impl std::fmt::Display for Unavailable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("signing session is unavailable or has expired. Exit the session and relaunch with the same enrolled signer and original project. For an interrupted write, verify the original operation receipt before retrying.")
+        f.write_str("signing session is unavailable or has expired. Exit the session and run tix credentials binding from the original worktree in an operator shell. Relaunch with the same enrolled signer and original project, then run tix session check. For an interrupted write, verify the original operation receipt before retrying.")
     }
 }
 
@@ -291,6 +291,8 @@ fn unavailable_session_explains_same_identity_and_receipt_check() {
     let text = diagnostic.to_string();
     assert!(text.contains("same enrolled signer"), "{text}");
     assert!(text.contains("receipt before retrying"), "{text}");
+    assert!(text.contains("tix credentials binding"), "{text}");
+    assert!(text.contains("tix session check"), "{text}");
 }
 
 fn configure(stream: &UnixStream) -> std::result::Result<(), CliError> {

@@ -18,11 +18,11 @@ const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
 pub(crate) struct Comments {
     /// Exact tix ID
     id: String,
-    /// Print JSON with .updates and .cursor (the default)
+    /// Print JSON with .updates, .cursor, and .next_cursor (the default)
     #[arg(long)]
     json: bool,
-    /// Start after this sequence
-    #[arg(long, default_value_t = 0)]
+    /// Start after this numeric sequence, from 0 to 9007199254740991
+    #[arg(long, visible_alias = "cursor", default_value_t = 0, value_parser = clap::value_parser!(u64).range(0..=MAX_SEQUENCE))]
     after: u64,
     /// Return the newest N updates in sequence order (default N is 1)
     #[arg(long, num_args = 0..=1, default_missing_value = "1", value_name = "N", value_parser = clap::value_parser!(u32).range(1..=100), conflicts_with = "all")]

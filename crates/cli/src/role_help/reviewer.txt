@@ -8,8 +8,22 @@ Find the assigned review
   Use the scoped reviewer identity. The queue shows eligible unfinished
   reviews for the phase. A tix can still be unfinished when this queue
   is empty. Check the assigned tix and its pin before you read the
-  artifact. These commands return JSON. Use the last comment sequence
-  to read the next page.
+  artifact. These commands return JSON. Pass .next_cursor to --after
+  for the next comments page, or save .cursor for a later poll.
+
+Resume an assigned review
+  tix session check
+  tix credentials binding
+  tix workflow status demo-17
+  tix review inspect demo-17 --operation-id demo-17-review-1
+
+  Resume with the same enrolled reviewer and original project. If the
+  signing session has ended, check the worktree binding from an operator
+  shell and reopen it with that reviewer. Check the current workflow pin
+  and artifact before continuing. For a detached review, inspect the
+  receipt using the original operation ID. For a lost reply, verify the
+  original operation outcome before retrying and preserve the operation key
+  and exact input.
 
 Record a review decision
   tix workflow review demo-17 ontology \
