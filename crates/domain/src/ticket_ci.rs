@@ -561,7 +561,7 @@ impl Operation<'_> {
     fn ci_receipt(&self, request: &str, run: &str) -> Result<Value, Failure> {
         let mut row = self
             .query(
-                "SELECT r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.envelope
+                "SELECT r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.archive_key_version,c.verified_outcome,c.envelope
              FROM ticket_ci_runs r JOIN ticket_ci_receipts c USING(run_id)
              WHERE r.request_id=?1 AND r.run_id=?2",
                 &[json!(request), json!(run)],

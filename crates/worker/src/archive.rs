@@ -231,8 +231,7 @@ pub(super) async fn verify_ci_log(
         ArchiveKeyRing::new(None, [ArchiveKeys::new(version, encryption, naming).ok()?]).ok()?;
     let bucket = env.bucket(BUCKET).ok()?;
     let store = RunLogBucket::new(&bucket, pending.scope.clone()).ok()?;
-    use futures_util::future::{Either, select};
-    let read = std::pin::pin!(verify_log(
+    verify_log(
         &store,
         &keys,
         &pending.scope,
@@ -240,12 +239,9 @@ pub(super) async fn verify_ci_log(
         now,
         pending.summary_limit,
         |_| true,
-    ));
-    let timeout = worker::Delay::from(std::time::Duration::from_secs(10));
-    match select(read, timeout).await {
-        Either::Left((result, _)) => result.ok(),
-        Either::Right(_) => None,
-    }
+    )
+    .await
+    .ok()
 }
 
 #[cfg(feature = "storage-probe")]

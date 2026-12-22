@@ -110,7 +110,7 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
         "predicate":predicate,
     })).unwrap();
     let assignment = json!({
-        "listener_principal":signer,"devcontainer":dev,"error_tail_limit":1,
+        "listener_principal":signer,"issuer_principal":"b".repeat(64),"devcontainer":dev,"error_tail_limit":1,
         "signed":{"assignment":{"issued_at":issued,"request_sha256":check_request.digest().unwrap(),
                                  "binding":{"image":image}}},
     });

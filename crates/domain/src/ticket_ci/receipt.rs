@@ -219,6 +219,9 @@ impl Operation<'_> {
         {
             return Err(conflict());
         }
+        if self.key_revoked(string(&assigned["issuer_principal"])?)? {
+            return Err(Failure::forbidden());
+        }
         if let Some(outcome) = row["verified_outcome"].as_str() {
             if row["envelope"] != input.envelope
                 || row["archive_key_version"] != input.archive_key_version

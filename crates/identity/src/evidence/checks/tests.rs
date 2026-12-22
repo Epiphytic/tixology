@@ -116,17 +116,20 @@ fn requires_trusted_assignment_and_rejects_malformed_receipts() {
             )
             .is_err()
         );
-        modified = stmt.clone();
-        modified.predicate.exit_code = Some(1);
-        assert!(
-            verify_run(
-                &sign_raw(&canonical(&modified).unwrap()),
-                &assignment,
-                now,
-                &run.archive
-            )
-            .is_err()
-        );
+        let invalid: Vec<Value> =
+            serde_json::from_str(include_str!("../../../../../docs/checks/invalid.json")).unwrap();
+        for changes in invalid {
+            let mut invalid_statement: Value = serde_json::from_slice(&raw).unwrap();
+            invalid_statement["predicate"]
+                .as_object_mut()
+                .unwrap()
+                .extend(changes.as_object().unwrap().clone());
+            let signed = sign_raw(&canonical(&invalid_statement).unwrap());
+            assert!(
+                verify_run(&signed, &assignment, now, &run.archive).is_err(),
+                "accepted independently signed invalid metadata {changes}",
+            );
+        }
         let duplicate = format!(
             "{{\"_type\":\"duplicate\",{}",
             std::str::from_utf8(&raw[1..]).unwrap()
