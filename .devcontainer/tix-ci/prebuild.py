@@ -1,0 +1,108 @@
+"""Local Podman qualification of an immutable Tix CLI build environment."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+VERSION = "1.0.0"
+PINS = {
+    "arm64": ("aarch64", "ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a",
+              "3d64d37498fc748543dd17ef3ab0c60dd0510c0c65b0fb3f11b149a1475190f9"),
+    "amd64": ("x86_64", "a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d",
+              "a006b4d1edd3900770ec274be02e8825f8aa82cf7d7e4a5fdbbd768c5c001984"),
+}
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def identity(image, digest, arch):
+    if (image["Digest"] != digest or not re.fullmatch("sha256:[a-f0-9]{64}", digest)
+            or image["Architecture"] != arch or image["Os"] != "linux"
+            or not re.fullmatch("[a-f0-9]{64}", image["Id"])):
+        raise ValueError("image identity mismatch")
+    return image["Id"]
+
+
+def inspect(name):
+    return json.loads(output("podman", "image", "inspect", name))[0]
+
+
+def tree(folder):
+    h = sha256()
+    for p in sorted(folder.rglob("*")):
+        if p.is_symlink():
+            raise ValueError("unexpected link")
+        if p.is_file():
+            h.update(str(p.relative_to(folder)).encode()+b"\0")
+            h.update(bytes([bool(p.stat().st_mode & 0o111)]))
+            h.update(sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+def command(image_id):
+    return ["podman", "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only",
+            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=1001:1001",
+            "--volume=/workspace", "--pids-limit=256", "--cpus=2", image_id,
+            "sh", "-ec", "tar -xf - && cargo build --frozen -j1 --profile dev --manifest-path crates/cli/Cargo.toml --bin tix"]
+
+
+def build(arch, commit):
+    target, digest, binary = PINS[arch]
+    base = "ghcr.io/epiphytic/tixology-ci@sha256:" + digest
+    subprocess.run(["podman", "pull", base], check=True)
+    identity(inspect(base), "sha256:"+digest, arch)
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        tool = stage/"tix"
+        subprocess.run(["curl", "-fsSL", "--proto", "=https", "--proto-redir", "=https",
+                        "https://github.com/Epiphytic/tixology/releases/download/v1.49.2/tix-"
+                        +target+"-unknown-linux-gnu", "-o", tool], check=True)
+        if sha256(tool.read_bytes()).hexdigest() != binary:
+            raise ValueError("unverified Tix binary")
+        recipe = (HERE/"Containerfile").read_bytes()
+        (stage/"Containerfile").write_bytes(recipe)
+        output("cargo", "vendor", "--locked", "--versioned-dirs", "--manifest-path",
+               "crates/cli/Cargo.toml", stage/"vendor", "--quiet")
+        (stage/"config.toml").write_text('[source.crates-io]\nreplace-with="vendored"\n'
+                                         '[source.vendored]\ndirectory="/opt/vendor"\n')
+        inputs = tree(stage)
+        image_id = output("podman", "build", "-q", "--network=none", "--pull=never",
+                          "--timestamp=0", "--build-arg", "BASE="+base, stage).splitlines()[-1]
+        image = inspect(image_id)
+        identity(image, image["Digest"], arch)
+        return dict(version=VERSION, commit=commit, base=base, platform=arch, inputs=inputs,
+                    recipe=sha256(recipe).hexdigest(), binary=binary, image=image["Digest"],
+                    image_id=image["Id"], lock=sha256((ROOT/"crates/cli/Cargo.lock").read_bytes()).hexdigest())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("arch", choices=PINS)
+    parser.add_argument("receipt", type=Path)
+    parser.add_argument("--approved", help="independently approved SHA-256 of exact local receipt")
+    args = parser.parse_args()
+    commit = output("git", "rev-parse", "HEAD")
+    if output("git", "status", "--porcelain", "--untracked-files=normal"):
+        parser.error("use a clean checkout")
+    if args.approved is None:
+        with args.receipt.open("x") as stream:
+            json.dump(build(args.arch, commit), stream, sort_keys=True)
+    else:
+        raw = args.receipt.read_bytes()
+        if sha256(raw).hexdigest() != args.approved:
+            parser.error("receipt mismatch")
+        info = json.loads(raw)
+        if (info["commit"], info["platform"], info["version"]) != (commit, args.arch, VERSION):
+            parser.error("wrong checkout, platform or version")
+        image_id = identity(inspect(info["image_id"]), info["image"], args.arch)
+        with tempfile.TemporaryFile() as source:
+            subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=source, check=True)
+            source.seek(0)
+            subprocess.run(command(image_id), stdin=source, check=True, timeout=1800)
