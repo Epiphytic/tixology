@@ -1,6 +1,7 @@
 //! Run logs are stored as authenticated archive objects independently of tickets.
 use std::collections::{BTreeMap, VecDeque};
 
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -28,6 +29,8 @@ const COMBINED_STREAM: usize = 4;
 const MAX_LINE_BYTES: usize = 256;
 const MAX_SUMMARY_LINES: usize = 20;
 const MANIFEST_VERSION: u8 = 1;
+// Includes completed chunks waiting behind a slower read, bounding plaintext buffering.
+const CHUNK_READ_WINDOW: usize = 16;
 const ENTRY_BYTES: usize = 1 + 4 + 32 + 4 + 32;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -668,30 +671,29 @@ pub async fn read_log(
     if entries.len() % ENTRY_BYTES != 0 || entries.len() / ENTRY_BYTES > MAX_CHUNKS {
         return Err(ArchiveError::Integrity.into());
     }
-    for (position, entry) in entries.chunks_exact(ENTRY_BYTES).enumerate() {
-        let stream = Stream::try_from(entry[0])?;
-        let length = u32::from_be_bytes(entry[1..5].try_into().unwrap()) as usize;
-        if length == 0 || length > MAX_CHUNK_BYTES {
-            return Err(ArchiveError::Integrity.into());
-        }
-        let digest = entry[5..37].try_into().unwrap();
-        let chunk = ObjectReference {
-            key_version: u32::from_be_bytes(entry[37..41].try_into().unwrap()),
-            key: format!("v1/{}", hex::encode(&entry[41..])),
-        };
-        let bytes = read_chunk(
-            store,
-            keys,
-            scope,
-            position,
-            &Chunk {
+    let reads = stream::iter(entries.chunks_exact(ENTRY_BYTES).enumerate())
+        .map(|(position, entry)| async move {
+            let stream = Stream::try_from(entry[0])?;
+            let length = u32::from_be_bytes(entry[1..5].try_into().unwrap());
+            if length == 0 || length as usize > MAX_CHUNK_BYTES {
+                return Err(ArchiveError::Integrity);
+            }
+            let chunk = Chunk {
                 stream,
-                length: length as u32,
-                digest,
-                object: chunk,
-            },
-        )
-        .await?;
+                length,
+                digest: entry[5..37].try_into().unwrap(),
+                object: ObjectReference {
+                    key_version: u32::from_be_bytes(entry[37..41].try_into().unwrap()),
+                    key: format!("v1/{}", hex::encode(&entry[41..])),
+                },
+            };
+            let bytes = read_chunk(store, keys, scope, position, &chunk).await?;
+            Ok((stream, bytes))
+        })
+        .buffered(CHUNK_READ_WINDOW);
+    let mut reads = std::pin::pin!(reads);
+    while let Some(result) = reads.next().await {
+        let (stream, bytes) = result?;
         visit(stream, &bytes)?;
     }
     Ok(())

@@ -1115,6 +1115,7 @@ name = "tixology-ticket-archive"
 version = "0.1.0"
 dependencies = [
  "chacha20poly1305",
+ "futures-util",
  "getrandom",
  "hex",
  "hmac",
