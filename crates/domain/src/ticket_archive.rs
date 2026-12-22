@@ -1050,6 +1050,58 @@ mod tests {
         db.0.execute_batch("INSERT INTO ticket_archive_access VALUES ('first',1,421);")
             .unwrap();
         assert!(commit_candidate(&db, 361, first.id, &first_ref).is_err());
+
+        // Keep the original document and revision through the task's lifecycle.
+        // Isolate the completion witness from the separate node version fence.
+        db.0.execute_batch(
+            "UPDATE nodes SET task_open=1 WHERE id='first';
+             UPDATE task_state SET completed_at=NULL WHERE task_id='first';
+             UPDATE ticket_archive_access SET covered_until=290 WHERE task_id='first';",
+        )
+        .unwrap();
+        assert_eq!(
+            commit_candidate(&db, 362, first.id, &first_ref)
+                .unwrap_err()
+                .status,
+            409
+        );
+        db.0.execute_batch(
+            "UPDATE nodes SET task_open=0 WHERE id='first';
+             UPDATE task_state SET completed_at=363 WHERE task_id='first';",
+        )
+        .unwrap();
+        let eligible_again = call(&db, 374, "GET", "/archive/preview", Value::Null)
+            .unwrap()
+            .body;
+        assert_eq!(eligible_again["candidates_pending_replay_check"], 1);
+        // Reusing the old locator fails even after enough inactivity.
+        assert_eq!(
+            commit_candidate(&db, 374, first.id, &first_ref)
+                .unwrap_err()
+                .status,
+            409
+        );
+        // Relabeling the old locator with the new completion cannot
+        // match the original reservation, either.
+        let relabeled = ColdTicketDocument {
+            completed_at: 363,
+            ..first_ref.clone()
+        };
+        assert_eq!(
+            commit_candidate(&db, 374, first.id, &relabeled)
+                .unwrap_err()
+                .status,
+            409
+        );
+        assert_eq!(
+            query(
+                &db,
+                "SELECT document,version FROM nodes WHERE id='first'",
+                &[],
+            )
+            .unwrap(),
+            vec![json!({"document": document, "version": first_ref.node_version})]
+        );
         assert!(reserve(400).is_none()); // Duplicate or early alarm cannot retry upload
         assert!(reserve(420).is_none()); // In-flight reservations are never overwritten
         let second = reserve(480).unwrap();
@@ -1085,7 +1137,15 @@ mod tests {
         assert!(commit_candidate(&db, 482, second.id, &second_ref).is_err());
         assert_eq!(next_deadline(&db, 481).unwrap(), Some(86400));
         assert!(reserve(86399).is_none());
-        assert_eq!(reserve(86400).unwrap().candidates[0].task_id, "first");
+        let new_batch = reserve(86400).unwrap();
+        let new_ref = reference(&new_batch.candidates[0]);
+        assert_eq!(new_ref.task_id, first_ref.task_id);
+        assert_eq!(new_ref.node_version, first_ref.node_version);
+        assert_eq!(new_ref.original_digest, first_ref.original_digest);
+        assert_eq!(new_ref.completed_at, 363);
+        db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        commit_candidate(&db, 86401, new_batch.id, &new_ref).unwrap();
+        db.0.execute_batch("COMMIT;").unwrap();
 
         let report = query(
             &db,
@@ -1182,11 +1242,19 @@ mod tests {
             }),
         )
         .unwrap();
+        db.0.execute_batch(
+            "UPDATE task_state SET completed_at=99 WHERE task_id='t-0001';
+             INSERT INTO ticket_archive_access VALUES ('t-0001',1,100);",
+        )
+        .unwrap();
         let exact = call(&db, 28_900, "GET", "/archive/preview", Value::Null).unwrap();
         assert_eq!(exact.body["scanned"], 64);
         assert_eq!(exact.body["exclusions"]["within_threshold"], 64);
+        assert_eq!(exact.body["candidates_pending_replay_check"], 0);
         let over = call(&db, 28_901, "GET", "/archive/preview", Value::Null).unwrap();
-        assert_eq!(over.body["exclusions"]["unknown_access"], 64);
+        assert_eq!(over.body["exclusions"]["within_threshold"], 0);
+        assert_eq!(over.body["candidates_pending_replay_check"], 1);
+        assert_eq!(over.body["exclusions"]["unknown_access"], 63);
         let plan = query(
             &db,
             &format!("EXPLAIN QUERY PLAN {}", scan_sql(true)),
