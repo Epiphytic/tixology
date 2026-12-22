@@ -3,6 +3,8 @@
 # dependencies = ["coincurve==21.0.0", "bech32==1.2.0", "jsonschema==4.25.1"]
 # ///
 """Publish disposable scoped CI logs and qualify signed receipt admission in workerd."""
+from base64 import b64encode
+from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -23,7 +25,7 @@ from workflow_rework_profile import signed
 from vectors import canonical, seal
 
 
-def exercise(origin, signer, assignment_signer):
+def exercise(origin, signer, assignment_signer, restart):
     project = "ci-fixture"
     listener_key = PrivateKey.from_int(2)
     listener = listener_key.public_key_xonly.format().hex()
@@ -58,17 +60,38 @@ def exercise(origin, signer, assignment_signer):
     })
 
     def receipt(complete, chunks, failed=False):
+        nonlocal origin
         offer = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 1}, actor=2)
         assignment = offer["assignment"]
         run = assignment["run"]
         send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
         send("POST", "/ci/update", {"run_id": run, "state": "running", "generation": 1}, actor=2)
-        archive = send("POST", "/_ci-log-probe", {
-            "ticket": "ticket", "revision": 1, "run_id": run, "attempt": offer["attempt"], "policy": policy,
-            "retain_until": assignment["issued_at"] // 1000 + retention, "complete": complete, "chunks": chunks,
-        })
-        digest = bytes(archive["sha256"]).hex()
-        name = archive["object"]["key"]
+        def upload(action, actor=2, expect=200):
+            return send("POST", "/ci/log", {"run_id": run, "generation": 1, **action}, actor=actor, expect=expect)
+
+        first = {"action": "append", "position": 0, "stream": "stdout", "data": b64encode(b"ordinary test output\n" * 243).decode()}
+        upload(first, actor=3, expect=403)
+        upload({**first, "generation": 2}, expect=409)
+        upload({**first, "run_id": "f" * 64}, expect=403)
+        upload({**first, "position": 1}, expect=409)
+        assert upload(first) == {"next_position": 1}
+        if not complete:
+            origin = restart()
+        assert upload(first) == {"next_position": 1}
+        upload({**first, "stream": "tool"}, expect=409)
+        for index in range(1, chunks):
+            assert upload({**first, "position": index}) == {"next_position": index + 1}
+        tail = {"action": "append", "position": chunks, "stream": "stderr", "data": b64encode(b"error fixture tail\n").decode()}
+        upload(tail)
+        finish = {"action": "finish", "chunks": chunks + 1, "complete": complete}
+        archive = upload(finish)
+        assert archive == upload(finish)
+        upload({**finish, "complete": not complete}, expect=409)
+        upload(tail, expect=409)
+        digest = archive["archive"]["sha256"]
+        name = archive["archive"]["manifest"]
+        assert archive["error_tail"] == ["error fixture tail"]
+        assert archive["truncated"] is False
 
         def utc(seconds):
             return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -188,8 +211,11 @@ def main():
     with NamedTemporaryFile(mode="w", suffix=".toml", dir=directory) as settings, TemporaryDirectory() as state:
         settings.write(config)
         settings.flush()
-        with worker(Path(state), config=Path(settings.name)) as origin:
-            exercise(origin, signer, assignment_signer)
+        with ExitStack() as stack:
+            def restart():
+                stack.close()
+                return stack.enter_context(worker(Path(state), config=Path(settings.name)))
+            exercise(restart(), signer, assignment_signer, restart)
 
 
 if __name__ == "__main__":

@@ -403,6 +403,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "POST" && route == "ci/log" {
+        return ticket_ci_receipt::MAX_LOG_UPLOAD_BODY;
+    }
     if method == "POST" && route == "ci/receipts" {
         return ticket_ci_receipt::MAX_BODY_BYTES;
     }
@@ -626,6 +629,9 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if ticket_ci_receipt::is_log_route(&req.method, &req.route) {
+        return Err(Failure::new(503, "CI archive unavailable"));
+    }
     if ticket_ci_receipt::is_route(&req.method, &req.route) {
         return ticket_ci_receipt::without_storage(operation);
     }

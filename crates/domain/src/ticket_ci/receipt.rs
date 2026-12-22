@@ -325,3 +325,81 @@ fn decode_digest(value: &str) -> Result<[u8; 32], Failure> {
 
 #[cfg(test)]
 mod tests;
+
+pub const MAX_LOG_UPLOAD_BODY: usize = 23_000;
+
+pub fn is_log_route(method: &str, route: &str) -> bool {
+    method == "POST" && route == "/ci/log"
+}
+
+/// Resolve an upload from the current signed listener lease. The host checks
+/// again after archive I/O and before acknowledging durable progress.
+pub fn prepare_log_upload(
+    db: &dyn Db,
+    request: &Request,
+    project: &str,
+    now_micros: i64,
+    credential_expires_at: Option<i64>,
+    run: &str,
+    generation: u32,
+) -> Result<(RunScope, usize), Failure> {
+    if request.body.len() > MAX_LOG_UPLOAD_BODY {
+        return Err(Failure::new(413, "CI log upload body too large"));
+    }
+    if !hex(run, 64) || generation == 0 {
+        return Err(Failure::bad_request("invalid CI log assignment"));
+    }
+    let op = authorized(db, request, project, now_micros, credential_expires_at)?;
+    let row = op.query(
+        "SELECT a.document,a.generation,a.expires_at,a.archive_retention_seconds,
+            l.generation AS live_generation,r.attempt,r.request_id,q.task_id,q.document AS request_document
+         FROM ticket_ci_assignments a JOIN ticket_ci_listeners l ON l.id=a.listener_id
+         JOIN ticket_ci_runs r USING(run_id) JOIN ticket_ci_requests q USING(request_id)
+         WHERE a.run_id=?1 AND l.principal=?2 AND a.cancellation_confirmed_at IS NULL",
+        &[json!(run), json!(request.principal)],
+    )?.pop().ok_or_else(Failure::forbidden)?;
+    let assigned = document(&row)?;
+    if assigned["listener_principal"] != request.principal
+        || op.key_revoked(string(&assigned["issuer_principal"])?)?
+    {
+        return Err(Failure::forbidden());
+    }
+    if row["generation"] != generation || row["live_generation"] != generation {
+        return Err(conflict());
+    }
+    let request_id = string(&row["request_id"])?;
+    op.require_current_ci(string(&row["task_id"])?, request_id)?;
+    let attempt = op.ci_attempt(request_id, run, None)?.ok_or_else(conflict)?;
+    if attempt["generation"] != generation
+        || !matches!(attempt["state"].as_str(), Some("leased" | "running"))
+    {
+        return Err(conflict());
+    }
+    let frozen: CheckRequest =
+        serde_json::from_str(string(&row["request_document"])?).map_err(|_| Failure::internal())?;
+    let now = u64::try_from(now_micros / 1000).map_err(|_| conflict())?;
+    let issued = number::<u64>(&assigned["signed"]["assignment"]["issued_at"])?;
+    let expires = number::<u64>(&row["expires_at"])?;
+    if !(issued..expires).contains(&now)
+        || frozen.project != project
+        || frozen.request_id != request_id
+    {
+        return Err(conflict());
+    }
+    let retain_until = (issued / 1000)
+        .checked_add(number::<u64>(&row["archive_retention_seconds"])?)
+        .filter(|expiry| *expiry > now / 1000)
+        .ok_or_else(conflict)?;
+    Ok((
+        RunScope {
+            project: frozen.project,
+            ticket: frozen.ticket,
+            revision: frozen.revision.try_into().map_err(|_| conflict())?,
+            run_id: run.into(),
+            attempt: number(&row["attempt"])?,
+            policy: frozen.policy_sha256,
+            retain_until,
+        },
+        number(&assigned["error_tail_limit"])?,
+    ))
+}
