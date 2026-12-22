@@ -72,6 +72,9 @@ def verify(request, envelope):
     require(run["started_at"] <= run["stopped_at"])
     code = run["result_code"]
     require(run["signal"] is None or run["exit_code"] is None)
+    if run["container"] == "unstarted":
+        require(code in ("timeout", "cancelled", "infrastructure_error"))
+        require(run["exit_code"] is None and run["signal"] is None)
     if not run["archive"]["complete"]:
         require(code == "infrastructure_error")
     if code == "passed":

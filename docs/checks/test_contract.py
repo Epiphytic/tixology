@@ -60,5 +60,28 @@ class Contract(unittest.TestCase):
                 verify(self.request, seal(bad))
 
 
+    def test_nonpassing_attempts(self):
+        for signed in self.runs:
+            statement = json.loads(base64.b64decode(signed["payload"]))
+            run = statement["predicate"]
+            for code in ("timeout", "cancelled", "infrastructure_error", "failed"):
+                run.update(result_code=code, exit_code=None)
+                if run["review"]:
+                    run["review"]["verdict"] = "execution_failure"
+                if code == "failed":
+                    run["exit_code"] = 1
+                    if run["review"]:
+                        run["exit_code"] = 0
+                        run["review"]["verdict"] = "changes_requested"
+                verify(self.request, seal(statement))
+
+    def test_unstarted_cannot_pass(self):
+        for signed in self.runs:
+            statement = json.loads(base64.b64decode(signed["payload"]))
+            statement["predicate"]["container"] = "unstarted"
+            with self.assertRaises(ValueError):
+                verify(self.request, seal(statement))
+
+
 if __name__ == '__main__':
     unittest.main()
