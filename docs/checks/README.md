@@ -108,8 +108,10 @@ to the intended host identifier. Set `capacity` to an integer from 1 to
 `policy_sha256`, `check`, `platform`, and `image`. Use an image digest
 with the `sha256:` prefix. All bindings for a listener must name the same
 project. Dispatch sequences are scoped to the project. Use separate listeners
-with separate keys for other projects. Drain and reconcile any existing
-multi-project listener before splitting its enrollment.
+with separate keys for other projects. Before upgrading, use the existing
+daemon to drain and reconcile any multi-project listener, then split its
+enrollment. The upgraded daemon rejects mixed-project configurations at
+startup.
 
 Apply the configuration with `tix agent configure --root ROOT`. Use
 `tix agent ci-listener --root ROOT ID --input FILE` with an owned mode 0600
