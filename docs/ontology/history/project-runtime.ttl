@@ -1377,3 +1377,32 @@ tx:offlineSimulatorQualificationChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/08bdbf62f54f1a9b7662b4ff9a6b8afcfd2cb9d8/crates/agent-cloud/tests/simulator.rs>,
         <https://github.com/Epiphytic/tixology/blob/08bdbf62f54f1a9b7662b4ff9a6b8afcfd2cb9d8/crates/agent-cloud/tests/simulator/qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/4d2a13878ee8e712a8a544a566a79b4a1149d516/crates/agent-cloud/README.md#qualify-simulated-capacity-without-a-provider> .
+
+tx:history tx:includes tx:serverArchivePreviewChange .
+
+tx:serverArchivePreviewChange a tx:PullRequest ;
+    rdfs:label "feat(archive): schedule bounded server previews and verify encrypted ticket objects" ;
+    tx:number 628 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/628> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:localScheduledArchiveChange, tx:phaseRelease1481 ;
+    tx:affects tx:runtime, tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:repositoryOntologies ;
+    rdfs:comment "Add archive policy and audit storage, signed administrator operations and bounded preview callbacks to both server hosts. Qualify a separate encrypted object adapter for recovery. Extend the four schema rewind fixtures through migration 0135. Reconcile the merge of PR 627." ;
+    tx:verification "The signed policy harness exercised administrator denial, separate approval, manual preview, timer wake and revocation on native SQLite and local workerd with Wrangler 4.170.0. Domain tests used 512 rows with 65 closed paths and a 64-row scan cap. Clippy passed. Two native recovery tests and the compiled WebAssembly example against local Miniflare R2 checked recovery, retry, corruption and missing-object behavior. No production bucket or eviction was exercised. After reproducing the rewind failure, all 16 working role schema tests passed at 12730060. Manual SQLite replay also passed from schemas 117, 118 and 120." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/69a5050d75f828c18dc30d191c7806c01d047b25/qa/ticket_archive_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/69a5050d75f828c18dc30d191c7806c01d047b25/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/69a5050d75f828c18dc30d191c7806c01d047b25/crates/ticket-archive/tests/envelope.rs>,
+        <https://github.com/Epiphytic/tixology/blob/69a5050d75f828c18dc30d191c7806c01d047b25/crates/ticket-archive/tests/workerd.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/12730060017735dea6965abc72432be147e393f1/qa/test_workflow_working_role_schema.py>,
+        <https://github.com/Epiphytic/tixology/blob/12730060017735dea6965abc72432be147e393f1/qa/fixtures/restore_workflow_schema_25.sql>,
+        <https://github.com/Epiphytic/tixology/blob/12730060017735dea6965abc72432be147e393f1/qa/fixtures/restore_knowledge_memory_schema_117.sql>,
+        <https://github.com/Epiphytic/tixology/blob/12730060017735dea6965abc72432be147e393f1/qa/fixtures/restore_ticket_duplicate_schema_118.sql>,
+        <https://github.com/Epiphytic/tixology/blob/12730060017735dea6965abc72432be147e393f1/qa/fixtures/restore_task_deferral_schema_120.sql> .
+
+tx:previewBeforeTicketEviction a tx:Decision ;
+    rdfs:label "Keep server archive wakes read-only for ticket payloads" ;
+    tx:recordedIn tx:serverArchivePreviewChange ;
+    tx:affects tx:ticketArchivePreview, tx:ticketArchiveObjects ;
+    rdfs:comment "Completion time cannot establish inactivity when access and retention evidence is missing. Exclude these rows and keep the storage adapter separate until document consumers, trigger effects, authorization and rollback are qualified." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/69a5050d75f828c18dc30d191c7806c01d047b25/docs/automatic-ticket-archive.md#first-implementation-phase>,
+        <https://github.com/Epiphytic/tixology/blob/69a5050d75f828c18dc30d191c7806c01d047b25/crates/ticket-archive/README.md> .
