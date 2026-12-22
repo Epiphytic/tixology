@@ -161,7 +161,7 @@ def check(ticket, model, policy):
     if policy.get("revision") != current["revision"] or policy.get("capacity") != 1:
         raise ValueError("expected one slot and the approved revision")
     # The CLI holds the exclusive policy file lock across all calls.
-    admit(policy, dict(current, provider=policy["provider"], model=model, host="local"),
+    admit(policy, dict(current, provider=policy.get("provider"), model=model, host="local"),
           now=int(time.time()), active=0)
 
 
@@ -212,7 +212,7 @@ def category(error):
 def public_reason(error):
     allowed = {"login_required", "timeout", "invalid_key", "billing", "missing_model",
                "rate_limit", "unclassified", "unexpected_response", "invalid_helper",
-               "stale", "helper_timeout", "helper_failed", "helper_interrupted"}
+               "unsupported_mode", "stale", "helper_timeout", "helper_failed", "helper_interrupted"}
     return str(error) if type(error) is ValueError and str(error) in allowed else "admission_failed"
 
 

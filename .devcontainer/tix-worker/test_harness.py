@@ -93,3 +93,10 @@ class NativeClaudeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^unsupported_mode$"):
                 subscription.allocate("ticket", "opus", {"provider": "claude"})
             probe.assert_not_called()
+
+    def test_policy_errors_are_public_and_bounded(self):
+        import subscription
+        with patch.object(subscription, "claim", return_value={"revision": 1}):
+            with self.assertRaises(ValueError):
+                subscription.check("ticket", "opus", {"revision": 1, "capacity": 1})
+        self.assertEqual(subscription.public_reason(ValueError("unsupported_mode")), "unsupported_mode")
