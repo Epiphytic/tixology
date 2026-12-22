@@ -190,7 +190,8 @@ def category(error):
         ("billing", (b"codex_byok_restricted_by_api_credit_promo", b"insufficient_quota")),
         ("missing_model", (b"model_not_found", b"model is not supported")),
         ("login_required", (b"token_expired", b"not logged in", b"refresh_token_expired")),
-        ("rate_limit", (b"rate_limit_exceeded", b"rate limit")),
+        ("rate_limit", (b"rate_limit_exceeded", b"rate limit", b"usage_limit_reached",
+                        b"hit your usage limit")),
     ):
         if any(marker in diagnostic for marker in markers):
             return reason
@@ -234,8 +235,9 @@ def allocate(ticket, model, policy):
     with tempfile.TemporaryFile() as script:
         script.write(program)
         script.seek(0)
-        with subprocess.Popen(["/bin/sh", "-s"], cwd=path.parent, env=model_env(),
-                              start_new_session=True, stdin=script, stdout=subprocess.DEVNULL,
+        with subprocess.Popen(["/bin/sh", f"/dev/fd/{script.fileno()}"], cwd=path.parent,
+                              env=model_env(), pass_fds=(script.fileno(),),
+                              start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL) as child:
             try:
                 status = child.wait(timeout=180)

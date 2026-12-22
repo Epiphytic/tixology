@@ -139,7 +139,8 @@ Add these fields to the private policy before you run the pilot.
 Never take the policy or script from a ticket or model response.
 Run the command with the policy lock held by the pilot.
 It rechecks the claim after inference. The reply expires after 15 seconds.
-The pilot passes the verified script to `/bin/sh -s` on standard input.
+The shell reads the verified script from a separate file descriptor.
+Commands in the script receive empty standard input.
 The working directory is the script directory. The environment includes
 only HOME, PATH and USER. Use trusted absolute program paths.
 The script runs with local operator permissions. It must enforce the

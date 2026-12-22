@@ -107,3 +107,17 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "^helper_timeout$"):
                 self.run_gate(self.ok)
             kill.assert_called_once_with(child.pid, s.signal.SIGKILL)
+
+    def test_child_cannot_consume_script(self):
+        self.helper.write_text("#!/bin/sh\ncat >/dev/null\necho cleaned > called\nexit 7\n")
+        self.policy["sha256"] = hashlib.sha256(self.helper.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "^helper_failed$"):
+            self.run_gate(self.ok)
+        self.assertEqual(self.done.read_text(), "cleaned\n")
+
+    def test_subscription_exhaustion(self):
+        for text in [b"usage_limit_reached", b"You hit your usage limit"]:
+            error = subprocess.CalledProcessError(1, ["codex"], stderr=text)
+            with self.assertRaisesRegex(ValueError, "^rate_limit$"):
+                self.run_gate(error)
+        self.assertFalse(self.done.exists())
