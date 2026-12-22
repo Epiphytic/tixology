@@ -183,3 +183,42 @@ fn resume_recovers_exact_receipt_after_a_disconnect_without_resubmitting() {
     );
     assert_eq!(calls, 2);
 }
+
+#[test]
+fn retirement_rejects_mismatched_receipt_without_git_or_resubmit() {
+    let actor = principal(3);
+    let mut calls = 0;
+    let body = json!({
+        "handoff_operation_id":"handoff","revision":3,"generation":"a".repeat(64),
+        "review_generation":"b".repeat(64),"artifact_head":"c".repeat(40),
+        "replacement_id":"fixed","replacement_revision":5,"replacement_generation":"d".repeat(64),
+        "reason":"Superseded with evidence.","evidence":["Signed review and tests."],
+    });
+    let args = DispositionArgs {
+        id: "task".into(),
+        binding: "unused.json".into(),
+        operation_id: "retire".into(),
+    };
+    let error = args
+        .disposition(
+            &actor,
+            body.clone(),
+            DispositionTarget::Retire("approval".into()),
+            |request| {
+                calls += 1;
+                if calls == 1 {
+                    assert_eq!(request.route, "/tasks/task/detached-review/retire");
+                    return Err(unknown_outcome("disconnect"));
+                }
+                assert_eq!(calls, 2);
+                assert_eq!(request.route, "/tasks/task/detached-review/receipts/retire");
+                success(json!({
+                    "task_id":"task","operation_id":"retire","coordinator":actor,"state":"retired",
+                    "merge_commit":null,"retirement_binding":body,
+                    "authorization":{"operation_id":"different-approval"},
+                }))
+            },
+        )
+        .unwrap_err();
+    assert!(error.1.to_string().contains("inspect the exact retire receipt"));
+}

@@ -1,3 +1,5 @@
+mod disposition;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -168,9 +170,35 @@ impl Operation<'_> {
         let mut row = self
             .detached_optional(id)?
             .unwrap_or_else(|| json!({"task_id":id,"state":null}));
+        if row["state"] == "requeued" {
+            let disposition = self.query(
+                "SELECT d.event_id, d.replacement_id, d.replacement_revision, d.replacement_generation
+                 FROM task_retained_review_dispositions d
+                 JOIN task_resolution_current r ON r.event_id = d.event_id
+                 WHERE d.task_id=?1 AND d.handoff_operation_id=?2",
+                &[json!(id), row["handoff_operation_id"].clone()],
+            )?.pop();
+            if let Some(disposition) = disposition {
+                let replacement = disposition["replacement_id"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?;
+                let replacement = self.load_node(replacement)?;
+                if self.permitted("task", &replacement.path, READ)? {
+                    row["disposition"] = disposition;
+                }
+                row["state"] = json!("retired");
+            }
+        }
         row["protocol"] = json!("detached-review-v1");
         row["supported"] = json!(self.workflow_pin(id)?.is_none());
         row["builder_feedback_supported"] = json!(true);
+        row["next_actions"] = match row["state"].as_str() {
+            Some("held") if row["supported"] == true => json!(["resume"]),
+            Some("accepted") if row["supported"] == true => {
+                json!(["closeout", "retire-authorization", "retire"])
+            }
+            _ => json!([]),
+        };
         Ok(row)
     }
 
@@ -335,8 +363,8 @@ impl Operation<'_> {
             .ok_or_else(not_found)?;
         let action = match row["action"].as_str() {
             Some("submit" | "hold") => CLAIM,
-            Some("acquire" | "decision" | RECOVERY_APPROVAL) => APPROVE,
-            Some("resume" | "closeout") => WRITE,
+            Some("acquire" | "decision" | RECOVERY_APPROVAL | disposition::AUTHORIZE) => APPROVE,
+            Some("resume" | "closeout" | disposition::RETIRE) => WRITE,
             _ => return Err(Failure::internal()),
         };
         if !self.permitted_for(&self.req.principal, "task", &node.path, action)? {

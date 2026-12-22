@@ -84,3 +84,45 @@ CLI returned zero events and zero issues for the checkout-local report. Its
 project report failed with an operating-system permission error. These gaps
 prevent a complete reconstruction of the recovery trace. Use the signed
 receipts for the recorded transitions.
+
+## Resume or retire a retained review
+
+Use `tix review inspect TICKET` to read the state and available actions. The
+named next owner can release a hold with a signed request. A coordinator with
+reassignment authority can recover a hold if the named owner lost access.
+
+```sh
+tix review resume TICKET --handoff-operation-id HOLD --operation-id RESUME \
+  --evidence "The blocker has cleared"
+```
+
+An accepted artifact can still use `tix review closeout TICKET --landed REF`
+when local Git can establish ancestry or exact tree equality. When a different
+implementation landed, prepare one JSON binding file with these fields.
+
+| Field | Source |
+| --- | --- |
+| `handoff_operation_id`, `revision`, `generation`, `review_generation`, `artifact_head` | Exact retained handoff from `tix review inspect` |
+| `replacement_id`, `replacement_revision`, `replacement_generation` | Replacement ticket and completion from `tix request GET /tasks/REPLACEMENT/revision/effective` |
+| `reason`, `evidence` | Reason string and array of evidence strings identifying the replacement and verification |
+
+The holder of task READ and APPROVE first signs the authorization, naming the
+coordinator's public key. Neither may be the retained submission's author.
+The coordinator needs task READ and WRITE. Both need READ on the replacement.
+
+```sh
+tix review retire-authorize TICKET --binding binding.json \
+  --operation-id AUTHORIZATION --coordinator COORDINATOR_PUBLIC_KEY
+tix review retire TICKET --binding binding.json \
+  --operation-id RETIREMENT --authorization-operation-id AUTHORIZATION
+```
+
+The signed retirement records a superseded resolution and keeps the retained
+handoff, independent acceptance evidence, and disposition receipts. The
+retained ticket has no completion or merge commit. Ordinary task prerequisites
+are satisfied only while the exact bound replacement completion remains
+authoritative. Existing pinned workflow integration and phase acceptance
+continue to require their own successful completion evidence.
+
+After a lost response, read the exact receipt with
+`tix review inspect TICKET --operation-id OPERATION` using the same signer.

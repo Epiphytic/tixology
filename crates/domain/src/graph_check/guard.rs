@@ -179,7 +179,7 @@ pub(crate) fn route(request: &Request, parts: &[&str]) -> bool {
                 _,
                 "accept" | "ack" | "withdraw" | "resolve" | "coverage",
             ]
-            | ["tasks", _, "detached-review", "closeout"]
+            | ["tasks", _, "detached-review", "closeout" | "retire"]
             | ["tasks", _, "workflow", "events" | "migrate" | "budget"]
             | ["tasks", _, "workflow", "attempts", _, "closeout"],
         ) => true,

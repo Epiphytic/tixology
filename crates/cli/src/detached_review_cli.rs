@@ -22,6 +22,22 @@ pub(crate) enum Command {
     Closeout(CloseoutArgs),
     /// Release a held detached review and requeue the ticket
     Resume(ResumeArgs),
+    /// Independently authorize retirement in favor of an exact completed replacement
+    RetireAuthorize {
+        #[command(flatten)]
+        args: DispositionArgs,
+        /// Public key of the distinct coordinator who may commit this disposition
+        #[arg(long)]
+        coordinator: String,
+    },
+    /// Retire a superseded accepted handoff without recording it as landed
+    Retire {
+        #[command(flatten)]
+        args: DispositionArgs,
+        /// Operation ID from the independent retirement authorization
+        #[arg(long)]
+        authorization_operation_id: String,
+    },
 }
 
 #[derive(Args)]
@@ -70,6 +86,118 @@ impl ResumeArgs {
                     && receipt["state"] == "requeued"
                     && receipt["resume_actor"] == actor
                     && receipt["resume_evidence"] == self.evidence
+            },
+            &mut send,
+        )
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct DispositionArgs {
+    id: String,
+    /// JSON file binding the retained handoff, exact replacement completion, reason and evidence
+    #[arg(long, value_name = "FILE")]
+    binding: std::path::PathBuf,
+    /// Distinct operation ID retained for signed receipt readback
+    #[arg(long)]
+    operation_id: String,
+}
+
+enum DispositionTarget {
+    Authorize(String),
+    Retire(String),
+}
+
+impl DispositionArgs {
+    fn read_binding(&self) -> Result<Value, CliError> {
+        use std::io::Read;
+        let file = std::fs::File::open(&self.binding).map_err(input_error)?;
+        let mut bytes = Vec::new();
+        file.take(65_537)
+            .read_to_end(&mut bytes)
+            .map_err(input_error)?;
+        if bytes.len() > 65_536 {
+            return Err(input_error("retirement binding is larger than 65536 bytes"));
+        }
+        serde_json::from_slice(&bytes).map_err(input_error)
+    }
+
+    fn disposition(
+        &self,
+        actor: &str,
+        binding: Value,
+        target: DispositionTarget,
+        mut send: impl FnMut(Request) -> Result<Reply, CliError>,
+    ) -> Result<Value, CliError> {
+        validate_id(&self.id).map_err(input_error)?;
+        validate_id(&self.operation_id).map_err(input_error)?;
+        let expected: [&str; 10] = [
+            "handoff_operation_id",
+            "revision",
+            "generation",
+            "review_generation",
+            "artifact_head",
+            "replacement_id",
+            "replacement_revision",
+            "replacement_generation",
+            "reason",
+            "evidence",
+        ];
+        if binding.as_object().is_none_or(|fields| {
+            fields.len() != expected.len()
+                || expected.iter().any(|field| !fields.contains_key(*field))
+        }) {
+            return Err(input_error(format!(
+                "binding JSON requires exactly these fields: {}",
+                expected.join(", ")
+            )));
+        }
+        let mut body = binding.clone();
+        body["operation_id"] = json!(self.operation_id);
+        let action = match &target {
+            DispositionTarget::Authorize(coordinator) => {
+                check_principal(coordinator).map_err(input_error)?;
+                if coordinator == actor {
+                    return Err(input_error(
+                        "retirement authorization requires a distinct coordinator",
+                    ));
+                }
+                body["coordinator"] = json!(coordinator);
+                "retire-authorization"
+            }
+            DispositionTarget::Retire(approval) => {
+                validate_id(approval).map_err(input_error)?;
+                if approval == &self.operation_id {
+                    return Err(input_error(
+                        "retirement needs an operation ID distinct from its authorization",
+                    ));
+                }
+                body["authorization_operation_id"] = json!(approval);
+                "retire"
+            }
+        };
+        submit_and_read_receipt(
+            &self.id,
+            &self.operation_id,
+            action,
+            body,
+            |receipt| {
+                receipt["task_id"] == self.id
+                    && receipt["operation_id"] == self.operation_id
+                    && match target {
+                        DispositionTarget::Authorize(coordinator) => {
+                            receipt["approver"] == actor
+                                && receipt["coordinator"] == coordinator
+                                && receipt["binding"] == binding
+                        }
+                        DispositionTarget::Retire(approval) => {
+                            receipt["coordinator"] == actor
+                                && receipt["state"] == "retired"
+                                && receipt.get("merge_commit").is_some_and(Value::is_null)
+                                && receipt["retirement_binding"] == binding
+                                && receipt["authorization"]["operation_id"] == approval
+                        }
+                    }
             },
             &mut send,
         )
@@ -182,6 +310,31 @@ impl Command {
                     ));
                 }
                 value
+            }
+            Self::RetireAuthorize { args, coordinator } => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.disposition(
+                    &actor,
+                    args.read_binding()?,
+                    DispositionTarget::Authorize(coordinator),
+                    send,
+                )?
+            }
+            Self::Retire {
+                args,
+                authorization_operation_id,
+            } => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.disposition(
+                    &actor,
+                    args.read_binding()?,
+                    DispositionTarget::Retire(authorization_operation_id),
+                    send,
+                )?
             }
             Self::Resume(args) => {
                 let actor = credentials
