@@ -572,9 +572,9 @@ tx:devContainerGcpCanary a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_canary.py> .
 
 tx:localSubscriptionTestPilot rdfs:seeAlso tx:nativeClaudeTurn ;
-    rdfs:comment "Select local Codex or Claude Code for preflight, source proposals and tests on an existing worker. Reject provider substitution." .
+    rdfs:comment "Select local Codex or Claude Code for preflight, source proposals and tests on an existing worker. Reject a missing provider or provider substitution." .
 
-tx:subscriptionAllocationGate rdfs:comment "Reject Claude Code policies before the Codex allocation probe." .
+tx:subscriptionAllocationGate rdfs:comment "Reject Claude Code policies before the Codex allocation probe. Report unsupported_mode through the bounded set of public failure reasons." .
 
 tx:nativeClaudeTurn a tx:Capability ;
     rdfs:label "Verify local Claude Code subscription turns" ;

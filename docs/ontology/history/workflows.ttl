@@ -764,10 +764,10 @@ tx:nativeClaudeTurnChange a tx:PullRequest ;
     tx:follows tx:localSubscriptionTestPilotChange ;
     tx:affects tx:localSubscriptionTestPilot, tx:nativeClaudeTurn, tx:subscriptionAllocationGate, tx:repositoryOntologies ;
     rdfs:comment "Leave sign-in and renewal with the local Claude Code runtime. Require a matching Opus response. Keep the allocation helper exclusive to Codex. Record the merge of PR 664." ;
-    tx:verification "All 57 worker tests passed. Two remote pilot runs passed with local inference." ;
+    tx:verification "All 58 worker tests passed. The tests include a missing provider and the public unsupported_mode result. Two remote pilot runs passed with local inference before these error checks changed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/668>,
-        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/subscription.md>,
-        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/harness.py>,
-        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/placement.py>,
-        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/subscription.py>,
-        <https://github.com/Epiphytic/tixology/blob/0337dd73bc59aa7753267a4b129a22023cce388d/.devcontainer/tix-worker/test_harness.py> .
+        <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/harness.py>,
+        <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/test_harness.py> .
