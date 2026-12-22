@@ -3529,3 +3529,26 @@ tx:preserveInterruptedPoolClaim a tx:Decision ;
     rdfs:comment "A claim can succeed remotely before the local binding exists. Preserve the pending marker and evidence after interruption so a replacement worker cannot silently make a second claim. Reconcile signed status with the enrolled identity." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/integrations/agent-turn/scripts/pool_rollout.py>,
         <https://github.com/Epiphytic/tixology/blob/fa4b87bf361ae0f7f974adfeb9b661ad70e4a0ca/integrations/agent-turn/README.md#pool-updates> .
+
+tx:history tx:includes tx:managedPoolIdleObservationChange .
+
+tx:managedPoolIdleObservationChange a tx:PullRequest ;
+    rdfs:label "fix(native-pool): observe fresh managed waiting workers" ;
+    tx:number 624 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/624> ;
+    tx:workItem "managed-pool-idle-observation" ;
+    tx:follows tx:managedPoolUpdateChange, tx:scopedNativeQueueEligibilityChange ;
+    tx:affects tx:observeSignedNativeSlotCapacity, tx:observeScopedNativeQueueEligibility, tx:repositoryOntologies ;
+    rdfs:comment "Observe a fresh managed worker without requiring a legacy supervisor PID file or preceding claim. Check enrolled process identity and stable admission evidence around the scoped ready read. Preserve the previous observation path for slots with a supervisor PID file. Require agreement between the identity pointer, its enrollment receipt and the guardian selector. Reconcile the merge of PR 626." ;
+    tx:verification "The slot capacity suite passed 26 tests and strict hourly occupancy passed 23. A live probe used the archived guardian runtime, scoped_selector and signed_command functions on fresh slots 4 and 5. Their signed ready reads excluded out-of-scope work. Retained leases left capacity unknown for slots 1 through 3. These observations do not establish historical canary eligibility." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/424ce5888a2b7afda7ee34f4e4fff741c72fe28f/integrations/native-pool/slot_capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/424ce5888a2b7afda7ee34f4e4fff741c72fe28f/integrations/native-pool/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/424ce5888a2b7afda7ee34f4e4fff741c72fe28f/qa/test_native_pool_slot_capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/424ce5888a2b7afda7ee34f4e4fff741c72fe28f/qa/hourly_strict_occupancy.py> .
+
+tx:recheckManagedAdmission a tx:Decision ;
+    rdfs:label "Compare admission directory metadata across a signed queue read" ;
+    tx:recordedIn tx:managedPoolIdleObservationChange ;
+    tx:affects tx:observeSignedNativeSlotCapacity, tx:observeScopedNativeQueueEligibility ;
+    rdfs:comment "A claim attempt can create and remove its admission marker during the queue read. Discard the sample if directory evidence changes even when the marker is absent at both checks." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/424ce5888a2b7afda7ee34f4e4fff741c72fe28f/qa/test_native_pool_slot_capacity.py> .

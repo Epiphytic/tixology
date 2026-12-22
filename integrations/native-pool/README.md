@@ -318,6 +318,36 @@ signed reads and a test session wrapper. The install test starts detached
 processes with private logs. It tests the sentry stop file, observer
 `SIGTERM` during a read, restart, and rollback.
 
+For an agent-turn 0.34.0 managed worker with no `supervisor.pid`, the
+capacity observer checks the enrolled signer, project scope, and worker
+process. It compares the process birth with the private credential
+inventory. A single empty claim attempt gives local evidence that the
+worker is waiting. A claim binding, a second attempt, a taint, an admission
+record, or a reservation prevents a managed idle result.
+
+This path covers a fresh generation before its first assignment. It uses
+the private `identity.json` and matching `receipt.json` from shared worker
+enrollment. A legacy identity file, guardian override or retained inventory
+lease for that key makes the sample unknown. The guardian must support
+the exact `--identity-file` selector and return raw text for `pubkey`
+(as in `expired-reassignment.patch`). JSON-only guardians cannot confirm
+this signer. The observer never falls back to the operator identity.
+
+A poll overlapping the sample can also give an unknown result. Take a
+new sample between polls. Keep the admission fence after a ticket until
+the next managed generation starts.
+
+The observer reads the ready queue with the enrolled signer. It compares
+local evidence before and after the read. It reports only matching queue
+candidates from a sample that finishes within 60 seconds. Changes to the
+admission directory can invalidate a sample even if the worker removes
+the admission record during the read.
+
+A deployment without readable credential inventory, process scope, or
+admission evidence gets an unknown result. The isolated tests use test
+process data and simulated signed responses. To verify a historical
+point in time, use signed canary evidence from that deployment.
+
 The observer limits each signed status or comment read to five seconds.
 It limits all status and comment reads in one sweep to 90 seconds.
 The next sweep starts at the first tix that the limit deferred. If that

@@ -250,6 +250,162 @@ class ReservedSlotTests(unittest.TestCase):
                 probe.assert_not_called()
 
 
+class ManagedCapacityTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.pool = self.root / "native-pool"
+        self.slot = self.pool / "slot-1"
+        self.work = self.slot / "work"
+        self.loop = self.slot / "loop"
+        self.work.mkdir(parents=True)
+        self.loop.mkdir(mode=0o700)
+        self.waiting = self.loop / "claim-waiting"
+        self.waiting.mkdir(mode=0o700)
+        self.key = "a" * 64
+        self.identity = {"public_key": self.key}
+        self.guardian = Mock()
+        pointer = self.slot / "identity.json"
+        owner = {"profile": "fixture", "public_key": self.key}
+        self.identity = dict(owner, pointer=str(pointer), detached=True)
+        self.receipt = self.slot / "receipt.json"
+        pointer.write_text(json.dumps(owner))
+        self.receipt.write_text(json.dumps({"identity": owner}))
+        for path in (pointer, self.receipt):
+            path.chmod(0o600)
+        self.guardian.selected.side_effect = AssertionError("legacy selection expects identity-*.json")
+        self.guardian.runtime.return_value = ("/bin/tix", {"XDG_STATE_HOME": str(self.root)})
+        self.guardian.scoped_selector.return_value = ["--identity-file", str(self.slot / "identity.json")]
+        self.guardian.signed_command.side_effect = self.signed
+        self.inventory = self.root / "tixology/credentials" / (
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.json")
+        self.inventory.parent.mkdir(parents=True)
+        self.stamp = f"{os.getuid()} Wed Jan  1 00:00:00 2025"
+        self.worker = dict(public_key=self.key, origin=native_pool.DEV[0], project=native_pool.DEV[1],
+                           processes={"142": self.stamp})
+        self.save_inventory()
+        self.process = dict(pid=142, uid=os.getuid(), parent=141, group=142,
+                            executable="/fixture/python3", birth=80.5)
+        self.args = ["/fixture/python3", "/fixture/agent-launch.py", "--supervised-loop",
+                     "--loop", str(self.loop), "--expected-signer", self.key, "--", "codex"]
+        self.env = [f"TIXOLOGY_POOL_LOOP={self.loop}",
+                    "TIXOLOGY_POOL_GENERATION=" + "b" * 32 + ":" + "c" * 64,
+                    f"TIXOLOGY_ORIGIN={native_pool.DEV[0]}",
+                    f"TIXOLOGY_PROJECT={native_pool.DEV[1]}",
+                    f"TIXOLOGY_IDENTITY_FILE={self.slot / 'identity.json'}",
+                    f"TIXOLOGY_SESSION_INVENTORY={self.inventory.stem}"]
+        self.ready = [{"id": "match", "status": "ready", "path": "/task/match/"},
+                      {"id": "other", "status": "ready", "path": "/task/other/"}]
+        self.on_ready = lambda: None
+        self.clock = Mock(return_value=100)
+        self.enterContext(patch.object(native_pool, "process_info", side_effect=lambda _: dict(self.process)))
+        self.enterContext(patch.object(native_pool, "process_arguments",
+                                      side_effect=lambda _: (list(self.args), [os.fsencode(x) for x in self.env])))
+        self.enterContext(patch.object(native_pool, "process_checkout", return_value=self.work))
+        self.probe = self.enterContext(patch.object(slot_capacity, "process_start", return_value=self.stamp))
+
+    def save_inventory(self):
+        self.inventory.write_text(json.dumps({"workers": {"fixture": self.worker}, "leases": {}}))
+        self.inventory.chmod(0o600)
+
+    def signed(self, identity, command, *args):
+        self.assertEqual(identity, self.identity)
+        if command == "pubkey":
+            return self.key
+        self.assertEqual(command, "ready")
+        self.on_ready()
+        return [] if args else self.ready
+
+    def sample(self):
+        return observe_slots(self.pool, self.guardian, {"match", "excluded"},
+                             self.clock, numbers=[1])["slot-1"]
+
+    def test_fresh_managed_wait_requires_scoped_ready_match(self):
+        self.assertEqual(self.sample(), {"state": "idle", "sampled_at": 100, "ready": ["match"]})
+        self.guardian.signed_status.assert_not_called()
+
+    def test_mismatched_enrollment_or_legacy_override_is_unknown(self):
+        for name in ("guardian-identity-selection.json", "guardian-runtime.json", "identity-old.json"):
+            marker = self.slot / name
+            marker.touch()
+            self.assertEqual(self.sample(), {"state": "unknown"})
+            marker.unlink()
+        self.receipt.write_text(json.dumps({"identity": {"profile": "other", "public_key": self.key}}))
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.guardian.signed_command.assert_not_called()
+
+    def test_managed_lease_or_profile_override_fences_ready(self):
+        self.inventory.write_text(json.dumps({"workers": {"fixture": self.worker},
+                                              "leases": {"old": {"owner": self.key, "expires": 1}}}))
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.save_inventory()
+        self.guardian.scoped_selector.return_value = ["--profile", "fixture"]
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.guardian.signed_command.assert_not_called()
+
+    def test_legacy_json_only_guardian_cannot_confirm_signer(self):
+        self.guardian.signed_command.side_effect = json.JSONDecodeError("raw pubkey", "", 0)
+        self.assertEqual(self.sample(), {"state": "unknown"})
+
+    def test_fences_and_ambiguous_claims(self):
+        for marker in (self.loop / ".pool-taint", self.loop / ".pool-claiming",
+                       self.loop / ".pool-admitted", self.loop / ".pool-drained",
+                       self.waiting / "binding.json", self.loop / "claim-second",
+                       self.slot / "detached-reassignment-reservation.json"):
+            with self.subTest(marker=marker):
+                marker.symlink_to(self.root / "absent")
+                self.assertEqual(self.sample(), {"state": "unknown"})
+                marker.unlink()
+        self.guardian.signed_command.assert_not_called()
+
+    def test_rejects_wrong_scope_signer_or_process_birth(self):
+        original = list(self.env)
+        self.env.append("TIXOLOGY_PROJECT=another")
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.env = original
+        self.probe.return_value = "different start"
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.probe.return_value = self.stamp
+        self.key = "d" * 64
+        self.assertEqual(self.sample(), {"state": "unknown"})
+
+    def test_rejects_admission_even_if_the_marker_disappears_during_the_read(self):
+        def admit():
+            marker = self.loop / ".pool-claiming"
+            marker.touch()
+            marker.unlink()
+        self.on_ready = admit
+        self.assertEqual(self.sample(), {"state": "unknown"})
+
+    def test_rejects_missing_or_ambiguous_worker_evidence(self):
+        self.inventory.unlink()
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.worker["processes"]["143"] = self.stamp
+        self.save_inventory()
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.guardian.signed_command.assert_not_called()
+
+    def test_rejects_reservation_and_signer_changes_during_signed_read(self):
+        marker = self.slot / slot_capacity.RESERVATION
+        self.on_ready = marker.touch
+        self.assertEqual(self.sample(), {"state": "unknown", "coordinator_reserved": True})
+        marker.unlink()
+        self.on_ready = lambda: setattr(self, "key", "d" * 64)
+        self.assertEqual(self.sample(), {"state": "unknown"})
+
+    def test_rejects_process_reuse_during_signed_read(self):
+        self.on_ready = lambda: self.process.update(birth=81.5)
+        self.assertEqual(self.sample(), {"state": "unknown"})
+
+    def test_rejects_stale_or_failed_ready_read(self):
+        self.clock.side_effect = [100, 100, 161, 161]
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.clock.side_effect = None
+        self.ready = [{"id": "match", "status": "held"}]
+        self.assertEqual(self.sample(), {"state": "unknown"})
+
+
 class SlotCapacityTests(unittest.TestCase):
     def setUp(self):
         self.identity = {"public_key": "a" * 64}
