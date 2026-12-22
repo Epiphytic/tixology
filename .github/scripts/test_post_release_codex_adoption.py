@@ -119,6 +119,52 @@ class AdoptionTest(unittest.TestCase):
         self.assertEqual(json.loads(record.read_bytes()), receipt)
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
 
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_setup_requires_signing_choice_for_signed_installation(self):
+        self.install_dir.mkdir()
+        binary = self.install_dir / "tix"
+        binary.write_bytes(b"signed")
+        self.held = True
+        with patch.object(adoption.subprocess, "run") as probe:
+            probe.return_value.returncode = 0
+            probe.return_value.stderr = "Authority=Developer ID Application: Fixture\n"
+            with self.assertRaisesRegex(ValueError, "TIX_LOCAL_DEVELOPER_ID_SHA1"):
+                self.adopt()
+            self.assertFalse(any(args[0] == "bash" for args in self.calls))
+            self.assertEqual(binary.read_bytes(), b"signed")
+            self.assertIn(str(binary), probe.call_args.args[0])
+            self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = "a" * 40
+            with self.assertRaisesRegex(ValueError, "staging held"):
+                self.adopt()
+            self.assertEqual(sum(args[0] == "bash" for args in self.calls), 1)
+
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_adhoc_installation_and_staged_repeat(self):
+        self.install_dir.mkdir()
+        (self.install_dir / "tix").touch()
+        with patch.object(adoption.subprocess, "run") as probe:
+            probe.return_value.returncode = 0
+            probe.return_value.stderr = "Signature=adhoc\n"
+            receipt = self.adopt()
+            probe.assert_called_once()
+            probe.reset_mock()
+            self.assertEqual(self.adopt(), receipt)
+            probe.assert_not_called()
+
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_unknown_signature_and_invalid_identity_stop_before_setup(self):
+        self.install_dir.mkdir()
+        (self.install_dir / "tix").touch()
+        with patch.object(adoption.subprocess, "run") as probe:
+            probe.return_value.returncode = 1
+            probe.return_value.stderr = "cannot inspect"
+            with self.assertRaisesRegex(ValueError, "signature"):
+                self.adopt()
+            self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = "invalid"
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                self.adopt()
+            self.assertFalse(any(args[0] == "bash" for args in self.calls))
+
     def test_unpublished_run_has_no_installation(self):
         self.run["conclusion"] = "failure"
         with self.assertRaisesRegex(ValueError, "successful"):
