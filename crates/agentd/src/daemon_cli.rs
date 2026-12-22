@@ -161,7 +161,7 @@ pub fn main() -> ExitCode {
             .nth(1)
             .is_some_and(|arg| arg == "--recovery-format")
     {
-        println!("{}", crate::RECOVERY_FORMAT);
+        println!("{}", crate::ci_listener::RECOVERY_FORMAT);
         return ExitCode::SUCCESS;
     }
     // Apply a private default before configuring sockets or starting Tokio.

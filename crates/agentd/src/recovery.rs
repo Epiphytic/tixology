@@ -250,6 +250,16 @@ fn swap_lock(
     Ok(lock)
 }
 
+fn effective_format_floor(root: &Root, requested: u32) -> Result<u32> {
+    if root.accepted_desired()?.is_some_and(|desired| {
+        desired.ci_generation != 0 || desired.config.agents.iter().any(|agent| agent.ci.is_some())
+    }) {
+        Ok(requested.max(crate::ci_listener::RECOVERY_FORMAT))
+    } else {
+        Ok(requested)
+    }
+}
+
 fn operate(
     root: &Root,
     daemon: &Path,
@@ -297,6 +307,7 @@ fn operate(
             let _stopped = root.lock()?;
             let _executable = swap_lock(root, daemon, verify_binding)?;
             let upgrade = Upgrade::new(daemon)?;
+            let format_floor = effective_format_floor(root, format_floor)?;
             recovery_guard::set_upgrade_pending(root, true)?;
             if no_rollback {
                 upgrade.install_without_rollback(
@@ -320,7 +331,7 @@ fn operate(
             supervise::Candidate {
                 path: &candidate,
                 sha256: &sha256,
-                format_floor,
+                format_floor: effective_format_floor(root, format_floor)?,
             },
             &mut manage,
             &verify_binding,
@@ -330,6 +341,7 @@ fn operate(
             let _stopped = root.lock()?;
             let _executable = swap_lock(root, daemon, verify_binding)?;
             let upgrade = Upgrade::new(daemon)?;
+            let format_floor = effective_format_floor(root, format_floor)?;
             recovery_guard::set_upgrade_pending(root, true)?;
             upgrade.rollback(format_floor)?;
             recovery_guard::set_upgrade_pending(root, false)?;

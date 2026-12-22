@@ -10,6 +10,8 @@ use tixology_identity::managed_authority::{Permission, Request, SignedRequest};
 
 use crate::{Result, files::valid_id};
 
+pub(crate) const RECOVERY_FORMAT: u32 = 2;
+
 pub const MAX_CAPACITY: usize = 32;
 pub const MAX_LISTENERS: usize = 32;
 const MAX_LEASE_MS: u64 = 15 * 60 * 1000;

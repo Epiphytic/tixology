@@ -148,7 +148,7 @@ fn recovery_format_does_not_need_a_root() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"1\n");
+    assert_eq!(output.stdout, b"2\n");
 }
 
 #[test]

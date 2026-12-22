@@ -27,7 +27,7 @@ def exercise(directory, replacement):
         command = [binary, "--root", root]
         config(root, ["builder"])
         original = binary.read_bytes()
-        assert invoke([binary], "--recovery-format").strip() == b"1"
+        assert invoke([binary], "--recovery-format").strip() == b"2"
 
         def recover(*args, reject=False):
             result = subprocess.run(
