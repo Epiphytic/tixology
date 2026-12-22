@@ -98,17 +98,23 @@ tix review resume TICKET --handoff-operation-id HOLD --operation-id RESUME \
 
 An accepted artifact can still use `tix review closeout TICKET --landed REF`
 when local Git can establish ancestry or exact tree equality. When a different
-implementation landed, prepare one JSON binding file with these fields.
+implementation landed, prepare one JSON binding file with the retained handoff,
+the reason and evidence, and one complete replacement binding.
 
 | Field | Source |
 | --- | --- |
 | `handoff_operation_id`, `revision`, `generation`, `review_generation`, `artifact_head` | Exact retained handoff from `tix review inspect` |
-| `replacement_id`, `replacement_revision`, `replacement_generation` | Replacement ticket and completion from `tix request GET /tasks/REPLACEMENT/revision/effective` |
+| `replacement_id`, `replacement_revision`, `replacement_generation` | Ticket replacement and completion from `tix request GET /tasks/REPLACEMENT/revision/effective` |
+| `replacement_commit`, `replacement_tree` | Git replacement using its exact Git commit and tree IDs |
 | `reason`, `evidence` | Reason string and array of evidence strings identifying the replacement and verification |
 
 The holder of task READ and APPROVE first signs the authorization, naming the
 coordinator's public key. Neither may be the retained submission's author.
-The coordinator needs task READ and WRITE. Both need READ on the replacement.
+The coordinator needs task READ and WRITE. For a ticket replacement, both need
+READ on that ticket. For a Git replacement, both CLI commands check exact tree
+equality and ancestry of the replacement commit against local `origin/main`.
+Use `--trusted-main REF` if your trusted main ref has a different name. The
+server records the signed evidence and does not fetch Git objects.
 
 ```sh
 tix review retire-authorize TICKET --binding binding.json \
@@ -117,12 +123,19 @@ tix review retire TICKET --binding binding.json \
   --operation-id RETIREMENT --authorization-operation-id AUTHORIZATION
 ```
 
-The signed retirement records a superseded resolution and keeps the retained
-handoff, independent acceptance evidence, and disposition receipts. The
+Retirement records a superseded resolution for a ticket replacement, or an
+obsolete resolution for a Git replacement. Both preserve the retained handoff,
+independent acceptance evidence, and disposition receipts. The
 retained ticket has no completion or merge commit. Ordinary task prerequisites
 are satisfied only while the exact bound replacement completion remains
-authoritative. Existing pinned workflow integration and phase acceptance
+authoritative. A Git-only replacement never satisfies a task dependency. The
+graph guard can refuse retirement if it creates a newly infeasible dependent.
+Existing pinned workflow integration and phase acceptance
 continue to require their own successful completion evidence.
 
 After a lost response, read the exact receipt with
 `tix review inspect TICKET --operation-id OPERATION` using the same signer.
+
+
+Run `PYTHONPATH=crates/native/scripts python3 -B qa/detached_review_disposition.py`
+for signed local workerd qualification. Add `--native` for SQLite HTTP.

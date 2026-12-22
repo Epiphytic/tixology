@@ -197,6 +197,7 @@ fn retirement_rejects_mismatched_receipt_without_git_or_resubmit() {
     let args = DispositionArgs {
         id: "task".into(),
         binding: "unused.json".into(),
+        trusted_main: "origin/main".into(),
         operation_id: "retire".into(),
     };
     let error = args
@@ -220,5 +221,47 @@ fn retirement_rejects_mismatched_receipt_without_git_or_resubmit() {
             },
         )
         .unwrap_err();
-    assert!(error.1.to_string().contains("inspect the exact retire receipt"));
+    assert!(
+        error
+            .1
+            .to_string()
+            .contains("inspect the exact retire receipt")
+    );
+}
+
+#[test]
+fn git_replacement_requires_exact_tree_and_ancestry_to_the_trusted_ref() {
+    let repo = tempfile::tempdir().unwrap();
+    let repo = repo.path();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(repo)
+            .args([
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "replacement"]);
+    let landed = git(&["rev-parse", "HEAD"]);
+    let tree = git(&["rev-parse", "HEAD^{tree}"]);
+    git(&["switch", "-q", "-c", "unlanded"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "unlanded same tree"]);
+    let unlanded = git(&["rev-parse", "HEAD"]);
+    assert!(verify_git_replacement(repo, "main", &landed, &tree).is_ok());
+    assert!(verify_git_replacement(repo, "main", &landed, &"c".repeat(40)).is_err());
+    assert!(verify_git_replacement(repo, "main", &unlanded, &tree).is_err());
 }

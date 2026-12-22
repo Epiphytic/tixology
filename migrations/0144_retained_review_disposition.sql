@@ -3,10 +3,21 @@ CREATE TABLE task_retained_review_dispositions (
     event_id TEXT PRIMARY KEY REFERENCES task_resolution_events(event_id),
     task_id TEXT NOT NULL REFERENCES nodes(id),
     handoff_operation_id TEXT NOT NULL,
-    replacement_id TEXT NOT NULL,
-    replacement_revision INTEGER NOT NULL,
-    replacement_generation TEXT NOT NULL,
-    replacement_completed_at INTEGER NOT NULL,
+    replacement_id TEXT,
+    replacement_revision INTEGER,
+    replacement_generation TEXT,
+    replacement_completed_at INTEGER,
+    replacement_commit TEXT,
+    replacement_tree TEXT,
+    CHECK (
+        (replacement_id IS NOT NULL AND replacement_revision IS NOT NULL
+          AND replacement_generation IS NOT NULL AND replacement_completed_at IS NOT NULL
+          AND replacement_commit IS NULL AND replacement_tree IS NULL)
+        OR
+        (replacement_id IS NULL AND replacement_revision IS NULL
+          AND replacement_generation IS NULL AND replacement_completed_at IS NULL
+          AND replacement_commit IS NOT NULL AND replacement_tree IS NOT NULL)
+    ),
     FOREIGN KEY (replacement_id,replacement_revision)
         REFERENCES task_revision_completions(task_id,revision)
 ) STRICT;

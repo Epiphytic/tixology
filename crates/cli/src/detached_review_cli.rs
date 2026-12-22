@@ -101,6 +101,9 @@ pub(crate) struct DispositionArgs {
     /// Distinct operation ID retained for signed receipt readback
     #[arg(long)]
     operation_id: String,
+    /// Local ref trusted as main for verification of a Git replacement
+    #[arg(long, value_name = "REF", default_value = "origin/main")]
+    trusted_main: String,
 }
 
 enum DispositionTarget {
@@ -131,26 +134,42 @@ impl DispositionArgs {
     ) -> Result<Value, CliError> {
         validate_id(&self.id).map_err(input_error)?;
         validate_id(&self.operation_id).map_err(input_error)?;
-        let expected: [&str; 10] = [
+        let shared = [
             "handoff_operation_id",
             "revision",
             "generation",
             "review_generation",
             "artifact_head",
-            "replacement_id",
-            "replacement_revision",
-            "replacement_generation",
             "reason",
             "evidence",
         ];
-        if binding.as_object().is_none_or(|fields| {
-            fields.len() != expected.len()
-                || expected.iter().any(|field| !fields.contains_key(*field))
-        }) {
-            return Err(input_error(format!(
-                "binding JSON requires exactly these fields: {}",
-                expected.join(", ")
-            )));
+        let ticket = [
+            "replacement_id",
+            "replacement_revision",
+            "replacement_generation",
+        ];
+        let git = ["replacement_commit", "replacement_tree"];
+        let exact_fields = |replacement: &[&str]| {
+            binding.as_object().is_some_and(|fields| {
+                fields.len() == shared.len() + replacement.len()
+                    && shared
+                        .iter()
+                        .chain(replacement)
+                        .all(|field| fields.contains_key(*field))
+            })
+        };
+        if exact_fields(&git) {
+            let invalid = || input_error("Git replacement requires a full commit and tree");
+            verify_git_replacement(
+                std::path::Path::new("."),
+                &self.trusted_main,
+                binding["replacement_commit"].as_str().ok_or_else(invalid)?,
+                binding["replacement_tree"].as_str().ok_or_else(invalid)?,
+            )?;
+        } else if !exact_fields(&ticket) {
+            return Err(input_error(
+                "binding JSON requires the exact retained handoff, reason and evidence plus either replacement_id, replacement_revision and replacement_generation or replacement_commit and replacement_tree",
+            ));
         }
         let mut body = binding.clone();
         body["operation_id"] = json!(self.operation_id);
@@ -285,6 +304,50 @@ fn commit(value: &str) -> Result<String, &'static str> {
         .map_err(|_| "expected a full 40- or 64-digit lowercase hexadecimal commit")
 }
 
+fn local_git(repo: &std::path::Path, args: &[&str]) -> Result<std::process::Output, CliError> {
+    std::process::Command::new("git")
+        .current_dir(repo)
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
+        .args(["-c", "advice.graftFileDeprecated=false"])
+        .args(args)
+        .output()
+        .map_err(|_| input_error("cannot run local Git for landing verification"))
+}
+
+fn resolve_git_object(repo: &std::path::Path, spec: &str) -> Result<String, CliError> {
+    let out = local_git(repo, &["rev-parse", "--verify", "--end-of-options", spec])?;
+    if !out.status.success() || !out.stderr.is_empty() {
+        return Err(input_error(
+            "fetch the reviewed commit and specify an unambiguous local landing ref",
+        ));
+    }
+    commit(String::from_utf8_lossy(&out.stdout).trim()).map_err(input_error)
+}
+
+fn verify_git_replacement(
+    repo: &std::path::Path,
+    trusted_main: &str,
+    replacement: &str,
+    tree: &str,
+) -> Result<(), CliError> {
+    commit(replacement).map_err(input_error)?;
+    commit(tree).map_err(input_error)?;
+    let main = resolve_git_object(repo, &format!("{trusted_main}^{{commit}}"))?;
+    if resolve_git_object(repo, &format!("{replacement}^{{commit}}"))? != replacement
+        || resolve_git_object(repo, &format!("{replacement}^{{tree}}"))? != tree
+        || !local_git(repo, &["merge-base", "--is-ancestor", replacement, &main])?
+            .status
+            .success()
+    {
+        return Err(input_error(
+            "Git replacement must have the exact bound tree and be an ancestor of the trusted main ref",
+        ));
+    }
+    Ok(())
+}
+
 impl Command {
     pub(crate) fn run(
         self,
@@ -398,26 +461,8 @@ impl Closeout {
             .ok_or_else(invalid)?;
         let artifact =
             commit(review["artifact_head"].as_str().ok_or_else(invalid)?).map_err(input_error)?;
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(repo)
-                .env("GIT_NO_REPLACE_OBJECTS", "1")
-                .env("GIT_NO_LAZY_FETCH", "1")
-                .env("GIT_GRAFT_FILE", "/dev/null")
-                .args(["-c", "advice.graftFileDeprecated=false"])
-                .args(args)
-                .output()
-                .map_err(|_| input_error("cannot run local Git for landing verification"))
-        };
-        let resolve = |spec: &str| {
-            let out = git(&["rev-parse", "--verify", "--end-of-options", spec])?;
-            if !out.status.success() || !out.stderr.is_empty() {
-                return Err(input_error(
-                    "fetch the reviewed commit and specify an unambiguous local landing ref",
-                ));
-            }
-            commit(String::from_utf8_lossy(&out.stdout).trim()).map_err(input_error)
-        };
+        let git = |args: &[&str]| local_git(repo, args);
+        let resolve = |spec: &str| resolve_git_object(repo, spec);
         if reference.trim().is_empty() || resolve(&format!("{artifact}^{{commit}}"))? != artifact {
             return Err(invalid());
         }
@@ -434,7 +479,7 @@ impl Closeout {
             "ancestor"
         } else {
             return Err(input_error(
-                "cannot verify landing by ancestry or exact tree equality",
+                "cannot verify landing by ancestry or exact tree equality; if independently verified replacement work completed, inspect the retained handoff before using tix review retire-authorize",
             ));
         };
         let digest = Sha256::digest(

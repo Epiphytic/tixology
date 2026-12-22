@@ -172,18 +172,21 @@ impl Operation<'_> {
             .unwrap_or_else(|| json!({"task_id":id,"state":null}));
         if row["state"] == "requeued" {
             let disposition = self.query(
-                "SELECT d.event_id, d.replacement_id, d.replacement_revision, d.replacement_generation
+                "SELECT d.event_id, d.replacement_id, d.replacement_revision, d.replacement_generation,
+                        d.replacement_commit, d.replacement_tree
                  FROM task_retained_review_dispositions d
                  JOIN task_resolution_current r ON r.event_id = d.event_id
                  WHERE d.task_id=?1 AND d.handoff_operation_id=?2",
                 &[json!(id), row["handoff_operation_id"].clone()],
             )?.pop();
             if let Some(disposition) = disposition {
-                let replacement = disposition["replacement_id"]
-                    .as_str()
-                    .ok_or_else(Failure::internal)?;
-                let replacement = self.load_node(replacement)?;
-                if self.permitted("task", &replacement.path, READ)? {
+                let visible = if let Some(replacement) = disposition["replacement_id"].as_str() {
+                    let replacement = self.load_node(replacement)?;
+                    self.permitted("task", &replacement.path, READ)?
+                } else {
+                    true
+                };
+                if visible {
                     row["disposition"] = disposition;
                 }
                 row["state"] = json!("retired");
@@ -195,7 +198,7 @@ impl Operation<'_> {
         row["next_actions"] = match row["state"].as_str() {
             Some("held") if row["supported"] == true => json!(["resume"]),
             Some("accepted") if row["supported"] == true => {
-                json!(["closeout", "retire-authorization", "retire"])
+                json!(["closeout", "retire-authorize", "retire"])
             }
             _ => json!([]),
         };

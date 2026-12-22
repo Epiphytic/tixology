@@ -295,24 +295,30 @@ impl Operation<'_> {
     pub(super) fn save_retained_supersession(
         &self,
         node: &StoredNode,
-        replacement: &str,
+        replacement: Option<&str>,
         reason: &str,
         evidence: &[String],
         digest: &str,
     ) -> Result<(), Failure> {
         let id = &node.id;
-        self.enforce_lifecycle_outcome(id, "superseded")?;
+        let outcome = if replacement.is_some() {
+            "superseded"
+        } else {
+            "obsolete"
+        };
+        self.enforce_lifecycle_outcome(id, outcome)?;
         self.require_mutation(&node.path)?;
         self.query(
             "INSERT INTO task_resolution_events
                  (task_id,sequence,event_id,actor,outcome,target_id,reason,evidence,
                   node_version,request_digest,recorded_at)
-             SELECT ?1,coalesce(max(sequence),0)+1,?2,?3,'superseded',?4,?5,?6,?7,?8,?9
+             SELECT ?1,coalesce(max(sequence),0)+1,?2,?3,?4,?5,?6,?7,?8,?9,?10
              FROM task_resolution_events WHERE task_id=?1",
             &[
                 json!(id),
                 json!(self.req.event_id),
                 json!(self.req.principal),
+                json!(outcome),
                 json!(replacement),
                 json!(reason),
                 json!(json!(evidence).to_string()),
