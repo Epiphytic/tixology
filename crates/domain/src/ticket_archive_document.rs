@@ -495,6 +495,19 @@ mod tests {
                 .trim()
                 .starts_with(excerpt.trim_end_matches('…'))
         );
+        for summary in [Value::Null, json!("   ")] {
+            let original = json!({"description":description, "summary":summary}).to_string();
+            let (_, projected) = project(&db, &original).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Value>(&projected).unwrap()["summary"],
+                hot["summary"]
+            );
+        }
+        for size in [511, 512] {
+            let original =
+                json!({"description":"x".repeat(size), "summary":"Authored"}).to_string();
+            assert_eq!(project(&db, &original).is_ok(), size == 512);
+        }
         for bad in [
             "{\"description\":\"brief\"}".into(),
             json!({"description":description,"summary": {"unexpected":true}}).to_string(),
