@@ -1357,3 +1357,16 @@ tx:cloudflareWriteBudget a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/write_budget.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_write_budget.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/write-budget.md> .
+
+tx:secretDelivery rdfs:seeAlso tx:delegatedCredentialHelper ;
+    rdfs:comment "Delegated command recipes require a scoped recipient. The supervisor rejects prefetch, idempotent issuance and separate revocation commands for these recipes." .
+
+tx:delegatedCredentialHelper a tx:Capability ;
+    rdfs:label "Delegate short-lived credential issuance to a local helper" ;
+    tx:partOf tx:secretDelivery ;
+    rdfs:seeAlso tx:managedSecretRecipients ;
+    rdfs:comment "Require operator consent, an approved provider and pinned allowlist, executable and arguments. Serialize helper operations by provider and account. Block further operations when a pending record remains. Accept only a value with more than two seconds remaining and expiry within the authorized deadline. Use the same helper and operation ID for revocation. The helper owns retained credential storage and rotation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/scoped_secret_recipient.py> .

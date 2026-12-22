@@ -4715,3 +4715,16 @@ tx:phaseRelease1492 a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51044979081>,
         <https://github.com/Epiphytic/tixology/blob/6ef20b347e2db67f7f0fcd187cee309518dfe40e/releases/v1.49.2.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.1...9cf6a52996024b5c88b25a5b3e16551dbdda2267> .
+
+tx:history tx:includes tx:delegatedCredentialHelperChange .
+
+tx:delegatedCredentialHelperChange a tx:Change ;
+    rdfs:label "Delegate claim-scoped credentials through a pinned helper" ;
+    tx:workItem "AUTH-03" ;
+    tx:affects tx:secretDelivery, tx:managedSecretRecipients, tx:delegatedCredentialHelper, tx:repositoryOntologies ;
+    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol." ;
+    tx:verification "Twenty-seven secrets_runtime tests passed. The signed scoped_secret_recipient.py --delegated exercise used synthetic credentials only. Two consumes took 1.780 seconds on SQLite and 0.740 seconds on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/qa/scoped_secret_recipient.py> .
