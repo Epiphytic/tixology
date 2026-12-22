@@ -1,8 +1,9 @@
 use tixology_domain::{
-    ticket_archive_compaction::CompactionCandidate, ticket_archive_document::ColdTicketDocument,
+    ticket_archive_compaction::{CompactionCandidate, UploadFailure},
+    ticket_archive_document::ColdTicketDocument,
 };
 use tixology_ticket_archive::{
-    ArchiveKeyRing, ArchiveKeys, ArchiveRecord, ObjectReference, r2::ArchiveBucket,
+    ArchiveError, ArchiveKeyRing, ArchiveKeys, ArchiveRecord, ObjectReference, r2::ArchiveBucket,
 };
 use worker::{Bucket, Env};
 
@@ -20,7 +21,7 @@ pub(super) struct CompactionStorage {
     keys: ArchiveKeyRing,
     pub(super) version: u32,
     #[cfg(feature = "storage-probe")]
-    fixture_faults: bool,
+    fixture_faults: Option<String>,
 }
 
 fn compaction_version(enabled: Option<&str>, version: Option<&str>) -> Option<u32> {
@@ -50,7 +51,8 @@ impl CompactionStorage {
             #[cfg(feature = "storage-probe")]
             fixture_faults: env
                 .var("TIXOLOGY_ARCHIVE_COMPACTION_FIXTURE_FAULTS")
-                .is_ok(),
+                .ok()
+                .map(|value| value.to_string()),
         })
     }
 
@@ -58,27 +60,29 @@ impl CompactionStorage {
         &self,
         project: &str,
         candidate: CompactionCandidate,
-    ) -> Option<VerifiedCandidate> {
+    ) -> Result<VerifiedCandidate, UploadFailure> {
         let mut digest = [0u8; 32];
-        hex::decode_to_slice(&candidate.original_digest, &mut digest).ok()?;
+        hex::decode_to_slice(&candidate.original_digest, &mut digest)
+            .map_err(|_| UploadFailure::Local)?;
         let record = ArchiveRecord::from_digest(
             project,
             &candidate.task_id,
-            u64::try_from(candidate.node_version).ok()?,
+            u64::try_from(candidate.node_version).map_err(|_| UploadFailure::Local)?,
             digest,
         )
-        .ok()?;
+        .map_err(upload_error)?;
         let adapter = ArchiveBucket::with_key_ring(&self.bucket, &self.keys);
         use futures_util::future::{Either, select};
         let verified = {
             let write = std::pin::pin!(async {
                 #[cfg(feature = "storage-probe")]
-                if self.fixture_faults {
-                    match candidate.task_id.as_str() {
-                        "archive-0" => worker::Delay::from(std::time::Duration::from_secs(2)).await,
-                        "archive-2" => {
+                if let Some(fixture) = &self.fixture_faults {
+                    match (fixture.as_str(), candidate.task_id.as_str()) {
+                        ("mixed", "archive-0") => {
+                            worker::Delay::from(std::time::Duration::from_secs(2)).await
+                        }
+                        ("mixed", "archive-2") | ("all-corrupt", _) => {
                             // A pre-existing corrupt object must survive conditional put and fail readback.
-                            use tixology_ticket_archive::ArchiveError;
                             let (reference, mut envelope) =
                                 self.keys.seal(&record, candidate.original.as_bytes())?;
                             envelope[10] ^= 1;
@@ -88,7 +92,7 @@ impl CompactionStorage {
                                 .await
                                 .map_err(|_| ArchiveError::Storage)?;
                         }
-                        "archive-3" => std::future::pending::<()>().await,
+                        ("mixed", "archive-3") => std::future::pending::<()>().await,
                         _ => (),
                     }
                 }
@@ -98,11 +102,11 @@ impl CompactionStorage {
             });
             let timeout = worker::Delay::from(std::time::Duration::from_secs(10));
             match select(write, timeout).await {
-                Either::Left((result, _)) => result.ok()?,
-                Either::Right(_) => return None,
+                Either::Left((result, _)) => result.map_err(upload_error)?,
+                Either::Right(_) => return Err(UploadFailure::Timeout),
             }
         };
-        Some(VerifiedCandidate(ColdTicketDocument {
+        Ok(VerifiedCandidate(ColdTicketDocument {
             task_id: candidate.task_id,
             node_version: candidate.node_version,
             completed_at: candidate.completed_at,
@@ -110,6 +114,17 @@ impl CompactionStorage {
             key_version: verified.reference().key_version,
             original_digest: candidate.original_digest,
         }))
+    }
+}
+
+fn upload_error(error: ArchiveError) -> UploadFailure {
+    match error {
+        ArchiveError::Integrity => UploadFailure::Integrity,
+        ArchiveError::Missing => UploadFailure::Missing,
+        ArchiveError::Storage => UploadFailure::Storage,
+        ArchiveError::Entropy | ArchiveError::Invalid | ArchiveError::MissingKey => {
+            UploadFailure::Local
+        }
     }
 }
 
@@ -167,7 +182,21 @@ pub(super) async fn read(env: &Env, project: &str, pointer: &ColdTicketDocument)
 
 #[cfg(test)]
 mod tests {
-    use super::compaction_version;
+    use super::{ArchiveError, UploadFailure, compaction_version, upload_error};
+
+    #[test]
+    fn rejected_uploads_map_to_durable_outcomes() {
+        for (error, failure) in [
+            (ArchiveError::Integrity, UploadFailure::Integrity),
+            (ArchiveError::Missing, UploadFailure::Missing),
+            (ArchiveError::Storage, UploadFailure::Storage),
+            (ArchiveError::Entropy, UploadFailure::Local),
+            (ArchiveError::Invalid, UploadFailure::Local),
+            (ArchiveError::MissingKey, UploadFailure::Local),
+        ] {
+            assert_eq!(upload_error(error), failure);
+        }
+    }
 
     #[test]
     fn compaction_requires_exact_opt_in_and_a_version() {
