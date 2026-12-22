@@ -41,7 +41,19 @@ def exercise(origin, signer):
     send("PATCH", "/nodes/other", {"expected_version": 1, "title": "Edited fixture"})
     other_route = "/tasks/other/ci/requests"
     send("POST", other_route, {**selection, "operation_key": "other"}, expect=409)
-    send("POST", other_route, {**selection, "revision": 2, "operation_key": "other"})
+    closing = {**selection, "revision": 2, "operation_key": "other"}
+    lease = send("POST", "/tasks/other/claim", {"lease_seconds": 120})
+    closing["revision"] = lease["revision"]
+    historical = send("POST", other_route, closing)
+    historical_detail = other_route + "/" + historical["request_id"]
+    historical_attempts = historical_detail + "/attempts"
+    send("POST", historical_attempts, {"run_id": "closing", "check_id": "first", "attempt": 1})
+    send("POST", "/tasks/other/complete", {"token": lease["token"]})
+    send("POST", other_route, {**closing, "operation_key": "closed"}, expect=409)
+    send("POST", historical_attempts + "/closing", {"state": "leased", "generation": 1}, expect=409)
+    send("POST", historical_attempts + "/closing", {"state": "cancelled", "generation": 0})
+    assert send("GET", historical_detail) == historical
+    assert send("POST", other_route, closing) == historical
 
     workers = 8
     barrier = Barrier(workers)

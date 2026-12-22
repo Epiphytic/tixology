@@ -718,3 +718,85 @@ fn ci_rejects_superseded_binding_with_new_key() {
     first["operation_key"] = json!("new-key");
     host.call("POST", route, first, 409);
 }
+
+#[test]
+fn ci_rejects_new_requests_for_completed_tickets() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/closed/ci/requests";
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"closed","path":"/task/closed/","title":"Original"}),
+        201,
+    );
+    let lease = host.call(
+        "POST",
+        "/tasks/closed/claim",
+        json!({"lease_seconds":120}),
+        200,
+    );
+    host.call(
+        "POST",
+        "/tasks/closed/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let node = host.call("GET", "/nodes/closed", Value::Null, 200);
+    host.call(
+        "PATCH",
+        "/nodes/closed",
+        json!({"expected_version":node["version"],"title":"Edited"}),
+        200,
+    );
+    let selection = ci_selection(&mut host, "d", 1, "closed");
+    host.call("POST", route, selection, 409);
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["requests"],
+        json!([])
+    );
+}
+
+#[test]
+fn ci_preserves_historical_reads_after_ticket_completion() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/closing/ci/requests";
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"closing","path":"/task/closing/","title":"Fixture"}),
+        201,
+    );
+    let lease = host.call(
+        "POST",
+        "/tasks/closing/claim",
+        json!({"lease_seconds":120}),
+        200,
+    );
+    let selection = ci_selection(&mut host, "d", 1, "closing");
+    let request = host.call("POST", route, selection.clone(), 200);
+    let detail = format!("{route}/{}", request["request_id"].as_str().unwrap());
+    let attempts = format!("{detail}/attempts");
+    let queued = json!({"run_id":"queued","check_id":"test","attempt":1});
+    host.call("POST", &attempts, queued, 200);
+    host.call(
+        "POST",
+        "/tasks/closing/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let transition = format!("{attempts}/queued");
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"leased","generation":1}),
+        409,
+    );
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"cancelled","generation":0}),
+        200,
+    );
+    assert_eq!(host.call("GET", &detail, Value::Null, 200), request);
+    assert_eq!(host.call("POST", route, selection, 200), request);
+}

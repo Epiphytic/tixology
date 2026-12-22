@@ -403,10 +403,16 @@ impl Operation<'_> {
     }
 
     fn ci_work_revision(&self, task: &str) -> Result<i64, Failure> {
-        match self.effective_work_revision(task)? {
-            Some(revision) => Ok(revision),
-            None => Ok(self.load_node(task)?.version),
-        }
+        let row = self
+            .query(
+                "SELECT coalesce(work.effective_revision, node.version) AS revision
+             FROM nodes node LEFT JOIN task_work_state work ON work.task_id=node.id
+             WHERE node.id=?1 AND node.task_open=1",
+                &[json!(task)],
+            )?
+            .pop()
+            .ok_or_else(conflict)?;
+        row["revision"].as_i64().ok_or_else(Failure::internal)
     }
 
     fn require_current_ci(&self, task: &str, request: &str) -> Result<(), Failure> {
