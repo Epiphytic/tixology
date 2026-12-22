@@ -13,7 +13,7 @@ from test_codex_release_registry import SESSION, collect, finish, mark_good, rem
 from test_codex_release_stage import stage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
-from codex_release_launch import running_version
+from codex_release_launch import marketplace_guard, running_version
 
 
 class UnreviewedMarketplace(SyntheticMarketplace):
@@ -60,10 +60,14 @@ def exercise(directory):
         return reserve(fixture.home, scope=scope, codex_version=host_version, resume=resume)
 
     publish(fixture, "v1.2.3", PREVIOUS, fixture.old_files, host_version)
+    # Only the ordinary startup below should refresh the Git marketplace.
+    # Use the launcher's local checkout override for the live alias client.
+    guard, _ = marketplace_guard(fixture.home)
+    assert guard
     start = perf_counter()
     first = launch()
     elapsed = (perf_counter() - start) * 1000
-    with client(fixture, "http://127.0.0.1:1/v1", overrides=first.options) as (send, _):
+    with client(fixture, "http://127.0.0.1:1/v1", overrides=guard + first.options) as (send, _):
         old_hooks = observed(send, fixture, first)
         # Native trust is deliberately untouched. These calls model a confirmed
         # launcher verdict and session pin after the inventory check.

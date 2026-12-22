@@ -4602,7 +4602,9 @@ tx:history tx:includes tx:codexAdoptionSigningChange .
 
 tx:codexAdoptionSigningChange a tx:PullRequest ;
     rdfs:label "fix(codex): preserve local CLI signing during release adoption" ;
-    tx:number 647 ; tx:state "open" ;
+    tx:number 647 ; tx:state "merged" ;
+    tx:mergeCommit commit:3dec62a1202bb66ee5f4d8be975ae9a415544ce8 ;
+    tx:mergedAt "2026-12-22T03:24:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/647> ;
     tx:follows tx:phaseRelease1490, tx:postReleaseCodexAdoptionChange ;
     tx:affects tx:postReleaseCodexAdoption, tx:codexManagedReleaseLaunch, tx:repositoryOntologies ;
@@ -4611,3 +4613,18 @@ tx:codexAdoptionSigningChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8ce0cbccbc595cb00213a253087808996c4d56ed/.github/scripts/post_release_codex_adoption.py>,
         <https://github.com/Epiphytic/tixology/blob/8ce0cbccbc595cb00213a253087808996c4d56ed/.github/scripts/test_post_release_codex_adoption.py>,
         <https://github.com/Epiphytic/tixology/blob/8ce0cbccbc595cb00213a253087808996c4d56ed/docs/workflow/codex-plugin-release-selection.md#verify-adoption-after-stable-publication> .
+
+tx:history tx:includes tx:managedAdmissionQualificationChange .
+
+tx:managedAdmissionQualificationChange a tx:PullRequest ;
+    rdfs:label "fix(qa): qualify managed admissions and isolate the live marketplace reader" ;
+    tx:number 648 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/648> ;
+    tx:workItem "finding-128b3b6cdd111484562d2491dc863d2e3d95b7ae9ba7a556596c166eba1520aa" ;
+    tx:follows tx:phaseRelease1490, tx:managedClaimAdmissionRecoveryChange, tx:codexCurrentReleaseChange ;
+    tx:affects tx:managedClaimAdmissionRecovery, tx:codexPluginReleaseSelectionQualification, tx:codexRetainedUpgradeQualification, tx:repositoryOntologies ;
+    rdfs:comment "Correct two release checks after failures in run 50960505988. Include managed claim admission in the exact protocol list. Use the launcher's local marketplace override for the concurrent alias reader so that only ordinary startup refreshes the canonical cache. Keep the cache replacement assertion and the existing runtime behavior. Record the merge of PR 647." ;
+    tx:verification "Signed bound claims passed against default and preview native SQLite and local workerd. The registry fixture passed five times each on Codex 0.177.4, 0.178.0 and 0.179.0 in disposable homes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50960505988/attempts/1>,
+        <https://github.com/Epiphytic/tixology/blob/67848f8a1ed87f7cfab3b36dc87df99b784aa888/qa/bound_claim_next.py>,
+        <https://github.com/Epiphytic/tixology/blob/67848f8a1ed87f7cfab3b36dc87df99b784aa888/qa/codex_release_registry_native.py> .
