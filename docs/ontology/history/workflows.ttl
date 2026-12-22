@@ -701,14 +701,17 @@ tx:localSubscriptionTestPilotChange a tx:PullRequest ;
 
 tx:history tx:includes tx:modelAccessGrantsChange .
 
-tx:modelAccessGrantsChange a tx:Change ;
-    rdfs:label "Bind model access grants to claims and test standalone Rust modules remotely" ;
+tx:modelAccessGrantsChange a tx:PullRequest ;
+    tx:number 666 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/666> ;
+    rdfs:label "feat(agents): bind model access grants to claims and test Rust modules remotely" ;
     tx:workItem "AUTH-01" ;
     tx:follows tx:localSubscriptionTestPilotChange ;
     tx:affects tx:managedModelSessions, tx:modelAccessGrants, tx:devContainerWorkerBuild, tx:localSubscriptionTestPilot, tx:repositoryOntologies ;
     rdfs:comment "Keep native subscription access local. Bind renewal to the original placement and grant identity. Extend the isolated test pilot to compile a selected Rust module without sending the full checkout. Require a passing test because a nonempty test list can contain only ignored cases. Record the merge of PR 665." ;
     tx:verification "The agent-session suite passed with four new tests for binding, authority expiration, placement, capacity, renewal and revocation. The 27 Python tests passed. The local subscription preflight and remote standalone Rust policy tests took 7.975 seconds. The worker rejected failing, empty and ignored-only suites." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_subscription.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/666>,
+        <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/crates/agent-session/src/model_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/.devcontainer/tix-worker/test_subscription.py> .
