@@ -4,6 +4,7 @@
 //! accepted only after a native receipt, and only the native protocol marks a
 //! completed turn. Callers must preserve uncertainty across transport failure.
 
+mod chatgpt;
 mod claude;
 mod codex;
 mod launch;
@@ -126,6 +127,8 @@ pub struct Session {
     pending: Option<(Accepted, Budget)>,
     seen: BTreeSet<String>,
     uncertain: bool,
+    chatgpt: Option<chatgpt::ChatGpt>,
+    chatgpt_completed: bool,
 }
 
 enum Native {
@@ -137,15 +140,44 @@ enum Native {
 impl Session {
     /// Verify identity and consume a fresh home before allowing caller input.
     pub fn start(launch: &Launch) -> Result<Self> {
-        Self::start_inner(launch, None)
+        Self::start_inner(launch, None, None)
     }
 
     pub fn start_observed(launch: &Launch, observer: Observer) -> Result<Self> {
-        Self::start_inner(launch, Some(observer))
+        Self::start_inner(launch, Some(observer), None)
     }
 
-    fn start_inner(launch: &Launch, observer: Option<Observer>) -> Result<Self> {
-        let (mut command, manifests) = launch::prepare(launch)?;
+    /// Start a local ChatGPT-plan session using a caller-owned OAuth token.
+    /// A dedicated private home binds the persistent thread to the selected
+    /// account, model and checkout across app-server restarts.
+    pub fn start_chatgpt(launch: &Launch, account: &str, access_token: &str) -> Result<Self> {
+        Self::start_inner(launch, None, Some((account, access_token)))
+    }
+
+    pub fn start_chatgpt_observed(
+        launch: &Launch,
+        account: &str,
+        access_token: &str,
+        observer: Observer,
+    ) -> Result<Self> {
+        Self::start_inner(launch, Some(observer), Some((account, access_token)))
+    }
+
+    fn start_inner(
+        launch: &Launch,
+        observer: Option<Observer>,
+        credential: Option<(&str, &str)>,
+    ) -> Result<Self> {
+        let (mut command, manifests, mut chatgpt) = match credential {
+            Some((account, access_token)) => {
+                let (command, chatgpt) = chatgpt::ChatGpt::prepare(launch, account, access_token)?;
+                (command, Vec::new(), Some(chatgpt))
+            }
+            None => {
+                let (command, manifests) = launch::prepare(launch)?;
+                (command, manifests, None)
+            }
+        };
         let mut native = match launch.engine {
             Engine::OpenCode => {
                 OpenCode::command(&mut command, launch)?;
@@ -153,17 +185,24 @@ impl Session {
             }
             Engine::Claude => Native::Claude(Claude::command(&mut command, launch)?),
             Engine::Codex | Engine::Sol => {
-                Codex::command(&mut command);
+                if chatgpt.is_none() {
+                    Codex::command(&mut command);
+                }
                 Native::Codex(Codex::default())
             }
         };
         let mut wire = Wire::spawn(command, launch.engine, observer)?;
         let mut budget = Budget::new(launch.startup_timeout);
         let startup = match &mut native {
-            Native::Codex(codex) => codex.start(&mut wire, &mut budget, launch, &manifests)?,
+            Native::Codex(codex) => {
+                codex.start(&mut wire, &mut budget, launch, &manifests, chatgpt.as_ref())?
+            }
             Native::OpenCode(opencode) => opencode.start(&mut wire, &mut budget, launch)?,
             Native::Claude(claude) => claude.start(&mut wire, &mut budget, &launch.home)?,
         };
+        if let Some(chatgpt) = &mut chatgpt {
+            chatgpt.record_thread(&startup.session_id)?;
+        }
         wire.mark_ready();
         Ok(Self {
             wire,
@@ -174,6 +213,8 @@ impl Session {
             pending: None,
             seen: BTreeSet::new(),
             uncertain: false,
+            chatgpt,
+            chatgpt_completed: false,
         })
     }
 
@@ -193,12 +234,17 @@ impl Session {
         if prompt.is_empty() || prompt.len() > MAX_PROMPT || self.seen.len() >= MAX_TURNS {
             return Err(Error::InvalidLaunch);
         }
+        self.chatgpt_completed = false;
         let mut budget = Budget::new(self.turn_timeout);
         let reply = match &mut self.native {
             Native::Codex(codex) => {
-                let plugins = codex.inventory(&mut self.wire, &mut budget, &self.worktree)?;
-                if plugins != self.startup.plugins {
-                    return Err(Error::IdentityMismatch);
+                if let Some(chatgpt) = &self.chatgpt {
+                    chatgpt.begin_turn()?;
+                } else {
+                    let plugins = codex.inventory(&mut self.wire, &mut budget, &self.worktree)?;
+                    if plugins != self.startup.plugins {
+                        return Err(Error::IdentityMismatch);
+                    }
                 }
                 codex.submit(
                     &mut self.wire,
@@ -255,12 +301,31 @@ impl Session {
             Native::Claude(claude) => claude.wait(&mut self.wire, &mut budget, &accepted.turn_id),
         };
         match reply {
-            Ok(outcome) => Ok(Completed {
-                session_id: accepted.session_id.clone(),
-                turn_id: accepted.turn_id.clone(),
-                outcome,
-            }),
+            Ok(outcome) => {
+                if self
+                    .chatgpt
+                    .as_ref()
+                    .is_some_and(|chatgpt| chatgpt.finish_turn().is_err())
+                {
+                    return Err(self.poison());
+                }
+                self.chatgpt_completed =
+                    self.chatgpt.is_some() && outcome == TurnOutcome::Succeeded;
+                Ok(Completed {
+                    session_id: accepted.session_id.clone(),
+                    turn_id: accepted.turn_id.clone(),
+                    outcome,
+                })
+            }
             Err(_) => Err(self.poison()),
+        }
+    }
+
+    /// Return the assistant text of the most recent successful ChatGPT-plan turn.
+    pub fn chatgpt_output(&self) -> Option<&str> {
+        match &self.native {
+            Native::Codex(codex) if self.chatgpt_completed => Some(codex.output()),
+            _ => None,
         }
     }
 

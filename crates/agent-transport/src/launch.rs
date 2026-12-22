@@ -16,7 +16,7 @@ use crate::{Engine, Error, Launch, Result};
 const PRIVATE_DIRS: [&str; 7] = ["codex", "claude", "config", "state", "cache", "data", "tmp"];
 
 pub(crate) fn prepare(launch: &Launch) -> Result<(Command, Vec<PathBuf>)> {
-    let manifests = verify(launch)?;
+    let manifests = verify(launch, true)?;
     let executable = identity_path(&launch.executable, PathKind::Executable)?;
     let mut locked = OpenOptions::new()
         .mode(0o600)
@@ -25,12 +25,51 @@ pub(crate) fn prepare(launch: &Launch) -> Result<(Command, Vec<PathBuf>)> {
         .open(launch.home.join(".tix-native-session"))
         .map_err(|_| Error::InvalidLaunch)?;
     locked.write_all(b"1\n").map_err(|_| Error::Io)?;
+    init_home(&launch.home)?;
+    let mut command = isolated_command(executable, launch);
+    if let Some(address) = launch.loopback {
+        let origin = format!("http://{address}");
+        let proxy = "http://127.0.0.1:1";
+        command
+            .env("HTTP_PROXY", proxy)
+            .env("HTTPS_PROXY", proxy)
+            .env("ALL_PROXY", proxy)
+            .env("NO_PROXY", address.ip().to_string());
+        if launch.engine == Engine::Claude {
+            command
+                .env("ANTHROPIC_BASE_URL", origin)
+                .env("ANTHROPIC_API_KEY", "tix-loopback-fixture");
+        } else if launch.engine != Engine::OpenCode {
+            let mut config = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(launch.home.join("codex/config.toml"))
+                .map_err(|_| Error::Io)?;
+            write!(config, "model_provider = \"tix_loopback\"\n[model_providers.tix_loopback]\nname = \"Tix loopback fixture\"\nbase_url = \"{origin}/v1\"\nwire_api = \"responses\"\nrequest_max_retries = 0\nstream_max_retries = 0\n")
+                .map_err(|_| Error::Io)?;
+        }
+    }
+    Ok((command, manifests))
+}
+
+pub(super) fn init_home(home: &Path) -> Result<()> {
     for directory in PRIVATE_DIRS {
         DirBuilder::new()
             .mode(0o700)
-            .create(launch.home.join(directory))
+            .create(home.join(directory))
             .map_err(|_| Error::Io)?;
     }
+    Ok(())
+}
+
+pub(super) fn persistent_command(launch: &Launch) -> Result<Command> {
+    verify(launch, false)?;
+    let executable = identity_path(&launch.executable, PathKind::Executable)?;
+    Ok(isolated_command(executable, launch))
+}
+
+fn isolated_command(executable: PathBuf, launch: &Launch) -> Command {
     let mut command = Command::new(executable);
     command
         .env_clear()
@@ -61,33 +100,10 @@ pub(crate) fn prepare(launch: &Launch) -> Result<(Command, Vec<PathBuf>)> {
             Ok(())
         })
     };
-    if let Some(address) = launch.loopback {
-        let origin = format!("http://{address}");
-        let proxy = "http://127.0.0.1:1";
-        command
-            .env("HTTP_PROXY", proxy)
-            .env("HTTPS_PROXY", proxy)
-            .env("ALL_PROXY", proxy)
-            .env("NO_PROXY", address.ip().to_string());
-        if launch.engine == Engine::Claude {
-            command
-                .env("ANTHROPIC_BASE_URL", origin)
-                .env("ANTHROPIC_API_KEY", "tix-loopback-fixture");
-        } else if launch.engine != Engine::OpenCode {
-            let mut config = OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .mode(0o600)
-                .open(launch.home.join("codex/config.toml"))
-                .map_err(|_| Error::Io)?;
-            write!(config, "model_provider = \"tix_loopback\"\n[model_providers.tix_loopback]\nname = \"Tix loopback fixture\"\nbase_url = \"{origin}/v1\"\nwire_api = \"responses\"\nrequest_max_retries = 0\nstream_max_retries = 0\n")
-                .map_err(|_| Error::Io)?;
-        }
-    }
-    Ok((command, manifests))
+    command
 }
 
-fn verify(launch: &Launch) -> Result<Vec<PathBuf>> {
+fn verify(launch: &Launch, fresh: bool) -> Result<Vec<PathBuf>> {
     if launch.engine == Engine::OpenCode
         && (launch.loopback.is_none() || !launch.plugins.is_empty())
     {
@@ -117,10 +133,11 @@ fn verify(launch: &Launch) -> Result<Vec<PathBuf>> {
     let metadata = fs::metadata(&home).map_err(|_| Error::InvalidLaunch)?;
     if metadata.uid() != uid()
         || metadata.mode() & 0o7777 != 0o700
-        || fs::read_dir(&home)
-            .map_err(|_| Error::InvalidLaunch)?
-            .next()
-            .is_some()
+        || (fresh
+            && fs::read_dir(&home)
+                .map_err(|_| Error::InvalidLaunch)?
+                .next()
+                .is_some())
     {
         return Err(Error::InvalidLaunch);
     }
