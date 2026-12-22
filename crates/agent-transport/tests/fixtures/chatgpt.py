@@ -28,6 +28,7 @@ assert all(token not in arg for arg in args)
 assert "OPENAI_API_KEY" not in os.environ and "CODEX_API_KEY" not in os.environ
 resume = token == "synthetic-plan-renewed"
 assert resume or token == "synthetic-plan-first"
+turn_count = 0
 for line in sys.stdin:
     request = json.loads(line)
     method = request["method"]
@@ -46,12 +47,19 @@ for line in sys.stdin:
                   "sandbox":{"type":"readOnly","networkAccess":False}}
     elif method == "turn/start":
         assert params["threadId"] == "thread-chatgpt"
+        turn_count += 1
+        turn_id = "turn-chatgpt" if turn_count == 1 else f"turn-chatgpt-{turn_count}"
         print(json.dumps({"method":"item/agentMessage/delta","params":{
-            "threadId":"thread-chatgpt","turnId":"turn-chatgpt","delta":"Synthetic answer."}}), flush=True)
-        result = {"turn":{"id":"turn-chatgpt","status":"inProgress"}}
+            "threadId":"thread-chatgpt","turnId":turn_id,"delta":"Synthetic answer."}}), flush=True)
+        result = {"turn":{"id":turn_id,"status":"inProgress"}}
     else:
         raise AssertionError(method)
     print(json.dumps({"id":request["id"],"result":result}), flush=True)
     if method == "turn/start":
+        if Path("fixture-mode").read_text() == "many-deltas" and turn_count == 1:
+            delta = json.dumps({"method":"item/agentMessage/delta","params":{
+                "threadId":"thread-chatgpt","turnId":turn_id,"delta":"x"}})
+            for _ in range(4200):
+                print(delta, flush=True)
         print(json.dumps({"method":"turn/completed","params":{"threadId":"thread-chatgpt","turn":{
-            "id":"turn-chatgpt","status":"failed" if resume else "completed"}}}), flush=True)
+            "id":turn_id,"status":"failed" if resume else "completed"}}}), flush=True)

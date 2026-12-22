@@ -235,7 +235,11 @@ impl Session {
             return Err(Error::InvalidLaunch);
         }
         self.chatgpt_completed = false;
-        let mut budget = Budget::new(self.turn_timeout);
+        let mut budget = if self.chatgpt.is_some() {
+            Budget::chatgpt_turn(self.turn_timeout)
+        } else {
+            Budget::new(self.turn_timeout)
+        };
         let reply = match &mut self.native {
             Native::Codex(codex) => {
                 if let Some(chatgpt) = &self.chatgpt {

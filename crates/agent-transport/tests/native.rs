@@ -545,6 +545,35 @@ fn chatgpt_plan_pins_provider_and_resumes_only_the_selected_account() {
 }
 
 #[test]
+fn chatgpt_plan_completes_many_small_deltas_and_accepts_another_turn() {
+    let mut fixture = Fixture::new(Engine::Codex, "many-deltas");
+    fixture.launch.plugins.clear();
+    fs::write(
+        &fixture.launch.executable,
+        include_str!("fixtures/chatgpt.py"),
+    )
+    .unwrap();
+
+    let mut session =
+        Session::start_chatgpt(&fixture.launch, "account-a", "synthetic-plan-first").unwrap();
+    let accepted = session.submit("long streamed answer").unwrap();
+    assert_eq!(
+        session.wait(&accepted).unwrap().outcome,
+        TurnOutcome::Succeeded
+    );
+    let output = format!("Synthetic answer.{}", "x".repeat(4200));
+    assert_eq!(session.chatgpt_output(), Some(output.as_str()));
+
+    let accepted = session.submit("another turn").unwrap();
+    assert_eq!(
+        session.wait(&accepted).unwrap().outcome,
+        TurnOutcome::Succeeded
+    );
+    assert_eq!(session.chatgpt_output(), Some("Synthetic answer."));
+    session.drain().unwrap();
+}
+
+#[test]
 fn chatgpt_plan_does_not_accept_a_fallback_or_replay_an_outstanding_turn() {
     let mut fallback = Fixture::new(Engine::Codex, "fallback");
     fallback.launch.plugins.clear();
