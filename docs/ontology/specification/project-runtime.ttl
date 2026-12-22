@@ -1178,6 +1178,7 @@ tx:staticHostQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#recorded-dev-run> .
 
 tx:ticketArchivePreview a tx:Capability ;
+    rdfs:comment "With known access coverage ending after completion, the default preview excludes the ticket exactly eight hours after coverage ends. One second later it can become a candidate while tickets with unknown access remain excluded." ;
     rdfs:comment "Preview approval alone grants no eviction permission. A new preview generation invalidates the separate compaction approval." ;
     rdfs:seeAlso tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
@@ -1315,6 +1316,7 @@ tx:ticketArchiveExactConsumers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
 
 tx:ticketArchiveCompaction a tx:Capability ;
+    rdfs:comment "A reservation belongs to one completion time. Reopening the ticket or completing it again at a later time invalidates the old reservation even if the document and revision stay unchanged. Changing the completion time on the old locator also returns 409. A fresh reservation can commit after eligibility returns." ;
     rdfs:seeAlso tx:ticketArchiveQuarantine ;
     rdfs:comment "Configured policy status reports authorized for current signed policy eligibility, breaker_until for project backoff and last_report counts for upload failures, quarantines, skips and local errors. Runtime configuration remains a separate condition." ;
     rdfs:seeAlso tx:ticketArchiveRestore ;
