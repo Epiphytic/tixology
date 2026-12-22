@@ -56,6 +56,10 @@ struct Host {
 
 impl Host {
     fn new() -> (Self, Value) {
+        Self::with_migrations(MIGRATIONS)
+    }
+
+    fn with_migrations(migrations: &[&str]) -> (Self, Value) {
         let mut host = Self {
             conn: Connection::open_in_memory().unwrap(),
             now: NOW,
@@ -64,7 +68,7 @@ impl Host {
         host.conn
             .execute_batch("PRAGMA foreign_keys = ON;")
             .unwrap();
-        for migration in MIGRATIONS {
+        for migration in migrations {
             host.conn.execute_batch(migration).unwrap();
         }
         host.call("POST", "/bootstrap", json!({"recipient":OPERATOR}), 201);
@@ -493,4 +497,306 @@ fn task_status_projects_only_the_unexpired_active_claim() {
         host.call("GET", "/tasks/task/status", Value::Null, 200),
         json!({"id":"task","path":"/task/task/","status":"open"})
     );
+}
+
+#[test]
+fn ci_request_freezes_approved_checks_and_replays() {
+    let (migration, previous) = MIGRATIONS.split_last().unwrap();
+    let (mut host, _) = Host::with_migrations(previous);
+    let revision_route = "/tasks/task/revision/1";
+    let revision = host.call("GET", revision_route, Value::Null, 200);
+    host.conn.execute_batch(migration).unwrap();
+    let hash = "a".repeat(40);
+    let plan = json!({
+        "repository":"synthetic/repository", "head":hash, "tree":hash,
+        "policy_sha256":"b".repeat(64), "execution_sha256":"c".repeat(64),
+        "checks":[{"check_id":"test","version":"1","kind":"command","argv":["test"]}]
+    });
+    let approved = host.call("POST", "/ci/plans", plan, 200);
+    let input = json!({"revision":1,"plan_sha256":approved["plan_sha256"],"check_ids":["test"]});
+    let route = "/tasks/task/ci/requests";
+    let mut invalid = input.clone();
+    for checks in [json!([]), json!(["test", "test"]), json!(["unknown"])] {
+        invalid["check_ids"] = checks;
+        host.call("POST", route, invalid.clone(), 400);
+    }
+    let request = host.call("POST", route, input.clone(), 200);
+    assert_eq!(request["checks"][0]["check_id"], "test");
+    assert_eq!(request["state"], "ready_for_ci");
+    assert_eq!(host.call("POST", route, input, 200), request);
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["requests"][0],
+        request
+    );
+    let detail = format!("{route}/{}", request["request_id"].as_str().unwrap());
+    assert_eq!(host.call("GET", &detail, Value::Null, 200), request);
+    host.call("POST", &format!("{detail}/runs"), json!({}), 503);
+    assert_eq!(host.call("GET", revision_route, Value::Null, 200), revision);
+}
+
+#[test]
+fn ci_attempts_replay_and_fence_stale_transitions() {
+    let (mut host, _) = Host::new();
+    let approved = host.call(
+        "POST",
+        "/ci/plans",
+        json!({
+            "repository":"synthetic/repository","head":"a".repeat(40),"tree":"b".repeat(40),
+            "policy_sha256":"c".repeat(64), "execution_sha256":"d".repeat(64),
+            "checks":[{"check_id":"test","version":"1","kind":"command","argv":["test"]}]
+        }),
+        200,
+    );
+    let route = "/tasks/task/ci/requests";
+    let request = host.call(
+        "POST",
+        route,
+        json!({"revision":1,"plan_sha256":approved["plan_sha256"],"check_ids":["test"]}),
+        200,
+    );
+    let attempts = format!(
+        "{route}/{}/attempts",
+        request["request_id"].as_str().unwrap()
+    );
+    let first = json!({"run_id":"first","check_id":"test","attempt":1});
+    let second = json!({"run_id":"second","check_id":"test","attempt":2});
+    assert_eq!(
+        host.call("POST", &attempts, first.clone(), 200)["state"],
+        "queued"
+    );
+    host.call("POST", &attempts, second.clone(), 409);
+    let transition = format!("{attempts}/first");
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"running","generation":1}),
+        409,
+    );
+    let leased = json!({"state":"leased","generation":1});
+    let receipt = host.call("POST", &transition, leased.clone(), 200);
+    assert_eq!(host.call("POST", &transition, leased, 200), receipt);
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"running","generation":2}),
+        409,
+    );
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"running","generation":1}),
+        200,
+    );
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"timeout","generation":1}),
+        200,
+    );
+    host.call("POST", &attempts, second, 200);
+    assert_eq!(host.call("POST", &attempts, first, 200)["state"], "queued");
+    let page = host.call("GET", &format!("{attempts}?limit=1"), Value::Null, 200);
+    assert_eq!(page["attempts"][0]["state"], "timeout");
+    let cursor = page["next_cursor"].as_i64().unwrap();
+    let page = host.call(
+        "GET",
+        &format!("{attempts}?after={cursor}&limit=1"),
+        Value::Null,
+        200,
+    );
+    assert_eq!(page["attempts"][0]["run_id"], "second");
+    assert!(page["next_cursor"].is_null());
+    let completed_run = format!(
+        "{route}/{}/runs/first",
+        request["request_id"].as_str().unwrap()
+    );
+    host.call("GET", &completed_run, Value::Null, 404);
+    let examples: Value =
+        serde_json::from_str(include_str!("../../../docs/checks/examples.json")).unwrap();
+    let envelope = &examples["envelopes"][0];
+    assert!(envelope.is_object());
+    host.conn
+        .execute(
+            "INSERT INTO ticket_ci_receipts(run_id,envelope,archive_name,archive_sha256)
+         VALUES ('first',?1,'fixture.json',?2)",
+            [envelope.to_string(), "a".repeat(64)],
+        )
+        .unwrap();
+    assert_eq!(
+        host.call("GET", &completed_run, Value::Null, 200)["envelope"],
+        *envelope
+    );
+    assert!(
+        host.conn
+            .execute("UPDATE ticket_ci_receipts SET archive_name='altered'", [])
+            .is_err()
+    );
+    assert!(
+        host.conn
+            .execute("DELETE FROM ticket_ci_receipts", [])
+            .is_err()
+    );
+}
+
+fn ci_selection(host: &mut Host, execution: &str, revision: i32, key: &str) -> Value {
+    let plan = host.call(
+        "POST",
+        "/ci/plans",
+        json!({
+            "repository":"synthetic/repository","head":"a".repeat(40),"tree":"b".repeat(40),
+            "policy_sha256":"c".repeat(64),"execution_sha256":execution.repeat(64),
+            "checks":[{"check_id":"test","version":"1","kind":"command","argv":["test"]}]
+        }),
+        200,
+    );
+    json!({"revision":revision,"plan_sha256":plan["plan_sha256"],"check_ids":["test"],"operation_key":key})
+}
+
+#[test]
+fn ci_rejects_stale_revision_on_unclaimed_ticket() {
+    let (mut host, _) = Host::new();
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"unclaimed","path":"/task/unclaimed/","title":"Original"}),
+        201,
+    );
+    host.call(
+        "PATCH",
+        "/nodes/unclaimed",
+        json!({"expected_version":1,"title":"Edited"}),
+        200,
+    );
+    let route = "/tasks/unclaimed/ci/requests";
+    let stale = ci_selection(&mut host, "d", 1, "stale");
+    host.call("POST", route, stale, 409);
+    let current = ci_selection(&mut host, "d", 2, "current");
+    host.call("POST", route, current, 200);
+}
+
+#[test]
+fn ci_allows_stale_attempt_to_end_with_current_generation() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/task/ci/requests";
+    let first = ci_selection(&mut host, "d", 1, "first");
+    let request = host.call("POST", route, first, 200);
+    let attempts = format!(
+        "{route}/{}/attempts",
+        request["request_id"].as_str().unwrap()
+    );
+    let run = format!("{attempts}/superseded");
+    host.call(
+        "POST",
+        &attempts,
+        json!({"run_id":"superseded","check_id":"test","attempt":1}),
+        200,
+    );
+    host.call("POST", &run, json!({"state":"leased","generation":1}), 200);
+    let second = ci_selection(&mut host, "e", 1, "second");
+    host.call("POST", route, second, 200);
+    host.call("POST", &run, json!({"state":"running","generation":1}), 409);
+    host.call(
+        "POST",
+        &run,
+        json!({"state":"cancelled","generation":2}),
+        409,
+    );
+    let end = json!({"state":"cancelled","generation":1});
+    let cancelled = host.call("POST", &run, end.clone(), 200);
+    assert_eq!(host.call("POST", &run, end, 200), cancelled);
+}
+
+#[test]
+fn ci_rejects_superseded_binding_with_new_key() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/task/ci/requests";
+    let mut first = ci_selection(&mut host, "d", 1, "first");
+    let request = host.call("POST", route, first.clone(), 200);
+    let second = ci_selection(&mut host, "e", 1, "second");
+    host.call("POST", route, second, 200);
+    assert_eq!(host.call("POST", route, first.clone(), 200), request);
+    first["operation_key"] = json!("new-key");
+    host.call("POST", route, first, 409);
+}
+
+#[test]
+fn ci_rejects_new_requests_for_completed_tickets() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/closed/ci/requests";
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"closed","path":"/task/closed/","title":"Original"}),
+        201,
+    );
+    let lease = host.call(
+        "POST",
+        "/tasks/closed/claim",
+        json!({"lease_seconds":120}),
+        200,
+    );
+    host.call(
+        "POST",
+        "/tasks/closed/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let node = host.call("GET", "/nodes/closed", Value::Null, 200);
+    host.call(
+        "PATCH",
+        "/nodes/closed",
+        json!({"expected_version":node["version"],"title":"Edited"}),
+        200,
+    );
+    let selection = ci_selection(&mut host, "d", 1, "closed");
+    host.call("POST", route, selection, 409);
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["requests"],
+        json!([])
+    );
+}
+
+#[test]
+fn ci_preserves_historical_reads_after_ticket_completion() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/closing/ci/requests";
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"closing","path":"/task/closing/","title":"Fixture"}),
+        201,
+    );
+    let lease = host.call(
+        "POST",
+        "/tasks/closing/claim",
+        json!({"lease_seconds":120}),
+        200,
+    );
+    let selection = ci_selection(&mut host, "d", 1, "closing");
+    let request = host.call("POST", route, selection.clone(), 200);
+    let detail = format!("{route}/{}", request["request_id"].as_str().unwrap());
+    let attempts = format!("{detail}/attempts");
+    let queued = json!({"run_id":"queued","check_id":"test","attempt":1});
+    host.call("POST", &attempts, queued, 200);
+    host.call(
+        "POST",
+        "/tasks/closing/complete",
+        json!({"token":lease["token"]}),
+        200,
+    );
+    let transition = format!("{attempts}/queued");
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"leased","generation":1}),
+        409,
+    );
+    host.call(
+        "POST",
+        &transition,
+        json!({"state":"cancelled","generation":0}),
+        200,
+    );
+    assert_eq!(host.call("GET", &detail, Value::Null, 200), request);
+    assert_eq!(host.call("POST", route, selection, 200), request);
 }

@@ -36,6 +36,7 @@ pub mod graph_solvability;
 mod history;
 mod imports;
 mod knowledge_memory;
+mod ticket_ci;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 mod knowledge_policy;
 mod managed_commands;
@@ -328,6 +329,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0142_ticket_archive_restore_receipts.sql"),
     include_str!("../../../migrations/0143_ticket_archive_quarantine.sql"),
     include_str!("../../../migrations/0144_retained_review_disposition.sql"),
+    include_str!("../../../migrations/0145_ticket_ci.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -933,6 +935,14 @@ fn dispatch_route(
                 "designate" | "withdraw" | "block" | "unblock" | "checkout" | "renew" | "release",
             ],
         ) => false,
+        ("POST", ["ci", "plans"]) if req.route == path => {
+            return operation
+                .approve_ci_plan()
+                .map(|body| Reply { status: 200, body });
+        }
+        (_, ["tasks", id, "ci", rest @ ..]) => {
+            return operation.ticket_ci(id, rest, req.route == path);
+        }
         ("GET", ["tasks", id, "actions"]) => {
             return operation
                 .list_actions(id)

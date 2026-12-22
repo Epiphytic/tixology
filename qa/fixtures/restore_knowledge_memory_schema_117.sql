@@ -1,4 +1,12 @@
--- Undo migrations 128 through 144 before replaying the older schema.
+-- Undo migrations 128 through 145 before replaying the older schema.
+DROP TRIGGER IF EXISTS ticket_ci_receipt_no_delete;
+DROP TRIGGER IF EXISTS ticket_ci_receipt_no_update;
+DROP TABLE IF EXISTS ticket_ci_receipts;
+DROP TABLE IF EXISTS ticket_ci_run_transitions;
+DROP TABLE IF EXISTS ticket_ci_runs;
+DROP TABLE IF EXISTS ticket_ci_request_keys;
+DROP TABLE IF EXISTS ticket_ci_requests;
+DROP TABLE IF EXISTS ticket_ci_plans;
 DROP TABLE IF EXISTS ticket_archive_restore_receipts;
 DROP TRIGGER IF EXISTS task_retained_review_resolution_change;
 DROP TRIGGER IF EXISTS task_retained_review_replacement_completion;
