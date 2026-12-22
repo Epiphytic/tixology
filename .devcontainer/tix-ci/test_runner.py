@@ -50,12 +50,24 @@ class Runner(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 runner.prepare(self.root,self.args[1],dict(self.binding,request_check=projection))
 
+    def test_empty_cwd(self):
+        (self.root/"empty").mkdir()
+        self.spec["checks"][0]["cwd"]="empty"
+        files, digest = runner.lock.render(self.root,self.spec)
+        bundle = self.root/"empty-profile"
+        runner.lock.publish(bundle,files)
+        doc = json.loads(files["ci.lock.json"])
+        binding = dict(self.binding,approval=digest,execution_sha256=doc["plan_sha256"])
+        with self.assertRaises(ValueError):
+            runner.prepare(self.root,bundle,binding)
+
     def test_create(self):
         plan, _ = runner.prepare(*self.args)
         args = runner.create_args(plan, "b"*64)
         for option in ("--init", "--http-proxy=false", "--read-only", "--network=none", "--pull=never", "--cap-drop=ALL",
                        "--security-opt=no-new-privileges", "--user=1001:1001", "--log-driver=none"):
             self.assertIn(option, args)
+        self.assertTrue(any(arg.startswith("--tmpfs=/workspace:") and "size=" in arg for arg in args))
         self.assertNotIn("--privileged", args)
         self.assertFalse(any(arg.startswith("--mount") for arg in args))
 
@@ -112,6 +124,11 @@ class Runner(unittest.TestCase):
         other["Config"]["Labels"]["tix.ci.run"] = plan["run"]
         control.return_value = json.dumps([other])
         runner.recover(plan["run"], "e"*64, "d"*64)
+        self.assertEqual(control.call_args.args, ("rm","--force","--time=0","--volumes","d"*64))
+
+        other["Name"] = "tix-ci-" + "d"*32
+        control.return_value = json.dumps([other])
+        runner.recover(plan["run"],"e"*64,other["Name"])
         self.assertEqual(control.call_args.args, ("rm","--force","--time=0","--volumes","d"*64))
 
     @patch("runner.control")

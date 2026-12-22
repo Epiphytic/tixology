@@ -43,7 +43,7 @@ creation and its ID before start. On interruption, wait for the runtime to
 finish any pending create and call recover() with the last recorded tuple.
 Retain records on runtime errors. Never retry a live assignment.
 
-Only declared files and fixtures enter the anonymous workspace. Version 1
+Only declared files and fixtures enter the 2 GiB tmpfs workspace. Version 1
 supports tools qualified for the pinned image and cooperative reproducible
 builds using SOURCE_DATE_EPOCH and fixed seeds. It cannot virtualize arbitrary
 clock reads or entropy. Reject checks requiring those guarantees. The output

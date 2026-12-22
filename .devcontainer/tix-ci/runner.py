@@ -43,6 +43,8 @@ def prepare(root, bundle, binding):
     require(binding["request_check"] == dict(kind="command", check_id=check["check_id"],
                                              version=check["version"], argv=check["argv"]))
     require(type(binding["remaining"]) is int and check["timeout"] + 10 <= binding["remaining"])
+    require(check["cwd"] == "." or any(name.startswith(check["cwd"]+"/")
+                                      for name in plan["inputs"] | plan["fixtures"]))
     snapshot = io.BytesIO()
     with tarfile.open(fileobj=snapshot, mode="w") as tar:
         for name, meta in sorted((plan["inputs"] | plan["fixtures"]).items()):
@@ -80,7 +82,7 @@ sys.exit(code)
                CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1", CARGO_INCREMENTAL="0")
     return ["create", "-i", "--init", "--http-proxy=false", "--network=none", "--read-only", "--pull=never",
             "--log-driver=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-            "--user=1001:1001", "--workdir=/workspace", "--volume=/workspace",
+            "--user=1001:1001", "--workdir=/workspace", "--tmpfs=/workspace:rw,exec,nosuid,nodev,size=2048m,mode=1777",
             "--hostname=tix-ci", "--platform="+plan["platform"], "--entrypoint=/bin/sh",
             "--label=tix.ci.run="+plan["run"], "--timeout="+str(plan["timeout"]),
             "--cpus="+str(policy["cpus"]), "--memory="+str(policy["memory_mib"])+"m",
