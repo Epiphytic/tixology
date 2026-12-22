@@ -3615,11 +3615,12 @@ tx:retainedReviewDispositionChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/644> ;
     tx:workItem "retained-review-disposition" ;
     tx:follows tx:retainedReviewClaimsEvidenceChange, tx:taskResolutionHistoryChange ;
-    tx:affects tx:ordinaryDetachedWorkerHandoff, tx:retainedReviewDisposition, tx:taskResolutionHistory, tx:phaseAcceptanceGates, tx:workflowPhaseIntake, tx:workflowStagedSuggestionSelection, tx:claimExecutionBrief, tx:scopedGraphDependencies, tx:queue, tx:migrations, tx:repositoryOntologies ;
-    rdfs:comment "Add CLI hold recovery and independently authorized retirement with receipt readback. Migration 0144 tracks replacement authority for ordinary dependencies. Preserve successful integration requirements and direct completion requirements for workflow phase evidence and staged follow-up intake. Reconcile PR 643." ;
-    tx:verification "Signed native SQLite and local workerd tests covered hold recovery, replay, replacement authority loss and Git-only retirement. The domain suite passed 118 with four ignored, including a strict workflow phase regression. The targeted staged intake test with workflow-role-preview passed. Six CLI tests, 16 schema replay checks and Clippy passed." ;
+    tx:affects tx:ordinaryDetachedWorkerHandoff, tx:retainedReviewDisposition, tx:taskResolutionHistory, tx:phaseAcceptanceGates, tx:workflowPhaseIntake, tx:workflowStagedSuggestionSelection, tx:claimExecutionBrief, tx:scopedGraphDependencies, tx:scopedTicketList, tx:queue, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add CLI hold recovery and independently authorized retirement with receipt readback. Migration 0144 tracks replacement authority for ordinary dependencies. Apply the same check to unpinned list status and blocker filtering. Preserve successful integration requirements and direct completion requirements for workflow phase evidence and staged follow-up intake. Reconcile PR 643." ;
+    tx:verification "Signed native SQLite and local workerd tests covered hold recovery, replay, replacement authority loss and Git-only retirement. The domain suite passed 118 with four ignored, including a strict workflow phase regression. Before the list update, workflow-role-preview passed 176 with five ignored. Signed SQLite and workerd checks verified unpinned list and blocker results before and after replacement completion was removed. Six CLI tests, 16 schema replay checks and Clippy passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/proposals/staged_follow_up/intake.rs>,
-        <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/qa/detached_review_disposition.py>,
+        <https://github.com/Epiphytic/tixology/blob/596a410848fe5592b13dd8f651bf6e7e3d4814ae/crates/domain/src/ticket_list.sql>,
+        <https://github.com/Epiphytic/tixology/blob/596a410848fe5592b13dd8f651bf6e7e3d4814ae/qa/detached_review_disposition.py>,
         <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/cli/src/detached_review_cli/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/workflow_events.rs> .
 
