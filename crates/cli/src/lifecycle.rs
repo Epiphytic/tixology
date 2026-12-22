@@ -188,20 +188,20 @@ impl Worktree {
 
     fn remove_registration(&self) -> Result<()> {
         let path = &self.registration;
-        // Retain the lock file so that waiting enrollment attempts always
-        // synchronize on the same inode.
-        for entry in [
-            path,
-            &path.with_extension("pending.json"),
-            &path.with_extension("provision.env"),
-        ] {
-            match fs::remove_file(entry) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(failure(error)),
-            }
-        }
-        Ok(())
+        // Retain the lock file so that enrollment attempts share one inode.
+        let remove = |entry: &Path| match fs::remove_file(entry) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(failure(error)),
+        };
+        let directory = fs::File::open(path.parent().unwrap()).map_err(failure)?;
+        remove(&path.with_extension("pending.json"))?;
+        remove(&path.with_extension("provision.env"))?;
+        // Keep the completed binding until removal of the recovery files is
+        // durable. A retry can then distinguish cleanup from enrollment.
+        directory.sync_all().map_err(failure)?;
+        remove(path)?;
+        directory.sync_all().map_err(failure)
     }
 }
 fn mount_root(path: &Path) -> Result<Option<PathBuf>> {
@@ -1300,6 +1300,64 @@ mod worktree_tests {
         assert!(!registration.exists());
         assert!(!journal.exists());
         assert!(registration.with_extension("json.lock").exists());
+    }
+
+    #[test]
+    fn failed_registration_unlink_keeps_active_binding_for_retry() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let profile = format!("tree-{:024x}", 1);
+        let public = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+        let registration = worktree.registration.clone();
+        crate::scope_config::Binding {
+            origin: "http://127.0.0.1".into(),
+            project: "test".into(),
+            profile: profile.clone(),
+            public_key: public.clone(),
+            checkout_root: None,
+        }
+        .write(&registration)
+        .unwrap();
+        let journal = registration.with_extension("provision.env");
+        let journal_bytes = format!("PROFILE='{profile}'\n");
+        fs::write(&journal, &journal_bytes).unwrap();
+        let mut inventory = Inventory::default();
+        inventory
+            .workers
+            .insert(profile, test_worker(&public, Some(worktree)));
+
+        let removed = sweep(
+            &mut inventory,
+            LAUNCH_WINDOW + 1,
+            |_| unreachable!(),
+            |_, _| {
+                fs::remove_file(&journal).unwrap();
+                fs::create_dir(&journal).unwrap();
+                Ok(())
+            },
+        );
+        assert_eq!(removed, 0);
+        assert!(
+            registration.is_file(),
+            "keep the binding for the next sweep"
+        );
+        assert_eq!(inventory.workers.len(), 1);
+
+        fs::remove_dir(&journal).unwrap();
+        fs::write(&journal, &journal_bytes).unwrap();
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                LAUNCH_WINDOW + 2,
+                |_| unreachable!(),
+                |_, _| Ok(())
+            ),
+            1
+        );
+        assert!(inventory.workers.is_empty());
+        assert!(!registration.exists());
+        assert!(!journal.exists());
     }
 
     #[test]

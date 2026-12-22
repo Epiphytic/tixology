@@ -406,7 +406,14 @@ authority outside a signing session with `tix authority status --origin "$origin
 
 Run `tix credentials cleanup-status` from an operator shell outside
 `tix session run` to inspect local cleanup failures. Resolve the reported
-cause before using `tix credentials gc`. Inside a signing session, GC
+cause before using `tix credentials gc`. Use `tix credentials gc --dry-run`
+to count cleanup candidates from the public inventory.
+Cleanup keeps the key and records for an incomplete worktree enrollment,
+even if the checkout has disappeared. These records have no automatic
+expiry. Review the pending binding and provisioning record before you
+reconcile the enrollment.
+
+Inside a signing session, GC
 returns success for compatibility with existing hooks. Check `.skipped`
 and follow `.next_action` before counting a cleanup as performed.
 Do not delete a replacement
