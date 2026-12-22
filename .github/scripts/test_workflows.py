@@ -524,7 +524,7 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertLess(commands.index('export PATH="$scratch/python/bin:$PATH"'),
                         commands.index("qa/test_assignment_upgrade.py"))
         self.assert_native_assignment_invocation(commands)
-        self.assertEqual(native["strategy"]["matrix"]["codex"], ["0.177.4", "0.178.0"])
+        self.assertEqual(native["strategy"]["matrix"]["codex"], ["0.177.4", "0.178.0", "0.179.0"])
         self.assertIn('@openai/codex@${{ matrix.codex }}', commands)
         self.assertIn("'codex-cli ${{ matrix.codex }}'", commands)
         self.assertIn("qa/codex_release_launch_native.py", commands)

@@ -41,7 +41,7 @@ def bundle(tag, commit, target):
     version(plugin["version"])
     manifest = {
         "format": 1, "tag": tag, "commit": commit, "plugin_version": plugin["version"],
-        "codex_versions": ["0.177.1", "0.177.4", "0.178.0"],
+        "codex_versions": ["0.177.1", "0.177.4", "0.178.0", "0.179.0"],
         "files": {name: {"sha256": digest(data), "mode": modes[name]} for name, data in contents.items()},
     }
     with ZipFile(target, "x") as archive:
