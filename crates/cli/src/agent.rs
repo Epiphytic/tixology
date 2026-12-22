@@ -746,13 +746,14 @@ pub(crate) fn dispatch(
             lease_seconds,
             turn_binding,
             capabilities: _,
+            admission_operation,
             linked_intake,
             execution_brief,
             worker,
             ..
         } => {
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
-                if worker.options().is_some() {
+                if admission_operation.is_some() || worker.options().is_some() {
                     return Err(input_error(
                         "worker selection cannot change an existing turn binding",
                     ));
@@ -805,9 +806,25 @@ pub(crate) fn dispatch(
             let brief = execution_brief && supported.brief;
             let linked = !brief && (linked_intake || execution_brief) && supported.linked;
             let binding = c.binding_owner(turn_binding)?;
+            let route = match admission_operation {
+                Some(operation) => {
+                    let valid = operation.split_once('-').is_some_and(|(expiry, nonce)| {
+                        expiry.len() <= 19
+                            && expiry.parse::<u64>().is_ok()
+                            && nonce.len() == 32
+                            && nonce
+                                .bytes()
+                                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                    });
+                    if !valid {
+                        return Err(input_error("invalid admission operation"));
+                    }
+                    format!("/tasks/claim-admission/{operation}/acquire")
+                }
+                None => "/tasks/claim-next".into(),
+            };
             let mut claim = c.wait_for("tasks", wait, true, |deadline| {
-                let request =
-                    claim_request("/tasks/claim-next", lease_seconds, brief, linked, &worker)?;
+                let request = claim_request(&route, lease_seconds, brief, linked, &worker)?;
                 let value = c.query_until(request, deadline, claim_decoder(brief))?;
                 Ok((!value.is_null()).then_some(value))
             })?;

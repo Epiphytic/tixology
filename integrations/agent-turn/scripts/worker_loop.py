@@ -439,6 +439,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
         intake_option = ["--execution-brief"]
     else:
         intake_option = ["--linked-intake"] if supports_linked_intake(binary) else []
+    admission_scope = pool_rollout.admission_scope(binary, protocols) if gate else None
     while max_tickets is None or launched < max_tickets:
         if gate and not gate.ready(launched):
             return pool_rollout.RESTART
@@ -450,14 +451,15 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
         context = state / "context.json"
         preserve_updates = False
         try:
-            def acquire():
+            def acquire(operation=None):
                 wait = [] if gate else ["--wait"]
+                operation_option = ["--admission-operation", operation] if operation else []
                 return read_result(
-                    [binary, "claim-next", *wait, "--lease-seconds", "900", "--turn-binding", binding,
+                    [binary, "claim-next", *wait, *operation_option, "--lease-seconds", "900", "--turn-binding", binding,
                      *intake_option], timeout=None,
                 )
 
-            claim = gate.claim(acquire, launched) if gate else acquire()
+            claim = gate.claim(acquire, launched, admission_scope) if gate else acquire()
             if gate and claim is None:
                 state.rmdir()
                 return pool_rollout.RESTART

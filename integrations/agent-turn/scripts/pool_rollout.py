@@ -5,6 +5,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -14,7 +15,11 @@ import tempfile
 import time
 import uuid
 
+from codex_release_launch import public_scope
+
 RESTART = 75
+ADMISSION = "managed-claim-admission-v1"
+OPERATION = re.compile(r"[1-9][0-9]{0,18}-[a-f0-9]{32}")
 GENERATION = "TIXOLOGY_POOL_GENERATION"
 INTERVAL = .25
 POLL = 15
@@ -52,6 +57,14 @@ def lock(loop, name="admission"):
         yield
 
 
+def sync_directory(loop):
+    fd = os.open(loop, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def write(loop, name, value):
     with tempfile.NamedTemporaryFile(mode="w", dir=loop, delete=False) as tmp:
         try:
@@ -59,6 +72,7 @@ def write(loop, name, value):
             tmp.flush()
             os.fsync(tmp.fileno())
             os.replace(tmp.name, loop / name)
+            sync_directory(loop)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
 
@@ -91,6 +105,55 @@ def request(loop, mode):
     with lock(loop):
         if taint(loop) != "immediate":
             write(loop, ".pool-taint", mode)
+
+
+def admission_request(binary, method, route):
+    response = subprocess.run([binary, "request", method, route], check=True,
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    return json.loads(response.stdout)
+
+
+def admission_scope(binary, protocols):
+    if ADMISSION not in protocols or not all(os.environ.get(key) for key in (
+            "TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY")):
+        return None
+    try:
+        if admission_request(binary, "GET", "/tasks/claim-admission") == {"protocol": ADMISSION}:
+            return public_scope(binary, os.environ)
+    except subprocess.CalledProcessError as error:
+        # Older servers can continue using the legacy admission path.
+        if b"HTTP 404" not in (error.stderr or b""):
+            raise
+        return None
+    return None
+
+
+def scope_digest(scope):
+    return hashlib.sha256(json.dumps(scope, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def recover_admission(loop, binary):
+    with lock(loop, "supervisor"), lock(loop):
+        fence = read(loop, ".pool-claiming")
+        marker = read(loop, ".pool-admission-operation")
+        if (not isinstance(marker, dict) or marker.keys() != {"generation", "count", "operation", "scope_digest"}
+                or fence != [marker["generation"], marker["count"]]
+                or not isinstance(marker["operation"], str) or not OPERATION.fullmatch(marker["operation"])):
+            raise ValueError("no managed admission operation to reconcile. Preserve the existing marker")
+        if any(loop.glob("claim-*/binding.json")):
+            raise ValueError("reconcile the claim binding before admission recovery")
+        if scope_digest(public_scope(binary, os.environ)) != marker["scope_digest"]:
+            raise ValueError("recovery requires the original signer, project and workspace")
+        operation = marker["operation"]
+        response = admission_request(binary, "POST", f"/tasks/claim-admission/{operation}/cancel")
+        if response != {"operation": operation, "outcome": "unassigned"}:
+            raise ValueError("admission may be assigned. Preserve its marker for claim reconciliation")
+        receipt = ".pool-unassigned-" + operation
+        write(loop, receipt, {"admission": marker, "response": response})
+        (loop / ".pool-claiming").unlink()
+        (loop / ".pool-admission-operation").unlink()
+        sync_directory(loop)
+
 
 
 class Fingerprint:
@@ -145,11 +208,14 @@ class Gate:
                         or any(self.loop.glob("claim-*/binding.json"))):
                     return True
             if not warned:
-                print(f"Reconcile interrupted claim in {self.loop} before new work", file=sys.stderr)
+                print(f"Reconcile interrupted claim in {self.loop} before new work. "
+                      "For an interrupted managed admission without a binding, stop the slot and "
+                      "run pool_rollout.py recover-admission in a fresh session for its enrolled signer.",
+                      file=sys.stderr)
                 warned = True
             time.sleep(INTERVAL)
 
-    def claim(self, acquire, completed):
+    def claim(self, acquire, completed, scope=None):
         # Reserve admission before the POST. An operator can always taint a
         # stalled request. An interrupted POST is never silently retried.
         next_poll = 0
@@ -158,12 +224,23 @@ class Gate:
                 with lock(self.loop):
                     if self.draining(completed):
                         return None
+                    operation = f"{int(time.time()) + 900}-{uuid.uuid4().hex}" if scope else None
+                    if scope:
+                        write(self.loop, ".pool-admission-operation", {
+                            "generation": self.generation, "count": completed + 1,
+                            "operation": operation, "scope_digest": scope_digest(scope),
+                        })
+                    else:
+                        (self.loop / ".pool-admission-operation").unlink(missing_ok=True)
                     write(self.loop, ".pool-claiming", [self.generation, completed + 1])
-                result = acquire()
+                result = acquire(operation) if scope else acquire()
                 with lock(self.loop):
                     if result is not None:
                         write(self.loop, ".pool-admitted", [self.generation, completed + 1])
                     (self.loop / ".pool-claiming").unlink()
+                    if scope:
+                        (self.loop / ".pool-admission-operation").unlink()
+                        sync_directory(self.loop)
                 if result is not None:
                     return result
                 next_poll = time.monotonic() + POLL
@@ -264,12 +341,22 @@ def supervise(loop, binary, launch, limit=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=MODES)
+    parser.add_argument("mode", choices=(*MODES, "recover-admission"))
     parser.add_argument("path", type=Path, help="absolute loop directory or pool root")
+    parser.add_argument("--binary", default="tix")
     args = parser.parse_args()
     root = args.path
     if not root.is_absolute() or root.is_symlink():
         parser.error("provide an absolute pool root or slot loop directory")
+    if args.mode == "recover-admission":
+        if root.name != "loop":
+            parser.error("select one private slot loop for recovery")
+        try:
+            recover_admission(root, args.binary)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            parser.exit(1, f"Hold admission recovery: {error}\n")
+        print(f"{root}: signed unassigned admission confirmed")
+        return
     paths = [root] if root.name == "loop" else sorted(
         slot / "loop" for slot in root.iterdir()
         if not slot.is_symlink() and (slot / "loop").is_dir())

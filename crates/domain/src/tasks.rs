@@ -808,6 +808,78 @@ impl Operation<'_> {
             .ok_or_else(Failure::internal)
     }
 
+    pub(super) fn claim_admission(&self, id: &str, cancel: bool) -> Result<Value, Failure> {
+        const DAY: i64 = 86_400;
+        let now = self.req.now;
+        let (expiry, nonce) = id
+            .split_once('-')
+            .ok_or_else(|| Failure::bad_request("invalid admission operation"))?;
+        let parsed = expiry
+            .parse::<i64>()
+            .ok()
+            .filter(|expires| expires.to_string() == expiry && *expires <= now.saturating_add(DAY));
+        let Some(expires) = parsed.filter(|_| {
+            nonce.len() == 32
+                && nonce
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }) else {
+            return Err(Failure::bad_request("invalid admission operation"));
+        };
+        if (!cancel && expires <= now) || expires <= now.saturating_sub(DAY) {
+            return Err(Failure::new(409, "admission operation expired"));
+        }
+        let key = [json!(self.req.principal), json!(id)];
+        if let Some(row) = self
+            .query(
+                "SELECT assigned FROM managed_claim_admission WHERE owner=?1 AND operation=?2",
+                &key,
+            )?
+            .pop()
+        {
+            if !cancel {
+                return Err(Failure::new(409, "admission operation already settled"));
+            }
+            return Ok(
+                json!({"operation":id,"outcome":if row["assigned"] == 1 {"assigned"} else {"unassigned"}}),
+            );
+        }
+        let result = if cancel {
+            Value::Null
+        } else {
+            self.claim_next()?
+        };
+        if cancel || !result.is_null() {
+            self.query(
+                "DELETE FROM managed_claim_admission WHERE rowid IN (
+                    SELECT rowid FROM managed_claim_admission WHERE expires_at<=?1 LIMIT 16
+                )",
+                &[json!(now.saturating_sub(DAY))],
+            )?;
+            if !self
+                .query(
+                    "SELECT 1 FROM managed_claim_admission WHERE owner=?1 LIMIT 1 OFFSET 1023",
+                    &key[..1],
+                )?
+                .is_empty()
+            {
+                return Err(Failure::new(
+                    429,
+                    "managed admission receipt capacity exceeded",
+                ));
+            }
+            self.query(
+                "INSERT INTO managed_claim_admission(owner,operation,expires_at,assigned) VALUES (?1,?2,?3,?4)",
+                &[key[0].clone(), key[1].clone(), json!(expires), json!(i64::from(!result.is_null()))]
+            )?;
+        }
+        if cancel {
+            Ok(json!({"operation": id, "outcome":"unassigned"}))
+        } else {
+            Ok(result)
+        }
+    }
+
     pub(super) fn claim_next(&self) -> Result<Value, Failure> {
         let input: ClaimRequest = self.parse()?;
         let deadline = self.lease_deadline(input.lease_seconds)?;
@@ -1864,6 +1936,53 @@ mod tests {
         let steps = db.steps.get();
         eprintln!("claim queue candidate: {steps} VM steps");
         steps
+    }
+
+    #[test]
+    fn managed_claim_admission_fences_late_delivery_and_committed_recovery() {
+        let db = queue_fixture();
+        let req = Request {
+            method: "POST".into(),
+            route: "/tasks/claim-admission".into(),
+            body: b"{\"lease_seconds\":30}".to_vec(),
+            principal: "caller".into(),
+            event_id: String::new(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &req, "", 10_000_000);
+        let cancelled = "100-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(
+            op.claim_admission(cancelled, true).unwrap()["outcome"],
+            "unassigned"
+        );
+        assert_eq!(
+            op.claim_admission(cancelled, true).unwrap()["outcome"],
+            "unassigned"
+        );
+        assert_eq!(
+            op.claim_admission(cancelled, false).unwrap_err().status,
+            409
+        );
+        assert!(
+            db.query("SELECT 1 FROM task_leases", &[])
+                .unwrap()
+                .is_empty()
+        );
+        let committed = "100-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        assert_eq!(
+            op.claim_admission(committed, false).unwrap()["task"]["id"],
+            "target"
+        );
+        assert_eq!(
+            op.claim_admission(committed, false).unwrap_err().status,
+            409
+        );
+        assert_eq!(
+            op.claim_admission(committed, true).unwrap()["outcome"],
+            "assigned"
+        );
     }
 
     #[test]

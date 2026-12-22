@@ -14,6 +14,49 @@ sys.path.insert(0, str(SCRIPTS))
 import pool_rollout as roll
 
 
+class AdmissionRecoveryTests(unittest.TestCase):
+    def test_legacy_marker_cannot_be_inferred_into_receipt(self):
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "loop"
+            loop.mkdir(mode=0o700)
+            roll.write(loop, ".pool-claiming", ["generation", 1])
+            cmd = Mock()
+            with patch.object(roll, "admission_request", cmd):
+                with self.assertRaisesRegex(ValueError, "Preserve the existing marker"):
+                    roll.recover_admission(loop, "tix")
+            cmd.assert_not_called()
+
+    def test_only_matching_unassigned_receipt_retires_the_marker(self):
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "loop"
+            loop.mkdir(mode=0o700)
+            scope = {"origin": "https://fixture.invalid", "project": "demo", "signer": "a"*64,
+                     "workspace": str(Path.cwd().resolve())}
+            op = "100-" + "b"*32
+            record = {"generation": "g", "count": 1, "operation": op, "scope_digest": roll.scope_digest(scope)}
+            roll.write(loop, ".pool-admission-operation", record)
+            roll.write(loop, ".pool-claiming", ["g", 1])
+            cmd = Mock(return_value={"operation": op, "outcome": "assigned"})
+            with patch.object(roll, "public_scope", return_value=scope), patch.object(roll, "admission_request", cmd):
+                with self.assertRaisesRegex(ValueError, "assigned"):
+                    roll.recover_admission(loop, "tix")
+                self.assertEqual(roll.read(loop, ".pool-admission-operation"), record)
+                cmd.return_value["outcome"] = "unassigned"
+                with patch.object(roll, "public_scope", return_value={**scope, "signer": "c"*64}):
+                    with self.assertRaisesRegex(ValueError, "original signer"):
+                        roll.recover_admission(loop, "tix")
+                with roll.lock(loop, "supervisor"):
+                    with self.assertRaisesRegex(ValueError, "slot is busy"):
+                        roll.recover_admission(loop, "tix")
+                self.assertEqual(cmd.call_count, 1)
+                roll.recover_admission(loop, "tix")
+                self.assertIsNone(roll.read(loop, ".pool-claiming"))
+                self.assertTrue((loop / (".pool-unassigned-" + op)).exists())
+
+
+
 def fixture(loop, binary):
     def launch(env):
         with subprocess.Popen([sys.executable, __file__, "child", loop, binary],

@@ -786,7 +786,7 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
         #[arg(long)]
         wait: bool,
         /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "discover_worker_capabilities", "ignore_worker_requirements", "eligibility_revision"])]
+        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "discover_worker_capabilities", "ignore_worker_requirements", "eligibility_revision", "admission_operation"])]
         capabilities: bool,
         /// Request bounded indexed project context when the host supports it
         #[arg(long, conflicts_with_all = ["stage", "stages"])]
@@ -801,6 +801,9 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
         lease_seconds: u64,
         #[command(flatten)]
         selection: workflow_dispatch::ClaimSelection,
+        /// Use a managed admission operation recorded by the supervising pool.
+        #[arg(long, requires = "turn_binding", conflicts_with_all = ["wait", "stage", "stages"])]
+        admission_operation: Option<String>,
         /// Retry a prior staged dispatch without taking a second lease
         #[arg(long, requires = "dispatch_stages")]
         operation_key: Option<String>,
@@ -2376,6 +2379,7 @@ fn command_capabilities(command: &Command) -> Option<Value> {
             capabilities: true, ..
         } => &[
             "bound-claim-next-v1",
+            "managed-claim-admission-v1",
             agent::EXECUTION_BRIEF_PROTOCOL,
             "managed-secret-recipient-v1",
         ],

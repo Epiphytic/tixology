@@ -1111,6 +1111,22 @@ private delivery channel. See the [host contract](../../docs/workflow/browser-da
 
 ## Pool updates
 
+If the signing session stops during a managed claim, the slot retains its
+admission marker. Stop the slot, enter its worktree, and open a fresh
+signing session for the same enrolled signer and project. Run
+`python3 /path/to/agent-turn/scripts/pool_rollout.py recover-admission /absolute/slot/loop`
+inside that session. Recovery records a signed server response and clears
+the marker only after the server has fenced the exact unassigned attempt.
+If the server reports an assignment, preserve the marker and reconcile the
+lease. An interrupted recovery request can be retried with the same marker.
+
+This operation requires both a client and server with managed admission
+receipts. Recover within 24 hours of the operation's expiry. An older
+marker without an operation ID or a retained claim binding stays fenced
+for coordinator review. Recovery preserves any existing taint.
+
+
+
 Use Python 3.11 or later. New launches with `agent-launch.py --loop` under
 `build-pool/<slot>/loop` or `native-pool/<slot>/loop` are managed automatically.
 For another private absolute loop path add `--managed-pool`. Start older workers
