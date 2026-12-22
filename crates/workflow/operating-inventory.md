@@ -36,6 +36,7 @@ applicable transition. The package supplies the selection rules.
 | `skill/code-search` | Adapter | Use Semble by default. Only use local code search on explicit request in a trusted, bound checkout with opt-in edit hooks and passing search receipts. |
 | `skill/dashboard-invite` | Adapter | Use the authorized issuer and the private host channel to send, replace or cancel a read-only invitation for the confirmed scope. |
 | `skill/devcontainer-setup` | Adapter | Fit the worker image to project toolchains and verify the isolated workspace. |
+| `skill/ci-setup` | Adapter | Prepare and verify approved deterministic CI profiles without executing project hooks. |
 | `skill/manage-agents` | Adapter | Check the operator scope and signed controls for the selected host. Use the same operation ID to check the result after a disconnect. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
 | `skill/record-findings` | Adapter | Record evidence on the authorized tix or send a proposal for independent review. Use scoped memory for a reusable fact. Read the saved record before handoff. |

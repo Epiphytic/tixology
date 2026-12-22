@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import tempfile
+import unicodedata
 
 
 def require(condition):
@@ -44,11 +45,13 @@ def render(root, spec):
     require(type(spec) is dict and set(spec) == {
         "version", "image", "platform", "tools", "inputs", "fixtures", "checks", "fetch_refs"})
     require(type(spec["version"]) is int and spec["version"] == 1)
-    require(matches(r"[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[0-9a-f]{64}", spec["image"]))
+    require(matches(r"(?:[a-z0-9.-]+:[1-9][0-9]{0,4}/)?[a-z0-9]+(?:[._/-][a-z0-9]+)*@sha256:[0-9a-f]{64}", spec["image"]))
     require(spec["platform"] in ("linux/amd64", "linux/arm64"))
     tools = spec["tools"]
     require(isinstance(tools, dict) and tools)
     for tool, version in tools.items():
+        require(tool.lower() not in {"bash", "sh", "zsh", "fish", "dash", "ash", "ksh", "env",
+                                     "busybox", "pwsh", "powershell", "cmd", "sudo", "xargs"})
         require(matches(r"[a-zA-Z0-9_.-]+", tool) and matches(r"[0-9]+(?:\.[0-9]+){1,3}", version))
     policy = dict(network="none", cpus=2, memory_mib=4096, pids=256, clock="source-date-epoch",
                   env=dict(LANG="C", LC_ALL="C", TZ="UTC", SOURCE_DATE_EPOCH="0", PYTHONHASHSEED="0"),
@@ -65,12 +68,15 @@ def render(root, spec):
         plan[key] = {}
         for name in spec[key]:
             path = relative(root, name)
-            require(path.is_file())
+            require(path.is_file() and not any(
+                part.lower().startswith((".env", ".ssh", ".aws", ".gnupg", ".netrc", ".npmrc"))
+                or part.lower() in {"credentials", "credentials.json", "auth.json", "id_rsa", "id_ed25519"}
+                or part.lower().endswith((".key", ".pem", ".p12")) for part in name.split("/")))
             with path.open("rb") as stream:
                 h = sha256()
                 for block in iter(lambda: stream.read(65536), b""):
                     h.update(block)
-                plan[key][name] = h.hexdigest()
+                plan[key][name] = dict(sha256=h.hexdigest(), executable=bool(path.stat().st_mode & 0o111))
     checks = spec["checks"]
     require(isinstance(checks, list) and 1 <= len(checks) <= 32)
     ids = set()
@@ -83,6 +89,9 @@ def render(root, spec):
         args = check["argv"]
         require(isinstance(args, list) and 1 <= len(args) <= 32
                 and all(matches(r"[^\x00-\x1f]{1,256}", x) for x in args) and args[0] in tools)
+        for arg in args:
+            require(all(not unicodedata.category(c).startswith("C") for c in arg))
+            require(not re.search(r"(?i)(gh[pousr]_|github_pat_|sk-|AKIA|Bearer |password|token|secret|api[_-]?key)", arg))
         require(type(check["timeout"]) is int and 1 <= check["timeout"] <= 3600)
         require(check["cwd"] == "." or relative(root, check["cwd"]).is_dir())
     lock = dict(plan=plan, policy=policy, plan_sha256=digest(encode(plan)),

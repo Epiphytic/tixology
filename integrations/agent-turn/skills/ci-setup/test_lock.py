@@ -57,3 +57,19 @@ class Lock(unittest.TestCase):
                 ci.render(self.root, dict(self.spec, **change))
         with self.assertRaises(ValueError):
             ci.parse('{"version":1,"version":1}')
+
+    def test_permissions_and_registry(self):
+        before = ci.render(self.root, self.spec)[1]
+        (self.root / "requirements.txt").chmod(0o755)
+        self.assertNotEqual(before, ci.render(self.root, self.spec)[1])
+        ci.render(self.root, dict(self.spec, image=self.spec["image"].replace("registry.example","localhost:5000")))
+
+    def test_reject_credential_files_and_unsafe_argv(self):
+        (self.root / ".env").write_text("secret")
+        with self.assertRaises(ValueError):
+            ci.render(self.root, dict(self.spec, inputs=[".env"]))
+        for args in (["bash", "-c", "exit"], ["env", "TOKEN=x"], ["python", "a\u202e"],
+                     ["python", "x\x7f"], ["python", "ghp_" + "x"*36], ["python", "--token=x"]):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                ci.render(self.root, dict(self.spec, tools={args[0]:"1.2"},
+                          checks=[dict(self.spec["checks"][0], argv=args)]))
