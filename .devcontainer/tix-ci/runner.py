@@ -208,6 +208,21 @@ def run(root, bundle, binding, image_id, emit, cancelled, record):
 
 
 def agree(left, right):
-    return (left["container"] != right["container"] and left["result"] == right["result"] == "passed"
-            and left["identity"] == right["identity"]
-            and left["exit_code"] == right["exit_code"] == 0 and left["outputs"] == right["outputs"])
+    for run in (left, right):
+        if not isinstance(run, dict):
+            return False
+        identity = run.get("identity")
+        outputs = run.get("outputs")
+        if not (run.get("result") == "passed" and run.get("signal") is None
+                and type(run.get("exit_code")) is int and run["exit_code"] == 0
+                and isinstance(identity, dict) and isinstance(outputs, dict)
+                and identity.get("platform") in ("linux/arm64", "linux/amd64")
+                and lock.matches(r"[A-Za-z0-9._/-]{1,128}", identity.get("check_id"))
+                and lock.matches(r"sha256:[0-9a-f]{64}", identity.get("image"))
+                and set(outputs) == {"stdout", "stderr"}
+                and all(lock.matches(r"[0-9a-f]{64}", value) for value in (
+                    run.get("container"), identity.get("execution"),
+                    identity.get("policy_sha256"), *outputs.values()))):
+            return False
+    return (left["container"] != right["container"] and left["identity"] == right["identity"]
+            and left["outputs"] == right["outputs"])

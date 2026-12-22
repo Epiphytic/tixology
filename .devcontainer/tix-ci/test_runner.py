@@ -72,9 +72,15 @@ class Runner(unittest.TestCase):
         self.assertFalse(any(arg.startswith("--mount") for arg in args))
 
     def test_divergence(self):
-        outcome = dict(identity={"check":"test"}, exit_code=0, result="passed", outputs={"stdout":"d"}, container="a")
-        other = dict(outcome, container="b")
+        plan, _ = runner.prepare(*self.args)
+        keys = ("execution", "policy_sha256", "check_id", "platform", "image")
+        outcome = dict(identity={k:plan[k] for k in keys}, exit_code=0, signal=None, result="passed",
+                       outputs={"stdout":"d"*64,"stderr":"e"*64}, container="a"*64)
+        other = dict(outcome, container="b"*64)
         self.assertTrue(runner.agree(outcome, other))
+        for bad in (dict(outputs={}),dict(outputs={"stdout":"a"*64}),dict(identity={}),
+                    dict(exit_code=False),dict(signal=9),dict(outputs={"stdout":"x","stderr":"x"})):
+            self.assertFalse(runner.agree(dict(outcome,**bad),dict(other,**bad)))
         for change in (dict(exit_code=1), dict(outputs={}), dict(result="failed"), dict(container="a"), dict(identity={"check":"other"})):
             self.assertFalse(runner.agree(outcome, dict(other, **change)))
 
