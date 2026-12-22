@@ -28,6 +28,7 @@ use delegated::Revocation;
 const NS: &str = "urn:tixology:secret-recipe:";
 const MAX_ISSUANCES: usize = 1024;
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
+const SHUTDOWN_REVOCATION_TIMEOUT: Duration = Duration::from_secs(40);
 
 struct Recipe {
     version: String,
@@ -751,17 +752,50 @@ fn serve_relay(
 ) -> Output<()> {
     let mut issued = HashMap::new();
     let result = relay_loop(target, recipes, managed, &mut issued);
-    for current in issued.values() {
-        if let Some(recipe) = recipes.get(&current.frame.binding().reference)
-            && matches!(recipe.provider, Provider::Delegated(_))
-        {
-            recipe.revoke(
-                current.revoke_handle.as_ref().map(|handle| handle.as_str()),
-                &current.operation,
+    revoke_on_shutdown(
+        recipes,
+        &issued,
+        Instant::now() + SHUTDOWN_REVOCATION_TIMEOUT,
+    );
+    result
+}
+
+fn revoke_on_shutdown(
+    recipes: &BTreeMap<String, Recipe>,
+    issued: &HashMap<String, Issued>,
+    deadline: Instant,
+) {
+    let mut pending: Vec<_> = issued
+        .values()
+        .filter_map(|current| {
+            let recipe = recipes.get(&current.frame.binding().reference)?;
+            let Provider::Delegated(helper) = &recipe.provider else {
+                return None;
+            };
+            current.revoke_handle.as_ref()?;
+            Some((helper, &recipe.version, &current.operation))
+        })
+        .collect();
+    while !pending.is_empty() && Instant::now() < deadline {
+        pending.retain(|(helper, version, operation)| {
+            if Instant::now() >= deadline {
+                return true;
+            }
+            match helper.revoke_until(operation, version, deadline) {
+                Revocation::Complete => false,
+                Revocation::Deferred => true,
+                Revocation::Uncertain => {
+                    audit("revoke_failed", operation, version);
+                    false
+                }
+            }
+        });
+        if !pending.is_empty() {
+            thread::sleep(
+                Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())),
             );
         }
     }
-    result
 }
 
 fn relay_loop(

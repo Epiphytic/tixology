@@ -150,6 +150,15 @@ impl Helper {
     }
 
     pub(super) fn revoke(&self, operation: &str, version: &str) -> Revocation {
+        self.revoke_until(operation, version, provider_deadline(None))
+    }
+
+    pub(super) fn revoke_until(
+        &self,
+        operation: &str,
+        version: &str,
+        deadline: Instant,
+    ) -> Revocation {
         let Ok((marker, created)) = self
             .journal
             .record_revocation(operation, self.owner.as_ref())
@@ -162,9 +171,12 @@ impl Helper {
             .map_err(|_| RunFailure::Deferred)
             .and_then(|mut command| {
                 self.journal.run(operation, Action::Revoke, || {
+                    let deadline = deadline.min(provider_deadline(None));
+                    if Instant::now() >= deadline {
+                        return Err(RunFailure::Deferred);
+                    }
                     let child = command.spawn().map_err(|_| RunFailure::Deferred)?;
-                    wait_until(child, provider_deadline(None), true)
-                        .map_err(|_| RunFailure::Uncertain)
+                    wait_until(child, deadline, true).map_err(|_| RunFailure::Uncertain)
                 })
             });
         match result {
@@ -629,6 +641,49 @@ mod tests {
             },
         )]);
         (recipes, issued)
+    }
+
+    #[test]
+    fn shutdown_retries_after_peer_releases_account_lock() {
+        let (_root, account) = fixture();
+        let root = account.directory.clone();
+        let helper = revoke_fixture("/usr/bin/true", &root, account);
+        let credentials = Credentials::Nostr(Zeroizing::new("02".repeat(32)));
+        let target = Target::new("http://127.0.0.1:1", "fixture", &credentials).unwrap();
+        let (recipes, issued) = prune_fixture(helper, &target, now().unwrap());
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join("fixture.lock"))
+            .unwrap();
+        guard.try_lock().unwrap();
+        revoke_on_shutdown(
+            &recipes,
+            &issued,
+            Instant::now() + Duration::from_millis(10),
+        );
+        assert!(fs::read_dir(&root).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "revoke")
+        }));
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            drop(guard);
+        });
+        revoke_on_shutdown(&recipes, &issued, Instant::now() + Duration::from_secs(2));
+        release.join().unwrap();
+        assert!(!fs::read_dir(&root).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "revoke")
+        }));
     }
 
     #[test]
