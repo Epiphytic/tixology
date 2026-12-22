@@ -715,3 +715,16 @@ tx:modelAccessGrantsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/crates/agent-session/src/model_access.rs>,
         <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/e250e08ef0f4d7a15e33a0eba9f96112b0ce7eef/.devcontainer/tix-worker/test_subscription.py> .
+
+tx:history tx:includes tx:subscriptionAllocationGateChange .
+
+tx:subscriptionAllocationGateChange a tx:Change ;
+    rdfs:label "Check native Codex access before starting a pinned provisioning helper" ;
+    tx:workItem "AUTH-02" ;
+    tx:verification "All 38 Python tests passed. A native Codex allocation check invoked a harmless fixture once in 6.918 seconds. An unsupported model returned missing_model without another invocation. The fixture did not allocate resources." ;
+    tx:follows tx:modelAccessGrantsChange ;
+    tx:affects tx:localSubscriptionTestPilot, tx:subscriptionAllocationGate, tx:repositoryOntologies ;
+    rdfs:comment "Require a successful turn for the requested model before a helper can allocate capacity. Use the verified helper bytes to avoid executing a replacement file. Keep provider diagnostics and helper output private." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_preflight.py> .
