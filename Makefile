@@ -11,8 +11,7 @@ devcontainer-worker:
 unit: unit-tests lint
 
 unit-tests:
-	python3 -B .devcontainer/tix-worker/test_config.py
-	python3 -B .devcontainer/tix-worker/test_launch.py
+	python3 -B -m unittest discover -s .devcontainer/tix-worker
 	PYTHONPATH=qa python3 -B -m unittest test_agent_workflow_benchmark
 	PYTHONPATH=qa python3 -B -m unittest test_codex_release_stage test_codex_release_installer test_codex_release_registry
 	python3 -B -m unittest discover -s qa -p test_graph_solvability_oracle.py

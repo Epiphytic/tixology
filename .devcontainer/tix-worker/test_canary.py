@@ -56,3 +56,7 @@ class CanaryTest(unittest.TestCase):
             self.assertNotIn("CODEX_HOME", str(test))
             self.assertIn(b"return a+b", test.kwargs["input"])
             self.assertEqual(remove.args, ("rm", "--force", "b"*64))
+
+
+if __name__ == "__main__":
+    unittest.main()
