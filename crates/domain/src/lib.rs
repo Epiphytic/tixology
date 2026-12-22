@@ -720,7 +720,13 @@ fn dispatch_route(
         }
         ("GET", ["nodes", id]) => {
             let mut body = operation.get_node(id)?;
+            // Only request-bound proofs authenticate the exact foreground
+            // query. A bearer or SVID read still receives the ordinary detail.
             if tixology::is_foreground_node_detail(&req.method, &req.route)
+                && matches!(
+                    operation.mechanism,
+                    Some("nostr" | "jwt_dpop" | "oidc_dpop")
+                )
                 && let Some(path) = body["path"]
                     .as_str()
                     .filter(|path| path.starts_with("/task/"))

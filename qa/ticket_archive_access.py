@@ -1,5 +1,6 @@
 """Verify signed foreground archive access on both local HTTP hosts."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.client import HTTPConnection
 from pathlib import Path
@@ -44,7 +45,11 @@ def exercise(host, signer):
             response = conn.getresponse()
             assert response.status == 401, response.read()
         assert exclusions()["unknown_access"] == 1
-        assert call("GET", "/nodes/old?access=foreground")["id"] == "old"
+        def foreground(_):
+            return call("GET", "/nodes/old?access=foreground")["id"]
+
+        with ThreadPoolExecutor(max_workers=4) as clients:
+            assert list(clients.map(foreground, range(8))) == ["old"] * 8
         assert exclusions()["within_threshold"] == 1
         call("PUT", "/archive/holds/old", {"held": True}, actor=2, expect=403)
         assert call("PUT", "/archive/holds/old", {"held": True})["held"]

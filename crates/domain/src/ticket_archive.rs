@@ -136,7 +136,7 @@ fn batch(db: &dyn Db, row: &Value, policy: &Policy, now: i64) -> Result<(Value, 
     let mut within_threshold = 0;
     let mut unknown_access = 0;
     let mut retained = 0;
-    let mut eligible = 0;
+    let mut candidates_pending_replay_check = 0;
     let mut last = "";
     for row in rows.iter().take(cap) {
         scanned += 1;
@@ -159,7 +159,7 @@ fn batch(db: &dyn Db, row: &Value, policy: &Policy, now: i64) -> Result<(Value, 
                     } else if archive_retained(db, &row["id"])? {
                         retained += 1;
                     } else {
-                        eligible += 1;
+                        candidates_pending_replay_check += 1;
                     }
                 } else {
                     unknown_access += 1;
@@ -168,7 +168,7 @@ fn batch(db: &dyn Db, row: &Value, policy: &Policy, now: i64) -> Result<(Value, 
         }
     }
     let report = json!({
-        "scanned": scanned, "eligible": eligible, "archived": 0, "failed": 0,
+        "scanned": scanned, "candidates_pending_replay_check": candidates_pending_replay_check, "archived": 0, "failed": 0,
         "exclusions": { "unknown_completion": unknown_completion,
             "within_threshold": within_threshold, "unknown_access": unknown_access, "retained": retained }
     });
@@ -223,9 +223,7 @@ pub fn run_ticket_archive_preview(db: &dyn Db, now: i64) -> Result<(), Failure> 
 
 // Keep even an expired residual lease. Normal completion removes it, so a
 // lease on a closed node is ambiguous until maintenance clears the row.
-fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
-    let row = query(db,
-        "SELECT
+const ARCHIVE_RETENTION_SQL: &str = "SELECT
         EXISTS (SELECT 1 FROM ticket_archive_holds WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM task_leases WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM task_detached_review WHERE task_id = ?1 AND state <> 'completed')
@@ -237,7 +235,12 @@ fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
         OR EXISTS (SELECT 1 FROM rdf_linked_claim_context WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM rdf_linked_claim_link_gaps WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM task_revision_context WHERE task_id = ?1)
-        AS retained", std::slice::from_ref(id))?.pop().ok_or_else(Failure::internal)?;
+        AS retained";
+
+fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
+    let row = query(db, ARCHIVE_RETENTION_SQL, std::slice::from_ref(id))?
+        .pop()
+        .ok_or_else(Failure::internal)?;
     match row["retained"].as_i64() {
         Some(0) => Ok(false),
         Some(1) => Ok(true),
@@ -435,8 +438,19 @@ mod tests {
         route: &str,
         body: Value,
     ) -> Result<Reply, Failure> {
+        call_authenticated(db, now, method, route, body, "nostr")
+    }
+
+    fn call_authenticated(
+        db: &Sqlite,
+        now: i64,
+        method: &str,
+        route: &str,
+        body: Value,
+        mechanism: &'static str,
+    ) -> Result<Reply, Failure> {
         static EVENT: AtomicU64 = AtomicU64::new(1);
-        crate::dispatch_bound_project(
+        crate::dispatch_authenticated_project(
             db,
             &Request {
                 method: method.into(),
@@ -450,6 +464,9 @@ mod tests {
             },
             "fixture",
             now * 1_000_000,
+            None,
+            None,
+            mechanism,
             None,
         )
     }
@@ -496,6 +513,9 @@ mod tests {
             Value::Null,
         )
         .unwrap();
+        let bearer =
+            call_authenticated(&db, 200, "GET", foreground, Value::Null, "jwt_bearer").unwrap();
+        assert_eq!(bearer.body["id"], "old");
         assert_eq!(db.0.total_changes(), before);
         assert_eq!(
             call(&db, 200, "GET", preview, Value::Null).unwrap().body["exclusions"]["unknown_access"],
@@ -511,7 +531,7 @@ mod tests {
             1
         );
         assert_eq!(
-            call(&db, 271, "GET", preview, Value::Null).unwrap().body["eligible"],
+            call(&db, 271, "GET", preview, Value::Null).unwrap().body["candidates_pending_replay_check"],
             1
         );
 
@@ -573,13 +593,35 @@ mod tests {
                 .unwrap()
                 .body
         };
-        assert_eq!(check()["eligible"], 1);
+        assert_eq!(check()["candidates_pending_replay_check"], 1);
+
+        let plan = query(
+            &db,
+            &format!("EXPLAIN QUERY PLAN {ARCHIVE_RETENTION_SQL}"),
+            &[json!("keep")],
+        )
+        .unwrap();
+        assert_eq!(
+            plan.iter()
+                .filter(|row| row["detail"]
+                    .as_str()
+                    .is_some_and(|step| step.starts_with("SEARCH ")))
+                .count(),
+            11,
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|row| row["detail"]
+                .as_str()
+                .is_some_and(|step| step.starts_with("SCAN ") && step != "SCAN CONSTANT ROW")),
+            "{plan:?}"
+        );
 
         let hold = "/archive/holds/keep";
         call(&db, 262, "PUT", hold, json!({"held":true})).unwrap();
         assert_eq!(check()["exclusions"]["retained"], 1);
         call(&db, 262, "PUT", hold, json!({"held":false})).unwrap();
-        assert_eq!(check()["eligible"], 1);
+        assert_eq!(check()["candidates_pending_replay_check"], 1);
 
         db.0.execute("INSERT INTO rdf_linked_claim_context VALUES ('keep')", [])
             .unwrap();
