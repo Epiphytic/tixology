@@ -1743,6 +1743,11 @@ tx:googleComputeCapacityChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/662> ;
     rdfs:label "feat(agents): add a Google Compute Engine capacity provider" ;
     tx:workItem "gcp-compute-plugin" ;
+    tx:affects tx:agentWorkflows, tx:agentOperatorGuidance, tx:devContainerSetup ;
+    rdfs:comment "Recognize the deferred deletion operation observed at expiry. Bundle devcontainer-setup in agent-turn 0.35.0 as the default for workspace image preparation. Preserve project-specific build profiles." ;
+    tx:verification "Automatic expiry restored both VM and disk ID sets. The compute.instances.deferredDelete operation matched the exact target and reported no errors. Seven Compute Engine tests and provider conformance passed. The FindingGuidance and assignment telemetry suites passed six and seven tests respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/acfc1fe573ed801f82fe9a07c9b65e7e26f0ef4b/crates/agent-cloud/tests/gcp.rs>,
+        <https://github.com/Epiphytic/tixology/pull/662/files> ;
     tx:verification "The first smoke check rejected the new Compute Engine row. All eight local split QA tests passed after the matrix check required its link to the lost insert response test." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51130400158/job/157899292873> ;
     tx:verification "The live test reconciled creation of one private e2-micro with a pinned Debian 12 image and no attached service account. The Dev Container check was static." ;

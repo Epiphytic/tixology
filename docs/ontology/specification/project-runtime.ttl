@@ -729,6 +729,7 @@ tx:managedSimulatorBudget a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/budget.rs> .
 
 tx:managedGoogleCompute a tx:Capability ;
+    rdfs:comment "Accept delete or compute.instances.deferredDelete only for a successful operation on the exact target." ;
     rdfs:label "Probe and reconcile Google Compute Engine capacity" ;
     tx:partOf tx:managedCloudInstances ;
     rdfs:seeAlso tx:managedGuestBootstrap, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/gcp.md> ;
