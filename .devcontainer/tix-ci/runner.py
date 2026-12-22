@@ -40,6 +40,8 @@ def prepare(root, bundle, binding):
     selected = [c for c in plan["checks"] if c["check_id"] == binding["check"]]
     require(len(selected) == 1)
     check = selected[0]
+    require(binding["request_check"] == dict(kind="command", check_id=check["check_id"],
+                                             version=check["version"], argv=check["argv"]))
     require(type(binding["remaining"]) is int and check["timeout"] + 10 <= binding["remaining"])
     snapshot = io.BytesIO()
     with tarfile.open(fileobj=snapshot, mode="w") as tar:

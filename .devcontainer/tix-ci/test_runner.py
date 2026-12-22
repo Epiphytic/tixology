@@ -27,7 +27,9 @@ class Runner(unittest.TestCase):
         self.binding = dict(approval=digest, execution_sha256=doc["plan_sha256"],
                             policy_sha256=doc["policy_sha256"], image="sha256:"+"1"*64,
                             platform="linux/arm64", check="test", remaining=60,
-                            run="a"*64, tools=self.spec["tools"])
+                            run="a"*64, tools=self.spec["tools"],
+                            request_check=dict(check_id="test", kind="command", version="1",
+                                               argv=["python3","test.py"]))
         self.args = self.root, bundle, self.binding
 
     def test_prepare(self):
@@ -41,6 +43,12 @@ class Runner(unittest.TestCase):
         (self.root/"test.py").write_text("changed")
         with self.assertRaises(ValueError):
             runner.prepare(*self.args)
+
+    def test_frozen_request(self):
+        for key in ("check_id","version","argv","kind","extra"):
+            projection = dict(self.binding["request_check"], **{key:"unexpected"})
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                runner.prepare(self.root,self.args[1],dict(self.binding,request_check=projection))
 
     def test_create(self):
         plan, _ = runner.prepare(*self.args)

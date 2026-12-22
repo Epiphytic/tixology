@@ -57,3 +57,9 @@ tests set TIX_CI_TEST_RECEIPT to the absolute path of a trusted local receipt.
 ~~~sh
 python3 -B -m unittest discover -s .devcontainer/tix-ci
 ~~~
+
+The binding includes the approved bundle digest (approval), lock plan digest
+(execution_sha256), policy_sha256, tools, platform, image digest, check ID
+(check), run ID (run), remaining lease seconds (remaining) and the frozen
+request_check object with check_id, kind, version and argv. The listener
+derives these from the accepted assignment, request and trusted qualification.
