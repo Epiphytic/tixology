@@ -27,7 +27,11 @@ pub(crate) enum Command {
     #[command(
         after_long_help = "Run cleanup outside tix session run. Inside a signing session, cleanup is skipped and the command exits successfully with skipped: true in its JSON report."
     )]
-    Gc,
+    Gc {
+        /// Count candidates from the public inventory without changing local state
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Show which credential records the last sweep could not clean up
     CleanupStatus,
     /// Print the current worktree’s registered public signer and target
@@ -67,6 +71,8 @@ struct Worker {
     operation: String,
     public_key: String,
     created: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch_until: Option<i64>,
     processes: BTreeMap<u32, String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     dashboard_branches: BTreeSet<String>,
@@ -129,10 +135,7 @@ impl Worktree {
         Ok(current.is_none_or(|path| path.file_name() == self.registration.file_name()))
     }
 
-    fn remove_registration(&self, profile: &str, public_key: &str) -> Result<()> {
-        use crate::scope_config::Binding;
-        use crate::setup::config::{Config, lock};
-
+    fn registration_path(&self) -> Result<&Path> {
         let path = &self.registration;
         if !path
             .parent()
@@ -147,39 +150,67 @@ impl Worktree {
         {
             return Err(input_error("invalid managed worktree registration path"));
         }
-        if !path.parent().unwrap().try_exists().map_err(failure)? {
-            return Ok(());
-        }
-        // Enrollment takes this lock before the inventory lock. Never wait for it
-        // while sweeping the inventory. A concurrent setup can finish first.
-        let _lock = lock(path)?;
-        let pending = path.with_extension("pending.json");
-        let journal = path.with_extension("provision.env");
-        for candidate in [path, &pending] {
-            if let Some(binding) = Binding::read(candidate)?
-                && (binding.profile != profile || binding.public_key != public_key)
-            {
+        Ok(path)
+    }
+
+    fn registration_in_recovery(&self, profile: &str, public_key: &str) -> Result<bool> {
+        use crate::scope_config::Binding;
+        use crate::setup::config::Config;
+        let path = self.registration_path()?;
+        let active = Binding::read(path)?;
+        let pending = Binding::read(&path.with_extension("pending.json"))?;
+        for binding in [&active, &pending].into_iter().flatten() {
+            if binding.profile != profile || binding.public_key != public_key {
                 return Err(input_error(
                     "worktree registration belongs to a different identity",
                 ));
             }
         }
-        if Config::open(&journal)?
-            .get("PROFILE")
-            .is_some_and(|value| value != profile)
-        {
+        let journal = path.with_extension("provision.env");
+        let has_journal = journal.try_exists().map_err(failure)?;
+        if has_journal && Config::open(&journal)?.get("PROFILE") != Some(profile) {
             return Err(input_error(
                 "worktree enrollment belongs to a different profile",
             ));
         }
-        for entry in [path, &pending, &journal, &path.with_extension("json.lock")] {
-            match fs::remove_file(entry) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(failure(error)),
-            }
+        Ok(active.is_none() && (pending.is_some() || has_journal))
+    }
+
+    fn registration_available(&self) -> Result<bool> {
+        let path = self.registration_path()?;
+        match fs::metadata(path.parent().unwrap()) {
+            Ok(metadata) => Ok(metadata.is_dir()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(failure(error)),
         }
-        Ok(())
+    }
+
+    fn lock_registration(&self) -> Result<Option<fs::File>> {
+        let path = self.registration_path()?;
+        if !self.registration_available()? {
+            return Ok(None);
+        }
+        // Enrollment takes this lock before the inventory lock. Never wait for it
+        // while sweeping the inventory. A concurrent setup can finish first.
+        crate::setup::config::lock(path).map(Some)
+    }
+
+    fn remove_registration(&self) -> Result<()> {
+        let path = &self.registration;
+        // Retain the lock file so that enrollment attempts share one inode.
+        let remove = |entry: &Path| match fs::remove_file(entry) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(failure(error)),
+        };
+        let directory = fs::File::open(path.parent().unwrap()).map_err(failure)?;
+        remove(&path.with_extension("pending.json"))?;
+        remove(&path.with_extension("provision.env"))?;
+        // Keep the completed binding until removal of the recovery files is
+        // durable. A retry can then distinguish cleanup from enrollment.
+        directory.sync_all().map_err(failure)?;
+        remove(path)?;
+        directory.sync_all().map_err(failure)
     }
 }
 fn mount_root(path: &Path) -> Result<Option<PathBuf>> {
@@ -387,19 +418,30 @@ pub(crate) struct DashboardReader {
 
 pub(crate) fn dashboard_reader(pointer: &crate::agent::Pointer) -> Result<DashboardReader> {
     inventory(false, |inventory, _| {
-        Ok(inventory
+        let Some(worker) = inventory
             .workers
-            .get(&pointer.profile)
+            .get_mut(&pointer.profile)
             .filter(|worker| {
                 worker.public_key == pointer.public_key
                     && worker.worktree.is_none()
                     && !worker.dashboard_branches.is_empty()
             })
-            .map(|worker| DashboardReader {
-                origin: worker.origin.clone(),
-                project: worker.project.clone(),
-                branches: worker.dashboard_branches.clone(),
-            }))
+        else {
+            return Ok(None);
+        };
+        // Attach while the pin and inventory lock still protect the reader.
+        let pid = std::process::id();
+        worker.processes.insert(pid, worker_process_identity(pid)?);
+        // Early attachment protects key lookup. Keep the original deadline
+        // until the validated dashboard completes its attachment.
+        worker
+            .launch_until
+            .get_or_insert(worker.created.saturating_add(LAUNCH_WINDOW));
+        Ok(Some(DashboardReader {
+            origin: worker.origin.clone(),
+            project: worker.project.clone(),
+            branches: worker.dashboard_branches.clone(),
+        }))
     })?
     .flatten()
     .ok_or_else(|| input_error("select a provisioned dashboard reader with --viewer-identity"))
@@ -478,7 +520,6 @@ fn managed_key(
 ) -> Result<String> {
     inventory(true, |inv, path| {
         if let Some(prior) = inv.workers.get(profile)
-            && (prior.worktree.is_some() || worktree.is_some())
             && (prior.worktree != worktree
                 || prior.origin != origin
                 || prior.project != project
@@ -502,6 +543,9 @@ fn managed_key(
             {
                 prior.mounts = current.mounts;
             }
+            // A caller can retry provisioning after a previous process exits.
+            // Reserve its launch window while holding the inventory lock.
+            prior.launch_until = Some(now()?.saturating_add(LAUNCH_WINDOW));
             return Ok(public);
         }
         // Journal the expected public identity before creating its OS item.
@@ -515,6 +559,7 @@ fn managed_key(
                     project: project.to_owned(),
                     operation: operation.to_owned(),
                     created: now()?,
+                    launch_until: None,
                     processes: BTreeMap::new(),
                     dashboard_branches: BTreeSet::new(),
                     worktree,
@@ -601,6 +646,7 @@ impl ManagedLeases {
                 .get_mut(&self.profile)
                 .ok_or_else(|| input_error("managed signing profile inventory is unavailable"))?;
             worker.processes.insert(pid, stamp);
+            worker.launch_until = None;
             Ok(())
         })?
         .ok_or_else(|| input_error("managed signing profile inventory is unavailable"))
@@ -741,6 +787,7 @@ pub(crate) fn attach(profile: Option<&str>, pid: u32) -> Result<()> {
     inventory(false, |inv, _| {
         if let Some(worker) = profile.and_then(|p| inv.workers.get_mut(p)) {
             worker.processes.insert(pid, worker_process_identity(pid)?);
+            worker.launch_until = None;
         }
         Ok(())
     })?;
@@ -763,14 +810,24 @@ pub(crate) fn collect(force: bool) -> Result<usize> {
     Ok(removed)
 }
 
-pub(crate) fn collect_explicit() -> Result<serde_json::Value> {
+pub(crate) fn collect_explicit(dry_run: bool) -> Result<serde_json::Value> {
     if crate::session::active() {
-        return Ok(serde_json::json!({
+        let mut report = serde_json::json!({
             "removed": 0,
             "skipped": true,
             "reason": "signing_session",
             "next_action": cleanup::OUTSIDE
-        }));
+        });
+        if dry_run {
+            report["dry_run"] = true.into();
+        }
+        return Ok(report);
+    }
+    if dry_run {
+        let path = inventory_path().ok_or_else(|| {
+            input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
+        })?;
+        return Ok(cleanup::plan(&cleanup::read_inventory(&path)?, now()?));
     }
     Ok(serde_json::json!({"removed": collect(true)?}))
 }
@@ -810,8 +867,9 @@ fn sweep(
 
     let mut count = 0;
     let mut pending = Vec::new();
+    let shared = cleanup::shared_workers(inv);
     inv.leases.retain(|name, lease| {
-        if lease.expires > time {
+        if cleanup::lease_reason(name, lease, time) != cleanup::PlanReason::ExpiredLease {
             return true;
         }
         match delete_lease(name) {
@@ -835,16 +893,51 @@ fn sweep(
             return true;
         }
         let cleanup = (|| {
-            if !worker_abandoned(worker, time).map_err(|error| (Stage::WorkerInspection, error))? {
+            let mut live = BTreeSet::new();
+            let reason = cleanup::worker_reason(name, worker, time, &shared, |pid| {
+                live.insert(pid);
+            })
+            .map_err(|error| (Stage::WorkerInspection, error))?;
+            if reason == cleanup::PlanReason::LiveProcess {
+                worker.processes.retain(|pid, _| live.contains(pid));
+            }
+            if reason != cleanup::PlanReason::AbandonedWorker {
                 return Ok(false);
             }
-            if let Some(worktree) = &worker.worktree {
-                worktree
-                    .remove_registration(name, &worker.public_key)
-                    .map_err(|error| (Stage::WorktreeRegistration, error))?;
-            }
+            let registration_lock = if let Some(worktree) = &worker.worktree {
+                let Some(lock) = worktree
+                    .lock_registration()
+                    .map_err(|error| (Stage::WorktreeRegistration, error))?
+                else {
+                    return Ok(false);
+                };
+                if !worktree
+                    .registration_available()
+                    .map_err(|error| (Stage::WorktreeRegistration, error))?
+                    || worktree
+                        .survives()
+                        .map_err(|error| (Stage::WorkerInspection, error))?
+                    || worktree
+                        .registration_in_recovery(name, &worker.public_key)
+                        .map_err(|error| (Stage::WorktreeRegistration, error))?
+                {
+                    return Ok(false);
+                }
+                Some(lock)
+            } else {
+                None
+            };
             delete_worker(name, &worker.public_key)
                 .map_err(|error| (Stage::WorkerRemoval, error))?;
+            if let Some(worktree) = worker
+                .worktree
+                .as_ref()
+                .filter(|_| registration_lock.is_some())
+            {
+                worktree
+                    .remove_registration()
+                    .map_err(|error| (Stage::WorktreeRegistration, error))?;
+            }
             Ok(true)
         })();
         match cleanup {
@@ -862,26 +955,6 @@ fn sweep(
     inv.last_sweep = time;
     inv.cleanup_pending = pending;
     count
-}
-
-fn worker_abandoned(worker: &mut Worker, time: i64) -> Result<bool> {
-    if let Some(registration) = &worker.worktree {
-        if registration.survives()? {
-            return Ok(false);
-        }
-    } else if worker.processes.is_empty() && time < worker.created.saturating_add(LAUNCH_WINDOW) {
-        return Ok(false);
-    }
-    let mut dead = Vec::new();
-    for (pid, stamp) in &worker.processes {
-        if process_start(*pid)?.as_ref() != Some(stamp) {
-            dead.push(*pid);
-        }
-    }
-    for pid in dead {
-        worker.processes.remove(&pid);
-    }
-    Ok(worker.processes.is_empty())
 }
 
 #[cfg(test)]
@@ -1078,6 +1151,20 @@ mod worktree_tests {
         assert!(worktree.survives().unwrap());
     }
 
+    fn test_worker(public_key: &str, worktree: Option<Worktree>) -> Worker {
+        Worker {
+            origin: String::new(),
+            project: String::new(),
+            operation: String::new(),
+            public_key: public_key.into(),
+            created: 0,
+            launch_until: None,
+            processes: BTreeMap::new(),
+            dashboard_branches: BTreeSet::new(),
+            worktree,
+        }
+    }
+
     #[test]
     fn sweep_keeps_failed_records_and_still_removes_independent_records() {
         let dir = TestDirectory::new();
@@ -1085,53 +1172,47 @@ mod worktree_tests {
         fs::remove_dir_all(&worktree.git_dir).unwrap();
         fs::write(&worktree.registration, b"invalid registration").unwrap();
         let mut inventory = Inventory::default();
-        let worker = |worktree| Worker {
-            origin: String::new(),
-            project: String::new(),
-            operation: String::new(),
-            public_key: "worker-pin".into(),
-            created: 0,
-            processes: BTreeMap::new(),
-            dashboard_branches: BTreeSet::new(),
-            worktree,
-        };
+        let bad_registration = format!("tree-{:024x}", 1);
+        let bad_delete = format!("agent-{:026x}", 1);
+        let bad_process = format!("agent-{:026x}", 2);
+        let good = format!("agent-{:026x}", 3);
+        let bad_lease = format!("lease:{:064x}", 1);
+        let good_lease = format!("lease:{:064x}", 2);
+        inventory.workers.insert(
+            bad_registration.clone(),
+            test_worker("bad-registration", Some(worktree)),
+        );
+        inventory.workers.insert(good, test_worker("good", None));
         inventory
             .workers
-            .insert("bad-registration".into(), worker(Some(worktree)));
-        inventory.workers.insert("good".into(), worker(None));
-        inventory.workers.insert("bad-delete".into(), worker(None));
-        let mut invalid_process = worker(None);
+            .insert(bad_delete.clone(), test_worker("bad-delete", None));
+        let mut invalid_process = test_worker("bad-process", None);
         invalid_process.processes.insert(1, "uninspectable".into());
         inventory
             .workers
-            .insert("bad-process".into(), invalid_process);
-        inventory.leases.insert(
-            "bad-lease".into(),
-            Lease {
-                owner: "other".into(),
-                expires: 0,
-            },
-        );
-        inventory.leases.insert(
-            "good-lease".into(),
-            Lease {
-                owner: "other".into(),
-                expires: 0,
-            },
-        );
+            .insert(bad_process.clone(), invalid_process);
+        for name in [&bad_lease, &good_lease] {
+            inventory.leases.insert(
+                name.clone(),
+                Lease {
+                    owner: "other".into(),
+                    expires: 0,
+                },
+            );
+        }
         let time = LAUNCH_WINDOW + 1;
         let removed = sweep(
             &mut inventory,
             time,
             |lease| {
-                if lease == "bad-lease" {
+                if lease == bad_lease {
                     Err(failure("lease delete failed"))
                 } else {
                     Ok(())
                 }
             },
             |name, _| {
-                if name == "bad-delete" {
+                if name == bad_delete {
                     Err(failure("worker delete failed"))
                 } else {
                     Ok(())
@@ -1144,10 +1225,10 @@ mod worktree_tests {
         assert_eq!(
             inventory.cleanup_pending,
             [
-                Pending::lease("bad-lease"),
-                Pending::worker("bad-delete", Stage::WorkerRemoval),
-                Pending::worker("bad-process", Stage::WorkerInspection),
-                Pending::worker("bad-registration", Stage::WorktreeRegistration),
+                Pending::lease(&bad_lease),
+                Pending::worker(&bad_delete, Stage::WorkerRemoval),
+                Pending::worker(&bad_process, Stage::WorkerInspection),
+                Pending::worker(&bad_registration, Stage::WorktreeRegistration),
             ]
         );
         let warning = cleanup::warning(&inventory.cleanup_pending).unwrap();
@@ -1155,20 +1236,257 @@ mod worktree_tests {
         assert!(warning.contains("4 records"));
         assert!(!warning.contains("bad-"));
         assert_eq!(
-            inventory
-                .workers
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["bad-delete", "bad-process", "bad-registration"]
+            inventory.workers.keys().cloned().collect::<Vec<_>>(),
+            [bad_delete, bad_process, bad_registration]
         );
         assert_eq!(
-            inventory
-                .leases
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["bad-lease"]
+            inventory.leases.keys().cloned().collect::<Vec<_>>(),
+            [bad_lease]
+        );
+    }
+
+    #[test]
+    fn worktree_cleanup_preserves_metadata_until_pinned_delete_succeeds() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let profile = format!("tree-{:024x}", 1);
+        let public = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+        let binding = crate::scope_config::Binding {
+            origin: "http://127.0.0.1".into(),
+            project: "test".into(),
+            profile: profile.clone(),
+            public_key: public.clone(),
+            checkout_root: None,
+        };
+        let registration = worktree.registration.clone();
+        binding.write(&registration).unwrap();
+        let journal = registration.with_extension("provision.env");
+        fs::write(&journal, format!("PROFILE='{profile}'\n")).unwrap();
+        let mut inventory = Inventory::default();
+        inventory
+            .workers
+            .insert(profile.clone(), test_worker(&public, Some(worktree)));
+        let busy = crate::setup::config::lock(&registration).unwrap();
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                LAUNCH_WINDOW + 1,
+                |_| unreachable!(),
+                |_, _| panic!("enrollment owns the registration")
+            ),
+            0
+        );
+        drop(busy);
+
+        for failure_message in [
+            "macOS Keychain locked or access denied",
+            "refusing to remove a replaced signing identity",
+        ] {
+            assert_eq!(
+                sweep(
+                    &mut inventory,
+                    LAUNCH_WINDOW + 1,
+                    |_| unreachable!(),
+                    |name, pin| {
+                        assert_eq!((name, pin), (profile.as_str(), public.as_str()));
+                        Err(failure(failure_message))
+                    }
+                ),
+                0
+            );
+            assert!(registration.exists());
+            assert!(journal.exists());
+        }
+
+        let pending = registration.with_extension("pending.json");
+        fs::rename(&registration, &pending).unwrap();
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                LAUNCH_WINDOW + 1,
+                |_| unreachable!(),
+                |_, _| panic!("unfinished enrollment must survive")
+            ),
+            0
+        );
+        fs::rename(&pending, &registration).unwrap();
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                LAUNCH_WINDOW + 1,
+                |_| unreachable!(),
+                |_, _| {
+                    assert!(registration.exists());
+                    Ok(())
+                }
+            ),
+            1
+        );
+        assert!(!registration.exists());
+        assert!(!journal.exists());
+        assert!(registration.with_extension("json.lock").exists());
+    }
+
+    #[test]
+    fn failed_registration_unlink_keeps_active_binding_for_retry() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let profile = format!("tree-{:024x}", 1);
+        let public = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+        let registration = worktree.registration.clone();
+        crate::scope_config::Binding {
+            origin: "http://127.0.0.1".into(),
+            project: "test".into(),
+            profile: profile.clone(),
+            public_key: public.clone(),
+            checkout_root: None,
+        }
+        .write(&registration)
+        .unwrap();
+        let journal = registration.with_extension("provision.env");
+        let journal_bytes = format!("PROFILE='{profile}'\n");
+        fs::write(&journal, &journal_bytes).unwrap();
+        let mut inventory = Inventory::default();
+        inventory
+            .workers
+            .insert(profile, test_worker(&public, Some(worktree)));
+
+        let removed = sweep(
+            &mut inventory,
+            LAUNCH_WINDOW + 1,
+            |_| unreachable!(),
+            |_, _| {
+                fs::remove_file(&journal).unwrap();
+                fs::create_dir(&journal).unwrap();
+                Ok(())
+            },
+        );
+        assert_eq!(removed, 0);
+        assert!(
+            registration.is_file(),
+            "keep the binding for the next sweep"
+        );
+        assert_eq!(inventory.workers.len(), 1);
+
+        fs::remove_dir(&journal).unwrap();
+        fs::write(&journal, &journal_bytes).unwrap();
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                LAUNCH_WINDOW + 2,
+                |_| unreachable!(),
+                |_, _| Ok(())
+            ),
+            1
+        );
+        assert!(inventory.workers.is_empty());
+        assert!(!registration.exists());
+        assert!(!journal.exists());
+    }
+
+    #[test]
+    fn missing_worktree_scopes_directory_protects_the_credential() {
+        let dir = TestDirectory::new();
+        let worktree = dir.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let scopes = worktree.registration.parent().unwrap().to_owned();
+        fs::remove_dir_all(&scopes).unwrap();
+        let profile = format!("tree-{:024x}", 1);
+        let mut inventory = Inventory::default();
+        inventory
+            .workers
+            .insert(profile, test_worker("public-pin", Some(worktree)));
+        let time = LAUNCH_WINDOW + 1;
+
+        let plan = cleanup::plan(&inventory, time);
+        assert_eq!(plan["counts"]["protected"], 1);
+        assert_eq!(plan["reasons"][0]["reason"], "registration_unavailable");
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                time,
+                |_| unreachable!(),
+                |_, _| panic!("scopes directory is unavailable")
+            ),
+            0
+        );
+        assert_eq!(inventory.workers.len(), 1);
+        assert!(!scopes.exists());
+    }
+
+    #[test]
+    fn dashboard_readers_use_standard_worker_retirement() {
+        let time = LAUNCH_WINDOW + 1;
+        let mut inventory = Inventory::default();
+        let profile = format!("agent-{:026x}", 1);
+        let mut worker = test_worker("reader", None);
+        worker.dashboard_branches.insert("/task/review/".into());
+        let pid = std::process::id();
+        let live_stamp = worker_process_identity(pid).unwrap();
+        worker.processes.insert(pid, live_stamp);
+        inventory.workers.insert(profile.clone(), worker);
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                time,
+                |_| unreachable!(),
+                |_, _| panic!("live reader")
+            ),
+            0
+        );
+        inventory
+            .workers
+            .get_mut(&profile)
+            .unwrap()
+            .processes
+            .insert(pid, "other process start".into());
+        let plan = cleanup::plan(&inventory, time);
+        assert_eq!(plan["counts"]["eligible"], 1);
+        assert_eq!(
+            sweep(
+                &mut inventory,
+                time,
+                |_| unreachable!(),
+                |name, pin| {
+                    assert_eq!((name, pin), (profile.as_str(), "reader"));
+                    Ok(())
+                }
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn retry_launch_window_and_shared_public_key_prevent_a_sweep() {
+        let a = format!("agent-{:026x}", 1);
+        let b = format!("agent-{:026x}", 2);
+        let time = LAUNCH_WINDOW + 1;
+        let mut inv = Inventory::default();
+        let mut retry = test_worker("shared", None);
+        retry.processes.insert(1, "previous-stamp".into());
+        retry.launch_until = Some(time + LAUNCH_WINDOW);
+        inv.workers.insert(a, retry);
+        inv.workers.insert(b.clone(), test_worker("shared", None));
+        assert_eq!(
+            sweep(
+                &mut inv,
+                time,
+                |_| unreachable!(),
+                |_, _| panic!("shared custody must survive")
+            ),
+            0
+        );
+        inv.workers.remove(&b);
+        assert_eq!(
+            sweep(
+                &mut inv,
+                time,
+                |_| unreachable!(),
+                |_, _| panic!("provisioning retry must survive")
+            ),
+            0
         );
     }
 }

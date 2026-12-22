@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{ErrorKind, Inventory, Result, failure};
 use crate::{CliError, keystore};
@@ -349,4 +350,192 @@ fn cleanup_classifies_only_matching_worker_removal_profile_errors() {
             .contains(worker)
     );
     assert!(!warning(&records).unwrap().contains(worker));
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum PlanReason {
+    ExpiredLease,
+    AbandonedWorker,
+    AwaitsExpiredLeaseRemoval,
+    ActiveLease,
+    RetainedLease,
+    LiveProcess,
+    LiveWorktree,
+    LaunchWindow,
+    EnrollmentRecovery,
+    RegistrationUnavailable,
+    SharedPublicKey,
+    UnrecognizedReference,
+    InspectionFailed,
+}
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Disposition {
+    Eligible,
+    Conditional,
+    Protected,
+    Unknown,
+}
+
+impl PlanReason {
+    fn disposition(self) -> Disposition {
+        match self {
+            Self::ExpiredLease | Self::AbandonedWorker => Disposition::Eligible,
+            Self::AwaitsExpiredLeaseRemoval => Disposition::Conditional,
+            Self::UnrecognizedReference | Self::InspectionFailed => Disposition::Unknown,
+            _ => Disposition::Protected,
+        }
+    }
+}
+
+fn reference(name: &str, prefix: &str, length: usize) -> bool {
+    name.strip_prefix(prefix).is_some_and(|rest| {
+        rest.len() == length && rest.bytes().all(|byte| byte.is_ascii_hexdigit())
+    })
+}
+
+pub(super) fn lease_reason(name: &str, lease: &super::Lease, time: i64) -> PlanReason {
+    if !reference(name, "lease:", 64) || lease.owner.is_empty() {
+        return PlanReason::UnrecognizedReference;
+    }
+    if lease.expires > time {
+        PlanReason::ActiveLease
+    } else {
+        PlanReason::ExpiredLease
+    }
+}
+
+pub(super) fn shared_workers(inv: &Inventory) -> std::collections::BTreeSet<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    inv.workers
+        .values()
+        .filter(|worker| !seen.insert(worker.public_key.as_str()))
+        .map(|worker| worker.public_key.clone())
+        .collect()
+}
+
+pub(super) fn worker_reason(
+    name: &str,
+    worker: &super::Worker,
+    time: i64,
+    shared: &std::collections::BTreeSet<String>,
+    mut observed_live: impl FnMut(u32),
+) -> Result<PlanReason> {
+    if worker.public_key.is_empty()
+        || (if worker.worktree.is_some() {
+            !super::is_worktree_profile(name)
+        } else {
+            !reference(name, "agent-", 26)
+        })
+    {
+        return Ok(PlanReason::UnrecognizedReference);
+    }
+    if shared.contains(&worker.public_key) {
+        return Ok(PlanReason::SharedPublicKey);
+    }
+    if let Some(worktree) = &worker.worktree {
+        if worktree.survives()? {
+            return Ok(PlanReason::LiveWorktree);
+        }
+        if !worktree.registration_available()? {
+            return Ok(PlanReason::RegistrationUnavailable);
+        }
+    } else if worker.launch_until.is_some_and(|until| time < until)
+        || (worker.processes.is_empty()
+            && time < worker.created.saturating_add(super::LAUNCH_WINDOW))
+    {
+        return Ok(PlanReason::LaunchWindow);
+    }
+    let mut live = false;
+    for (pid, stamp) in &worker.processes {
+        if super::process_start(*pid)?.as_ref() == Some(stamp) {
+            live = true;
+            observed_live(*pid);
+        }
+    }
+    Ok(if live {
+        PlanReason::LiveProcess
+    } else {
+        PlanReason::AbandonedWorker
+    })
+}
+
+fn plan_reference(kind: Kind, name: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"tixology/credentials/gc/v1\0");
+    digest.update(match kind {
+        Kind::Lease => b"lease\0".as_slice(),
+        Kind::Worker => b"worker\0".as_slice(),
+    });
+    digest.update(name.as_bytes());
+    hex::encode(digest.finalize())
+}
+
+pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
+    let mut owners = BTreeMap::new();
+    let mut counts = BTreeMap::from([
+        (Disposition::Eligible, 0),
+        (Disposition::Conditional, 0),
+        (Disposition::Protected, 0),
+        (Disposition::Unknown, 0),
+    ]);
+    let mut reasons = BTreeMap::new();
+    let mut entries = Vec::with_capacity(inv.leases.len() + inv.workers.len());
+    let mut add = |kind, name: &str, reason: PlanReason| {
+        entries.push(serde_json::json!({
+            "reference": plan_reference(kind, name),
+            "kind": kind,
+            "disposition": reason.disposition(),
+            "reason": reason,
+        }));
+        *counts.entry(reason.disposition()).or_insert(0) += 1;
+        *reasons.entry((kind, reason)).or_insert(0) += 1;
+    };
+    for (name, lease) in &inv.leases {
+        let reason = lease_reason(name, lease, time);
+        let retained = reason != PlanReason::ExpiredLease;
+        owners
+            .entry(lease.owner.as_str())
+            .and_modify(|prior| *prior |= retained)
+            .or_insert(retained);
+        add(Kind::Lease, name, reason);
+    }
+    let shared = shared_workers(inv);
+    for (name, worker) in &inv.workers {
+        let reason = worker_reason(name, worker, time, &shared, |_| {})
+            .unwrap_or(PlanReason::InspectionFailed);
+        let reason = if reason == PlanReason::AbandonedWorker {
+            match &worker.worktree {
+                Some(worktree) => match worktree.registration_in_recovery(name, &worker.public_key)
+                {
+                    Ok(true) => PlanReason::EnrollmentRecovery,
+                    Ok(false) => reason,
+                    Err(_) => PlanReason::InspectionFailed,
+                },
+                None => reason,
+            }
+        } else {
+            reason
+        };
+        let reason = match (reason, owners.get(worker.public_key.as_str())) {
+            (PlanReason::AbandonedWorker, Some(true)) => PlanReason::RetainedLease,
+            (PlanReason::AbandonedWorker, Some(false)) => PlanReason::AwaitsExpiredLeaseRemoval,
+            _ => reason,
+        };
+        add(Kind::Worker, name, reason);
+    }
+    let reasons: Vec<_> = reasons.into_iter().map(|((kind, reason), count)| {
+        serde_json::json!({"kind":kind,"disposition":reason.disposition(),"reason":reason,"count":count})
+    }).collect();
+    serde_json::json!({
+        "dry_run": true,
+        "removed": 0,
+        "scope": "public_inventory_only",
+        "counts": counts,
+        "entries": entries,
+        "reasons": reasons,
+        "cleanup_pending": groups(&inv.cleanup_pending),
+    })
 }

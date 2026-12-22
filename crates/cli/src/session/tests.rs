@@ -58,17 +58,22 @@ fn required_worker_attachment_survives_a_broker_gap() {
     let namespace = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b""));
     let inventory = inventory_directory.join(format!("{namespace}.json"));
     let pointer = location.join("identity.json");
+    let profile = "agent-00000000000000000000000001";
+    let other_profile = "agent-00000000000000000000000002";
     let public = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+    let wrong_key = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
     let worker = json!({"origin":"http://127.0.0.1","project":"fixture","operation":"fixture",
                        "public_key":public,"created":1,"processes":{}});
+    let mut other_worker = worker.clone();
+    other_worker["public_key"] = json!(wrong_key);
     fs::write(
         &inventory,
-        json!({"workers":{"fixture":worker,"other":worker},"leases":{}}).to_string(),
+        json!({"workers":{profile:worker,other_profile:other_worker},"leases":{}}).to_string(),
     )
     .unwrap();
     fs::write(
         &pointer,
-        json!({"profile":"fixture","public_key":public}).to_string(),
+        json!({"profile":profile,"public_key":public}).to_string(),
     )
     .unwrap();
     let exec = env::current_exe().unwrap();
@@ -82,7 +87,7 @@ fn required_worker_attachment_survives_a_broker_gap() {
             .env_clear()
             .current_dir(&location)
             .env("XDG_STATE_HOME", &location)
-            .env("TIX_TEST_SESSION_PROFILE", "fixture")
+            .env("TIX_TEST_SESSION_PROFILE", profile)
             .env("TIX_TEST_SESSION_POINTER", &pointer)
             .env("TIX_TEST_SESSION_KEY", "1")
             .env("TIXOLOGY_ORIGIN", "http://127.0.0.1")
@@ -112,20 +117,19 @@ fn required_worker_attachment_survives_a_broker_gap() {
     );
     let load = || -> Value { serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap() };
     let state = load();
-    assert!(state["workers"]["fixture"]["processes"][&pid].is_string());
-    assert_eq!(state["workers"]["other"]["processes"], json!({}));
+    assert!(state["workers"][profile]["processes"][&pid].is_string());
+    assert_eq!(state["workers"][other_profile]["processes"], json!({}));
 
-    let wrong_key = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
     let other = location.join("other.json");
     fs::write(
         &other,
-        json!({"profile":"other","public_key":public}).to_string(),
+        json!({"profile":other_profile,"public_key":public}).to_string(),
     )
     .unwrap();
     let forged = location.join("forged.json");
     fs::write(
         &forged,
-        json!({"profile":"fixture","public_key":wrong_key}).to_string(),
+        json!({"profile":profile,"public_key":wrong_key}).to_string(),
     )
     .unwrap();
     let sleep = if Path::new("/bin/sleep").exists() {
@@ -197,11 +201,11 @@ fn required_worker_attachment_survives_a_broker_gap() {
     }
     let state = load();
     assert!(
-        state["workers"]["fixture"]["processes"]
+        state["workers"][profile]["processes"]
             .get(&unrelated_pid)
             .is_none()
     );
-    assert_eq!(state["workers"]["other"]["processes"], json!({}));
+    assert_eq!(state["workers"][other_profile]["processes"], json!({}));
 
     let sweep = Process::new(&exec)
         .args([
@@ -222,14 +226,14 @@ fn required_worker_attachment_survives_a_broker_gap() {
     );
     let state = load();
     assert_eq!(
-        state["workers"]["fixture"]["processes"]
+        state["workers"][profile]["processes"]
             .as_object()
             .unwrap()
             .len(),
         1
     );
-    assert!(state["workers"]["fixture"]["processes"][&pid].is_string());
-    assert!(state["workers"].get("other").is_none());
+    assert!(state["workers"][profile]["processes"][&pid].is_string());
+    assert!(state["workers"].get(other_profile).is_none());
     assert!(
         spawn(attach.clone()).status.success(),
         "new broker could not reuse the attachment"

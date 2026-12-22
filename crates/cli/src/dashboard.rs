@@ -115,13 +115,12 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
         Err(_) => return Err(input_error("invalid managed graph observation mapping")),
     };
     drop(credentials);
-    if let Viewer::Delegated(pointer, _) = &viewer {
-        lifecycle::attach(Some(&pointer.profile), std::process::id())?;
-    }
-
-    let (listener, browser_session, launch_url) = bind()?;
-    open_browser(&launch_url)?;
-    drop(launch_url);
+    let (listener, browser_session) = launch_browser(bind, open_browser, || {
+        if let Viewer::Delegated(pointer, _) = &viewer {
+            lifecycle::attach(Some(&pointer.profile), std::process::id())?;
+        }
+        Ok(())
+    })?;
     let mut state = View::new(origin, project, &args.root, local.as_ref());
     state.projection.pin_root(root_path);
     state.projection.managed_graph = managed_graph;
@@ -131,6 +130,18 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
             .flatten();
         state.reply(path, credentials.as_ref())
     })
+}
+
+fn launch_browser<L, S>(
+    bind: impl FnOnce() -> Result<(L, S, Zeroizing<String>)>,
+    open: impl FnOnce(&str) -> Result<()>,
+    attach: impl FnOnce() -> Result<()>,
+) -> Result<(L, S)> {
+    let (listener, session, url) = bind()?;
+    open(&url)?;
+    drop(url);
+    attach()?;
+    Ok((listener, session))
 }
 
 enum Viewer {
@@ -495,6 +506,40 @@ impl Write for DeadlineStream<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_attachment_requires_successful_browser_startup() {
+        use std::cell::Cell;
+
+        let attached = Cell::new(false);
+        let attach = || {
+            attached.set(true);
+            Ok(())
+        };
+        let bind = || Ok(((), (), Zeroizing::new("http://127.0.0.1".into())));
+
+        assert!(
+            launch_browser(
+                || Err::<((), (), _), _>(input_error("bind failed")),
+                |_| Ok(()),
+                attach
+            )
+            .is_err()
+        );
+        assert!(!attached.get(), "bind failure cleared the launch window");
+        assert!(launch_browser(bind, |_| Err(input_error("open failed")), attach).is_err());
+        assert!(!attached.get(), "browser failure cleared the launch window");
+        launch_browser(
+            bind,
+            |_| {
+                assert!(!attached.get());
+                Ok(())
+            },
+            attach,
+        )
+        .unwrap();
+        assert!(attached.get());
+    }
 
     #[test]
     fn dashboard_rejects_the_enrolled_writer_before_consulting_the_inventory() {

@@ -152,3 +152,208 @@ fn authority_status_uses_explicit_origin_without_signer() {
         true
     );
 }
+
+#[test]
+fn gc_dry_run_reports_inventory_without_mutation_or_keychain_access() {
+    use sha2::{Digest, Sha256};
+    use std::{fs, process::Stdio};
+
+    let state = tempfile::tempdir().unwrap();
+    let directory = state.path().join("tixology/credentials");
+    fs::create_dir_all(&directory).unwrap();
+    let keychain = state.path().join("absent.keychain-db");
+    let inventory = directory.join(format!(
+        "{}.json",
+        hex::encode(Sha256::digest(keychain.as_os_str().as_encoded_bytes()))
+    ));
+    let child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let child = Child(child);
+    let stamp = Command::new("/bin/ps")
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .args(["-p", &child.0.id().to_string(), "-o", "uid=,lstart="])
+        .output()
+        .unwrap();
+    assert!(stamp.status.success());
+    let stamp = std::str::from_utf8(&stamp.stdout).unwrap().trim();
+    let mut workers = serde_json::Map::new();
+    for (id, public) in [
+        (0, "former"),
+        (1, "lease-holder"),
+        (2, "live"),
+        (3, "conditional"),
+    ] {
+        workers.insert(
+            format!("agent-{id:026x}"),
+            serde_json::json!({"public_key":public,"created":1,"processes":{}}),
+        );
+    }
+    workers[&format!("agent-{:026x}", 2)]["processes"] =
+        serde_json::json!({child.0.id().to_string():stamp});
+    workers.insert(
+        "operator".into(),
+        serde_json::json!({"public_key":"operator","created":1,"processes":{}}),
+    );
+    let expired = format!("lease:{}", "a".repeat(64));
+    let active = format!("lease:{}", "b".repeat(64));
+    let original = serde_json::to_vec_pretty(&serde_json::json!({
+        "last_sweep": 42,
+        "workers": workers,
+        "leases": {
+            &expired: {"owner":"conditional","expires":1},
+            &active: {"owner":"lease-holder","expires":i64::MAX},
+        },
+        "cleanup_pending": [{
+            "kind":"lease","reference":expired,"stage":"lease_removal","reason":"locked_or_denied"
+        }],
+    }))
+    .unwrap();
+    fs::write(&inventory, &original).unwrap();
+
+    let output = cli()
+        .env("XDG_STATE_HOME", state.path())
+        .env("TIXOLOGY_KEYCHAIN", &keychain)
+        .args(["credentials", "gc", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["removed"], 0);
+    assert_eq!(report["counts"]["eligible"], 2);
+    assert_eq!(report["counts"]["conditional"], 1);
+    assert_eq!(report["counts"]["protected"], 3);
+    assert_eq!(report["counts"]["unknown"], 1);
+    assert_eq!(report["cleanup_pending"][0]["reason"], "locked_or_denied");
+    let entries = report["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 7);
+    let reference = |kind: &str, name: &str| {
+        hex::encode(Sha256::digest(format!(
+            "tixology/credentials/gc/v1\0{kind}\0{name}"
+        )))
+    };
+    assert!(entries.contains(&serde_json::json!({
+        "reference":reference("lease", &expired), "kind":"lease",
+        "disposition":"eligible", "reason":"expired_lease"
+    })));
+    assert!(entries.contains(&serde_json::json!({
+        "reference":reference("worker", &format!("agent-{:026x}", 3)), "kind":"worker",
+        "disposition":"conditional", "reason":"awaits_expired_lease_removal"
+    })));
+    let rendered = report.to_string();
+    for hidden in [
+        "former",
+        "lease-holder",
+        &expired,
+        "agent-00000000000000000000000003",
+        "absent.keychain-db",
+    ] {
+        assert!(!rendered.contains(hidden));
+    }
+    assert_eq!(fs::read(&inventory).unwrap(), original);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    assert!(!keychain.exists());
+}
+
+#[test]
+fn dashboard_registers_its_reader_before_attempting_to_load_the_key() {
+    use sha2::{Digest, Sha256};
+    use std::fs;
+
+    let state = tempfile::tempdir().unwrap();
+    let directory = state.path().join("tixology/credentials");
+    fs::create_dir_all(&directory).unwrap();
+    let inventory = directory.join(format!("{}.json", hex::encode(Sha256::digest(b""))));
+    let identity = state.path().join("viewer.json");
+    let profile = "agent-00000000000000000000000001";
+    let public = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    fs::write(
+        &identity,
+        serde_json::json!({"profile":profile,"public_key":public}).to_string(),
+    )
+    .unwrap();
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let original = serde_json::json!({
+        "workers": {
+            profile: {
+                "public_key":public,"created":created,"processes":{},
+                "origin":"http://127.0.0.1:1","project":"fixture",
+                "dashboard_branches":["/task/review/"]
+            }
+        },
+        "leases": {}
+    });
+    for explicit in [None, Some(created + 1800)] {
+        let mut initial = original.clone();
+        if let Some(deadline) = explicit {
+            initial["workers"][profile]["launch_until"] = deadline.into();
+        }
+        fs::write(&inventory, initial.to_string()).unwrap();
+        let child = cli()
+            .current_dir(state.path())
+            .env("XDG_STATE_HOME", state.path())
+            .args([
+                "--origin",
+                "http://127.0.0.1:2",
+                "dashboard",
+                "review",
+                "--viewer-identity",
+            ])
+            .arg(&identity)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id().to_string();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("dashboard target differs")
+        );
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+        assert!(data["workers"][profile]["processes"][&pid].is_string());
+        assert_eq!(
+            data["workers"][profile]["launch_until"],
+            explicit.unwrap_or(created + 86400)
+        );
+        let dry = cli()
+            .current_dir(state.path())
+            .env("XDG_STATE_HOME", state.path())
+            .args(["credentials", "gc", "--dry-run"])
+            .output()
+            .unwrap();
+        assert!(dry.status.success());
+        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        assert_eq!(plan["counts"]["protected"], 1);
+        assert_eq!(plan["reasons"][0]["reason"], "launch_window");
+
+        // The dashboard uses this attachment after validating its target.
+        let attached = cli()
+            .current_dir(state.path())
+            .env("XDG_STATE_HOME", state.path())
+            .args(["--profile", profile, "credentials", "attach", "--pid"])
+            .arg(std::process::id().to_string())
+            .output()
+            .unwrap();
+        assert!(attached.status.success(), "{attached:?}");
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+        assert!(data["workers"][profile].get("launch_until").is_none());
+    }
+}

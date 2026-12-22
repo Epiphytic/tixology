@@ -1348,3 +1348,21 @@ tx:delegatedCredentialHelper a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/delegated.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/scoped_secret_recipient.py> .
+
+tx:workerCredentialLifecycle rdfs:seeAlso tx:credentialCleanupAudit ;
+    rdfs:comment "Protect credentials during incomplete worktree enrollment without an automatic expiry, even if the checkout disappears. Keep the key when registration is unavailable. Lock and recheck worktree state before deleting the matching signer. Remove registration only after key removal succeeds. Keep failed unlink records for retry. Register the dashboard process before key lookup. Preserve the explicit launch deadline or derive it from creation time. Complete attachment only after the listener binds and the browser launch succeeds. Running dashboards protect their reader keys through process lifetime. Unused readers become eligible for routine worker cleanup." .
+
+tx:credentialCleanupAudit a tx:Capability ;
+    rdfs:label "Preview credential cleanup from public inventory" ;
+    tx:partOf tx:workerCredentialLifecycle ;
+    rdfs:comment "Outside signing sessions, credentials gc --dry-run reports eligible, conditional, protected and unknown counts by reason without opening the credential store or removing items. Each lease and worker entry includes its kind, disposition, reason and a stable opaque reference. Compute the lowercase SHA-256 digest of the UTF-8 domain tixology/credentials/gc/v1, kind and inventory name separated by zero bytes. Shared worker keys, launch windows, live processes, retained leases and recovery records prevent immediate collection. Inside a signing session report the skipped operation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
+
+tx:localAgentActivityDashboard rdfs:seeAlso tx:workerCredentialLifecycle ;
+    rdfs:comment "A failed listener bind or browser launch leaves the delegated reader launch window intact." .

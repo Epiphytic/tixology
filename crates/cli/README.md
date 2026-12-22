@@ -406,7 +406,21 @@ authority outside a signing session with `tix authority status --origin "$origin
 
 Run `tix credentials cleanup-status` from an operator shell outside
 `tix session run` to inspect local cleanup failures. Resolve the reported
-cause before using `tix credentials gc`. Inside a signing session, GC
+cause before using `tix credentials gc`. Use `tix credentials gc --dry-run`
+to count cleanup candidates from the public inventory. Each entry includes
+its kind, reason, disposition and an opaque reference. To match a reference
+locally, calculate SHA-256 over the UTF-8 bytes of
+`tixology/credentials/gc/v1`, a zero byte, the kind (`lease` or `worker`),
+a zero byte, and the entry name from the inventory map. Compare the
+lowercase hexadecimal digest with `reference`.
+Cleanup keeps the key and records for an incomplete worktree enrollment,
+even if the checkout has disappeared. These records have no automatic
+expiry. Cleanup also keeps the key when the registration directory is
+unavailable. Restore access to the directory before you retry cleanup.
+Review the pending binding and provisioning record before you
+reconcile the enrollment.
+
+Inside a signing session, GC
 returns success for compatibility with existing hooks. Check `.skipped`
 and follow `.next_action` before counting a cleanup as performed.
 Do not delete a replacement
@@ -769,6 +783,9 @@ Select the profile with `--viewer-profile`.
 Replace `review` with the ID of a readable phase or task.
 The CLI opens the dashboard in the system browser on `127.0.0.1`.
 Stop the CLI to close the dashboard session.
+The running dashboard keeps its reader key available. After the dashboard
+stops, routine credential cleanup can remove an unused reader key.
+Provision a new reader identity if cleanup removed the previous key.
 
 The phase view shows up to 128 readable tix and their visible prerequisites.
 The phase view shows the latest completed command that the service supplies for each tix.
