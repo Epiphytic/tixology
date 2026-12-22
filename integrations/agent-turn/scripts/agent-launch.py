@@ -10,6 +10,10 @@ import subprocess
 import sys
 import tempfile
 
+# A verified release cannot acquire extra files, even during a child re-exec.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 import attempt_telemetry
 import assignment
 import managed_secrets

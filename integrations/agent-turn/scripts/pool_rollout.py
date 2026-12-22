@@ -16,6 +16,10 @@ import tempfile
 import time
 import uuid
 
+# A verified release cannot acquire extra files, even during a child re-exec.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 # Isolated Python omits even the installed script's own directory.
 if __name__ == "__main__" and sys.flags.isolated:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -200,7 +204,9 @@ def run_session(loop, binary, command):
     if binary is None:
         raise ValueError("managed slot signing CLI is unavailable")
     run = uuid.uuid4().hex
-    env = {**os.environ, SESSION_RUN: run, SESSION_OWNER: str(os.getpid())}
+    # The broker starts a new interpreter, which does not inherit Python's -B.
+    env = {**os.environ, SESSION_RUN: run, SESSION_OWNER: str(os.getpid()),
+           "PYTHONDONTWRITEBYTECODE": "1"}
     env.pop(SESSION_RESPAWN, None)
     with lock(loop, "session-supervisor"):
         with lock(loop, "supervisor"), lock(loop):
