@@ -615,7 +615,8 @@ tx:ticketCiState rdfs:comment "Persist the exact envelope, archive reference, ke
 tx:ciReceiptAdmission a tx:Capability ;
     rdfs:label "Authenticate signed check receipts against archived logs" ;
     tx:partOf tx:ticketCheckContract ;
-    rdfs:seeAlso tx:ciLogArchive, tx:ticketCiState ;
+    rdfs:seeAlso tx:ciLogArchive, tx:ticketCiState,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md#receipt-admission> ;
     rdfs:comment "Bind the signed statement to the assigned listener, request, attempt, execution profile and lease. Require distinct operator-attested author and reviewer accounts for review dispatch. Authenticate the scoped manifest and ordered chunks with bounded concurrency. Recompute the bounded error tail and truncation flag. Recheck authorization, current request, generation and lease in the write transaction. An incomplete archive permits only an infrastructure error." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt.rs>,
