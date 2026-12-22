@@ -2326,6 +2326,20 @@ fn main() -> ExitCode {
             }
         };
     }
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::Gc { dry_run: true })
+    ) {
+        return match lifecycle::collect_explicit(true)
+            .and_then(|report| writeln!(io::stdout().lock(), "{report}").map_err(failure))
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
     execution_trace::begin_recovery(command.clone(), options.debug);
     let is_trace_control = matches!(options.command, Command::Trace(_));
     let can_update_catalog = !matches!(
@@ -2561,12 +2575,9 @@ fn run(
             )));
         }
     }
-    if matches!(
-        options.command,
-        Command::Credentials(lifecycle::Command::Gc)
-    ) {
-        println!("{}", lifecycle::collect_explicit()?);
-        return Ok(());
+    if let Command::Credentials(lifecycle::Command::Gc { dry_run }) = &options.command {
+        let report = lifecycle::collect_explicit(*dry_run)?;
+        return writeln!(io::stdout().lock(), "{report}").map_err(failure);
     }
     if matches!(
         options.command,
@@ -2692,6 +2703,9 @@ fn run(
     }
     if !starting_session
         && !session::active()
+        // A provisioning retry must reserve its existing worker before a
+        // sweep can decide that the previous launch has expired.
+        && !matches!(&options.command, Command::Subagent(agent::SubagentCommand::New(_)))
         && let Err((_, cause)) = lifecycle::collect(false)
     {
         eprintln!("Credential cleanup pending: {cause}. Retry with tix credentials gc.");

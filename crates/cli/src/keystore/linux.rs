@@ -155,19 +155,27 @@ fn create_key(purpose: KeyPurpose, name: &str, secret: &Secret) -> Result<(), &'
 }
 
 pub(super) fn delete(name: &str) -> Result<(), &'static str> {
-    delete_key(KeyPurpose::Account, name)
+    delete_key(KeyPurpose::Account, name, None)
 }
 
 pub(super) fn delete_memory_origin(name: &str) -> Result<(), &'static str> {
-    delete_key(KeyPurpose::MemoryOrigin, name)
+    delete_key(KeyPurpose::MemoryOrigin, name, None)
 }
 
-fn delete_key(purpose: KeyPurpose, name: &str) -> Result<(), &'static str> {
+pub(super) fn delete_pinned(name: &str, pinned: &str) -> Result<(), &'static str> {
+    delete_key(KeyPurpose::Account, name, Some(pinned))
+}
+
+fn delete_key(purpose: KeyPurpose, name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
     let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
     reserve_creation(&connection)?;
     let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
         .map_err(|_| UNAVAILABLE)?;
     if let Some(item) = find(&service, purpose, name)? {
+        if let Some(pinned) = pinned {
+            let secret = Zeroizing::new(item.get_secret().map_err(native_error)?);
+            super::verify_pinned_secret(&secret, pinned)?;
+        }
         item.delete().map_err(native_error)?;
     }
     if find(&service, purpose, name)?.is_some() {

@@ -152,3 +152,95 @@ fn authority_status_uses_explicit_origin_without_signer() {
         true
     );
 }
+
+#[test]
+fn gc_dry_run_reports_inventory_without_mutation_or_keychain_access() {
+    use sha2::{Digest, Sha256};
+    use std::{fs, process::Stdio};
+
+    let state = tempfile::tempdir().unwrap();
+    let directory = state.path().join("tixology/credentials");
+    fs::create_dir_all(&directory).unwrap();
+    let keychain = state.path().join("absent.keychain-db");
+    let inventory = directory.join(format!(
+        "{}.json",
+        hex::encode(Sha256::digest(keychain.as_os_str().as_encoded_bytes()))
+    ));
+    let child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    struct Child(std::process::Child);
+    impl Drop for Child {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let child = Child(child);
+    let stamp = Command::new("/bin/ps")
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .args(["-p", &child.0.id().to_string(), "-o", "uid=,lstart="])
+        .output()
+        .unwrap();
+    assert!(stamp.status.success());
+    let stamp = std::str::from_utf8(&stamp.stdout).unwrap().trim();
+    let mut workers = serde_json::Map::new();
+    for (id, public) in [
+        (0, "former"),
+        (1, "lease-holder"),
+        (2, "live"),
+        (3, "conditional"),
+    ] {
+        workers.insert(
+            format!("agent-{id:026x}"),
+            serde_json::json!({"public_key":public,"created":1,"processes":{}}),
+        );
+    }
+    workers[&format!("agent-{:026x}", 2)]["processes"] =
+        serde_json::json!({child.0.id().to_string():stamp});
+    workers.insert(
+        "operator".into(),
+        serde_json::json!({"public_key":"operator","created":1,"processes":{}}),
+    );
+    let expired = format!("lease:{}", "a".repeat(64));
+    let active = format!("lease:{}", "b".repeat(64));
+    let original = serde_json::to_vec_pretty(&serde_json::json!({
+        "last_sweep": 42,
+        "workers": workers,
+        "leases": {
+            &expired: {"owner":"conditional","expires":1},
+            &active: {"owner":"lease-holder","expires":i64::MAX},
+        },
+        "cleanup_pending": [{
+            "kind":"lease","reference":expired,"stage":"lease_removal","reason":"locked_or_denied"
+        }],
+    }))
+    .unwrap();
+    fs::write(&inventory, &original).unwrap();
+
+    let output = cli()
+        .env("XDG_STATE_HOME", state.path())
+        .env("TIXOLOGY_KEYCHAIN", &keychain)
+        .args(["credentials", "gc", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["dry_run"], true);
+    assert_eq!(report["removed"], 0);
+    assert_eq!(report["counts"]["eligible"], 2);
+    assert_eq!(report["counts"]["conditional"], 1);
+    assert_eq!(report["counts"]["protected"], 3);
+    assert_eq!(report["counts"]["unknown"], 1);
+    assert_eq!(report["cleanup_pending"][0]["reason"], "locked_or_denied");
+    let rendered = report.to_string();
+    for hidden in ["former", "lease-holder", &expired] {
+        assert!(!rendered.contains(hidden));
+    }
+    assert_eq!(fs::read(&inventory).unwrap(), original);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    assert!(!keychain.exists());
+}

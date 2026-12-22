@@ -24,6 +24,9 @@ mod native {
     pub(super) fn delete(_: &str) -> Result<(), &'static str> {
         Err("unsupported platform")
     }
+    pub(super) fn delete_pinned(_: &str, _: &str) -> Result<(), &'static str> {
+        Err("unsupported platform")
+    }
     pub(super) fn load(_: &str) -> Result<Option<Secret>, &'static str> {
         Err("native signing key storage requires macOS Keychain or Linux Secret Service")
     }
@@ -324,19 +327,45 @@ pub(crate) fn delete_hid(profile: &str, pinned: &str) -> Result<(), CliError> {
 }
 
 fn delete_pinned(profile: &str, pinned: &str) -> Result<(), CliError> {
-    if let Some(secret) = find(profile, None)? {
-        if public_key(&secret).map_err(input_error)? != pinned {
-            return Err(input_error(
-                "refusing to remove a replaced signing identity",
-            ));
-        }
-        #[cfg(test)]
-        if let Some(path) = fixture_worker_path(profile) {
-            return std::fs::remove_file(path).map_err(failure);
-        }
-        native::delete(profile).map_err(failure)?;
+    require_native()?;
+    let profile = profile_name(profile)?;
+    #[cfg(test)]
+    if let Some(path) = fixture_worker_path(profile) {
+        let secret = match std::fs::read(&path) {
+            Ok(secret) => Zeroizing::new(secret),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(failure(error)),
+        };
+        verify_pinned_secret(&secret, pinned).map_err(|error| profile_error(profile, error))?;
+        return std::fs::remove_file(path).map_err(failure);
+    }
+    native::delete_pinned(profile, pinned).map_err(|error| profile_error(profile, error))
+}
+
+fn verify_pinned_secret(secret: &[u8], pinned: &str) -> Result<(), &'static str> {
+    if secret.len() != 32 {
+        return Err("stored signing key has the wrong length");
+    }
+    let public = public_key(&Zeroizing::new(hex::encode(secret)))
+        .map_err(|_| "stored signing key is invalid")?;
+    if public != pinned {
+        return Err("refusing to remove a replaced signing identity");
     }
     Ok(())
+}
+
+#[test]
+fn pinned_removal_requires_the_inspected_items_public_key() {
+    let mut first = [0; 32];
+    first[31] = 1;
+    let expected = public_key(&hex::encode(first)).unwrap();
+    let mut replacement = [0; 32];
+    replacement[31] = 2;
+    assert_eq!(verify_pinned_secret(&first, &expected), Ok(()));
+    assert_eq!(
+        verify_pinned_secret(&replacement, &expected),
+        Err("refusing to remove a replaced signing identity")
+    );
 }
 
 pub(crate) fn session(profile: &str) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {

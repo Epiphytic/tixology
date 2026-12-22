@@ -219,15 +219,29 @@ mod binding_tests {
     }
 }
 
+pub(super) fn delete_pinned(name: &str, pinned: &str) -> Result<(), &'static str> {
+    delete_item(name, Some(pinned))
+}
+
 pub(super) fn delete(name: &str) -> Result<(), &'static str> {
+    delete_item(name, None)
+}
+
+fn delete_item(name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
     let keychain = current_keychain()?;
     match keychain.find_generic_password(SERVICE, name) {
-        Ok((_, item)) => item.delete(),
+        Ok((secret, item)) => {
+            if let Some(pinned) = pinned {
+                super::verify_pinned_secret(&secret, pinned)?;
+            }
+            item.delete();
+        }
         Err(err) if err.code() == -25300 => return Ok(()),
         Err(err) => return Err(native_error(err)),
     }
     match keychain.find_generic_password(SERVICE, name) {
         Err(err) if err.code() == -25300 => Ok(()),
+        Err(err) if matches!(err.code(), -25293 | -25308 | -128) => Err(native_error(err)),
         _ => Err("macOS Keychain item was not deleted"),
     }
 }
