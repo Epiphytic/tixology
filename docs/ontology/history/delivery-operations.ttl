@@ -4724,11 +4724,11 @@ tx:delegatedCredentialHelperChange a tx:PullRequest ;
     rdfs:label "feat(secrets): supervise claim-scoped delegated helpers" ;
     tx:workItem "AUTH-03" ;
     tx:affects tx:secretDelivery, tx:managedSecretRecipients, tx:delegatedCredentialHelper, tx:repositoryOntologies ;
-    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol. Persist revocation markers before issuance. Use owner locks to distinguish active peers from abandoned operations. Attempt revocation on normal shutdown and require reconciliation of abandoned records before restarting. Record the merge of PR 675. Consolidate comments to free 80 specification statements while preserving every paragraph and link." ;
-    tx:verification "Thirteen manager tests passed. The signed scoped_secret_recipient.py --delegated exercise covered reuse, normal shutdown and restart with synthetic credentials on SQLite and local workerd. Before the owner lock changes, 31 secrets_runtime tests passed and two consumes took 1.706 seconds on SQLite and 0.665 seconds on local workerd." ;
+    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol. Persist revocation markers before issuance. Use owner locks to distinguish active peers from abandoned operations. Share a 40-second deadline across shutdown revocation attempts to handle temporary lock contention. Require reconciliation of abandoned records before restarting. Record the merge of PR 675. Consolidate comments to free 80 specification statements while preserving every paragraph and link." ;
+    tx:verification "Fourteen manager tests passed including lock contention and deadline expiry. The signed scoped_secret_recipient.py --delegated exercise covered reuse, normal shutdown and restart with synthetic credentials in 3.977 seconds on SQLite and 1.866 seconds on local workerd. Before the owner lock changes, 31 secrets_runtime tests passed and two consumes took 1.706 seconds on SQLite and 0.665 seconds on local workerd." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/676>,
-        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/crates/cli/src/secrets_runtime/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/docs/scoped-secrets.md>,
-        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/crates/cli/src/secrets_runtime/delegated.rs>,
-        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/crates/cli/src/secrets_runtime/manager.rs>,
-        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/qa/scoped_secret_recipient.py> .
+        <https://github.com/Epiphytic/tixology/blob/3adabd535b7e772d3927823676f93c55dcb188cd/crates/cli/src/secrets_runtime/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3adabd535b7e772d3927823676f93c55dcb188cd/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/3adabd535b7e772d3927823676f93c55dcb188cd/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3adabd535b7e772d3927823676f93c55dcb188cd/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3adabd535b7e772d3927823676f93c55dcb188cd/qa/scoped_secret_recipient.py> .
