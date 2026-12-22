@@ -291,12 +291,19 @@ def allocate(ticket, model, policy):
 
 def preflight(ticket, model, policy):
     check(ticket, model, policy)
-    if turn(model, b"Reply exactly READY. No tools.", policy) != b"READY":
+    if policy.get("provider") == "antigravity":
+        from harness import neon_ready
+        if policy.get("mode", "native") != "native":
+            raise ValueError("unsupported_mode")
+        neon_ready(model)
+    elif turn(model, b"Reply exactly READY. No tools.", policy) != b"READY":
         raise ValueError("model unavailable")
     check(ticket, model, policy)
 
 
 def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null", rust_test=None):
+    if policy.get("provider") == "antigravity":
+        raise ValueError("unsupported_mode")
     preflight(ticket, model, policy)
     digest = dispatch(host, image, files, ssh_config, rust_test)
     check(ticket, model, policy)
