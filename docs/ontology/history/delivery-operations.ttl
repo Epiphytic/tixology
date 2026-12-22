@@ -4718,13 +4718,17 @@ tx:phaseRelease1492 a tx:PullRequest ;
 
 tx:history tx:includes tx:delegatedCredentialHelperChange .
 
-tx:delegatedCredentialHelperChange a tx:Change ;
-    rdfs:label "Delegate claim-scoped credentials through a pinned helper" ;
+tx:delegatedCredentialHelperChange a tx:PullRequest ;
+    tx:number 676 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/676> ;
+    rdfs:label "feat(secrets): supervise claim-scoped delegated helpers" ;
     tx:workItem "AUTH-03" ;
     tx:affects tx:secretDelivery, tx:managedSecretRecipients, tx:delegatedCredentialHelper, tx:repositoryOntologies ;
-    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol. Persist revocation markers to prevent restart with unresolved revocations. Record the merge of PR 675. Consolidate comments to free 80 specification statements while preserving every paragraph and link." ;
-    tx:verification "Thirty-one secrets_runtime tests passed. The signed scoped_secret_recipient.py --delegated exercise used synthetic credentials only. Two consumes took 1.706 seconds on SQLite and 0.665 seconds on local workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/docs/scoped-secrets.md>,
-        <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/crates/cli/src/secrets_runtime/delegated.rs>,
-        <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/crates/cli/src/secrets_runtime/manager.rs>,
-        <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/qa/scoped_secret_recipient.py> .
+    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol. Persist revocation markers before issuance. Use owner locks to distinguish active peers from abandoned operations. Attempt revocation on normal shutdown and require reconciliation of abandoned records before restarting. Record the merge of PR 675. Consolidate comments to free 80 specification statements while preserving every paragraph and link." ;
+    tx:verification "Thirteen manager tests passed. The signed scoped_secret_recipient.py --delegated exercise covered reuse, normal shutdown and restart with synthetic credentials on SQLite and local workerd. Before the owner lock changes, 31 secrets_runtime tests passed and two consumes took 1.706 seconds on SQLite and 0.665 seconds on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/676>,
+        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/crates/cli/src/secrets_runtime/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/006087bd8a069742466dc98f711fc5bbf80cd7ff/qa/scoped_secret_recipient.py> .
