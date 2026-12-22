@@ -555,6 +555,15 @@ impl<'a> Parser<'a> {
             {
                 Ok(false)
             }
+            Some("system")
+                if self.session.is_some()
+                    && frame["subtype"] == "thinking_tokens"
+                    && frame["uuid"].as_str().is_some_and(identifier)
+                    && frame["estimated_tokens"].as_u64().is_some()
+                    && frame["estimated_tokens_delta"].as_u64().is_some() =>
+            {
+                Ok(false)
+            }
             Some("assistant")
                 if self.session.is_some()
                     && frame["parent_tool_use_id"].is_null()

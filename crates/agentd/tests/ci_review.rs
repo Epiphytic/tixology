@@ -12,7 +12,8 @@ fn parses_only_one_explicit_verdict_from_the_reserved_opus_model() {
     let result = r#"{"type":"result","session_id":"session-1","subtype":"success","is_error":false,"result":"{\"verdict\":\"approved\",\"blocking\":0,\"advisory\":1,\"summary\":\"Looks good\"}"}"#;
     let limit = r#"{"type":"rate_limit_event","uuid":"rate-1","session_id":"session-1","rate_limit_info":{"status":"allowed","utilization":0.12}}"#;
     let retry = r#"{"type":"system","subtype":"api_retry","uuid":"retry-1","session_id":"session-1","attempt":1,"max_retries":3,"retry_delay_ms":50,"error_status":529,"error":"overloaded"}"#;
-    let bytes = format!("{init}\n{limit}\n{retry}\n{message}\n{result}\n");
+    let progress = r#"{"type":"system","subtype":"thinking_tokens","uuid":"progress-1","session_id":"session-1","estimated_tokens":32,"estimated_tokens_delta":5}"#;
+    let bytes = format!("{init}\n{limit}\n{retry}\n{progress}\n{message}\n{result}\n");
     assert_eq!(
         verify_output(bytes.as_bytes(), &observed, "unused-token")
             .unwrap()
@@ -27,6 +28,19 @@ fn parses_only_one_explicit_verdict_from_the_reserved_opus_model() {
         bytes.replace("rate-1", "rate 1"),
         bytes.replace("allowed", "unknown"),
         bytes.replace("api_retry", "unknown"),
+        bytes.replace("thinking_tokens", "unknown_progress"),
+        bytes.replace("progress-1", ""),
+        bytes.replace("estimated_tokens_delta", "missing_counter"),
+        bytes.replace("\"estimated_tokens\":32", "\"estimated_tokens\":\"32\""),
+        bytes.replace(
+            "\"estimated_tokens_delta\":5",
+            "\"estimated_tokens_delta\":-1",
+        ),
+        bytes.replace(
+            "progress-1\",\"session_id\":\"session-1",
+            "progress-1\",\"session_id\":\"other",
+        ),
+        format!("{progress}\n{bytes}"),
         bytes.replace("retry_delay_ms", "whatever"),
         bytes.replace(
             "retry-1\",\"session_id\":\"session-1",
@@ -80,10 +94,16 @@ assert "synthetic-review-credential" not in prompt and "test addition" in prompt
 decision = json.dumps({"verdict":"approved","blocking":0,"advisory":1,"summary":"Reviewed!"})
 frames = [
     {"type":"system","subtype":"init","model":"claude-opus-5-6","claude_code_version":"2.1.356","permissionMode":"dontAsk","tools":[],"mcp_servers":[],"plugins":[]},
+    {"type":"system","subtype":"thinking_tokens","uuid":"progress-1","estimated_tokens":32,"estimated_tokens_delta":5,"private":"internal-progress-marker"},
     {"type":"assistant","message":{"model":"claude-opus-5-6","content":[{"type":"thinking","thinking":"private reasoning"},{"type":"text","text":decision}]}},
     {"type":"result","subtype":"success","is_error":False,"result":decision},
 ]
 for frame in frames:
+    if frame.get("subtype") == "thinking_tokens":
+        if os.path.exists("../../simulate-malformed-progress"):
+            frame["estimated_tokens_delta"] = "five"
+        if os.path.exists("../../simulate-unknown-progress"):
+            frame["subtype"] = "unknown_progress"
     if frame["type"] == "result" and os.path.exists("../../simulate-long-turn"):
         time.sleep(30)
     print(json.dumps(dict(frame,session_id="fixture-session")), flush=True)
@@ -248,6 +268,7 @@ for frame in frames:
     assert_eq!(review.decision.verdict, Verdict::Approved);
     assert_eq!(events.len(), 3);
     assert!(!events.join("\n").contains("private reasoning"));
+    assert!(!events.join("\n").contains("internal-progress-marker"));
     assert!(!events.join("\n").contains("synthetic-review-credential"));
     assignment.run = "run-two".into();
     assert_eq!(
@@ -308,6 +329,35 @@ for frame in frames:
     );
     assert!(observed.get());
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    fs::remove_file(journal.join("simulate-long-turn")).unwrap();
+    for (attempt, flag) in [
+        (4, "simulate-malformed-progress"),
+        (5, "simulate-unknown-progress"),
+    ] {
+        let marker = journal.join(flag);
+        fs::write(&marker, []).unwrap();
+        assignment.run = format!("run-{attempt}");
+        approved.attempt = attempt;
+        assert_eq!(
+            run(
+                &assignment,
+                &approved,
+                &credential,
+                &input,
+                &journal,
+                |_| Lease::Current,
+                |event| {
+                    assert!(matches!(
+                        event,
+                        tixology_agentd::ci_review::PublicEvent::Started { .. }
+                    ));
+                }
+            )
+            .unwrap_err(),
+            Error::Output,
+        );
+        fs::remove_file(marker).unwrap();
+    }
     assignment.expires_at = now;
     assert_eq!(
         run(
