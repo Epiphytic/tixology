@@ -1,4 +1,9 @@
--- Undo migrations 128 through 135 before replaying the older schema.
+-- Undo migrations 128 through 137 before replaying the older schema.
+DROP TRIGGER IF EXISTS ticket_archive_document_fence;
+DROP VIEW IF EXISTS ticket_archive_swap;
+DROP VIEW IF EXISTS ticket_archive_restore;
+DROP TABLE IF EXISTS ticket_archive_documents;
+DROP TABLE IF EXISTS ticket_archive_restoring;
 DROP TABLE IF EXISTS ticket_archive_holds;
 DROP TABLE IF EXISTS ticket_archive_access;
 DROP INDEX IF EXISTS ticket_archive_completed_path;

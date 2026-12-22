@@ -9,7 +9,7 @@ crate-type = ["cdylib"]
 
 [features]
 mirror-fixture = ["tixology-domain/mirror-fixture"]
-storage-probe = []
+storage-probe = ["tixology-domain/archive-projection-fixture", "dep:tixology-ticket-archive"]
 workflow-role-preview = ["tixology-domain/workflow-role-preview"]
 
 [dependencies]
@@ -17,6 +17,7 @@ worker = "0.9.0"
 futures-util = "0.3"
 tixology = { path = "../.." }
 tixology-domain = { path = "../domain" }
+tixology-ticket-archive = { path = "../ticket-archive", optional = true, features = ["worker"] }
 tixology-ontology = { path = "../ontology" }
 tixology-identity = { path = "../identity" }
 hex = "0.4"

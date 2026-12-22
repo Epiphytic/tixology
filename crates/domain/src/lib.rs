@@ -70,6 +70,7 @@ mod task_progress;
 mod task_resolution;
 mod task_revisions;
 mod ticket_archive;
+pub mod ticket_archive_document;
 pub use ticket_archive::{
     TICKET_ARCHIVE_SCHEMA_VERSION, next_ticket_archive_deadline, run_ticket_archive_preview,
 };
@@ -316,6 +317,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0134_human_condition_gates.sql"),
     include_str!("../../../migrations/0135_ticket_archive_policy.sql"),
     include_str!("../../../migrations/0136_ticket_archive_access.sql"),
+    include_str!("../../../migrations/0137_ticket_archive_documents.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
