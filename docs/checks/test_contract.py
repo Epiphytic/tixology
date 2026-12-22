@@ -12,7 +12,8 @@ from pathlib import Path
 from coincurve import PrivateKey
 from jsonschema import ValidationError
 
-from vectors import verify, seal, fixtures
+from hashlib import sha256
+from vectors import canonical, npub, verify, seal, fixtures
 
 ROOT = Path(__file__).parent
 
@@ -81,6 +82,40 @@ class Contract(unittest.TestCase):
             statement["predicate"]["container"] = "unstarted"
             with self.assertRaises(ValueError):
                 verify(self.request, seal(statement))
+
+
+    def test_invalid_signed_fields(self):
+        for change in ({"attempt": 1.0}, {"exit_code": -0.0}, {"run_id": "run-0\n"},
+                       {"exit_code": 1, "result_code": "infrastructure_error"},
+                       {"stopped_at": "2026-99-99T99:99:99Z"},
+                       {"archive": {"manifest": "archive/run-0", "sha256": "0"*64, "complete": False}}):
+            with self.subTest(change=change):
+                statement = json.loads(base64.b64decode(self.runs[0]["payload"]))
+                statement["predicate"].update(change)
+                with self.assertRaises((ValueError, ValidationError)):
+                    verify(self.request, seal(statement))
+
+    def test_review_identity_and_findings(self):
+        for case in ("checksum", "self", "wrong_reviewer", "blocking", "duplicate"):
+            with self.subTest(case=case):
+                request = deepcopy(self.request)
+                statement = json.loads(base64.b64decode(self.runs[1]["payload"]))
+                run = statement["predicate"]
+                check = request["checks"][1]
+                if case == "checksum":
+                    check["author"] = check["author"][:-1] + ("q" if check["author"][-1] != "q" else "p")
+                elif case == "self":
+                    check["author"] = check["reviewer"]
+                elif case == "wrong_reviewer":
+                    check["reviewer"] = npub(PrivateKey.from_int(3))
+                elif case == "blocking":
+                    run["review"]["blocking"] = 1
+                else:
+                    request["checks"].append(check)
+                run["check"] = check
+                run["request_sha256"] = sha256(canonical(request)).hexdigest()
+                with self.assertRaises((ValueError, ValidationError)):
+                    verify(request, seal(statement))
 
 
 if __name__ == '__main__':

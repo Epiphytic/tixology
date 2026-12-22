@@ -4,11 +4,12 @@
 # ///
 """Offline vectors only. The test private keys are public knowledge."""
 import json
+from datetime import datetime
 from base64 import b64encode, b64decode
 from hashlib import sha256
 from pathlib import Path
 
-from bech32 import bech32_encode, convertbits
+from bech32 import bech32_decode, bech32_encode, convertbits
 from coincurve import PrivateKey
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -56,7 +57,11 @@ def verify(request, envelope):
     raw = b64decode(envelope["payload"], validate=True)
     sig = b64decode(signed["sig"], validate=True)
     require(len(raw) <= 8192 and KEY.public_key_xonly.verify(sig, digest(raw)))
-    statement = json.loads(raw)
+    def reject_float(_):
+        raise ValueError("expected an integer")
+
+    statement = json.loads(raw, parse_float=reject_float)
+    json.loads(canonical(request), parse_float=reject_float)
     require(raw == canonical(statement))
     validate("run", statement)
     run = statement["predicate"]
@@ -69,6 +74,8 @@ def verify(request, envelope):
     require(len({c["check_id"] for c in request["checks"]}) == len(request["checks"]))
     require(statement["subject"] == [dict(name=run["archive"]["manifest"],
                                           digest=dict(sha256=run["archive"]["sha256"]))])
+    for name in ("started_at", "stopped_at"):
+        datetime.strptime(run[name], "%Y-%m-%dT%H:%M:%SZ")
     require(run["started_at"] <= run["stopped_at"])
     code = run["result_code"]
     require(run["signal"] is None or run["exit_code"] is None)
@@ -82,9 +89,14 @@ def verify(request, envelope):
     review = run["review"]
     if check["kind"] == "command":
         require(review is None)
+        if code == "infrastructure_error" and run["archive"]["complete"]:
+            require(run["exit_code"] is None and run["signal"] is None)
         if code == "failed":
             require(run["signal"] or run["exit_code"])
         return
+    for field in ("author", "reviewer"):
+        prefix, data = bech32_decode(check[field])
+        require(prefix == "npub" and len(convertbits(data, 5, 8, False) or []) == 32)
     require(review is not None and check["author"] != check["reviewer"])
     require(check["reviewer"] == run["listener"])
     verdict = review["verdict"]

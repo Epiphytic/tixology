@@ -13,11 +13,11 @@
         },
         "project": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+          "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
         },
         "ticket": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+          "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
         },
         "revision": {
           "type": "integer",
@@ -26,27 +26,27 @@
         },
         "repository": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+          "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
         },
         "head": {
           "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+          "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
         },
         "tree": {
           "type": "string",
-          "pattern": "^[a-f0-9]{40}$"
+          "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
         },
         "request_id": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+          "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
         },
         "plan_sha256": {
           "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
         },
         "policy_sha256": {
           "type": "string",
-          "pattern": "^[a-f0-9]{64}$"
+          "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
         },
         "checks": {
           "type": "array",
@@ -58,11 +58,11 @@
                 "properties": {
                   "check_id": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "version": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "kind": {
                     "const": "command"
@@ -91,11 +91,11 @@
                 "properties": {
                   "check_id": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "version": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "kind": {
                     "const": "pr_review"
@@ -107,35 +107,35 @@
                   },
                   "base": {
                     "type": "string",
-                    "pattern": "^[a-f0-9]{40}$"
+                    "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
                   },
                   "diff_sha256": {
                     "type": "string",
-                    "pattern": "^[a-f0-9]{64}$"
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
                   },
                   "author": {
                     "type": "string",
-                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}(?![\\s\\S])"
                   },
                   "reviewer": {
                     "type": "string",
-                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}(?![\\s\\S])"
                   },
                   "harness": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "model": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "harness_version": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                   },
                   "prompt_sha256": {
                     "type": "string",
-                    "pattern": "^[a-f0-9]{64}$"
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
                   }
                 },
                 "required": [
@@ -192,7 +192,7 @@
             "properties": {
               "name": {
                 "type": "string",
-                "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
               },
               "digest": {
                 "type": "object",
@@ -200,7 +200,7 @@
                 "properties": {
                   "sha256": {
                     "type": "string",
-                    "pattern": "^[a-f0-9]{64}$"
+                    "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
                   }
                 },
                 "required": [
@@ -222,11 +222,11 @@
           "properties": {
             "project": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
             },
             "ticket": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
             },
             "revision": {
               "type": "integer",
@@ -235,31 +235,31 @@
             },
             "repository": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
             },
             "head": {
               "type": "string",
-              "pattern": "^[a-f0-9]{40}$"
+              "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
             },
             "tree": {
               "type": "string",
-              "pattern": "^[a-f0-9]{40}$"
+              "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
             },
             "request_id": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
             },
             "plan_sha256": {
               "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+              "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
             },
             "policy_sha256": {
               "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+              "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
             },
             "request_sha256": {
               "type": "string",
-              "pattern": "^[a-f0-9]{64}$"
+              "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
             },
             "check": {
               "oneOf": [
@@ -269,11 +269,11 @@
                   "properties": {
                     "check_id": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "version": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "kind": {
                       "const": "command"
@@ -302,11 +302,11 @@
                   "properties": {
                     "check_id": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "version": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "kind": {
                       "const": "pr_review"
@@ -318,35 +318,35 @@
                     },
                     "base": {
                       "type": "string",
-                      "pattern": "^[a-f0-9]{40}$"
+                      "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
                     },
                     "diff_sha256": {
                       "type": "string",
-                      "pattern": "^[a-f0-9]{64}$"
+                      "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
                     },
                     "author": {
                       "type": "string",
-                      "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                      "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}(?![\\s\\S])"
                     },
                     "reviewer": {
                       "type": "string",
-                      "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                      "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}(?![\\s\\S])"
                     },
                     "harness": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "model": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "harness_version": {
                       "type": "string",
-                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                     },
                     "prompt_sha256": {
                       "type": "string",
-                      "pattern": "^[a-f0-9]{64}$"
+                      "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
                     }
                   },
                   "required": [
@@ -368,7 +368,7 @@
             },
             "run_id": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
             },
             "attempt": {
               "type": "integer",
@@ -377,7 +377,7 @@
             },
             "listener": {
               "type": "string",
-              "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+              "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}(?![\\s\\S])"
             },
             "generation": {
               "type": "integer",
@@ -386,11 +386,11 @@
             },
             "container": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
             },
             "image": {
               "type": "string",
-              "pattern": "^sha256:[0-9a-f]{64}$"
+              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
             },
             "devcontainer": {
               "type": "object",
@@ -398,19 +398,19 @@
               "properties": {
                 "repository": {
                   "type": "string",
-                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                 },
                 "commit": {
                   "type": "string",
-                  "pattern": "^[a-f0-9]{40}$"
+                  "pattern": "^[a-f0-9]{40}(?![\\s\\S])"
                 },
                 "version": {
                   "type": "string",
-                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                 },
                 "platform": {
                   "type": "string",
-                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                 }
               },
               "required": [
@@ -422,12 +422,12 @@
             },
             "started_at": {
               "type": "string",
-              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z(?![\\s\\S])",
               "format": "date-time"
             },
             "stopped_at": {
               "type": "string",
-              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z(?![\\s\\S])",
               "format": "date-time"
             },
             "exit_code": {
@@ -442,7 +442,7 @@
               "oneOf": [
                 {
                   "type": "string",
-                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                 },
                 {
                   "type": "null"
@@ -464,11 +464,11 @@
               "properties": {
                 "manifest": {
                   "type": "string",
-                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}(?![\\s\\S])"
                 },
                 "sha256": {
                   "type": "string",
-                  "pattern": "^[a-f0-9]{64}$"
+                  "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
                 },
                 "complete": {
                   "type": "boolean"
@@ -592,11 +592,11 @@
             "properties": {
               "keyid": {
                 "type": "string",
-                "pattern": "^[a-f0-9]{64}$"
+                "pattern": "^[a-f0-9]{64}(?![\\s\\S])"
               },
               "sig": {
                 "type": "string",
-                "pattern": "^[a-zA-Z0-9+/]{86}==$"
+                "pattern": "^[a-zA-Z0-9+/]{86}==(?![\\s\\S])"
               }
             },
             "required": [
