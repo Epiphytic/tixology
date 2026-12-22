@@ -50,7 +50,7 @@ def command(image_id):
     return ["podman", "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=1001:1001",
             "--volume=/workspace", "--pids-limit=256", "--timeout=1800", "--memory=1600m", "--cpus=2", image_id,
-            "sh", "-ec", "tar -xf - && cargo build --frozen -j1 --profile dev --manifest-path crates/cli/Cargo.toml --bin tix"]
+            "sh", "-ec", "tar -xf - && CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --frozen -j1 --profile dev --manifest-path crates/cli/Cargo.toml --bin tix"]
 
 
 def build(arch, commit):
