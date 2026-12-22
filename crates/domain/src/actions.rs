@@ -10,7 +10,8 @@ use crate::{
     authority::{CLAIM, READ, WRITE},
     forest::{StoredNode, not_found, tree},
 };
-use input::{Batch, Event, Kind, Registration, canonical_json, lower_hex, run_timestamp};
+pub(crate) use input::canonical_json;
+use input::{Batch, Event, Kind, Registration, lower_hex, run_timestamp};
 
 const RETENTION: i64 = 90 * 86_400;
 const CLOCK_TOLERANCE: i64 = 300;

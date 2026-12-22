@@ -496,7 +496,7 @@ fn relative_path(path: &str) -> bool {
 // This schema admits only safe integers, booleans, null, Unicode strings and
 // fixed ASCII member names. Sorting those members and using JSON string escaping
 // implements RFC 8785 for every accepted value, independent of map features.
-pub(super) fn canonical_json(value: &Value) -> Result<String, Failure> {
+pub(crate) fn canonical_json(value: &Value) -> Result<String, Failure> {
     fn write(value: &Value, output: &mut String) -> Result<(), Failure> {
         match value {
             Value::Object(members) => {
