@@ -104,11 +104,13 @@ impl GcloudTransport {
                 "disks",
                 "networkInterfaces",
                 "serviceAccounts",
+                "canIpForward",
                 "scheduling",
             ],
         ) || !resource_name(body["name"].as_str()?)
             || body["machineType"] != format!("{zonal}/machineTypes/e2-micro")
             || !body["serviceAccounts"].as_array()?.is_empty()
+            || body["canIpForward"] != false
         {
             return None;
         }
@@ -141,18 +143,27 @@ impl GcloudTransport {
         {
             return None;
         }
-        if let Some(metadata) = body.get("metadata") {
-            if !only_fields(metadata, &["items"]) {
+        let metadata = &body["metadata"];
+        if !only_fields(metadata, &["items"]) {
+            return None;
+        }
+        let items = metadata["items"].as_array()?;
+        let mut keys = HashSet::new();
+        for item in items {
+            let key = item["key"].as_str()?;
+            let value = item["value"].as_str()?;
+            let approved = match key {
+                "block-project-ssh-keys" => value == "TRUE",
+                "tix-units" => value == "1",
+                "tix-create-token" => crate::identifier(value),
+                _ => false,
+            };
+            if !only_fields(item, &["key", "value"]) || !approved || !keys.insert(key) {
                 return None;
             }
-            for item in metadata["items"].as_array()? {
-                if !only_fields(item, &["key", "value"])
-                    || !matches!(item["key"].as_str()?, "tix-create-token" | "tix-units")
-                    || item["value"].as_str().is_none()
-                {
-                    return None;
-                }
-            }
+        }
+        if keys.len() != 3 {
+            return None;
         }
         let schedule = &body["scheduling"];
         let expires = canonical_utc_ms(schedule["terminationTime"].as_str()?)?;
@@ -639,10 +650,22 @@ mod disposable_tests {
             }}],
             "networkInterfaces": [{"subnetwork": "projects/reviewed-project/regions/us-central1/subnetworks/internal", "stackType": "IPV4_ONLY"}],
             "serviceAccounts": [],
+            "canIpForward": false,
+            "metadata": {"items": [
+                {"key": "block-project-ssh-keys", "value": "TRUE"},
+                {"key": "tix-units", "value": "1"},
+                {"key": "tix-create-token", "value": "test-create"}
+            ]},
             "scheduling": {"terminationTime": expiry, "instanceTerminationAction": "DELETE"}
         });
         assert!(scope.disposable_body(&body, now).is_some());
         for (pointer, replacement) in [
+            ("/canIpForward", json!(true)),
+            ("/metadata/items/0/value", json!("FALSE")),
+            ("/metadata/items/1/value", json!("2")),
+            ("/metadata/items/2/value", json!("")),
+            ("/metadata/items/2/key", json!("tix-units")),
+            ("/metadata/items", json!([])),
             (
                 "/machineType",
                 json!("zones/us-central1-a/machineTypes/e2-standard-2"),

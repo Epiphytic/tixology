@@ -281,3 +281,132 @@ fn reviewed_insert_child() {
     }
     assert_eq!(transport.insert(insert, &body, deadline), expected);
 }
+
+#[test]
+fn disposable_transport_dispatches_the_real_adapter_payload_once() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+    let directory = tempfile::tempdir().unwrap();
+    let script = |name, body: &str| {
+        let path = directory.path().join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    script(
+        "gcloud",
+        r#"
+[ "$*" = 'auth print-access-token --quiet --account=owner@example.com' ] || exit 1
+[ -z "$CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT" ] || exit 1
+[ -z "$CLOUDSDK_AUTH_ACCESS_TOKEN" ] || exit 1
+printf 'disposable-test-token\n'
+"#,
+    );
+    script(
+        "curl",
+        r#"
+for arg; do :; done
+case "$arg" in
+    'https://compute.googleapis.com/compute/v1/projects/debian-cloud/global/images/debian-12-v20260101')
+        printf '%s' '{"id":"1234","diskSizeGb":"10","status":"READY","selfLink":"https://compute.googleapis.com/compute/v1/projects/debian-cloud/global/images/debian-12-v20260101"}200'
+        ;;
+    'https://compute.googleapis.com/compute/v1/projects/reviewed-project/zones/us-central1-a/instances?requestId='*)
+        IFS= read -r header
+        [ "$header" = 'header = "Authorization: Bearer disposable-test-token"' ] || exit 1
+        IFS= read -r content_type
+        [ "$content_type" = 'header = "Content-Type: application/json"' ] || exit 1
+        IFS= read -r data
+        case "$data" in *'block-project-ssh-keys'*'TRUE'*) ;; *) exit 1;; esac
+        printf 'insert\n' >> "$TIX_GCP_TEST_LOG"
+        printf '%s' '{"status":"PENDING"}200'
+        ;;
+    *) printf '%s' '{"items":[]}200';;
+esac
+"#,
+    );
+    let log = directory.path().join("log");
+    let result = Command::new(std::env::current_exe().unwrap())
+        .env("PATH", directory.path())
+        .env("TIX_GCP_TEST_LOG", &log)
+        .env("TIX_GCP_DISPOSABLE_CHILD", "1")
+        .env("CLOUDSDK_AUTH_ACCESS_TOKEN", "unscoped-test-token")
+        .env(
+            "CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT",
+            "other@example.com",
+        )
+        .args(["--exact", "real_adapter_child", "--ignored"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stdout)
+    );
+    assert_eq!(fs::read_to_string(log).unwrap_or_default(), "insert\n");
+}
+
+#[test]
+#[ignore = "invoked in isolation using fake subprocesses"]
+fn real_adapter_child() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tixology_agent_cloud::{CloudApi, Create, Definition, Placement, gcp::Compute};
+    use tixology_agent_provider::Fence;
+
+    if std::env::var_os("TIX_GCP_DISPOSABLE_CHILD").is_none() {
+        return;
+    }
+    let now: u64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        .try_into()
+        .unwrap();
+    let definition = Definition {
+        provider: "gcp".into(),
+        account: "reviewed-project".into(),
+        image: "1234".into(),
+        region: "us-central1".into(),
+        machines: [(1, "e2-micro".into())].into(),
+        capabilities: [
+            "gcp-zone-us-central1-a",
+            "gcp-subnetwork-internal",
+            "gcp-image-debian-12-v20260101",
+            "gcp-debian-cloud",
+        ]
+        .map(str::to_string)
+        .into(),
+        unit_cost: 1,
+        max_instance_cost: 1,
+        max_total_cost: 1,
+        max_concurrency: 1,
+        provision_until_ms: now + 30_000,
+        instance_expiry_ms: now + 60_000,
+        resize: false,
+    };
+    let request = Create {
+        owner: Fence {
+            project: "local".into(),
+            provider: "gcp".into(),
+            generation: 1,
+            shortage: "test".into(),
+            token: [1; 32],
+            definition: definition.digest().unwrap(),
+            host_key: "test-host".into(),
+        },
+        placement: Placement {
+            account: definition.account.clone(),
+            image: definition.image.clone(),
+            region: definition.region.clone(),
+            machine: "e2-micro".into(),
+            units: 1,
+            expires_at_ms: definition.instance_expiry_ms,
+        },
+        token: "test-create".into(),
+    };
+    let transport =
+        GcloudTransport::disposable_test(&definition.account, "us-central1-a", "owner@example.com")
+            .unwrap();
+    let mut compute = Compute::new(definition, "us-central1-a", "internal", transport).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(compute.create(&request, deadline).is_none());
+    assert!(compute.create(&request, deadline).is_none());
+}
