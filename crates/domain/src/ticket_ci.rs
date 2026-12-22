@@ -228,6 +228,10 @@ impl Operation<'_> {
                 self.require_ci_supervisor()?;
                 self.transition_ci_attempt(task, request, run)?
             }
+            ("GET", ["requests", request, "runs", run]) if exact => {
+                self.ci_request(task, request)?;
+                self.ci_receipt(request, run)?
+            }
             ("POST", ["requests", request, "runs"]) if exact => {
                 self.ci_request(task, request)?;
                 return Err(Failure::new(503, "CI receipt admission is unavailable"));
@@ -445,6 +449,22 @@ impl Operation<'_> {
                 .ok_or_else(Failure::internal)?;
         }
         Ok(json!({"attempts":rows,"next_cursor":if more { next } else { Value::Null }}))
+    }
+
+    fn ci_receipt(&self, request: &str, run: &str) -> Result<Value, Failure> {
+        let mut row = self
+            .query(
+                "SELECT r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.envelope
+             FROM ticket_ci_runs r JOIN ticket_ci_receipts c USING(run_id)
+             WHERE r.request_id=?1 AND r.run_id=?2",
+                &[json!(request), json!(run)],
+            )?
+            .pop()
+            .ok_or_else(not_found)?;
+        row["envelope"] =
+            serde_json::from_str(row["envelope"].as_str().ok_or_else(Failure::internal)?)
+                .map_err(|_| Failure::internal())?;
+        Ok(row)
     }
 
     fn create_ci_attempt(&self, task: &str, request: &str) -> Result<Value, Failure> {

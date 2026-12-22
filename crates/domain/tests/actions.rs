@@ -606,4 +606,34 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
     );
     assert_eq!(page["attempts"][0]["run_id"], "second");
     assert!(page["next_cursor"].is_null());
+    let completed_run = format!(
+        "{route}/{}/runs/first",
+        request["request_id"].as_str().unwrap()
+    );
+    host.call("GET", &completed_run, Value::Null, 404);
+    let examples: Value =
+        serde_json::from_str(include_str!("../../../docs/checks/examples.json")).unwrap();
+    let envelope = &examples["envelopes"][0];
+    assert!(envelope.is_object());
+    host.conn
+        .execute(
+            "INSERT INTO ticket_ci_receipts(run_id,envelope,archive_name,archive_sha256)
+         VALUES ('first',?1,'fixture.json',?2)",
+            [envelope.to_string(), "a".repeat(64)],
+        )
+        .unwrap();
+    assert_eq!(
+        host.call("GET", &completed_run, Value::Null, 200)["envelope"],
+        *envelope
+    );
+    assert!(
+        host.conn
+            .execute("UPDATE ticket_ci_receipts SET archive_name='altered'", [])
+            .is_err()
+    );
+    assert!(
+        host.conn
+            .execute("DELETE FROM ticket_ci_receipts", [])
+            .is_err()
+    );
 }
