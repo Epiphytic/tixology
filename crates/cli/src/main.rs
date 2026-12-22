@@ -2584,6 +2584,32 @@ fn run(
             "signing session requires a native Nostr profile",
         ));
     }
+    if let Command::Credentials(lifecycle::Command::Attach {
+        pid,
+        require_worker: true,
+    }) = options.command
+    {
+        session::require_complete()?;
+        let pointer = options
+            .identity_file
+            .as_deref()
+            .map(agent::read_pointer)
+            .transpose()?;
+        if let (Some(profile), Some(pointer)) = (&options.profile, &pointer)
+            && profile != &pointer.profile
+        {
+            return Err(input_error(
+                "profile conflicts with the selected identity file",
+            ));
+        }
+        let profile = pointer
+            .as_ref()
+            .map(|pointer| pointer.profile.as_str())
+            .or(options.profile.as_deref());
+        let expected_key = pointer.as_ref().map(|pointer| pointer.public_key.as_str());
+        let target = session::Target::new(options.origin.as_deref(), options.project.as_deref())?;
+        return session::attach_worker(&target, profile, expected_key, pid);
+    }
     let supplied_profile = options.profile.clone();
     let mut pointer_credentials = None;
     let pointer = if let Some(path) = options.identity_file.as_deref() {
@@ -2642,7 +2668,7 @@ fn run(
         );
     });
     let (scoped, scoped_credentials) = resolved?;
-    if let Command::Credentials(lifecycle::Command::Attach { pid }) = options.command {
+    if let Command::Credentials(lifecycle::Command::Attach { pid, .. }) = options.command {
         lifecycle::attach(options.profile.as_deref(), pid)?;
         return Ok(());
     }
