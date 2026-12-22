@@ -199,6 +199,34 @@ pub fn run_ticket_archive_preview(db: &dyn Db, now: i64) -> Result<(), Failure> 
     Ok(())
 }
 
+pub fn maintain_ticket_archive(db: &dyn Db, now: i64) -> (Option<i64>, Option<Failure>) {
+    match run_ticket_archive_preview(db, now).and_then(|()| next_ticket_archive_deadline(db, now)) {
+        Ok(deadline) => (deadline, None),
+        Err(error) => {
+            // Retry only if the policy still permits a wake at that time.
+            let retry_at = now.saturating_add(30);
+            let deadline = next_ticket_archive_deadline(db, retry_at)
+                .ok()
+                .flatten()
+                .map(|deadline| {
+                    if deadline <= now {
+                        // Keep other project deadlines and intervening requests from
+                        // starting this archive preview again before the retry.
+                        let _ = query(
+                            db,
+                            "UPDATE ticket_archive_policy SET next_run = ?1 WHERE next_run = ?2",
+                            &[json!(retry_at), json!(deadline)],
+                        );
+                        retry_at
+                    } else {
+                        deadline
+                    }
+                });
+            (deadline, Some(error))
+        }
+    }
+}
+
 impl Operation<'_> {
     pub(super) fn ticket_archive(&self, action: &str) -> Result<Reply, Failure> {
         let actor_grants = self.project_administrator_grants()?;
@@ -367,6 +395,48 @@ mod tests {
                 .status,
             403
         );
+    }
+
+    #[test]
+    fn archive_failure_rearms_only_an_approved_policy_and_retries_without_advancing() {
+        let db = fixture(MIGRATIONS.len());
+        assert_eq!(maintain_ticket_archive(&db, 100).0, None);
+        call(
+            &db,
+            100,
+            "PUT",
+            "/archive/policy",
+            json!({"scope":"/task/"}),
+        )
+        .unwrap();
+        assert_eq!(maintain_ticket_archive(&db, 100).0, None);
+        db.0.execute_batch(
+            "UPDATE ticket_archive_policy SET approved_by = 'fixture-approver',
+             approved_grants = '[]', approved_until = 200, paused = 0;
+             CREATE TRIGGER fail_preview BEFORE UPDATE OF last_report ON ticket_archive_policy
+             BEGIN SELECT RAISE(ABORT, 'preview fixture failure'); END;",
+        )
+        .unwrap();
+        let (deadline, error) = maintain_ticket_archive(&db, 100);
+        assert_eq!(deadline, Some(130));
+        assert!(error.is_some());
+        let state = call(&db, 100, "GET", "/archive/policy", Value::Null)
+            .unwrap()
+            .body;
+        assert!(state["last_report"].is_null());
+        assert_eq!(next_ticket_archive_deadline(&db, 110).unwrap(), Some(130));
+        let (deadline, error) = maintain_ticket_archive(&db, 110);
+        assert_eq!(deadline, Some(130));
+        assert!(error.is_none());
+        assert_eq!(maintain_ticket_archive(&db, 180).0, None);
+        db.0.execute_batch("DROP TRIGGER fail_preview").unwrap();
+        let (deadline, error) = maintain_ticket_archive(&db, 130);
+        assert_eq!(deadline, Some(190));
+        assert!(error.is_none());
+        let state = call(&db, 130, "GET", "/archive/policy", Value::Null)
+            .unwrap()
+            .body;
+        assert_eq!(state["last_report"]["scanned"], 0);
     }
 
     #[test]

@@ -71,7 +71,7 @@ mod task_resolution;
 mod task_revisions;
 mod ticket_archive;
 pub use ticket_archive::{
-    TICKET_ARCHIVE_SCHEMA_VERSION, next_ticket_archive_deadline, run_ticket_archive_preview,
+    TICKET_ARCHIVE_SCHEMA_VERSION, maintain_ticket_archive, next_ticket_archive_deadline,
 };
 mod ticket_duplicates;
 pub mod ticket_fields;

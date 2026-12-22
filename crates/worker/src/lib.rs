@@ -766,14 +766,14 @@ impl DurableObject for Project {
                     }
                     deadline.into_iter().chain(holds).chain(wakes).min()
                 };
-                let archive_deadline = match tixology_domain::run_ticket_archive_preview(&db, now) {
-                    Ok(()) => ticket_archive_deadline(&db, now),
-                    Err(error) => {
-                        console_error!("ticket archive preview: {}", error.body);
-                        None
-                    }
-                };
-                let deadline = deadline.into_iter().chain(archive_deadline).min();
+                let (archive_deadline, error) = tixology_domain::maintain_ticket_archive(&db, now);
+                if let Some(error) = error {
+                    console_error!("ticket archive preview: {}", error.body);
+                }
+                let deadline = deadline
+                    .into_iter()
+                    .chain(archive_deadline.map(|deadline| deadline.max(now + 1)))
+                    .min();
                 if mirror::advance(&storage, mirror_interval).await? {
                     match tixology_domain::mirror_delivery::due(&db, now) {
                         Ok(targets) => {
