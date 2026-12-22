@@ -376,6 +376,7 @@ def main(arguments):
         return select_launch(
             command, env, lambda: public_scope(binary, env, options.expected_signer),
             allow_fresh=fresh and not env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"),
+            managed_worker=supervised and pool_rollout.GENERATION in env,
         )
 
     if supervised:

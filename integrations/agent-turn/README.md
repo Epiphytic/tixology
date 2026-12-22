@@ -846,7 +846,14 @@ for a managed Codex worker.
 If the launcher reports `Signing preflight blocked`, check the signer and a
 signed read from inside the actual worker shell before starting work again.
 When a host policy blocks the socket, use an authorized worker profile
-with an enforced Unix socket allowlist. For Codex CLI 0.172.0 on macOS, the
+with an enforced Unix socket allowlist. On macOS the
+[pool startup command](skills/phase-dependency-review/SKILL.md#start-a-build-pool)
+uses `scripts/codex_inventory_lock.py` inside the signer session to select the
+existing inventory lock. Give the worker write access only to that file for
+synchronization. Keep inventory updates with the supervisor and broker.
+Run `python3 -B qa/codex_preflight_contract.py` in the repository to test
+the installed Codex version with disposable sockets and a mock signer.
+The probe prints the version it tested. For Codex CLI 0.178.0 on macOS, the
 `network_proxy` feature enforces the exact ephemeral signer socket entry.
 Use the HTTP proxy with SOCKS disabled and an allowlist for the authorized
 project host. Full proxy mode supports Tixology's signed writes through a TLS

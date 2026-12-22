@@ -343,6 +343,11 @@ tx:detachedReviewRoleEnrollment a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs> .
 
 tx:managedCodexSignerPreflight a tx:Capability ;
+    rdfs:comment "On macOS the documented builder profile grants write access to the existing inventory lock for the active signing session. Validate the namespace, canonical path, private owner and directory, single link and empty regular file. Keep inventory data, staging files and sibling locks outside that grant. If the initial session check fails, probe the lock in the Codex executor. Report a specific denial only when that probe confirms a permission error. The diagnostic grants no access." ;
+    rdfs:seeAlso tx:enrolledWorkerSignerCheck, tx:codexManagedReleaseLaunch ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_inventory_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#start-a-build-pool> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_inventory_lock.py> ;
     rdfs:label "Check scoped signing inside the managed Codex command executor" ;
     rdfs:comment "A managed worker requires a fresh local Codex exec with an inline prompt. A missing prompt, a standard-input prompt or an unsupported or ambiguous option stops the launch. The probe forwards supported Codex configuration overrides and accepts at most one explicit sandbox option, either workspace-write or read-only. The supervisor runs tix session check and a signed tix ready through Codex app-server before each claim attempt. Before starting a claimed turn, the probe verifies the expected binding path, checks the bound signer and lease with tix session check and performs a signed tix read for the work record named in the binding. An executor request carrying the same ID as an outstanding probe call is ignored while awaiting the reply. A failed pre-claim probe stops before claiming. A failed bound probe stops before launching the turn and retains the private binding for same-signer resumption or coordinated reassignment. A managed macOS Codex loop opening its own signing session requests no-prompt mode. Operators can check signing and a signed read in the actual worker shell." ;
     rdfs:seeAlso tx:checkSignedTicketReadBeforeCodexTurn,
@@ -872,6 +877,7 @@ tx:acknowledgedStopRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
 
 tx:supervisedWorkerLoop a tx:Capability ;
+    rdfs:seeAlso tx:managedCodexSignerPreflight, tx:codexManagedReleaseLaunch ;
     rdfs:seeAlso tx:managedPoolUpdate ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_rollout.py> ;
     rdfs:label "Start a fresh headless session after acknowledged completion" ;
