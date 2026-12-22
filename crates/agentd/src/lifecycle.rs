@@ -28,7 +28,7 @@ pub struct ControlUpdate {
     status: LifecycleStatus,
 }
 
-fn now() -> Result<u64> {
+pub(crate) fn now() -> Result<u64> {
     Ok(u64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
@@ -67,10 +67,12 @@ fn agent_status(ledger: &AgentLedger, agent: Option<&str>, now: u64) -> Result<L
 }
 
 fn ensure_listeners(ledger: &AgentLedger, config: &Config) -> Result<()> {
-    if ledger
-        .listener_ids()
-        .any(|id| !config.agents.iter().any(|listener| listener.id == id))
-    {
+    if ledger.listener_ids().any(|id| {
+        !config
+            .agents
+            .iter()
+            .any(|listener| listener.id == id && listener.ci.is_none())
+    }) {
         return Err("configuration would remove a registered lifecycle listener".into());
     }
     Ok(())

@@ -40,6 +40,8 @@ enum Command {
     LifecycleReport,
     /// Apply an operator-signed lifecycle command supplied as JSON on stdin.
     LifecycleControl,
+    /// Apply a host CI listener operation supplied as JSON on stdin.
+    CiListener { id: String },
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -94,6 +96,10 @@ fn execute(cli: Cli) -> Result<()> {
         },
         Command::LifecycleControl => Request::LifecycleControl {
             signed: read_signed_stdin()?,
+        },
+        Command::CiListener { id } => Request::CiListener {
+            id,
+            operation: read_signed_stdin()?,
         },
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,

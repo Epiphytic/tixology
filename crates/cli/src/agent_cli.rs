@@ -98,6 +98,15 @@ enum Action {
     Enroll(SignedLocal),
     /// Apply the root's trusted config.json.
     Configure(Local),
+    /// Apply an operation to a CI listener in the private daemon root.
+    CiListener {
+        #[command(flatten)]
+        local: Local,
+        id: String,
+        /// Private JSON file containing the host operation.
+        #[arg(long)]
+        input: PathBuf,
+    },
     /// Read the accepted, effective local listener configuration.
     EffectiveConfig(Local),
     /// Enable startup through the current user's manager.
@@ -184,6 +193,7 @@ struct Plan {
     args: Vec<String>,
     signed: Option<(&'static str, PathBuf)>,
     effective_root: Option<PathBuf>,
+    ci_input: Option<PathBuf>,
 }
 
 fn path_arg(path: &Path) -> Result<String> {
@@ -214,6 +224,7 @@ impl Plan {
             args,
             signed: None,
             effective_root: None,
+            ci_input: None,
         }
     }
 
@@ -306,12 +317,20 @@ impl Action {
             Self::Install(local) => Plan::local("install", DAEMON, local, "install"),
             Self::Enroll(signed) => Plan::signed("enroll", "register", signed),
             Self::Configure(local) => Plan::local("configure", DAEMON, local, "reload"),
+            Self::CiListener { local, id, input } => {
+                path_arg(input)?;
+                let mut plan = Plan::local("ci-listener", DAEMON, local, "ci-listener")?;
+                plan.args.push(operation_arg(id)?);
+                plan.ci_input = Some(input.clone());
+                Ok(plan)
+            }
             Self::EffectiveConfig(local) => Ok(Plan {
                 action: "effective-config",
                 helper: None,
                 args: vec!["--root".into(), path_arg(&local.root)?],
                 signed: None,
                 effective_root: Some(local.root.clone()),
+                ci_input: None,
             }),
             Self::Persist(local) => Plan::local("persist", DAEMON, local, "enable"),
             Self::List(local) => Plan::local("list", DAEMON, local, "status"),
@@ -445,9 +464,10 @@ impl Agent {
         let helper = plan.helper.ok_or("missing agent helper")?;
         let binary = adjacent_helper(&std::env::current_exe()?.canonicalize()?, helper)
             .map_err(|error| format!("cannot use adjacent helper {helper}: {error}"))?;
-        let stdin = match &plan.signed {
-            Some((action, path)) => Stdio::from(signed_input(path, action)?),
-            None => Stdio::null(),
+        let stdin = match (&plan.signed, &plan.ci_input) {
+            (Some((action, path)), _) => Stdio::from(signed_input(path, action)?),
+            (None, Some(path)) => Stdio::from(files::private_file(path)?),
+            (None, None) => Stdio::null(),
         };
         let mut child = Command::new(binary);
         child.args(&plan.args);

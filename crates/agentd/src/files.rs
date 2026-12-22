@@ -15,6 +15,9 @@ use tixology_agent_host::MAX_LEDGER_BYTES;
 use crate::Result;
 
 const MAX_FILE_BYTES: usize = 65_536;
+const CI_LEDGER: &str = "ci-listeners.json";
+const PENDING_CI: &str = ".ci-listeners.json.pending";
+const MAX_CI_LEDGER: usize = 2 * 1024 * 1024;
 const PENDING_DESIRED: &str = ".desired.json.pending";
 const LIFECYCLE_POLICY: &str = "lifecycle-policy.json";
 const LIFECYCLE_LEDGER: &str = "lifecycle-ledger.json";
@@ -53,6 +56,8 @@ pub const MAX_AGENTS: usize = 500;
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<crate::ci_listener::Listener>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -74,9 +79,16 @@ impl Config {
             return Err("too many listener tasks".into());
         }
         let mut ids = BTreeSet::new();
+        let mut ci_keys = BTreeSet::new();
         for agent in &self.agents {
             if !valid_id(&agent.id) || !ids.insert(&agent.id) {
                 return Err("invalid or duplicate agent ID".into());
+            }
+            if let Some(ci) = &agent.ci {
+                ci.validate()?;
+                if !ci_keys.insert(&ci.npub) || ci_keys.len() > crate::ci_listener::MAX_LISTENERS {
+                    return Err("duplicate or excess CI listener enrollment".into());
+                }
             }
         }
         Ok(())
@@ -175,6 +187,14 @@ impl Root {
         )
     }
 
+    pub fn ci_checkpoint(&self) -> Result<Option<Vec<u8>>> {
+        self.optional_private_file(CI_LEDGER, MAX_CI_LEDGER)
+    }
+
+    pub fn persist_ci(&self, bytes: &[u8]) -> Result<()> {
+        self.write_snapshot(CI_LEDGER, PENDING_CI, bytes, MAX_CI_LEDGER, false)
+    }
+
     fn optional_private_file(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
         let path = self.0.join(name);
         existing(&path)?
@@ -215,7 +235,7 @@ impl Root {
     /// Call after taking the singleton lock. Only reclaim reserved pending
     /// paths with private ownership and permissions.
     pub fn remove_abandoned_snapshot(&self) -> Result<()> {
-        for pending in [PENDING_DESIRED, PENDING_LIFECYCLE] {
+        for pending in [PENDING_DESIRED, PENDING_LIFECYCLE, PENDING_CI] {
             let path = self.0.join(pending);
             if let Some(metadata) = existing(&path)? {
                 private_file(&metadata).map_err(classify_config_error)?;

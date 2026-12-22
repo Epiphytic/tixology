@@ -112,9 +112,10 @@ impl Drop for Agent {
 
 #[derive(Default)]
 struct Supervisor {
-    agents: BTreeMap<String, Agent>,
+    agents: BTreeMap<String, Option<Agent>>,
     revision: u64,
     lifecycle: Option<Lifecycle>,
+    ci: crate::ci_listener::Registry,
 }
 
 impl Supervisor {
@@ -125,7 +126,16 @@ impl Supervisor {
             .agents
             .into_iter()
             .map(|agent| {
-                let listener = previous.remove(&agent.id).unwrap_or_else(Agent::spawn);
+                let listener = if agent.ci.is_some() {
+                    None
+                } else {
+                    Some(
+                        previous
+                            .remove(&agent.id)
+                            .flatten()
+                            .unwrap_or_else(Agent::spawn),
+                    )
+                };
                 (agent.id, listener)
             })
             .collect();
@@ -142,17 +152,30 @@ impl Supervisor {
                 .iter()
                 .map(|(id, agent)| AgentStatus {
                     id: id.clone(),
-                    events: agent.events.load(Ordering::Relaxed),
+                    events: agent
+                        .as_ref()
+                        .map_or(0, |agent| agent.events.load(Ordering::Relaxed)),
+                    ci: self.ci.status(id).map(|mut status| {
+                        status.operations.clear();
+                        status.bindings.clear();
+                        status.apply_daemon_pause(paused);
+                        status
+                    }),
                 })
                 .collect(),
         }
     }
 
     async fn notify(&self, id: &str) -> Result<()> {
-        if !valid_id(id) {
+        if !valid_id(id) || self.ci.status(id).is_some() {
             return Err("invalid agent ID".into());
         }
-        self.agents.get(id).ok_or("unknown agent")?.signal().await
+        self.agents
+            .get(id)
+            .and_then(Option::as_ref)
+            .ok_or("unknown coding listener")?
+            .signal()
+            .await
     }
 
     fn active_lifecycle(&self) -> Result<&Lifecycle> {
@@ -168,7 +191,7 @@ impl Supervisor {
     }
 
     fn ensure_listener(&self, id: &str) -> Result<()> {
-        if !valid_id(id) || !self.agents.contains_key(id) {
+        if !valid_id(id) || !self.agents.contains_key(id) || self.ci.status(id).is_some() {
             return Err("unknown lifecycle listener".into());
         }
         Ok(())
@@ -189,8 +212,11 @@ fn activate(root: &Root) -> Result<Supervisor> {
     root.remove_abandoned_snapshot()?;
     let desired = root.desired()?;
     let lifecycle = Lifecycle::start(root, &desired.config)?;
+    let ci = crate::ci_listener::Registry::load(root)?.configured(&desired.config, true)?;
+    ci.persist(root)?;
     let mut supervisor = Supervisor {
         lifecycle,
+        ci,
         ..Supervisor::default()
     };
     supervisor.apply(desired);
@@ -206,6 +232,7 @@ fn recovery_health(root: &Root, supervisor: Option<&Supervisor>, paused: bool) -
         None => root.config()?,
     };
     Lifecycle::validate_start(root, &config)?;
+    crate::ci_listener::Registry::load(root)?.configured(&config, true)?;
     let status = supervisor.map_or_else(
         || Supervisor::default().status(true),
         |state| state.status(true),
@@ -271,7 +298,7 @@ pub async fn run(root: &Root) -> Result<()> {
                     let _ = command.respond.send(reply);
                     continue;
                 }
-                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. });
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. });
                 let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
                 let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
@@ -335,11 +362,33 @@ pub async fn run(root: &Root) -> Result<()> {
                             Err(error) => Err(error),
                         }
                     }
-                    Request::Reload => match supervisor.prepare_reload(root) {
-                        Ok(desired) => {
+                    Request::CiListener { id, operation: crate::ci_listener::Operation::Status {} } => {
+                        supervisor.ci.status(&id).map(|mut status| {
+                            status.apply_daemon_pause(paused);
+                            Reply::CiListener(status)
+                        }).ok_or_else(|| "unknown CI listener".into())
+                    }
+                    Request::CiListener { id, operation } => {
+                        let mut next = supervisor.ci.clone();
+                        match next.apply(&id, &operation, crate::lifecycle::now()?) {
+                            Ok(status) => {
+                                next.persist(root)?;
+                                supervisor.ci = next;
+                                Ok(Reply::CiListener(status))
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                    Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {
+                        let next = supervisor.ci.configured(&desired.config, false)?;
+                        Ok((desired, next))
+                    }) {
+                        Ok((desired, next)) => {
                             // A storage error can include an uncertain rename.
                             // Stop and let the next startup read durable state.
                             root.persist(&desired)?;
+                            next.persist(root)?;
+                            supervisor.ci = next;
                             supervisor.apply(desired);
                             Ok(Reply::Success(supervisor.status(paused)))
                         }

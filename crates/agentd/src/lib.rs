@@ -1,3 +1,4 @@
+pub mod ci_listener;
 mod daemon;
 pub mod daemon_cli;
 mod files;
