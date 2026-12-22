@@ -45,7 +45,9 @@ An authorized detail read with the exact signed query
 output or when the caller passes `tix read ID --record-access`. Plain GETs,
 redirected CLI output without the flag, dashboards, list and search
 summaries, dependency traversal, export, delivery and scheduled scans do
-not qualify. Older hosts serve the same detail and ignore the opt-in. Persist one minute of conservative coverage before
+not qualify. Nostr and DPoP proofs authenticate this query. Bearer and workload
+identity requests receive the usual detail without recording access.
+Older hosts serve the same detail and ignore the opt-in. Persist one minute of conservative coverage before
 returning a payload when prior coverage has elapsed. Reuse a valid
 coverage interval without a write. Reopen and completion transitions use
 the existing domain transaction and invalidate any in-flight source
@@ -153,8 +155,10 @@ coverage. Both hosts record the coverage in the same transaction as the
 successful read and perform no per-read replay insertion. Previews retain
 explicit holds, residual leases, unresolved detached work, detached
 receipts, workflow and lifecycle evidence and mapped RDF claim pins.
-Preview eligibility is informational. The final swap must also verify
-payload readers and replay dependencies that lack a direct task key. The cold pointer must
+The report labels remaining candidates `candidates_pending_replay_check`.
+A final swap must verify payload readers and replay dependencies, including
+transition and attempt receipts, claim history, finding capture, phase plan
+receipts and handoff responses. Missing replay evidence blocks eviction. The cold pointer must
 preserve the logical node version and the FTS, agent context, knowledge
 search, duplicate signals and claims derived from the hot projection.
 
@@ -167,7 +171,7 @@ configuring and optionally `inactivity_seconds`, `interval_seconds`
 and `batch_size`. Approval requires the generation returned by
 configuration and an absolute Unix-seconds `expires_at`. Pause, resume
 and revoke use an empty JSON object. Set or release a scoped hold with
-`{"held": true}` or `{"held": false}`. Previews report eligibility and
+`{"held": true}` or `{"held": false}`. Previews report candidates pending replay checks and
 exclusions, including unknown access, recent access and retention. A
 scheduled report adds a durable cursor checkpoint
 and the next deadline.
