@@ -777,7 +777,9 @@ tx:nativeClaudeTurnChange a tx:PullRequest ;
 tx:history tx:includes tx:ticketCheckContractChange .
 
 tx:ticketCheckContractChange a tx:PullRequest ;
-    tx:number 669 ; tx:state "open" ;
+    tx:number 669 ; tx:state "merged" ;
+    tx:mergeCommit commit:0764a4aa641c6bb994f29029434965f598c8254a ;
+    tx:mergedAt "2026-12-22T21:47:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/669> ;
     rdfs:label "docs: define signed CI and PR review checks" ;
     tx:workItem "CI-01", "PR-01" ;
@@ -789,3 +791,21 @@ tx:ticketCheckContractChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a078cbde3634344d7fadd76306b364f93f3a2d52/docs/checks/v1.schema.json>,
         <https://github.com/Epiphytic/tixology/blob/a078cbde3634344d7fadd76306b364f93f3a2d52/docs/checks/vectors.py>,
         <https://github.com/Epiphytic/tixology/blob/a078cbde3634344d7fadd76306b364f93f3a2d52/docs/checks/test_contract.py> .
+
+tx:history tx:includes tx:nativeNeonReadinessChange .
+
+tx:nativeNeonReadinessChange a tx:PullRequest ;
+    tx:number 670 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/670> ;
+    rdfs:label "feat(agents): probe native Antigravity readiness" ;
+    tx:workItem "AUTH-06" ;
+    tx:follows tx:nativeClaudeTurnChange ;
+    tx:affects tx:localSubscriptionTestPilot, tx:nativeNeonReadiness, tx:repositoryOntologies ;
+    rdfs:comment "Leave authentication and renewal with agy. Limit the integration to a fixed local probe because the JSON reply omits the served model. Keep review approval outside this probe. Record the merge of PR 669." ;
+    tx:verification "All 65 worker tests passed. The Neon tests cover placement, expiry, logout, malformed responses and rejection of remote execution. A local probe succeeded with gemini-4-neon-high requested." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/670>,
+        <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/harness.py>,
+        <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/test_harness.py> .

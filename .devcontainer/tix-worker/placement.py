@@ -12,7 +12,7 @@ def admit(policy, claim, *, now, active):
                 or not expected.strip() or actual != expected):
             raise ValueError(f"Invalid or mismatched {field}")
 
-    if claim["provider"] not in ("codex", "claude") or claim["host"] != "local":
+    if claim["provider"] not in ("codex", "claude", "antigravity") or claim["host"] != "local":
         raise ValueError("Only local native sessions are permitted")
 
     expires = claim.get("expires")

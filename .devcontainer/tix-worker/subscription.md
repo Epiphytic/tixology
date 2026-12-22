@@ -159,3 +159,21 @@ Do not start background services. The pilot stops the process group
 when the script exits or after 180 seconds. It discards helper output.
 A timeout does not prove that allocation failed. Reconcile provider
 inventory before a retry. The pilot does not delete resources itself.
+
+### Antigravity readiness
+
+Use `--preflight` with provider `antigravity`, mode `native` and an explicit
+`gemini-4-neon-high` selection (also low, medium or xhigh). Use a dedicated
+local OS account with only the approved subscription login. Review its home
+settings, plugins, tool permissions and hooks first. The official agy CLI
+owns login, refresh and logout. Tix uses a subprocess with a fixed prompt
+and a temporary working directory. A Rust client that reads provider tokens
+or uses private endpoints would violate this boundary.
+
+The probe requests plan mode, terminal sandboxing, default provider and no
+extra credit use. The CLI can still load home configuration and retain its
+session. Tix cannot attest the provider account or billing mode. Keep API
+work in a separately authorized environment. A ready response means the
+CLI accepted the selection and returned READY in one turn. The agy 1.6.2
+JSON result omits the served model. Proposals, remote tests, allocation and
+review approval remain unavailable through this provider.

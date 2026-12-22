@@ -43,3 +43,31 @@ def claude_turn(model, prompt):
     if not re.fullmatch(r"claude-opus-[0-9]+(?:-[0-9]+)*", actual) or model not in ("opus", actual):
         raise ValueError("unexpected_model")
     return answer.strip().encode()
+
+
+def neon_ready(model):
+    """Only a fixed readiness probe. The result cannot attest the served model."""
+    if not re.fullmatch(r"gemini-4-neon-(low|medium|high|xhigh)", model):
+        raise ValueError("missing_model")
+    account = pwd.getpwuid(os.getuid())
+    if os.environ.get("HOME") != account.pw_dir:
+        raise ValueError("native_probe_failed")
+    with tempfile.TemporaryDirectory() as cwd:
+        try:
+            process = subprocess.run(
+                ["agy", "--no-server", "--sandbox", "--mode", "plan",
+                 "--settings", json.dumps(dict(modelProvider="", useG1Credits=False, agentMode="")),
+                 "--model", model, "--output-format", "json", "--print-timeout", "45s",
+                 "-p", "No tools. Reply with exactly READY."],
+                env=dict(PATH=os.environ["PATH"], USER=account.pw_name, HOME=account.pw_dir),
+                cwd=cwd, timeout=60, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            payload = json.loads(process.stdout) if process.returncode == 0 else None
+            if (isinstance(payload, dict) and payload.get("status") == "SUCCESS"
+                    and type(payload.get("num_turns")) is int and payload["num_turns"] == 1
+                    and isinstance(payload.get("response"), str)
+                    and payload["response"].strip() == "READY"):
+                return
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    raise ValueError("native_probe_failed")

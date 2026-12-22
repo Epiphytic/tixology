@@ -100,3 +100,105 @@ class NativeClaudeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 subscription.check("ticket", "opus", {"revision": 1, "capacity": 1})
         self.assertEqual(subscription.public_reason(ValueError("unsupported_mode")), "unsupported_mode")
+
+
+class NeonReadiness(unittest.TestCase):
+    def setUp(self):
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        env = patch.dict(os.environ, HOME=home)
+        env.start()
+        self.addCleanup(env.stop)
+
+    @patch("subprocess.run")
+    def test_wrong_home(self, run):
+        with patch.dict(os.environ, HOME=""), self.assertRaisesRegex(ValueError, "^native_probe_failed$"):
+            harness.neon_ready(self.model)
+        run.assert_not_called()
+
+    model = "gemini-4-neon-high"
+    policy = {"provider": "antigravity", "mode": "native"}
+    success = dict(status="SUCCESS", response="READY\n", num_turns=1)
+
+    @patch("subscription.check")
+    @patch("subprocess.run")
+    def test_native_probe(self, run, check):
+        import subscription
+        run.return_value = result(self.success)
+        with patch.dict(os.environ, {"GOOGLE_API_KEY": "unused", "CLOUDSDK_CONFIG": "unused"}):
+            subscription.preflight("ticket", self.model, self.policy)
+        self.assertEqual(check.call_count, 2)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[0], "agy")
+        for flag in ("--sandbox", "--no-server", "--mode", self.model):
+            self.assertIn(flag, argv)
+        for flag, value in (("--model", self.model), ("--mode", "plan"), ("--output-format", "json")):
+            self.assertEqual(argv[argv.index(flag)+1], value)
+        self.assertEqual(json.loads(argv[argv.index("--settings")+1]),
+                         dict(modelProvider="", useG1Credits=False, agentMode=""))
+        opts = run.call_args.kwargs
+        self.assertEqual(set(opts["env"]), {"HOME", "USER", "PATH"})
+        self.assertFalse(os.path.exists(opts["cwd"]))
+        self.assertEqual(opts["stdin"], subprocess.DEVNULL)
+
+    @patch("subscription.check")
+    @patch("subprocess.run")
+    def test_no_proposals_api_fallback_or_allocation(self, run, check):
+        import subscription
+        with self.assertRaises(ValueError):
+            subscription.turn(self.model, b"prompt", self.policy)
+        with self.assertRaises(ValueError):
+            subscription.allocate("ticket", self.model, self.policy)
+        for mode, model in [("api", self.model), ("native", "auto"), ("cloud", self.model)]:
+            with self.assertRaises(ValueError):
+                subscription.preflight("ticket", model, dict(self.policy, mode=mode))
+        with patch("subscription.source", return_value=b"pass"), self.assertRaises(ValueError):
+            subscription.propose("ticket", self.model, ["x.py"], "test", self.policy)
+        for model in ("gemini-4-neon", "gemini-pro-orchestrator-neon"):
+            with self.assertRaises(ValueError):
+                subscription.preflight("ticket", model, self.policy)
+        run.assert_not_called()
+
+    @patch("subscription.check")
+    @patch("subprocess.run")
+    def test_expiry_logout_and_unexpected_output(self, run, check):
+        import subscription
+        for bad in (dict(self.success, status="ERROR"), dict(self.success, response="wrong"),
+                    dict(self.success, num_turns=2), None):
+            run.return_value = result(bad)
+            with self.assertRaisesRegex(ValueError, "^native_probe_failed$"):
+                subscription.preflight("ticket", self.model, self.policy)
+        run.return_value = subprocess.CompletedProcess([], 1, b"logged out", b"private")
+        with self.assertRaisesRegex(ValueError, "^native_probe_failed$"):
+            subscription.preflight("ticket", self.model, self.policy)
+        run.return_value = result(self.success)
+        check.side_effect = [None, ValueError("expired")]
+        with self.assertRaisesRegex(ValueError, "expired"):
+            subscription.preflight("ticket", self.model, self.policy)
+
+    def test_identity(self):
+        claim = dict(user="one", tenant="tenant", task="t", generation="1", host="local",
+                     provider="antigravity", model=self.model, expires=10)
+        policy = dict(claim, capacity=1)
+        self.assertEqual(placement.admit(policy, claim, now=1, active=0), "local")
+        for change in (dict(user="two"), dict(tenant="other"), dict(host="remote")):
+            with self.assertRaises(ValueError):
+                placement.admit(policy, dict(claim, **change), now=1, active=0)
+
+    @patch("subscription.check")
+    @patch("subscription.dispatch")
+    @patch("subprocess.run")
+    def test_readiness_cannot_admit_remote_execution(self, run, dispatch, check):
+        import subscription
+        run.return_value = result(self.success)
+        with self.assertRaises(ValueError):
+            subscription.pilot("ticket", self.model, "host", "image", [], self.policy)
+        dispatch.assert_not_called()
+
+    @patch("subprocess.run")
+    def test_probe_errors_are_bounded(self, run):
+        run.side_effect = [FileNotFoundError(), subprocess.TimeoutExpired("agy", 60),
+                           subprocess.CompletedProcess([], 0, b"private")]
+        for _ in range(3):
+            with self.assertRaisesRegex(ValueError, "^native_probe_failed$"):
+                harness.neon_ready(self.model)
