@@ -8,6 +8,8 @@ use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub mod ci_log;
+
 #[cfg(feature = "worker")]
 pub mod r2;
 
@@ -35,6 +37,8 @@ pub struct ArchiveRecord {
     id: String,
     revision: u64,
     digest: [u8; 32],
+    #[serde(skip)]
+    ci_log: bool,
 }
 
 impl ArchiveRecord {
@@ -44,6 +48,7 @@ impl ArchiveRecord {
             id: id.into(),
             revision,
             digest: Sha256::digest(bytes).into(),
+            ci_log: false,
         };
         record.check_payload(bytes)?;
         record.binding(1)?;
@@ -62,6 +67,7 @@ impl ArchiveRecord {
             id: id.into(),
             revision,
             digest,
+            ci_log: false,
         };
         record.binding(1)?;
         Ok(record)
@@ -75,7 +81,11 @@ impl ArchiveRecord {
     }
 
     fn binding(&self, key_version: u32) -> Result<Vec<u8>, ArchiveError> {
-        let mut data = b"tixology/ticket-archive/object".to_vec();
+        let mut data = if self.ci_log {
+            b"tixology/ci-log/object".to_vec()
+        } else {
+            b"tixology/ticket-archive/object".to_vec()
+        };
         data.push(FORMAT);
         for field in [&self.project, &self.id] {
             if field.is_empty() || field.len() > 4096 {

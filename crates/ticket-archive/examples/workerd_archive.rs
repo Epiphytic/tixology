@@ -111,5 +111,82 @@ async fn fetch(_: Request, env: Env, _: Context) -> Result<Response> {
         archive.read(&record, first.reference()).await,
         Err(ArchiveError::Missing)
     );
+    check_run_logs(&bucket).await?;
     Response::ok("verified")
+}
+
+async fn check_run_logs(bucket: &Bucket) -> Result<()> {
+    use tixology_ticket_archive::{
+        ci_log::{LogError, LogWriter, RunScope, Stream, read_log, verify_complete},
+        r2::RunLogBucket,
+    };
+
+    let keys =
+        ArchiveKeyRing::new(Some(1), [ArchiveKeys::new(1, [1; 32], [2; 32]).unwrap()]).unwrap();
+    let scope = RunScope {
+        project: "fixture".into(),
+        ticket: "archived-ticket".into(),
+        revision: 1,
+        run_id: "fixture-run".into(),
+        attempt: 1,
+        policy: "fixture-policy-v1".into(),
+        retain_until: 200,
+    };
+    let archive = RunLogBucket::new(bucket, scope.clone()).unwrap();
+    let mut writer =
+        LogWriter::new(&archive, &keys, scope.clone(), vec![b"SECRET".to_vec()], 10).unwrap();
+    writer.push(Stream::Stdout, b"error SEC").await.unwrap();
+    writer.push(Stream::Tool, &[0x82; 64 * 1024]).await.unwrap();
+    writer.push(Stream::Stdout, b"RET\n").await.unwrap();
+    let (reference, summary) = writer.finish(true).await.unwrap();
+    assert_eq!(summary.lines, ["error ******"]);
+    assert_eq!(
+        verify_complete(&archive, &keys, &scope, &reference, 100, |_| false).await,
+        Err(LogError::Denied)
+    );
+    let mut order = Vec::new();
+    read_log(
+        &archive,
+        &keys,
+        &scope,
+        &reference,
+        100,
+        |_| true,
+        |stream, bytes| {
+            order.push((stream, bytes.to_vec()));
+            Ok(())
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        order,
+        [
+            (Stream::Stdout, b"error ***".to_vec()),
+            (Stream::Tool, vec![0x82; 64 * 1024]),
+            (Stream::Stdout, b"***\n".to_vec()),
+        ]
+    );
+
+    let mut abandoned = scope.clone();
+    abandoned.run_id = "fixture-aborted-run".into();
+    let abandoned_archive = RunLogBucket::new(bucket, abandoned.clone()).unwrap();
+    let mut writer = LogWriter::new(&abandoned_archive, &keys, abandoned, vec![], 10).unwrap();
+    writer.push(Stream::Stdout, b"abandoned").await.unwrap();
+    drop(writer);
+    abandoned_archive.cleanup_abandoned(|_| true).await.unwrap();
+    assert_eq!(
+        bucket
+            .list()
+            .prefix("ci-logs/")
+            .execute()
+            .await?
+            .objects()
+            .len(),
+        4
+    );
+    verify_complete(&archive, &keys, &scope, &reference, 100, |_| true)
+        .await
+        .unwrap();
+    Ok(())
 }
