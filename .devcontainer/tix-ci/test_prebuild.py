@@ -48,3 +48,14 @@ class Image(unittest.TestCase):
                 ci.approved(receipt, "0"*64, "arm64", "a"*40)
             with self.assertRaises(ValueError):
                 ci.approved(receipt, ci.sha256(receipt.read_bytes()).hexdigest(), "arm64", "b"*40)
+
+    def test_local_profile_is_pinned(self):
+        profile = ci.profile("b"*64, "arm64")
+        self.assertEqual(profile["image"], "sha256:"+"b"*64)
+        self.assertEqual(profile["remoteUser"], "ci")
+        self.assertEqual(profile["workspaceMount"], "type=volume,target=/workspace")
+        self.assertIn("--network=none", profile["runArgs"])
+        self.assertIn("--pull=never", profile["runArgs"])
+        self.assertNotIn("mounts", profile)
+        with self.assertRaises(ValueError):
+            ci.profile("latest", "arm64")

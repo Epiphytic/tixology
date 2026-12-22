@@ -46,6 +46,16 @@ def tree(folder):
     return h.hexdigest()
 
 
+def profile(image_id, arch):
+    if not re.fullmatch("[a-f0-9]{64}", image_id) or arch not in PINS:
+        raise ValueError("invalid local profile")
+    return dict(name="Tix CI", image="sha256:"+image_id, remoteUser="ci", containerUser="ci",
+                workspaceMount="type=volume,target=/workspace", workspaceFolder="/workspace",
+                runArgs=["--platform=linux/"+arch, "--pull=never", "--network=none", "--read-only",
+                         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256",
+                         "--timeout=1800", "--memory=1600m", "--cpus=2"])
+
+
 def command(image_id):
     return ["podman", "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--user=1001:1001",
@@ -106,15 +116,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=PINS)
     parser.add_argument("receipt", type=Path)
+    parser.add_argument("--profile", type=Path, help="write an approved local Dev Container profile instead of running")
     parser.add_argument("--approved", help="independently approved SHA-256 of exact local receipt")
     args = parser.parse_args()
     commit = output("git", "rev-parse", "HEAD")
     if output("git", "status", "--porcelain", "--untracked-files=normal"):
         parser.error("use a clean checkout")
     if args.approved is None:
+        if args.profile:
+            parser.error("profile export requires approval")
         prepare(args.receipt, args.arch, commit)
     else:
         image_id = approved(args.receipt, args.approved, args.arch, commit)
+        if args.profile:
+            with args.profile.open("x") as stream:
+                json.dump(profile(image_id, args.arch), stream, sort_keys=True)
+            raise SystemExit(0)
         with tempfile.TemporaryFile() as source:
             subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=source, check=True)
             source.seek(0)
