@@ -45,10 +45,13 @@ Set these fields in the reviewed `Definition`.
 | `provider` | `gcp` |
 | `account` | Google Cloud project ID |
 | `region` | Region that contains the zone and subnet |
-| `image` | Numeric ID of the approved image in the project |
+| `image` | Numeric ID of the approved image |
 | `capabilities` | Include `gcp-image-NAME`, `gcp-zone-ZONE` and `gcp-subnetwork-SUBNET`. Replace each uppercase value with its exact resource name. |
 | `machines` | Map each approved unit count to a machine type. |
 | `resize` | `false` |
+
+For a public Debian image, add `gcp-debian-cloud` to the capabilities.
+Otherwise, the adapter looks for the image in the target project.
 
 Set the cost, concurrency and time limits in the same definition. Use
 UTC milliseconds for both timestamps. Leave more than 30 seconds for the
@@ -82,3 +85,68 @@ replacement. The adapter uses [automatic deletion at a fixed time](https://docs.
 and does not send an early delete request by name. If the exact deletion
 cannot be verified, isolate the allocation for operator review. Check the
 boot disk and final charges independently before closing the incident.
+
+## Test a disposable VM
+
+Use this example only with permission to incur charges. The
+`GcloudTransport::disposable_test` path uses the approved user account
+for one insert. It requests one private `e2-micro` with a 10 GB boot disk,
+no service account and a five-minute deletion deadline. The local test
+ledger reserves USD 1. This value does not cap Google Cloud charges.
+The example uses public test keys in an isolated ledger. Never trust
+these keys for enrollment or production work.
+
+Select a specific public Debian image. Verify its numeric ID and disk
+size before you run the example. Set the variables below from your
+approved test plan. Record the VM and disk IDs before the test.
+
+```sh
+export GCP_TEST_PROJECT="$PROJECT" GCP_TEST_ZONE="$ZONE"
+export GCP_TEST_SUBNET="$SUBNET" GCP_TEST_ACCOUNT="$APPROVED_USER_EMAIL"
+export GCP_TEST_IMAGE_NAME="$DEBIAN_IMAGE_NAME" GCP_TEST_IMAGE_ID="$APPROVED_IMAGE_ID"
+gcloud compute images describe "$GCP_TEST_IMAGE_NAME" --project=debian-cloud \
+  --format='value(name,id,diskSizeGb,status)'
+```
+
+Use an empty directory that you own with mode 0700. Run the command once.
+
+```sh
+export GCP_TEST_DIR="$(mktemp -d)"
+GCP_TEST_CONFIRM=one-vm-5m-no-model cargo run --locked --release \
+  --manifest-path crates/agent-cloud/Cargo.toml --example gcp_smoke
+```
+
+Save the instance name and expiry printed before dispatch. The example
+can stop waiting after three minutes. Even on failure, check the insert
+operation and monitor the VM and disk through expiry. Compare their IDs
+with your initial inventory. Verify deletion for the exact VM ID. Remove
+the temporary ledger after you record the evidence and resolve any
+discrepancy. A successful exit confirms creation only.
+
+## Keep the worker tools current
+
+Use separate images for the VM and the workspace. Stock Debian suffices
+for the test above. A worker host also needs a container runtime, a
+trusted launcher and a way to enroll. The adapter does not install them.
+
+The [worker Dev Container](../../.devcontainer/tix-worker/devcontainer.json)
+uses the same Dockerfile as CI. It selects the Ubuntu user and private
+Cargo and npm caches. Check the recipe from the repository root.
+
+```sh
+python3 .devcontainer/tix-worker/test_config.py
+devcontainer build --workspace-folder . --config .devcontainer/tix-worker/devcontainer.json
+```
+
+Build from reviewed revisions in CI. Rebuild when the toolchain changes.
+Test each build and publish it to a regional Artifact Registry repository.
+Pin the approved digest in the assignment. Configure private registry
+access separately. Enforce the non-root user and cache paths at launch
+when the runtime does not read Dev Container metadata.
+
+Reuse the host and image layers within a project. Start a fresh container
+and workspace for each ticket by default. Reserve the same workspace for
+related tasks only within the same trust boundary. Use a fresh VM for
+stronger isolation. Keep host sockets and cloud credentials outside the
+workspace. Do not execute lifecycle hooks from an unreviewed checkout.
+See [warm capacity](warm-capacity.md).
