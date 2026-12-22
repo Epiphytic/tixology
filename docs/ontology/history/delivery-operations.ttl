@@ -4695,3 +4695,17 @@ tx:phaseRelease1491 a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51014641035>,
         <https://github.com/Epiphytic/tixology/blob/e63aa086ab53aa29f6d20bd4c90dc0c6ae711af8/releases/v1.49.1.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.0...b92a076338b3b3d5d0060f6a95319c4eb3d1a396> .
+
+tx:history tx:includes tx:phaseRelease1492 .
+
+tx:phaseRelease1492 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.49.2" ;
+    tx:number 661 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/661> ;
+    tx:follows tx:phaseRelease1491, tx:scopedWorkerProvisionHelpChange, tx:poolAdoptionResumeChange, tx:boundLeaseDiagnosticChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.49.2 patch candidate for scoped worker provisioning, managed pool admission after native hook review and missing lease diagnostics. Record the merge of PR 660." ;
+    tx:verification "Preparation run 51044979081 succeeded at 9cf6a529. At 6ef20b34 phase.validate selected v1.49.2 and PR 661 and verified all 616 bytes of the notes. They list the three first-parent changes since v1.49.1 in order." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51044979081>,
+        <https://github.com/Epiphytic/tixology/blob/6ef20b347e2db67f7f0fcd187cee309518dfe40e/releases/v1.49.2.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.49.1...9cf6a52996024b5c88b25a5b3e16551dbdda2267> .
