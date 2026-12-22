@@ -143,3 +143,43 @@ fn ux_stage_two_completed_state_requires_exact_receipt_and_never_replays() {
         }
     }
 }
+
+#[test]
+fn resume_recovers_exact_receipt_after_a_disconnect_without_resubmitting() {
+    let args = ResumeArgs {
+        id: "task".into(),
+        handoff_operation_id: "held".into(),
+        operation_id: "resume-once".into(),
+        evidence: "The blocker is cleared.".into(),
+    };
+    let actor = principal(3);
+    let receipt = json!({
+        "task_id":"task","handoff_operation_id":"held","state":"requeued",
+        "resume_actor":actor,"resume_evidence":args.evidence,
+    });
+    let mut calls = 0;
+    assert_eq!(
+        args.resume(&actor, |request| {
+            calls += 1;
+            match calls {
+                1 => {
+                    assert_eq!(request.method.as_str(), "POST");
+                    assert_eq!(request.route, "/tasks/task/detached-review/resume");
+                    Err(unknown_outcome("disconnect"))
+                }
+                2 => {
+                    assert_eq!(request.method.as_str(), "GET");
+                    assert_eq!(
+                        request.route,
+                        "/tasks/task/detached-review/receipts/resume-once"
+                    );
+                    success(receipt.clone())
+                }
+                _ => panic!("unexpected request"),
+            }
+        })
+        .unwrap(),
+        receipt
+    );
+    assert_eq!(calls, 2);
+}

@@ -20,6 +20,98 @@ pub(crate) enum Command {
     },
     /// Complete an independently accepted detached handoff
     Closeout(CloseoutArgs),
+    /// Release a held detached review and requeue the ticket
+    Resume(ResumeArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct ResumeArgs {
+    id: String,
+    /// Exact hold operation ID from review inspect
+    #[arg(long)]
+    handoff_operation_id: String,
+    /// Distinct operation ID retained for signed receipt readback
+    #[arg(long)]
+    operation_id: String,
+    /// Evidence that the hold can be released
+    #[arg(long)]
+    evidence: String,
+}
+
+impl ResumeArgs {
+    fn resume(
+        &self,
+        actor: &str,
+        mut send: impl FnMut(Request) -> Result<Reply, CliError>,
+    ) -> Result<Value, CliError> {
+        for id in [&self.id, &self.handoff_operation_id, &self.operation_id] {
+            validate_id(id).map_err(input_error)?;
+        }
+        if self.handoff_operation_id == self.operation_id
+            || self.evidence.trim().is_empty()
+            || self.evidence.len() > 16_384
+        {
+            return Err(input_error(
+                "resume requires a distinct operation ID and 1 to 16384 bytes of evidence",
+            ));
+        }
+        submit_and_read_receipt(
+            &self.id,
+            &self.operation_id,
+            "resume",
+            json!({
+                "handoff_operation_id": self.handoff_operation_id,
+                "operation_id": self.operation_id,
+                "evidence": self.evidence,
+            }),
+            |receipt| {
+                receipt["task_id"] == self.id
+                    && receipt["handoff_operation_id"] == self.handoff_operation_id
+                    && receipt["state"] == "requeued"
+                    && receipt["resume_actor"] == actor
+                    && receipt["resume_evidence"] == self.evidence
+            },
+            &mut send,
+        )
+    }
+}
+
+fn submit_and_read_receipt(
+    id: &str,
+    operation: &str,
+    action: &str,
+    body: Value,
+    verify: impl FnOnce(&Value) -> bool,
+    send: &mut impl FnMut(Request) -> Result<Reply, CliError>,
+) -> Result<Value, CliError> {
+    let base = format!("/tasks/{id}/detached-review");
+    let recover = || {
+        unknown_outcome(format!(
+            "inspect the exact {action} receipt with tix review inspect {id} --operation-id {operation} using the same signer before retrying"
+        ))
+    };
+    let posted = match send(Request::post(format!("{base}/{action}"), body)) {
+        Ok(reply) if (200..300).contains(&reply.status) => reply.body,
+        Ok(reply) if (400..500).contains(&reply.status) && !matches!(reply.status, 408 | 429) => {
+            let detail = reply
+                .body
+                .as_ref()
+                .and_then(|body| body["error"].as_str())
+                .unwrap_or("inspect the current detached review and verify scoped authority");
+            return Err(failure(format!(
+                "HTTP {}: {action} rejected: {detail}",
+                reply.status
+            )));
+        }
+        _ => None,
+    };
+    let receipt = send(get(format!("{base}/receipts/{operation}")))
+        .and_then(Reply::ok)
+        .map_err(|_| recover())?;
+    if !verify(&receipt) || posted.is_some_and(|post| post != receipt) {
+        return Err(recover());
+    }
+    Ok(receipt)
 }
 
 #[derive(Args)]
@@ -90,6 +182,12 @@ impl Command {
                     ));
                 }
                 value
+            }
+            Self::Resume(args) => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.resume(&actor, send)?
             }
             Self::Closeout(args) => {
                 let actor = credentials
