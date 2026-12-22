@@ -111,6 +111,8 @@ jobs:
         if: steps.changed.outputs.plugin == 'true'
         run: |
           umask 0002
+          python3 -B -m unittest discover -s integrations/agent-turn/skills/ci-setup
+          python3 -B qa/plugin_discovery.py FindingGuidance
           python3 -B -m unittest discover -s qa -p test_phased_worker.py
           python3 -B qa/test_stop_supervisor.py
           python3 -B qa/test_host_lifecycle.py

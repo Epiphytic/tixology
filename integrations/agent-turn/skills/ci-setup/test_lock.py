@@ -73,3 +73,8 @@ class Lock(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 ci.render(self.root, dict(self.spec, tools={args[0]:"1.2"},
                           checks=[dict(self.spec["checks"][0], argv=args)]))
+
+    def test_test_names_do_not_look_like_credentials(self):
+        for name in ("secrets", "secrets_cli", "tokenizer", "task-queue"):
+            self.spec["checks"][0]["argv"] = ["python", "-m", "unittest", name]
+            ci.render(self.root, self.spec)

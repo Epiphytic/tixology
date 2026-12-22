@@ -91,7 +91,8 @@ def render(root, spec):
                 and all(matches(r"[^\x00-\x1f]{1,256}", x) for x in args) and args[0] in tools)
         for arg in args:
             require(all(not unicodedata.category(c).startswith("C") for c in arg))
-            require(not re.search(r"(?i)(gh[pousr]_|github_pat_|sk-|AKIA|Bearer |password|token|secret|api[_-]?key)", arg))
+            require(not re.search(r"(?i)(?:gh[pousr]_|github_pat_|\bsk-|AKIA)[a-z0-9_-]{16,}"
+                                  r"|(?i:Bearer\s+|(?:^|[-_])(?:password|token|secret|api[_-]?key)(?:=|$))", arg))
         require(type(check["timeout"]) is int and 1 <= check["timeout"] <= 3600)
         require(check["cwd"] == "." or relative(root, check["cwd"]).is_dir())
     lock = dict(plan=plan, policy=policy, plan_sha256=digest(encode(plan)),
