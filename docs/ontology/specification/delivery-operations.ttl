@@ -1245,6 +1245,7 @@ tx:codexStablePluginStaging a tx:Capability ;
 
 
 tx:codexManagedReleaseRetention a tx:Capability ;
+    rdfs:comment "Mark a launch reservation pending only when the selected commit is staged and differs from the active release." ;
     rdfs:comment "For shell launches following the active release, keep the current symlink in the launcher path under CODEX_HOME/tixology-releases/current/integrations/agent-turn. Keep active hook registrations on their verified release paths." ;
     rdfs:seeAlso tx:managedPoolUpdate, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> ;
     rdfs:comment "Under the staging lock, mirror verified activation and rollback with an atomic relative symlink at CODEX_HOME/tixology-releases/current. Staging alone leaves it unchanged. Remove the managed link when no release remains active. Preserve unrelated files and links. A failed refresh leaves the registry authoritative. The repair-current command revalidates the active release before rebuilding the mirror. Collection removes only recognized temporary release links." ;
@@ -1267,6 +1268,9 @@ tx:codexManagedReleaseRetention a tx:Capability ;
 
 
 tx:codexManagedReleaseLaunch a tx:Capability ;
+    rdfs:comment "For fresh managed pool admission, distinguish pending native review from invalid hook evidence. Require a pending reservation, the expected workspace, enabled plugin hooks with the verified source and event counts, and only trusted or untrusted statuses with at least one untrusted hook. Cancel the reservation on failed review. Propagate other selection errors to the pool. Exact resume does not enter this wait." ;
+    rdfs:seeAlso tx:managedPoolUpdate ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/codex_release_registry_native.py> ;
     rdfs:comment "If post-release adoption needs to reinstall an existing macOS CLI, resolve local signing before setup stages the plugin for a fresh launch." ;
     rdfs:comment "Select releases from verified registry state independently of the current symlink. Keep session hooks bound to the selected release even when the shell mirror changes." ;
     rdfs:comment "Protect eligible agent-turn launches with an installed canonical Git marketplace even before staging the first release. A supervised pool generation can use the documented builder permission keys, shell environment settings and network proxy flag after exec while retaining release selection. Check each inline or separate option value independently. A marketplace override disqualifies the invocation even after an allowed builder option." ;

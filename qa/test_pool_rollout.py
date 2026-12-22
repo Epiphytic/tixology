@@ -23,6 +23,24 @@ class SlotInspectionTests(unittest.TestCase):
             capture_output=True, text=True, timeout=5, env={"PATH": ""},
         )
 
+    def test_pool_path_without_rollout_gate_uses_normal_preflight(self):
+        from unittest.mock import Mock, patch
+        import worker_loop
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "native-pool" / "slot-1" / "loop"
+            loop.mkdir(parents=True, mode=0o700)
+            admission = Mock(side_effect=AssertionError("unexpected managed admission"))
+            normal = Mock(side_effect=ValueError("ordinary preflight"))
+            with (patch.dict(os.environ, {}, clear=True),
+                  patch.object(worker_loop.signal, "signal"),
+                  patch.object(worker_loop.subprocess, "run"),
+                  patch.object(worker_loop, "supports_linked_intake", return_value=False),
+                  self.assertRaisesRegex(ValueError, "ordinary preflight")):
+                worker_loop.run_worker("fixture", loop, 1, normal, Mock(), protocols=set(),
+                                       admission_preflight=admission)
+            admission.assert_not_called()
+
     def test_pending_adoption_admission_for_both_pools(self):
         from unittest.mock import Mock, patch
         import worker_loop
@@ -63,7 +81,8 @@ class SlotInspectionTests(unittest.TestCase):
                           patch.object(worker_loop.time, "sleep", side_effect=wait)):
                         if outcome == "drain":
                             self.assertEqual(worker_loop.run_worker(
-                                "fixture-tix", loop, None, preflight, launch, protocols=set()), roll.RESTART)
+                                "fixture-tix", loop, None, Mock(), launch, protocols=set(),
+                                admission_preflight=preflight), roll.RESTART)
                         else:
                             with self.assertRaisesRegex(ValueError, {
                                 "trusted": "fixture stopped after admission",
@@ -71,7 +90,8 @@ class SlotInspectionTests(unittest.TestCase):
                                 "unresolved assignment": "unresolved assignment",
                                 "unrelated": "unrelated preflight error",
                             }[outcome]):
-                                worker_loop.run_worker("fixture-tix", loop, None, preflight, launch, protocols=set())
+                                worker_loop.run_worker("fixture-tix", loop, None, Mock(), launch, protocols=set(),
+                                                       admission_preflight=preflight)
                     self.assertEqual(acquire.call_count, int(outcome == "trusted"))
                     expected_probes = {"trusted": 3, "unresolved assignment": 1, "drain": 1}
                     self.assertEqual(preflight.call_count, expected_probes.get(outcome, 2))

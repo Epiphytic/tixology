@@ -443,6 +443,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
     else:
         intake_option = ["--linked-intake"] if supports_linked_intake(binary) else []
     admission_scope = pool_rollout.admission_scope(binary, protocols) if gate else None
+    check = admission_preflight if gate and admission_preflight else preflight
     waiting_for_review = False
     while max_tickets is None or launched < max_tickets:
         if waiting_for_review:
@@ -456,7 +457,7 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
         if gate and not gate.ready(launched):
             return pool_rollout.RESTART
         try:
-            (admission_preflight or preflight)()
+            check()
         except PendingHookReview as error:
             if not waiting_for_review:
                 print(f"{error}. Waiting before claiming work.", file=sys.stderr)

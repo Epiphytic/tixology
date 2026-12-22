@@ -288,11 +288,11 @@ def verify_enrolled_signer(binary, expected):
             raise ValueError("signing session differs from the enrolled signer")
     except (OSError, subprocess.SubprocessError) as error:
         raise ValueError("the enrolled signing session is unavailable") from error
-    binding = os.environ.get("TIXOLOGY_TURN_BINDING")
-    read = ["read", read_binding(Path(binding))["ticket"]] if binding else ["ready"]
     try:
+        binding = os.environ.get("TIXOLOGY_TURN_BINDING")
+        read = ["read", read_binding(Path(binding))["ticket"]] if binding else ["ready"]
         subprocess.run([binary, *read], stdout=subprocess.DEVNULL, check=True, **options)
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, KeyError, subprocess.SubprocessError) as error:
         raise ValueError("signed readiness or assignment read failed for the enrolled signer") from error
 
 
@@ -384,7 +384,7 @@ def main(arguments):
         return select_launch(
             command, env, lambda: public_scope(binary, env, options.expected_signer),
             allow_fresh=fresh and not env.get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD"),
-            managed_worker=pool_admission or (supervised and pool_rollout.GENERATION in env),
+            managed_worker=supervised and pool_rollout.GENERATION in env,
             pool_admission=pool_admission,
         )
 

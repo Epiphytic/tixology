@@ -883,6 +883,7 @@ tx:acknowledgedStopRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_stop_supervisor.py> .
 
 tx:supervisedWorkerLoop a tx:Capability ;
+    rdfs:comment "An idle managed slot can wait for native review before claiming work. Repeat the admission checks after review without changing native trust or starting a worker during the wait." ;
     rdfs:comment "Run tix subagent new from the operator shell outside tix session run. The pool wrapper opens its own signing session and passes the bytecode setting to child interpreters." ;
     rdfs:seeAlso tx:managedCodexSignerPreflight, tx:codexManagedReleaseLaunch ;
     rdfs:seeAlso tx:managedPoolUpdate ;
@@ -974,6 +975,9 @@ tx:nativePoolQuickStart a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_quickstart.py> .
 
 tx:managedPoolUpdate a tx:Capability ;
+    rdfs:comment "In agent-turn 0.34.7 a fresh managed build or native pool slot requires an enrolled signer to wait for staged Codex hook review. Report the wait once and recheck every five seconds before claiming. Check for retained bindings, pending claims and unresolved admission operations under the slot lock. Honor drain requests by returning for restart. Stop on unresolved work, signer or signed read failure, or unrelated preflight errors. Resume admission only after preflight succeeds." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_registry.py> ;
     rdfs:comment "In agent-turn 0.34.6 the standalone agent-launch.py and pool_rollout.py commands disable Python bytecode writes before importing plugin modules, even when Python ignores environment settings. Pass PYTHONDONTWRITEBYTECODE=1 through run-session to the signing broker and descendants so fresh interpreters keep the verified plugin inventory intact." ;
     rdfs:seeAlso tx:codexManagedReleaseRetention ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_inventory_lock.py> ;
