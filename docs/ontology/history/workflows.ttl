@@ -662,7 +662,9 @@ tx:observeRetainedPilotEvidenceAfterCloseout a tx:Decision ;
 tx:history tx:includes tx:devContainerWorkerBuildChange .
 
 tx:devContainerWorkerBuildChange a tx:PullRequest ;
-    tx:number 663 ; tx:state "open" ;
+    tx:number 663 ; tx:state "merged" ;
+    tx:mergeCommit commit:a8dbe23b9d9a7254517ae901443abae7cc896fb8 ;
+    tx:mergedAt "2026-12-22T18:49:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/663> ;
     rdfs:label "feat(agents): run claimed Tix builds in disposable Dev Containers" ;
     tx:verification "The synthetic protected build took 73.24 seconds. The public build through make devcontainer-worker took 59.52 seconds." ;
@@ -676,3 +678,21 @@ tx:devContainerWorkerBuildChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/f020bc8b3c486b60ca9353f97eeef3d88944b171/.devcontainer/tix-worker/launch.py>,
         <https://github.com/Epiphytic/tixology/blob/f020bc8b3c486b60ca9353f97eeef3d88944b171/.devcontainer/tix-worker/test_launch.py>,
         <https://github.com/Epiphytic/tixology/blob/f020bc8b3c486b60ca9353f97eeef3d88944b171/integrations/agent-turn/skills/devcontainer-setup/SKILL.md> .
+
+tx:history tx:includes tx:localSubscriptionTestPilotChange .
+
+tx:localSubscriptionTestPilotChange a tx:PullRequest ;
+    tx:number 665 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/665> ;
+    rdfs:label "feat(agents): separate local Codex subscription turns from remote tests" ;
+    tx:workItem "AUTH-01" ;
+    tx:verification "All 23 local tests passed. The remote test run with six selected modules took 9.231 seconds. The pilot rejected the empty suite and the failing suite. The archive digest identifies the input only." ;
+    tx:follows tx:devContainerWorkerBuildChange ;
+    tx:affects tx:devContainerWorkerBuild, tx:localSubscriptionTestPilot, tx:repositoryOntologies ;
+    rdfs:comment "Keep subscription authentication on the local host. Use a separate remote container for selected tests. Require the caller to supply a trusted SSH destination and an image ID. Record the merge of PR 663." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/665>,
+        <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/test_placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/076445c0d77b5d27828ed92023f6d4ffee514730/.devcontainer/tix-worker/test_subscription.py> .

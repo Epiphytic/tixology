@@ -1,0 +1,181 @@
+"""Run a native subscription turn locally and selected unit tests on a trusted SSH host."""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+import pwd
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import tarfile
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+LIMIT = 64 * 1024
+
+
+def model_env():
+    return dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"], USER=pwd.getpwuid(os.getuid()).pw_name)
+
+
+def local(*args, **kwargs):
+    errors = subprocess.STDOUT if args[1:] == ("login", "status") else subprocess.DEVNULL
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=errors,
+                          timeout=180, **kwargs).stdout.strip()
+
+
+def infer(model, prompt):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", model):
+        raise ValueError("invalid model")
+    with tempfile.TemporaryDirectory() as cwd:
+        options = dict(cwd=cwd, env=model_env())
+        # The native CLI can write login status on stderr.
+        result = local("codex", "login", "status", **options)
+        if result != b"Logged in using ChatGPT":
+            raise ValueError("native ChatGPT login required")
+        return local("codex", "exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
+                     "--disable", "shell_tool", "--disable", "unified_exec",
+                     "--disable", "hooks", "--disable", "plugins",
+                     "--skip-git-repo-check", "--sandbox", "read-only", "--model", model,
+                     "-c", 'forced_login_method="chatgpt"', "-", input=prompt, **options)
+
+
+def source(root, name):
+    if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*[.]py", name):
+        raise ValueError("invalid module")
+    path = root / name
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("regular file required")
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        data = stream.read(LIMIT + 1)
+    if len(data) > LIMIT:
+        raise ValueError("module too large")
+    return data
+
+
+def runner(image):
+    if not re.fullmatch("[a-f0-9]{64}", image):
+        raise ValueError("expected full image ID")
+    return ["podman", "run", "--rm", "--pull=never", "--network=none", "--read-only",
+            "--user=ubuntu", "--cap-drop=all", "--security-opt=no-new-privileges",
+            "--memory=2g", "--cpus=2", "--pids-limit=128", "--timeout=120",
+            "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=64m", "--workdir=/tmp",
+            "-i", "--entrypoint=/bin/sh", image, "-ec",
+            "mkdir suite && cd suite && tar -xf - && python3 -B -c 'import unittest as u; "
+            'suite=u.defaultTestLoader.discover("."); '
+            "raise SystemExit(0 if suite.countTestCases() and "
+            "u.TextTestRunner().run(suite).wasSuccessful() else 1)'"]
+
+
+def claim(ticket):
+    def signed(*args):
+        return json.loads(local("tix", "session", "run", "--no-prompt", "--", "tix", *args))
+
+    workspace = json.loads(local("tix", "credentials", "workspace"))
+    status = signed("status", ticket)
+    if status["status"] != "claimed" or status["claimant"] != workspace["public_key"]:
+        raise ValueError("claim required")
+    revision = signed("why", ticket)["work_revision"]
+    ready = signed("secrets", "claim-readiness", ticket, "--generation", status["generation"],
+                   "--revision", str(revision))
+    if ready["status"] != "not_required":
+        raise ValueError("pilot accepts only tasks without secret references")
+    return {"user": workspace["public_key"], "tenant": workspace["project"], "task": status["id"],
+            "generation": status["generation"], "expires": status["expires_at"], "revision": revision}
+
+
+def dispatch(host, image, files, ssh_config):
+    if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]{0,62}", host):
+        raise ValueError("expected trusted SSH alias")
+    if not 1 <= len(files) <= 20 or not any(f.startswith("test_") for f in files):
+        raise ValueError("select a bounded suite with tests")
+    payload = io.BytesIO()
+    with tarfile.open(fileobj=payload, mode="w") as archive:
+        for name in sorted(set(files)):
+            data = source(HERE, name)
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            archive.addfile(entry, io.BytesIO(data))
+    result = subprocess.run(["ssh", "-F", ssh_config, "-a", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                             "-oClearAllForwardings=yes", host, shlex.join(runner(image))],
+                            timeout=150, input=payload.getvalue(), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    result.check_returncode()
+    return hashlib.sha256(payload.getvalue()).hexdigest()
+
+
+def check(ticket, model, policy):
+    from placement import admit
+    current = claim(ticket)
+    if policy.get("revision") != current["revision"] or policy.get("capacity") != 1:
+        raise ValueError("expected one slot and the approved revision")
+    # The CLI holds the exclusive policy file lock across all calls.
+    admit(policy, dict(current, provider="codex", model=model, host="local"),
+          now=int(time.time()), active=0)
+
+
+def propose(ticket, model, files, instruction, policy):
+    check(ticket, model, policy)
+    if not 1 <= len(files) <= 8 or not instruction.strip():
+        raise ValueError("select one to eight reviewed modules and a development instruction")
+    parts = [b"Return proposed Python source only. No tools or Markdown.", instruction.encode()]
+    for name in files:
+        parts.extend([name.encode(), source(HERE, name)])
+    answer = infer(model, b"\n".join(parts))
+    check(ticket, model, policy)
+    if not answer or len(answer) > LIMIT:
+        raise ValueError("unusable proposal or changed claim")
+    return answer
+
+
+def preflight(ticket, model, policy):
+    check(ticket, model, policy)
+    if infer(model, b"Reply exactly READY. No tools.") != b"READY":
+        raise ValueError("model unavailable")
+    check(ticket, model, policy)
+
+
+def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null"):
+    preflight(ticket, model, policy)
+    digest = dispatch(host, image, files, ssh_config)
+    check(ticket, model, policy)
+    return digest
+
+
+if __name__ == "__main__":
+    import fcntl
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--propose", metavar="INSTRUCTION")
+    mode.add_argument("--preflight", action="store_true")
+    parser.add_argument("--policy", required=True)
+    parser.add_argument("--host")
+    parser.add_argument("--image")
+    parser.add_argument("--ssh-config")
+    for key in ("ticket", "model"):
+        parser.add_argument("--" + key, required=True)
+    parser.add_argument("files", nargs="*")
+    args = parser.parse_args()
+    with os.fdopen(os.open(args.policy, os.O_RDONLY | os.O_NOFOLLOW), "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if info.st_uid != os.getuid() or info.st_mode & 0o077 or not stat.S_ISREG(info.st_mode):
+            parser.error("expected a private operator policy")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("this policy is in use")
+        policy = json.load(lock)
+        if args.preflight:
+            preflight(args.ticket, args.model, policy)
+            print("ready")
+        elif args.propose:
+            print(propose(args.ticket, args.model, args.files, args.propose, policy).decode())
+        elif args.host and args.image and args.ssh_config:
+            print(pilot(args.ticket, args.model, args.host, args.image, args.files, policy, args.ssh_config))
+        else:
+            parser.error("give --propose or --host, --image and --ssh-config")
