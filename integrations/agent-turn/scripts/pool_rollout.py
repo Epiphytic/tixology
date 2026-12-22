@@ -21,6 +21,7 @@ from codex_release_launch import public_scope
 RESTART = 75
 ADMISSION_INTERRUPTED = 76
 SESSION_RUN = "TIXOLOGY_POOL_SESSION_RUN"
+SESSION_OWNER = "TIXOLOGY_POOL_SESSION_OWNER"
 SESSION_RESPAWN = "TIXOLOGY_POOL_SESSION_RESPAWN"
 ADMISSION = "managed-claim-admission-v1"
 OPERATION = re.compile(r"[1-9][0-9]{0,18}-[a-f0-9]{32}")
@@ -195,7 +196,7 @@ def run_session(loop, binary, command):
     if binary is None:
         raise ValueError("managed slot signing CLI is unavailable")
     run = uuid.uuid4().hex
-    env = {**os.environ, SESSION_RUN: run}
+    env = {**os.environ, SESSION_RUN: run, SESSION_OWNER: str(os.getpid())}
     env.pop(SESSION_RESPAWN, None)
     with lock(loop, "session-supervisor"):
         with lock(loop, "supervisor"), lock(loop):
@@ -266,6 +267,15 @@ class Gate:
         self.allow_recovery = os.getenv("TIXOLOGY_POOL_INITIAL") == "1"
         self.generation, self.initial = os.environ[GENERATION].split(":")
         self.fingerprint = Fingerprint(binary)
+        # Register the outer process from inside the no-prompt broker. Its
+        # lifetime spans the gap between the first broker and recovery.
+        if self.allow_recovery and os.getenv(SESSION_RUN) and not os.getenv(SESSION_RESPAWN):
+            owner = os.getenv(SESSION_OWNER, "")
+            if not owner.isascii() or not owner.isdecimal() or not os.getenv("TIXOLOGY_SESSION_SOCKET"):
+                raise ValueError("missing managed signing supervisor")
+            subprocess.run([binary, "credentials", "attach", "--pid", owner, "--require-worker"],
+                           check=True, timeout=10, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL)
 
     def draining(self, completed):
         if taint(self.loop) or self.fingerprint.current() != self.initial:

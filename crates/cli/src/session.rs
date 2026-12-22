@@ -87,6 +87,11 @@ enum Action {
         lease: Option<String>,
     },
     CheckManaged(String),
+    AttachWorker {
+        target: String,
+        pid: u32,
+        expected_key: Option<String>,
+    },
     Sign {
         url: String,
         method: String,
@@ -416,6 +421,12 @@ fn inherited_signer() -> std::result::Result<Signer, CliError> {
     Signer::from_environment(None)
 }
 
+fn parent_pid() -> Option<u32> {
+    // SAFETY: getppid has no preconditions.
+    let pid = unsafe { libc::getppid() };
+    u32::try_from(pid).ok().filter(|pid| *pid > 1)
+}
+
 struct Broker<'a> {
     credentials: &'a Credentials,
     profile: &'a str,
@@ -425,6 +436,7 @@ struct Broker<'a> {
     leases: HashMap<String, Lease>,
     managed_leases: Option<lifecycle::ManagedLeases>,
     recovery_entry: Option<String>,
+    supervisor: Option<(u32, String)>,
 }
 
 impl<'a> Broker<'a> {
@@ -472,6 +484,12 @@ impl<'a> Broker<'a> {
             };
             leases.insert(entry, Lease { token, expires });
         }
+        let supervisor = managed_leases.as_ref().and_then(|_| {
+            let pid = parent_pid()?;
+            lifecycle::worker_process_identity(pid)
+                .ok()
+                .map(|stamp| (pid, stamp))
+        });
         Ok(Self {
             credentials,
             profile,
@@ -481,6 +499,7 @@ impl<'a> Broker<'a> {
             leases,
             managed_leases,
             recovery_entry,
+            supervisor,
         })
     }
 
@@ -495,16 +514,20 @@ impl<'a> Broker<'a> {
                 .ct_eq(self.capability.as_bytes()),
         );
         zeroize::Zeroize::zeroize(&mut request.capability);
+        let wrong_profile = match &request.action {
+            Action::PublicKey
+            | Action::Check { .. }
+            | Action::Sign { .. }
+            | Action::RecoveryLease { .. } => request.profile.as_deref() != Some(self.profile),
+            Action::AttachWorker { .. } => request
+                .profile
+                .as_deref()
+                .is_some_and(|profile| profile != self.profile),
+            _ => false,
+        };
         let result = if !authenticated {
             Err("invalid signing session capability".to_owned())
-        } else if matches!(
-            request.action,
-            Action::PublicKey
-                | Action::Check { .. }
-                | Action::Sign { .. }
-                | Action::RecoveryLease { .. }
-        ) && request.profile.as_deref() != Some(self.profile)
-        {
+        } else if wrong_profile {
             Err("profile does not match the active signing session".to_owned())
         } else {
             self.perform(&request.action)
@@ -532,6 +555,37 @@ impl<'a> Broker<'a> {
                         "exact claim requires a managed signing session for this project",
                     ));
                 }
+                Ok(None)
+            }
+            Action::AttachWorker {
+                target,
+                pid,
+                expected_key,
+            } => {
+                if expected_key
+                    .as_deref()
+                    .is_some_and(|key| key != self.public_key)
+                {
+                    return Err(input_error(
+                        "selected identity does not match the active signing session",
+                    ));
+                }
+                if target != self.target.url.as_str() {
+                    return Err(input_error(
+                        "request target does not match the signing session project",
+                    ));
+                }
+                let managed = self.managed_leases.as_ref().ok_or_else(|| {
+                    input_error("worker attachment requires an enrolled managed signing session")
+                })?;
+                let (_, stamp) = self
+                    .supervisor
+                    .as_ref()
+                    .filter(|(parent, _)| parent == pid && parent_pid() == Some(*pid))
+                    .ok_or_else(|| {
+                        input_error("worker PID must be the original signing session supervisor")
+                    })?;
+                managed.attach_supervisor(*pid, stamp)?;
                 Ok(None)
             }
             Action::Check { target, lease } => {
@@ -798,6 +852,25 @@ pub(crate) fn recovery_lease(
         entry: keystore::lease_entry(origin, project, claim)?,
         retire,
     })
+}
+
+pub(crate) fn attach_worker(
+    target: &Target,
+    profile: Option<&str>,
+    expected_key: Option<&str>,
+    pid: u32,
+) -> std::result::Result<(), CliError> {
+    require_complete()?;
+    let profile = profile
+        .map(keystore::profile_name)
+        .transpose()?
+        .map(str::to_owned);
+    Signer::from_environment(profile)?.exchange(&Action::AttachWorker {
+        target: target.url.to_string(),
+        pid,
+        expected_key: expected_key.map(str::to_owned),
+    })?;
+    Ok(())
 }
 
 pub(crate) fn check_managed(

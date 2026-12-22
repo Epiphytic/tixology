@@ -107,7 +107,17 @@ class AdmissionRecoveryTests(unittest.TestCase):
                     import json, os, sys
                     from pathlib import Path
                     args = sys.argv[1:]
+                    if args[:3] == ["credentials", "attach", "--pid"] and args[4:] == ["--require-worker"]:
+                        assert os.environ["TIXOLOGY_SESSION_SOCKET"] == "/fixture/slot.sock"
+                        assert args[3] == Path("supervisor.pid").read_text()
+                        if os.environ.get("DENY_ATTACH"):
+                            raise SystemExit(1)
+                        Path("attached").touch(exist_ok=False)
+                        raise SystemExit(0)
                     if args[:2] == ["session", "run"]:
+                        if Path("supervisor.pid").exists():
+                            assert Path("attached").exists()
+                        Path("supervisor.pid").write_text(str(os.getppid()))
                         log = Path("broker.log")
                         with log.open("a") as out:
                             print(os.getpid(), file=out)
@@ -138,6 +148,7 @@ class AdmissionRecoveryTests(unittest.TestCase):
                     os.environ[roll.GENERATION] = "b" * 32 + ":" + roll.Fingerprint(binary).current()
                     os.environ.update(TIXOLOGY_POOL_INITIAL="1", TIXOLOGY_POOL_REMAINING="1")
                     def interrupted(operation):
+                        Path("attempted").touch()
                         assert roll.OPERATION.fullmatch(operation)
                         raise subprocess.CalledProcessError(2, ["fixture-claim"])
                     gate = roll.Gate(loop, binary)
@@ -151,9 +162,18 @@ class AdmissionRecoveryTests(unittest.TestCase):
                        "TIXOLOGY_PROJECT": "fixture"}
                 for key in ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY"):
                     env.pop(key, None)
-                subprocess.run([sys.executable, "-B", SCRIPTS / "pool_rollout.py", "run-session",
-                                "--binary", broker, loop, "--", sys.executable, "-B", worker,
-                                SCRIPTS, loop, broker], cwd=root, env=env, check=True, timeout=15)
+                command = [sys.executable, "-B", SCRIPTS / "pool_rollout.py", "run-session",
+                           "--binary", broker, loop, "--", sys.executable, "-B", worker,
+                           SCRIPTS, loop, broker]
+                refused = subprocess.run(command, cwd=root, env={**env, "DENY_ATTACH": "1"},
+                                         capture_output=True, timeout=15)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse((root / "attempted").exists())
+                self.assertFalse((loop / ".pool-claiming").exists())
+                (root / "supervisor.pid").unlink()
+                (root / "broker.log").unlink()
+                subprocess.run(command, cwd=root, env=env, check=True, timeout=15)
+                self.assertTrue((root / "attached").exists())
                 pids = (root / "broker.log").read_text().splitlines()
                 self.assertEqual(len(pids), 3)
                 self.assertEqual(len(set(pids)), 3)

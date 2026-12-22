@@ -18,7 +18,10 @@ fn isolated_exact_claim_session() {
     let command: Vec<String> = serde_json::from_str(arguments.to_str().unwrap()).unwrap();
     let command: Vec<_> = command.into_iter().map(OsString::from).collect();
     let key: u8 = env::var("TIX_TEST_SESSION_KEY").unwrap().parse().unwrap();
-    let profile = env::var("TIXOLOGY_PROFILE").unwrap();
+    let profile = env::var("TIX_TEST_SESSION_PROFILE")
+        .or_else(|_| env::var("TIXOLOGY_PROFILE"))
+        .unwrap();
+    let pointer = env::var_os("TIX_TEST_SESSION_POINTER").map(PathBuf::from);
     let origin = env::var("TIXOLOGY_ORIGIN").unwrap();
     let project = env::var("TIXOLOGY_PROJECT").unwrap();
     let launch = if env::var_os("TIX_TEST_SESSION_INTERACTIVE").is_some() {
@@ -30,9 +33,9 @@ fn isolated_exact_claim_session() {
         &command,
         Launch {
             profile: &profile,
-            supplied_profile: Some(&profile),
+            supplied_profile: pointer.is_none().then_some(profile.as_str()),
             explicit_selection: true,
-            identity_file: None,
+            identity_file: pointer.as_deref(),
             site: None,
             target: Target::new(Some(&origin), Some(&project)).unwrap(),
             attended_recovery: env::var_os("TIX_TEST_ATTENDED_RECOVERY").is_some(),
@@ -44,6 +47,220 @@ fn isolated_exact_claim_session() {
         std::process::exit(code.into());
     }
     std::process::exit(0);
+}
+
+#[test]
+fn required_worker_attachment_survives_a_broker_gap() {
+    let fixture = tempfile::tempdir().unwrap();
+    let location = fixture.path().canonicalize().unwrap();
+    let inventory_directory = location.join("tixology/credentials");
+    fs::create_dir_all(&inventory_directory).unwrap();
+    let namespace = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b""));
+    let inventory = inventory_directory.join(format!("{namespace}.json"));
+    let pointer = location.join("identity.json");
+    let public = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+    let worker = json!({"origin":"http://127.0.0.1","project":"fixture","operation":"fixture",
+                       "public_key":public,"created":1,"processes":{}});
+    fs::write(
+        &inventory,
+        json!({"workers":{"fixture":worker,"other":worker},"leases":{}}).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        &pointer,
+        json!({"profile":"fixture","public_key":public}).to_string(),
+    )
+    .unwrap();
+    let exec = env::current_exe().unwrap();
+    let spawn = |arguments: Value| {
+        Process::new(&exec)
+            .args([
+                "--exact",
+                "session::tests::isolated_exact_claim_session",
+                "--nocapture",
+            ])
+            .env_clear()
+            .current_dir(&location)
+            .env("XDG_STATE_HOME", &location)
+            .env("TIX_TEST_SESSION_PROFILE", "fixture")
+            .env("TIX_TEST_SESSION_POINTER", &pointer)
+            .env("TIX_TEST_SESSION_KEY", "1")
+            .env("TIXOLOGY_ORIGIN", "http://127.0.0.1")
+            .env("TIXOLOGY_PROJECT", "fixture")
+            .env(
+                "TIX_TEST_SESSION_COMMAND",
+                json!([exec, "--exact", TEST_CHILD, "--nocapture"]).to_string(),
+            )
+            .env("TIX_TEST_CLI_ARGUMENTS", arguments.to_string())
+            .output()
+            .unwrap()
+    };
+    let pid = std::process::id().to_string();
+    let attach = json!([
+        "tix",
+        "credentials",
+        "attach",
+        "--pid",
+        pid,
+        "--require-worker"
+    ]);
+    let result = spawn(attach.clone());
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let load = || -> Value { serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap() };
+    let state = load();
+    assert!(state["workers"]["fixture"]["processes"][&pid].is_string());
+    assert_eq!(state["workers"]["other"]["processes"], json!({}));
+
+    let wrong_key = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
+    let other = location.join("other.json");
+    fs::write(
+        &other,
+        json!({"profile":"other","public_key":public}).to_string(),
+    )
+    .unwrap();
+    let forged = location.join("forged.json");
+    fs::write(
+        &forged,
+        json!({"profile":"fixture","public_key":wrong_key}).to_string(),
+    )
+    .unwrap();
+    let sleep = if Path::new("/bin/sleep").exists() {
+        "/bin/sleep"
+    } else {
+        "/usr/bin/sleep"
+    };
+    let mut unrelated = Process::new(sleep).arg("60").spawn().unwrap();
+    let unrelated_pid = unrelated.id().to_string();
+    let negative = [
+        (
+            json!([
+                "tix",
+                "--identity-file",
+                other,
+                "credentials",
+                "attach",
+                "--pid",
+                pid,
+                "--require-worker"
+            ]),
+            "profile does not match",
+        ),
+        (
+            json!([
+                "tix",
+                "--identity-file",
+                forged,
+                "credentials",
+                "attach",
+                "--pid",
+                pid,
+                "--require-worker"
+            ]),
+            "identity does not match",
+        ),
+        (
+            json!([
+                "tix",
+                "--project",
+                "foreign",
+                "credentials",
+                "attach",
+                "--pid",
+                pid,
+                "--require-worker"
+            ]),
+            "target does not match",
+        ),
+        (
+            json!([
+                "tix",
+                "credentials",
+                "attach",
+                "--pid",
+                unrelated_pid,
+                "--require-worker"
+            ]),
+            "original signing session supervisor",
+        ),
+    ];
+    let rejected = negative.map(|(args, message)| (spawn(args), message));
+    unrelated.kill().unwrap();
+    unrelated.wait().unwrap();
+    for (output, message) in rejected {
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{stderr}");
+    }
+    let state = load();
+    assert!(
+        state["workers"]["fixture"]["processes"]
+            .get(&unrelated_pid)
+            .is_none()
+    );
+    assert_eq!(state["workers"]["other"]["processes"], json!({}));
+
+    let sweep = Process::new(&exec)
+        .args([
+            "--exact",
+            "session::tests::isolated_attachment_sweep",
+            "--nocapture",
+        ])
+        .current_dir(&location)
+        .env_clear()
+        .env("XDG_STATE_HOME", &location)
+        .env("TIX_TEST_ATTACHMENT_SWEEP", "1")
+        .output()
+        .unwrap();
+    assert!(
+        sweep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sweep.stderr)
+    );
+    let state = load();
+    assert_eq!(
+        state["workers"]["fixture"]["processes"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(state["workers"]["fixture"]["processes"][&pid].is_string());
+    assert!(state["workers"].get("other").is_none());
+    assert!(
+        spawn(attach.clone()).status.success(),
+        "new broker could not reuse the attachment"
+    );
+
+    let old_inventory = fs::read(&inventory).unwrap();
+    let no_session = Process::new(&exec)
+        .args(["--exact", TEST_CHILD, "--nocapture"])
+        .current_dir(&location)
+        .env_clear()
+        .env("XDG_STATE_HOME", &location)
+        .env("TIX_TEST_CLI_ARGUMENTS", attach.to_string())
+        .output()
+        .unwrap();
+    assert!(!no_session.status.success());
+    assert_eq!(fs::read(&inventory).unwrap(), old_inventory);
+    fs::remove_file(&inventory).unwrap();
+    let unmanaged = spawn(attach);
+    assert!(!unmanaged.status.success());
+    assert!(
+        String::from_utf8_lossy(&unmanaged.stderr)
+            .contains("requires an enrolled managed signing session")
+    );
+    assert!(!inventory.exists());
+}
+
+#[test]
+fn isolated_attachment_sweep() {
+    if env::var_os("TIX_TEST_ATTACHMENT_SWEEP").is_some() {
+        assert_eq!(lifecycle::collect_fixture().unwrap(), 1);
+    }
 }
 
 #[test]
@@ -246,6 +463,7 @@ fn lease_cache_fences_expired_tokens_and_bounds_capacity() {
         leases: HashMap::new(),
         managed_leases: None,
         recovery_entry: None,
+        supervisor: None,
     };
     let action = |index, expires| {
         let token = format!("{index:064x}");
