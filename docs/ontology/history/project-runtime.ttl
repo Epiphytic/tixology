@@ -1719,3 +1719,17 @@ tx:boundedArchiveExportChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/2500f8b698486938ec2d3d092313e3f2139ea1bb/crates/domain/src/export.rs>,
         <https://github.com/Epiphytic/tixology/blob/2500f8b698486938ec2d3d092313e3f2139ea1bb/crates/domain/src/archive_consumers.rs>,
         <https://github.com/Epiphytic/tixology/blob/2500f8b698486938ec2d3d092313e3f2139ea1bb/crates/domain/tests/authority.rs> .
+
+tx:history tx:includes tx:recoveryFixtureIsolationChange .
+
+tx:recoveryFixtureIsolationChange a tx:PullRequest ;
+    rdfs:label "test(agentd): isolate lock-sensitive recovery fixtures" ;
+    tx:number 653 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/653> ;
+    tx:workItem "finding-80784e6d0824c1f67985152be923252085fddd149b5abb07edd0a67b871196c2" ;
+    tx:follows tx:managedSessionRolloutChange, tx:phaseRelease1490AfterQualityFix ;
+    tx:affects tx:runtime, tx:localAgentRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Isolate both recovery fixtures so a concurrent sibling test cannot fork while the fixture holds a file lock and temporarily retain the descriptor. Require a completion marker from each child to catch stale test filters. Leave production lock acquisition and recovery unchanged. Record the merge of PR 652." ;
+    tx:verification "Linux job 157361434239 failed with WouldBlock during the fixture upgrade. A temporary fork probe reproduced the error on macOS. The agentd library suite passed 21 tests including the absent-filter regression. The outer harness skipped three fixtures. Eleven repeated runs with 16 test threads passed. Both recovery child fixtures passed independently and strict Clippy passed on all targets." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434239>,
+        <https://github.com/Epiphytic/tixology/blob/3b66ee393b8706732a4ab5e3d03a4c60cbc56baf/crates/agentd/src/recovery/tests.rs> .
