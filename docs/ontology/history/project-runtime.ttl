@@ -1382,7 +1382,9 @@ tx:history tx:includes tx:serverArchivePreviewChange .
 
 tx:serverArchivePreviewChange a tx:PullRequest ;
     rdfs:label "feat(archive): schedule bounded server previews and verify encrypted ticket objects" ;
-    tx:number 628 ; tx:state "open" ;
+    tx:number 628 ; tx:state "merged" ;
+    tx:mergeCommit commit:5b46f5cc2a3ece77e199a64b6b556e008b63f8f2 ;
+    tx:mergedAt "2026-12-22T00:39:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/628> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:localScheduledArchiveChange, tx:phaseRelease1481 ;
