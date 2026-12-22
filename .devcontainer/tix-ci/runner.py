@@ -52,7 +52,7 @@ def prepare(root, bundle, binding):
             entry.mode = 0o755 if meta["executable"] else 0o644
             tar.addfile(entry, io.BytesIO(data))
     return dict(check, policy=doc["policy"], platform=plan["platform"], image=binding["image"],
-                run=binding["run"]), snapshot.getvalue()
+                execution=doc["plan_sha256"], run=binding["run"]), snapshot.getvalue()
 
 
 def create_args(plan, image_id):
@@ -61,18 +61,27 @@ def create_args(plan, image_id):
             and policy["clock"] == "source-date-epoch" and policy["seed"] == 0
             and not policy["test_refs"])
     # Only the constant bootstrap is shell code. No template or eval of plan fields.
+    # The wrapper reports only genuine negative wait statuses. A marker
+    # cannot turn any nonzero exit into a pass.
+    wrapper = """import os, subprocess, sys
+code = subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL)
+if code < 0:
+    os.write(2, b'\\x00TIXSIG' + bytes([-code]))
+    code = 128 - code
+sys.exit(code)
+"""
     bootstrap = 'umask 022; tar -xf -; cd -- "$1"; shift; exec /usr/bin/env -i "$@"'
     env = dict(policy["env"], PATH="/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin",
                HOME="/home/ci", CARGO_HOME="/opt/ci-cargo", RUSTUP_HOME="/opt/rustup",
                CARGO_NET_OFFLINE="true", CARGO_BUILD_JOBS="1", CARGO_INCREMENTAL="0")
-    return ["create", "-i", "--network=none", "--read-only", "--pull=never",
+    return ["create", "-i", "--init", "--http-proxy=false", "--network=none", "--read-only", "--pull=never",
             "--log-driver=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--user=1001:1001", "--workdir=/workspace", "--volume=/workspace",
             "--hostname=tix-ci", "--platform="+plan["platform"], "--entrypoint=/bin/sh",
             "--label=tix.ci.run="+plan["run"], "--timeout="+str(plan["timeout"]),
             "--cpus="+str(policy["cpus"]), "--memory="+str(policy["memory_mib"])+"m",
             "--pids-limit="+str(policy["pids"]), image_id, "-ec", bootstrap, "ci",
-            "/workspace/"+plan["cwd"], *[f"{k}={v}" for k, v in sorted(env.items())], *plan["argv"]]
+            "/workspace/"+plan["cwd"], *[f"{k}={v}" for k, v in sorted(env.items())], "/usr/bin/python3", "-I", "-c", wrapper, *plan["argv"]]
 
 
 def control(*args):
@@ -82,6 +91,7 @@ def control(*args):
 
 def stream(cid, data, timeout, emit, cancelled):
     deadline = time.monotonic() + timeout
+    trailer = b""
     hashes = {name: sha256() for name in ("stdout", "stderr")}
     with tempfile.TemporaryFile() as source, selectors.DefaultSelector() as sel:
         source.write(data)
@@ -99,6 +109,8 @@ def stream(cid, data, timeout, emit, cancelled):
                 for key, _ in sel.select(0.1):
                     chunk = os.read(key.fd, 65536)
                     if chunk:
+                        if key.data == "stderr":
+                            trailer = (trailer + chunk)[-8:]
                         emit(key.data, chunk)
                         hashes[key.data].update(chunk)
                     else:
@@ -109,6 +121,8 @@ def stream(cid, data, timeout, emit, cancelled):
             code = state["ExitCode"]
             if code != proc.returncode:
                 return "infrastructure_error", {}
+            if trailer.startswith(b"\x00TIXSIG") and len(trailer) == 8 and code == 128 + trailer[-1]:
+                code = -trailer[-1] if trailer[-1] else code
             return code, {key: h.hexdigest() for key,h in hashes.items()}
         finally:
             if proc.poll() is None:
@@ -124,7 +138,7 @@ def recover(run_id, image_id, cid):
     rows = json.loads(control("container", "inspect", cid))
     require(len(rows) == 1 and rows[0]["Id"] == cid and rows[0]["Image"] == image_id
             and rows[0]["Config"]["Labels"]["tix.ci.run"] == run_id)
-    control("rm", "--force", "--volumes", cid)
+    control("rm", "--force", "--time=0", "--volumes", cid)
 
 
 def execute(plan, data, image_id, emit, cancelled, record=None, deadline=None):
@@ -139,11 +153,15 @@ def execute(plan, data, image_id, emit, cancelled, record=None, deadline=None):
             return dict(container=cid, exit_code=None, result="cancelled", outputs={})
         require(deadline is None or time.monotonic()+plan["timeout"] < deadline)
         status, outputs = stream(cid, data, plan["timeout"], emit, cancelled)
-        code = status if type(status) is int else None
+        signal = -status if type(status) is int and status < 0 else None
+        code = status if type(status) is int and status >= 0 else None
         result = status if code is None else ("passed" if code == 0 else "failed")
-        return dict(container=cid, exit_code=code, result=result, outputs=outputs)
+        if signal:
+            result = "failed"
+        identity = {key: plan[key] for key in ("execution", "check_id", "platform", "image")}
+        return dict(container=cid, signal=signal, exit_code=code, result=result, outputs=outputs, identity=identity)
     finally:
-        control("rm", "--force", "--volumes", cid)
+        control("rm", "--force", "--time=0", "--volumes", cid)
 
 
 def run(root, bundle, binding, image_id, emit, cancelled, record):
@@ -158,4 +176,5 @@ def run(root, bundle, binding, image_id, emit, cancelled, record):
 
 def agree(left, right):
     return (left["container"] != right["container"] and left["result"] == right["result"] == "passed"
+            and left["identity"] == right["identity"]
             and left["exit_code"] == right["exit_code"] == 0 and left["outputs"] == right["outputs"])

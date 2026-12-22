@@ -3,6 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import subprocess
+import sys
 
 import runner
 
@@ -43,17 +45,17 @@ class Runner(unittest.TestCase):
     def test_create(self):
         plan, _ = runner.prepare(*self.args)
         args = runner.create_args(plan, "b"*64)
-        for option in ("--read-only", "--network=none", "--pull=never", "--cap-drop=ALL",
+        for option in ("--init", "--http-proxy=false", "--read-only", "--network=none", "--pull=never", "--cap-drop=ALL",
                        "--security-opt=no-new-privileges", "--user=1001:1001", "--log-driver=none"):
             self.assertIn(option, args)
         self.assertNotIn("--privileged", args)
         self.assertFalse(any(arg.startswith("--mount") for arg in args))
 
     def test_divergence(self):
-        outcome = dict(exit_code=0, result="passed", outputs={"stdout":"d"}, container="a")
+        outcome = dict(identity={"check":"test"}, exit_code=0, result="passed", outputs={"stdout":"d"}, container="a")
         other = dict(outcome, container="b")
         self.assertTrue(runner.agree(outcome, other))
-        for change in (dict(exit_code=1), dict(outputs={}), dict(result="failed"), dict(container="a")):
+        for change in (dict(exit_code=1), dict(outputs={}), dict(result="failed"), dict(container="a"), dict(identity={"check":"other"})):
             self.assertFalse(runner.agree(outcome, dict(other, **change)))
 
     @patch("runner.control")
@@ -62,7 +64,7 @@ class Runner(unittest.TestCase):
         control.return_value = "b"*64
         with patch("runner.stream", side_effect=OSError), self.assertRaises(OSError):
             runner.execute(plan, data, "c"*64, lambda *_: None, lambda: False)
-        self.assertEqual(control.call_args.args, ("rm", "--force", "--volumes", "b"*64))
+        self.assertEqual(control.call_args.args, ("rm", "--force", "--time=0", "--volumes", "b"*64))
 
     @unittest.skipUnless(__import__("os").getenv("TIX_CI_TEST_RECEIPT"), "requires locally qualified Podman image")
     def test_live(self):
@@ -99,7 +101,7 @@ class Runner(unittest.TestCase):
         other["Config"]["Labels"]["tix.ci.run"] = plan["run"]
         control.return_value = json.dumps([other])
         runner.recover(plan["run"], "e"*64, "d"*64)
-        self.assertEqual(control.call_args.args, ("rm","--force","--volumes","d"*64))
+        self.assertEqual(control.call_args.args, ("rm","--force","--time=0","--volumes","d"*64))
 
     @patch("runner.control")
     def test_cancellation_before_start(self, control):
@@ -110,3 +112,45 @@ class Runner(unittest.TestCase):
         stream.assert_not_called()
         self.assertEqual(result["result"], "cancelled")
         control.assert_not_called()
+
+    def test_stream(self):
+        popen = subprocess.Popen
+        for code, observed, oom, cancel, limit, expected in (
+                (137,137,False,False,3,137), (143,143,False,False,3,143),
+                (0,0,True,False,3,"infrastructure_error"),
+                (0,1,False,False,3,"infrastructure_error"),
+                (0,0,False,True,3,"cancelled"), (0,0,False,False,0,"timeout")):
+            def child(*_, **opts):
+                return popen([sys.executable, "-I", "-c", f"raise SystemExit({code})"], **opts)
+            state = json.dumps(dict(Running=False, OOMKilled=oom, Error="", ExitCode=observed))
+            with patch("runner.subprocess.Popen", child), patch("runner.control", return_value=state):
+                result, _ = runner.stream("b"*64, b"", limit, lambda *_:None, lambda:cancel)
+                self.assertEqual(result, expected)
+
+    def test_signal_reporting(self):
+        for result, expected in ((-9, 9), (-15,15), (143,None), (0,None)):
+            with patch("runner.control", return_value="a"*64), patch("runner.stream",return_value=(result,{})):
+                plan, data = runner.prepare(*self.args)
+                outcome = runner.execute(plan,data,"b"*64,lambda *_:None,lambda:False)
+                self.assertEqual(outcome["signal"],expected)
+                self.assertEqual(outcome["exit_code"],result if result>=0 else None)
+                self.assertEqual(outcome["result"],"passed" if result==0 else "failed")
+
+    @unittest.skipUnless(__import__("os").getenv("TIX_CI_TEST_RECEIPT"), "requires local image")
+    def test_live_signals(self):
+        import os
+        import uuid
+        info = json.loads(Path(os.environ["TIX_CI_TEST_RECEIPT"]).read_bytes())
+        for source, code, sig in (("import os; os.kill(os.getpid(), 15)", None, 15),
+                                  ("raise SystemExit(143)", 143, None)):
+            (self.root/"test.py").write_text(source)
+            self.spec.update(image="example/test@"+info["image"], platform="linux/"+info["platform"])
+            files, digest = runner.lock.render(self.root, self.spec)
+            bundle = self.root/uuid.uuid4().hex
+            runner.lock.publish(bundle, files)
+            doc = json.loads(files["ci.lock.json"])
+            binding = dict(self.binding, execution_sha256=doc["plan_sha256"], image=info["image"],
+                           approval=digest, platform=self.spec["platform"], run=uuid.uuid4().hex)
+            outcome = runner.run(self.root, bundle, binding, info["image_id"], lambda *_:None,
+                                 lambda:False, lambda *_:None)
+            self.assertEqual((outcome["exit_code"],outcome["signal"]),(code,sig))
