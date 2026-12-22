@@ -100,6 +100,7 @@ def exercise(host, signer):
         assert call("GET", "/tasks/retained/status")["status"] == "resolved"
         call("POST", "/tasks/retained/claim", {"lease_seconds": 120}, expect=409)
         call("POST", "/tasks/blocked/claim", {"lease_seconds": 120})
+        assert call("GET", "/tasks/blocked/execution-brief")["payload"]["dependencies"] == []
         # The project database is disposable. Simulate loss of current completion
         # authority without manufacturing another signed completion.
         with closing(sqlite3.connect(project_db(state))) as db, db:
