@@ -4722,9 +4722,9 @@ tx:delegatedCredentialHelperChange a tx:Change ;
     rdfs:label "Delegate claim-scoped credentials through a pinned helper" ;
     tx:workItem "AUTH-03" ;
     tx:affects tx:secretDelivery, tx:managedSecretRecipients, tx:delegatedCredentialHelper, tx:repositoryOntologies ;
-    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol." ;
-    tx:verification "Twenty-seven secrets_runtime tests passed. The signed scoped_secret_recipient.py --delegated exercise used synthetic credentials only. Two consumes took 1.780 seconds on SQLite and 0.740 seconds on local workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/docs/scoped-secrets.md>,
-        <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/crates/cli/src/secrets_runtime/delegated.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/crates/cli/src/secrets_runtime/manager.rs>,
-        <https://github.com/Epiphytic/tixology/blob/5ccb02872df75178007eee769ec85875bbb8cf62/qa/scoped_secret_recipient.py> .
+    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol. Persist revocation markers to prevent restart with unresolved revocations. Record the merge of PR 675. Consolidate comments to free 80 specification statements while preserving every paragraph and link." ;
+    tx:verification "Thirty-one secrets_runtime tests passed. The signed scoped_secret_recipient.py --delegated exercise used synthetic credentials only. Two consumes took 1.706 seconds on SQLite and 0.665 seconds on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/679e4b723c5ca25fbf9774da491f1a1f47338455/qa/scoped_secret_recipient.py> .
