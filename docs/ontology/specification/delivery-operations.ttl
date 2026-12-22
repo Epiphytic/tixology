@@ -1355,7 +1355,7 @@ tx:workerCredentialLifecycle rdfs:seeAlso tx:credentialCleanupAudit ;
 tx:credentialCleanupAudit a tx:Capability ;
     rdfs:label "Preview credential cleanup from public inventory" ;
     tx:partOf tx:workerCredentialLifecycle ;
-    rdfs:comment "Outside signing sessions, credentials gc --dry-run reports eligible, conditional, protected and unknown counts by reason without opening the credential store or removing items. Shared worker keys, launch windows, live processes, retained leases and recovery records prevent immediate collection. Inside a signing session report the skipped operation." ;
+    rdfs:comment "Outside signing sessions, credentials gc --dry-run reports eligible, conditional, protected and unknown counts by reason without opening the credential store or removing items. Each lease and worker entry includes its kind, disposition, reason and a stable opaque reference. Compute the lowercase SHA-256 digest of the UTF-8 domain tixology/credentials/gc/v1, kind and inventory name separated by zero bytes. Shared worker keys, launch windows, live processes, retained leases and recovery records prevent immediate collection. Inside a signing session report the skipped operation." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
