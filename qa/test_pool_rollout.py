@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,20 @@ class SlotInspectionTests(unittest.TestCase):
             [sys.executable, "-I", "-B", SCRIPTS / "pool_rollout.py", *args],
             capture_output=True, text=True, timeout=5, env={"PATH": ""},
         )
+
+    def test_verified_launcher_imports_leave_no_bytecode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"HOME": tmp, "PATH": os.defpath, "TIXOLOGY_TURN_BINARY": sys.executable,
+                   "TIXOLOGY_PROFILE": "fixture",
+                   "TIXOLOGY_SESSION_SOCKET": "/fixture/slot.sock", "TIXOLOGY_SESSION_CAPABILITY": "fixture"}
+            for args in (["pool_rollout.py"], ["agent-launch.py", "--supervised-loop"]):
+                with self.subTest(entry=args[0]):
+                    scripts = Path(tmp) / args[0] / "scripts"
+                    shutil.copytree(SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__"))
+                    result = subprocess.run([sys.executable, "-E", scripts / args[0], *args[1:], "--help"],
+                                            cwd=tmp, env=env, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse((scripts / "__pycache__").exists())
 
     def test_help_describes_session_and_inspection(self):
         result = self.invoke("--help")
@@ -222,6 +237,7 @@ class AdmissionRecoveryTests(unittest.TestCase):
                 worker.write_text(textwrap.dedent("""
                     import os, subprocess, sys
                     from pathlib import Path
+                    assert sys.dont_write_bytecode
                     sys.path.insert(0, sys.argv[1])
                     import pool_rollout as roll
                     loop, binary = Path(sys.argv[2]), sys.argv[3]
@@ -244,10 +260,10 @@ class AdmissionRecoveryTests(unittest.TestCase):
                 """))
                 env = {**os.environ, "TIXOLOGY_ORIGIN": "https://fixture.invalid",
                        "TIXOLOGY_PROJECT": "fixture"}
-                for key in ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY"):
+                for key in ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY", "PYTHONDONTWRITEBYTECODE"):
                     env.pop(key, None)
                 command = [sys.executable, "-B", SCRIPTS / "pool_rollout.py", "run-session",
-                           "--binary", broker, loop, "--", sys.executable, "-B", worker,
+                           "--binary", broker, loop, "--", sys.executable, worker,
                            SCRIPTS, loop, broker]
                 refused = subprocess.run(command, cwd=root, env={**env, "DENY_ATTACH": "1"},
                                          capture_output=True, timeout=15)

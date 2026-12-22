@@ -10,7 +10,15 @@ role and reviewer. For ordinary project dispatch, use [shared builders](#enroll-
 For a mixed queue with operator or recovery work, start one isolated worker
 per authorized leaf tix. Use this block once per slot in a fresh Bash process.
 Set `TASK` to the tix ID. Set `PLUGIN` to the absolute directory two levels
-above this skill directory. Use a reviewed Git revision for `BASE` (default
+above this skill directory. To follow the latest activated Codex release in a
+shell, set `PLUGIN="${CODEX_HOME:-$HOME/.codex}/tixology-releases/current/integrations/agent-turn"`.
+Keep the link in the launcher path. Leave active hook registrations on their
+verified release paths. Run `tix subagent new` from an operator shell outside
+`tix session run`. The pool wrapper opens its own signing session.
+It sets `PYTHONDONTWRITEBYTECODE=1` for the session command and its children
+so Python imports leave the verified release unchanged.
+
+Use a reviewed Git revision for `BASE` (default
 `origin/main`). Install Git, jq, Python 3.11 or newer, tix and Codex first. Verify the
 installed worker hooks in Codex. Do not run inside another signing session.
 
