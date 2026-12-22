@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 
+from codex_inventory_lock import inventory_lock
 from intake import WORKER_BOOTSTRAP, claim_protocols
 from turn_binding import read_binding
 
@@ -261,6 +262,31 @@ def verify_worker_hooks(process, cwd, *, exact_plugin=False, release=None):
         raise SigningPreflightBlocked(failure) from None
 
 
+def lock_denied(process):
+    # Distinguish a sandbox denial from a broker failure. Never print captured
+    # stderr, create files or widen the caller's permission profile here.
+    if sys.platform != "darwin":
+        return False
+    try:
+        path = inventory_lock(os.environ)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    probe = """import os, sys
+try:
+    os.close(os.open(sys.argv[1], os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK))
+except PermissionError:
+    sys.exit(77)
+"""
+    try:
+        result = exchange(process, "command/exec", {
+            "command": [sys.executable, "-I", "-B", "-c", probe, str(path)],
+            "timeoutMs": 2000, "outputBytesCap": 128,
+        }, 101)
+    except (OSError, ValueError, SigningPreflightBlocked):
+        return False
+    return result.get("exitCode") == 77
+
+
 def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None, verified_brief=False,
                       manual=False, release=None, recipient_decoy=None, private_policy=None):
     if Path(host[0]).name != "codex":
@@ -331,6 +357,11 @@ def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_si
                         "outputBytesCap": 1024,
                     }, request_id)
                     if type(result.get("exitCode")) is not int or result["exitCode"] != 0:
+                        if env is None and request_id == 1 and lock_denied(process):
+                            raise SigningPreflightBlocked(
+                                "inventory lock is not writable in Codex. Use codex_inventory_lock.py "
+                                "in the scoped session and allow only that lock in the worker profile"
+                            )
                         raise SigningPreflightBlocked(failure)
                 if worker_hooks:
                     verify_worker_hooks(process, Path.cwd().resolve(), exact_plugin=alias, release=release)

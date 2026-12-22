@@ -17,7 +17,7 @@ from zipfile import ZipFile
 import codex_hook_upgrade as native_fixture
 from codex_hook_upgrade import loopback_model, next_message
 from codex_staged_discovery import (
-    NEXT, ROOT, SyntheticMarketplace, client, inventory, native_host, qualified_tui, watched_python,
+    ROOT, SyntheticMarketplace, client, inventory, native_host, qualified_tui, watched_python,
 )
 from test_codex_release_installer import FAKE_GH
 
@@ -26,6 +26,8 @@ sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
 import codex_release_launch as launcher
 import codex_release_registry as registry
 import post_release_codex_adoption as adoption
+
+PRIOR = "d6df6ccfab6d86b03b2185119c850b777fd16ae0"
 
 
 class HostedFixture(SyntheticMarketplace):
@@ -82,9 +84,10 @@ def advance_fixture_pending(fixture, host_version):
 
 
 def require_turn(hooks, manifest):
-    events = ("postToolUse", "stop")
-    relevant = [hook for hook in hooks if hook["eventName"] in events]
+    assert hooks
     definitions = json.loads(manifest.read_bytes())["hooks"]
+    events = [event for event in ("preToolUse", "postToolUse", "stop") if event[0].upper() + event[1:] in definitions]
+    relevant = [hook for hook in hooks if hook["eventName"] in events]
     expected = Counter({event: sum(len(group["hooks"]) for group in definitions[event[0].upper() + event[1:]])
                         for event in events})
     assert Counter(hook["eventName"] for hook in relevant) == expected
@@ -149,7 +152,8 @@ def exercise(root):
     # The synthetic home and its initial marketplace cache are owner-controlled.
     previous = os.umask(0o022)
     try:
-        fixture = HostedFixture(root / "fixture", pinned=False)
+        with patch.object(native_fixture, "PREVIOUS", PRIOR):
+            fixture = HostedFixture(root / "fixture", pinned=False)
     finally:
         os.umask(previous)
     canonical = fixture.home / "config.toml"
@@ -158,11 +162,28 @@ def exercise(root):
     scope = {"origin": "https://fixture.invalid", "project": "fixture", "signer": "1" * 64,
              "workspace": str(fixture.workspace)}
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    install_bundle(fixture, "v1.2.3", revision)
-    fixture.publish(NEXT)
-
     command = ["codex", "exec", "--json", "Run pwd"]
     host_version = launcher.running_version(command, fixture.env)
+    with native_host(fixture) as canonical_turn:
+        require_turn(canonical_turn(), fixture.old)
+
+        def inspect_and_launch():
+            current, files = fixture.publish(revision)
+            assert not current.exists()
+            readiness = fixture.command(["bash", ROOT / "setup.sh", "--check-codex-hooks"], check=False)
+            assert readiness.returncode == 0, readiness.stderr
+            guarded = launcher.select_launch(command, fixture.env, scope)
+            assert guarded.selection is None and guarded.flags
+            with native_host(fixture, overrides=guarded.flags) as second:
+                require_turn(second(), fixture.old)
+            fixture.check_cache(fixture.old, fixture.old_files)
+            assert not current.exists()
+            replacement.extend((current, files))
+
+        replacement = []
+        require_turn(canonical_turn(inspect_and_launch), fixture.old)
+    current, files = replacement
+    install_bundle(fixture, "v1.2.3", revision)
     before = perf_counter()
     hold = launcher.select_launch(command, fixture.env, scope)
     wait_ms = (perf_counter() - before) * 1000
@@ -292,6 +313,15 @@ def exercise(root):
     fields = ("hooks", "plugins", "marketplaces", "cli_auth_credentials_store")
     assert all(before_tui.get(key) == after_tui.get(key) for key in fields)
     assert not list(selected.selection.hook_path.parents[1].rglob("__pycache__"))
+    alias_files = fixture.inventory(rolled_back.selection.hook_path.parents[1])
+    with patch.dict(fixture.env, rolled_back.env, clear=True):
+        with native_host(fixture, overrides=rolled_back.flags) as active_alias:
+            require_turn(active_alias(fixture.explicit_upgrade), rolled_back.selection.hook_path)
+        fixture.check_cache(rolled_back.selection.hook_path, alias_files)
+    assert not fixture.old.exists()
+    fixture.check_cache(current, files)
+    print("Verified agent-turn 0.29.0 hooks during setup and guarded startup, "
+          "and alias hooks during native marketplace upgrade.")
     print(f"Retained release state: {before_cleanup} bytes before collection, {after_cleanup} bytes after")
     print(f"Codex {host_version} native holds/review {wait_ms:.2f} ms / {trusted_ms:.2f} ms; "
           "fresh and exact resumed hooks completed; canonical Git source and cache preserved")

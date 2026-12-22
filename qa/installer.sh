@@ -9,6 +9,10 @@ export HOME="$sandbox/home"
 export PATH="$sandbox/tools:$PATH"
 mkdir -p "$HOME" "$sandbox/tools"
 unset TIX_INSTALL_DIR
+unset CODEX_HOME
+# Keep the initial CLI-only cases independent of the host Codex install.
+printf '#!/bin/sh\nexit 1\n' > "$sandbox/tools/codex"
+chmod +x "$sandbox/tools/codex"
 
 cat > "$sandbox/tools/uname" <<'UNAME'
 #!/usr/bin/env bash
@@ -368,6 +372,28 @@ grep -q 'postToolUse (modified)' "$sandbox/output" || fail 'CLI upgrade omitted 
 grep -q '/hooks' "$sandbox/output" || fail 'CLI upgrade omitted native hook review instructions'
 ! grep -q 'plugin.*add' "$TEST_CODEX_LOG" || fail 'CLI-only upgrade changed the installed plugin'
 cmp -s "$CODEX_HOME/config.toml" "$TEST_CODEX_HOME_CONTENT" || fail 'Installer wrote Codex trust'
+cached_market="$CODEX_HOME/.tmp/marketplaces/tixology"
+mkdir -p "$cached_market/.agents/plugins"
+cp "$marketplace" "$cached_market/.agents/plugins/marketplace.json"
+cat >> "$CODEX_HOME/config.toml" <<'TOML'
+[marketplaces.tixology]
+source_type = "git"
+source = "https://github.com/Epiphytic/tixology.git"
+TOML
+install_script --check-codex-hooks || :
+python3 - "$TEST_CODEX_LOG" "$cached_market" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+args = json.loads(Path(sys.argv[1]).read_text().splitlines()[-1])
+assert args == [
+    "-c", 'marketplaces.tixology.source_type="local"',
+    "-c", "marketplaces.tixology.source=" + json.dumps(str(Path(sys.argv[2]).resolve())),
+    "app-server", "--listen", "stdio://",
+], args
+PY
+cp "$TEST_CODEX_HOME_CONTENT" "$CODEX_HOME/config.toml"
 for TEST_CODEX_STATUS in trusted absent; do
     install_script || fail "CLI upgrade with Codex status $TEST_CODEX_STATUS failed"
     ! grep -q '/hooks' "$sandbox/output" || fail "CLI upgrade prompted for $TEST_CODEX_STATUS"
