@@ -113,6 +113,45 @@ def exercise(origin, signer, assignment_signer):
     receipt(False, 1)
     receipt(True, 64)
 
+    review = {
+        "check_id": "review", "version": "1", "kind": "pr_review", "pr": 7, "base": "f" * 40,
+        "diff_sha256": "1" * 64, "prompt_sha256": "2" * 64,
+        "author": npub(OPERATOR), "reviewer": npub(listener), "harness": "claude-code",
+        "model": "claude-opus-5-6", "harness_version": "2.1.356",
+    }
+    plan = {
+        "repository": "example/code", "head": "a" * 40, "tree": "b" * 40, "policy_sha256": policy,
+        "execution_sha256": "d" * 64, "execution": execution, "checks": [review],
+    }
+    mapping = {"review": {"author": "github/100", "reviewer": "github/200"}}
+    send("POST", "/ci/plans", {**plan, "review_accounts": {"review": {
+        "author": "github/100", "reviewer": "GITHUB/100",
+    }}}, expect=400)
+    send("POST", "/ci/plans", {**plan, "review_accounts": mapping, "checks": [
+        {**review, "author": review["author"][:-1] + "q"},
+    ]}, expect=400)
+    for actor, name in [(2, "fixture-listener"), (3, "other-reviewer")]:
+        key = PrivateKey.from_int(actor).public_key_xonly.format().hex()
+        send("POST", "/ci/listeners", {
+            "id": name, "principal": key, "npub": npub(key),
+            "issuer_principal": OPERATOR, "issuer_npub": npub(OPERATOR), "audience": "fixture-host",
+            "capacity": 1, "generation": 2, "archive_retention_seconds": retention, "lease_seconds": 60,
+            "bindings": [{"project": project, "policy_sha256": policy, "check": "review",
+                          "platform": "fixture", "image": image}],
+        })
+    for mapped in (False, True):
+        approved = send("POST", "/ci/plans", {**plan, **({"review_accounts": mapping} if mapped else {})})
+        new_request = send("POST", request_route, {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["review"],
+        })
+        assert send("POST", "/ci/ready", {"listener": "other-reviewer", "generation": 2}, actor=3)["assignment"] is None
+        ready = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 2}, actor=2)
+        if mapped:
+            assert ready["assignment"]["actor"] == npub(listener)
+            assert ready["request"] == new_request
+        else:
+            assert ready["assignment"] is None
+
 
 def main():
     signer = build_signer()

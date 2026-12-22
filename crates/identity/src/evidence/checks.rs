@@ -257,7 +257,8 @@ impl Check {
         }
     }
 
-    fn valid(&self) -> bool {
+    /// Validate check fields before freezing a plan or accepting a receipt.
+    pub fn valid(&self) -> bool {
         match self {
             Self::Command { version, argv, .. } => {
                 identifier(version)
