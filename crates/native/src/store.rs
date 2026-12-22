@@ -656,12 +656,30 @@ fn maintain_project(
     } else {
         None
     };
+    let archive_deadline = if version >= tixology_domain::TICKET_ARCHIVE_SCHEMA_VERSION {
+        match tixology_domain::run_ticket_archive_preview(&db, now)
+            .and_then(|()| tixology_domain::next_ticket_archive_deadline(&db, now))
+        {
+            Ok(deadline) => deadline,
+            Err(error) => {
+                eprintln!(
+                    "ticket archive preview for {}: {}",
+                    path.display(),
+                    error.body
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let next = lease_deadline
         .into_iter()
         .chain(action_deadline)
         .chain(rdf_deadline)
         .chain(memory_deadline)
         .chain(invitation_deadline)
+        .chain(archive_deadline)
         .min();
     #[cfg(feature = "workflow-role-preview")]
     let next = if version >= tixology_domain::HOLD_SCHEMA_VERSION {

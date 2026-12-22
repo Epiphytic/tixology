@@ -766,6 +766,14 @@ impl DurableObject for Project {
                     }
                     deadline.into_iter().chain(holds).chain(wakes).min()
                 };
+                let archive_deadline = match tixology_domain::run_ticket_archive_preview(&db, now) {
+                    Ok(()) => ticket_archive_deadline(&db, now),
+                    Err(error) => {
+                        console_error!("ticket archive preview: {}", error.body);
+                        None
+                    }
+                };
+                let deadline = deadline.into_iter().chain(archive_deadline).min();
                 if mirror::advance(&storage, mirror_interval).await? {
                     match tixology_domain::mirror_delivery::due(&db, now) {
                         Ok(targets) => {
@@ -904,7 +912,20 @@ fn project_deadline(db: &dyn Db) -> Result<Option<i64>> {
                 .map(|deadline| deadline.max(unix_seconds() + 1)),
         )
         .min();
-    Ok(deadline)
+    Ok(deadline
+        .into_iter()
+        .chain(ticket_archive_deadline(db, now))
+        .min())
+}
+
+fn ticket_archive_deadline(db: &dyn Db, now: i64) -> Option<i64> {
+    match tixology_domain::next_ticket_archive_deadline(db, now) {
+        Ok(deadline) => deadline.map(|deadline| deadline.max(now + 1)),
+        Err(error) => {
+            console_error!("ticket archive deadline: {}", error.body);
+            None
+        }
+    }
 }
 
 async fn rearm(
