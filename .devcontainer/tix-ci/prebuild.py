@@ -56,7 +56,7 @@ def command(image_id):
 def build(arch, commit):
     target, digest, binary = PINS[arch]
     base = "ghcr.io/epiphytic/tixology-ci@sha256:" + digest
-    subprocess.run(["podman", "pull", base], check=True)
+    subprocess.run(["podman", "pull", "--policy=missing", base], check=True)
     identity(inspect(base), "sha256:"+digest, arch)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
@@ -73,6 +73,8 @@ def build(arch, commit):
         (stage/"config.toml").write_text('[source.crates-io]\nreplace-with="vendored"\n'
                                          '[source.vendored]\ndirectory="/opt/vendor"\n')
         inputs = tree(stage)
+        for path in stage.rglob("*"):
+            path.chmod(0o755 if path.is_dir() or path.stat().st_mode & 0o111 else 0o644)
         image_id = output("podman", "build", "-q", "--network=none", "--pull=never",
                           "--timestamp=0", "--build-arg", "BASE="+base, stage).splitlines()[-1]
         image = inspect(image_id)
