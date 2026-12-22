@@ -973,6 +973,8 @@ tx:nativePoolQuickStart a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_quickstart.py> .
 
 tx:managedPoolUpdate a tx:Capability ;
+    rdfs:seeAlso tx:localPoolMarkerStatus ;
+    rdfs:comment "Inspect local slot markers with status before rollout or recovery. Confirm signed assignment state separately because workers can change the records during inspection." ;
     rdfs:comment "Install the matching CLI before the updated managed wrapper. The initial signing session must register the supervisor before the worker can attempt its first claim." ;
     rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
     rdfs:comment "For managed one-ticket slots the run-session wrapper can reconcile an interrupted first admission under a fresh signing session before restarting the worker once. Preserve the existing stop and handoff requirements for retained work." ;
@@ -1033,3 +1035,12 @@ tx:retainedReviewDisposition a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/detached_review_disposition.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs> .
+
+tx:localPoolMarkerStatus a tx:Capability ;
+    rdfs:label "Inspect local worker pool markers without starting a signer" ;
+    tx:partOf tx:managedPoolUpdate ;
+    rdfs:seeAlso tx:managedClaimAdmissionRecovery, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#pool-updates> ;
+    rdfs:comment "Run pool_rollout.py status with an absolute pool root or private slot loop. Return local-pool-markers-v1 JSON with loop path, taint and presence flags for claim, operation, binding, admission and drain records. Take no locks, perform no writes and omit private record contents. Reject unsafe or missing slots without partial output. A clear snapshot cannot establish idleness or authorize a claim retry." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/pool_rollout.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
