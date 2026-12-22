@@ -160,9 +160,12 @@ impl io::Read for TruncatedBody {
 #[test]
 fn read_command_recovers_from_throttling_and_a_truncated_body() {
     let credentials = credentials();
-    let request = crate::Command::Read { id: "doc".into() }
-        .request(&credentials)
-        .unwrap();
+    let request = crate::Command::Read {
+        id: "doc".into(),
+        record_access: false,
+    }
+    .request(&credentials)
+    .unwrap();
     let mut throttled = response(429, []);
     throttled
         .headers_mut()

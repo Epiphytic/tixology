@@ -297,6 +297,7 @@ impl Store {
         let cursor_metadata_write =
             request.method == "POST" && tixology::is_rdf_cursor_query(&request.route);
         let behavior = if read_only
+            && !tixology::is_foreground_node_detail(&request.method, &request.route)
             && !cursor_metadata_write
             && self.cold_root.is_none()
             && evidence.is_none()

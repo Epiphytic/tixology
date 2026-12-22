@@ -22,13 +22,13 @@ fn listing(items: Vec<Value>, total: usize, next: Option<&str>) -> Vec<u8> {
 #[test]
 fn read_prefers_exact_id_and_leaves_denial_intact() {
     let exact = body(node("work", "/task/direct/"));
-    let read = read_node("work", &mut |request| {
+    let read = read_node("work", false, &mut |request| {
         assert_eq!(request.route, "/nodes/work");
         Ok(exact.clone())
     })
     .unwrap();
     assert_eq!(read, exact);
-    let error = read_node("work", &mut |request| {
+    let error = read_node("work", false, &mut |request| {
         assert_eq!(request.route, "/nodes/work");
         Err(reply_error(http::StatusCode::FORBIDDEN))
     })
@@ -41,7 +41,7 @@ fn read_resolves_path_and_leaf_through_all_status_pages() {
     for input in ["leaf", "/task/b/leaf/"] {
         let exact_path = input.starts_with("/");
         let mut count = 0;
-        let read = read_node(input, &mut |request| {
+        let read = read_node(input, false, &mut |request| {
             count += 1;
             match request.route.as_str() {
                 "/nodes/leaf" if !exact_path => Err(reply_error(http::StatusCode::NOT_FOUND)),
@@ -102,7 +102,7 @@ fn read_refuses_ambiguity_incomplete_scan_and_a_moved_match() {
             "changed during lookup",
         ),
     ] {
-        let err = read_node("leaf", &mut |request| match request.route.as_str() {
+        let err = read_node("leaf", false, &mut |request| match request.route.as_str() {
             "/nodes/leaf" => Err(reply_error(http::StatusCode::NOT_FOUND)),
             "/tasks/list" => {
                 let requested: Value =
@@ -197,7 +197,7 @@ fn latest_history_uses_a_single_native_tail_with_the_resume_cursor() {
 
 #[test]
 fn exact_missing_error_is_preserved_when_the_leaf_scan_fails() {
-    let err = read_node("leaf", &mut |request| match request.route.as_str() {
+    let err = read_node("leaf", false, &mut |request| match request.route.as_str() {
         "/nodes/leaf" => Err(reply_error(http::StatusCode::NOT_FOUND)),
         "/tasks/list" => Err(unknown_outcome("signed lookup timed out").into()),
         _ => panic!("unexpected {}", request.route),
