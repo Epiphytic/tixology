@@ -258,7 +258,11 @@ mod tests {
         assert_eq!(account["purpose"], "nostr-signing");
         assert_eq!(memory["purpose"], "memory-origin");
         assert_ne!(account, memory);
-        assert_ne!(session_attrs(name, purpose)["purpose"], memory["purpose"]);
+        let oidc = session_attrs(name, super::super::oidc_service());
+        let chatgpt = session_attrs(name, super::super::CHATGPT_SERVICE);
+        assert_ne!(oidc["purpose"], memory["purpose"]);
+        assert_ne!(chatgpt["purpose"], memory["purpose"]);
+        assert_ne!(oidc, chatgpt);
     }
 
     #[test]
