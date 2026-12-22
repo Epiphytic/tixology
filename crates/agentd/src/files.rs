@@ -15,6 +15,9 @@ use tixology_agent_host::MAX_LEDGER_BYTES;
 use crate::Result;
 
 const MAX_FILE_BYTES: usize = 65_536;
+const CI_LEDGER: &str = "ci-listeners.json";
+const PENDING_CI: &str = ".ci-listeners.json.pending";
+const MAX_CI_LEDGER: usize = 2 * 1024 * 1024;
 const PENDING_DESIRED: &str = ".desired.json.pending";
 const LIFECYCLE_POLICY: &str = "lifecycle-policy.json";
 const LIFECYCLE_LEDGER: &str = "lifecycle-ledger.json";
@@ -53,6 +56,8 @@ pub const MAX_AGENTS: usize = 500;
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<crate::ci_listener::Listener>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -65,7 +70,13 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct Desired {
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ci_generation: u64,
     pub config: Config,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl Config {
@@ -74,9 +85,16 @@ impl Config {
             return Err("too many listener tasks".into());
         }
         let mut ids = BTreeSet::new();
+        let mut ci_keys = BTreeSet::new();
         for agent in &self.agents {
             if !valid_id(&agent.id) || !ids.insert(&agent.id) {
                 return Err("invalid or duplicate agent ID".into());
+            }
+            if let Some(ci) = &agent.ci {
+                ci.validate()?;
+                if !ci_keys.insert(&ci.npub) || ci_keys.len() > crate::ci_listener::MAX_LISTENERS {
+                    return Err("duplicate or excess CI listener enrollment".into());
+                }
             }
         }
         Ok(())
@@ -117,21 +135,6 @@ impl Root {
         Ok(config)
     }
 
-    pub fn desired(&self) -> Result<Desired> {
-        let path = self.0.join("desired.json");
-        match existing(&path)? {
-            Some(_) => read_desired(&path).map_err(classify_config_error),
-            None => {
-                let desired = Desired {
-                    revision: 1,
-                    config: self.config().map_err(classify_config_error)?,
-                };
-                self.persist(&desired)?;
-                Ok(desired)
-            }
-        }
-    }
-
     pub fn accepted_desired(&self) -> Result<Option<Desired>> {
         let path = self.0.join("desired.json");
         existing(&path)?.map(|_| read_desired(&path)).transpose()
@@ -146,6 +149,17 @@ impl Root {
             MAX_FILE_BYTES,
             false,
         )
+    }
+
+    pub fn advance_ci_generation(&self, generation: u64) -> Result<()> {
+        let mut desired = self
+            .accepted_desired()?
+            .ok_or("accepted configuration is missing")?;
+        if generation <= desired.ci_generation {
+            return Err("CI listener generation did not advance".into());
+        }
+        desired.ci_generation = generation;
+        self.persist(&desired)
     }
 
     pub fn lifecycle_policy(&self) -> Result<Option<Vec<u8>>> {
@@ -173,6 +187,14 @@ impl Root {
             MAX_LEDGER_BYTES,
             initial,
         )
+    }
+
+    pub fn ci_checkpoint(&self) -> Result<Option<Vec<u8>>> {
+        self.optional_private_file(CI_LEDGER, MAX_CI_LEDGER)
+    }
+
+    pub fn persist_ci(&self, bytes: &[u8]) -> Result<()> {
+        self.write_snapshot(CI_LEDGER, PENDING_CI, bytes, MAX_CI_LEDGER, false)
     }
 
     fn optional_private_file(&self, name: &str, limit: usize) -> Result<Option<Vec<u8>>> {
@@ -215,7 +237,7 @@ impl Root {
     /// Call after taking the singleton lock. Only reclaim reserved pending
     /// paths with private ownership and permissions.
     pub fn remove_abandoned_snapshot(&self) -> Result<()> {
-        for pending in [PENDING_DESIRED, PENDING_LIFECYCLE] {
+        for pending in [PENDING_DESIRED, PENDING_LIFECYCLE, PENDING_CI] {
             let path = self.0.join(pending);
             if let Some(metadata) = existing(&path)? {
                 private_file(&metadata).map_err(classify_config_error)?;

@@ -30,7 +30,7 @@ pub(super) fn adjacent_helper(current: &Path, name: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn private_file(path: &Path) -> Result<File> {
+pub(super) fn private_file(path: &Path) -> Result<File> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -80,6 +80,8 @@ pub(super) fn signed_input(path: &Path, expected: &str) -> Result<File> {
 #[serde(deny_unknown_fields)]
 struct Desired {
     revision: u64,
+    #[serde(default, rename = "ci_generation")]
+    _ci_generation: u64,
     config: ListenerConfig,
 }
 
@@ -93,6 +95,7 @@ struct ListenerConfig {
 #[serde(deny_unknown_fields)]
 struct Listener {
     id: String,
+    ci: Option<Value>,
 }
 
 pub(super) fn effective_config(root: &Path) -> Result<Value> {
@@ -117,5 +120,16 @@ pub(super) fn effective_config(root: &Path) -> Result<Value> {
     {
         return Err("invalid accepted daemon configuration".into());
     }
-    Ok(json!({"revision": desired.revision, "agents": ids}))
+    let ci: Vec<_> = desired
+        .config
+        .agents
+        .iter()
+        .filter(|listener| listener.ci.is_some())
+        .map(|listener| &listener.id)
+        .collect();
+    let mut result = json!({"revision": desired.revision, "agents": ids});
+    if !ci.is_empty() {
+        result["ci_listeners"] = json!(ci);
+    }
+    Ok(result)
 }

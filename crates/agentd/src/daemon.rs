@@ -18,7 +18,7 @@ use tokio::{
 
 use crate::{
     Result,
-    files::{Config, Desired, Root, SocketPath, valid_id},
+    files::{Config, Desired, Root, SocketPath, classify_config_error, valid_id},
     lifecycle::Lifecycle,
     protocol::{self, AgentStatus, CONTROL_TIMEOUT, MAX_CLIENTS, Reply, Request, Status},
     recovery_guard,
@@ -112,9 +112,10 @@ impl Drop for Agent {
 
 #[derive(Default)]
 struct Supervisor {
-    agents: BTreeMap<String, Agent>,
+    agents: BTreeMap<String, Option<Agent>>,
     revision: u64,
     lifecycle: Option<Lifecycle>,
+    ci: crate::ci_listener::Registry,
 }
 
 impl Supervisor {
@@ -125,7 +126,16 @@ impl Supervisor {
             .agents
             .into_iter()
             .map(|agent| {
-                let listener = previous.remove(&agent.id).unwrap_or_else(Agent::spawn);
+                let listener = if agent.ci.is_some() {
+                    None
+                } else {
+                    Some(
+                        previous
+                            .remove(&agent.id)
+                            .flatten()
+                            .unwrap_or_else(Agent::spawn),
+                    )
+                };
                 (agent.id, listener)
             })
             .collect();
@@ -142,17 +152,30 @@ impl Supervisor {
                 .iter()
                 .map(|(id, agent)| AgentStatus {
                     id: id.clone(),
-                    events: agent.events.load(Ordering::Relaxed),
+                    events: agent
+                        .as_ref()
+                        .map_or(0, |agent| agent.events.load(Ordering::Relaxed)),
+                    ci: self.ci.status(id).map(|mut status| {
+                        status.operations.clear();
+                        status.bindings.clear();
+                        status.apply_daemon_pause(paused);
+                        status
+                    }),
                 })
                 .collect(),
         }
     }
 
     async fn notify(&self, id: &str) -> Result<()> {
-        if !valid_id(id) {
+        if !valid_id(id) || self.ci.status(id).is_some() {
             return Err("invalid agent ID".into());
         }
-        self.agents.get(id).ok_or("unknown agent")?.signal().await
+        self.agents
+            .get(id)
+            .and_then(Option::as_ref)
+            .ok_or("unknown coding listener")?
+            .signal()
+            .await
     }
 
     fn active_lifecycle(&self) -> Result<&Lifecycle> {
@@ -168,7 +191,7 @@ impl Supervisor {
     }
 
     fn ensure_listener(&self, id: &str) -> Result<()> {
-        if !valid_id(id) || !self.agents.contains_key(id) {
+        if !valid_id(id) || !self.agents.contains_key(id) || self.ci.status(id).is_some() {
             return Err("unknown lifecycle listener".into());
         }
         Ok(())
@@ -181,16 +204,44 @@ impl Supervisor {
             .revision
             .checked_add(1)
             .ok_or("configuration revision exhausted")?;
-        Ok(Desired { revision, config })
+        Ok(Desired {
+            revision,
+            config,
+            ci_generation: self.ci.generation(),
+        })
     }
+}
+
+fn startup_config(root: &Root) -> Result<(Desired, crate::ci_listener::Registry, bool)> {
+    let (desired, accepted) = match root.accepted_desired()? {
+        Some(desired) => (desired, true),
+        None => (
+            Desired {
+                revision: 1,
+                config: root.config()?,
+                ci_generation: 0,
+            },
+            false,
+        ),
+    };
+    let registry = crate::ci_listener::Registry::recover(root, &desired, accepted)?;
+    Ok((desired, registry, accepted))
 }
 
 fn activate(root: &Root) -> Result<Supervisor> {
     root.remove_abandoned_snapshot()?;
-    let desired = root.desired()?;
+    let (mut desired, ci, accepted) = startup_config(root).map_err(classify_config_error)?;
     let lifecycle = Lifecycle::start(root, &desired.config)?;
+    // Store the complete registry first. A crash between writes leaves it
+    // ahead of the accepted watermark, so recovery can reserve a newer fence.
+    ci.persist(root)?;
+    if !accepted || desired.ci_generation != ci.generation() {
+        desired.ci_generation = ci.generation();
+        root.persist(&desired)?;
+    }
     let mut supervisor = Supervisor {
         lifecycle,
+        ci,
         ..Supervisor::default()
     };
     supervisor.apply(desired);
@@ -201,11 +252,8 @@ fn recovery_health(root: &Root, supervisor: Option<&Supervisor>, paused: bool) -
     if !paused {
         return Err("daemon must be paused for a recovery health check".into());
     }
-    let config = match root.accepted_desired()? {
-        Some(desired) => desired.config,
-        None => root.config()?,
-    };
-    Lifecycle::validate_start(root, &config)?;
+    let (desired, _, _) = startup_config(root).map_err(classify_config_error)?;
+    Lifecycle::validate_start(root, &desired.config)?;
     let status = supervisor.map_or_else(
         || Supervisor::default().status(true),
         |state| state.status(true),
@@ -271,7 +319,7 @@ pub async fn run(root: &Root) -> Result<()> {
                     let _ = command.respond.send(reply);
                     continue;
                 }
-                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. });
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. });
                 let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
                 let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
@@ -335,11 +383,40 @@ pub async fn run(root: &Root) -> Result<()> {
                             Err(error) => Err(error),
                         }
                     }
-                    Request::Reload => match supervisor.prepare_reload(root) {
-                        Ok(desired) => {
+                    Request::CiListener { id, operation: crate::ci_listener::Operation::Status {} } => {
+                        supervisor.ci.status(&id).map(|mut status| {
+                            status.apply_daemon_pause(paused);
+                            Reply::CiListener(status)
+                        }).ok_or_else(|| "unknown CI listener".into())
+                    }
+                    Request::CiListener { id, operation } => {
+                        let mut next = supervisor.ci.clone();
+                        match next.apply(&id, &operation, crate::lifecycle::now()?) {
+                            Ok(status) => {
+                                next.persist(root)?;
+                                if next.generation() != supervisor.ci.generation() {
+                                    // Acknowledge the generation only after both
+                                    // the registry and its independent watermark
+                                    // have reached durable storage.
+                                    root.advance_ci_generation(next.generation())?;
+                                }
+                                supervisor.ci = next;
+                                Ok(Reply::CiListener(status))
+                            }
+                            Err(error) => Err(error),
+                        }
+                    }
+                    Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {
+                        let next = supervisor.ci.configured(&desired.config, false)?;
+                        Ok((desired, next))
+                    }) {
+                        Ok((mut desired, next)) => {
+                            // Reserve the fence before accepting the new config.
                             // A storage error can include an uncertain rename.
-                            // Stop and let the next startup read durable state.
+                            next.persist(root)?;
+                            desired.ci_generation = next.generation();
                             root.persist(&desired)?;
+                            supervisor.ci = next;
                             supervisor.apply(desired);
                             Ok(Reply::Success(supervisor.status(paused)))
                         }

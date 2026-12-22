@@ -15,6 +15,9 @@ name = "tix-agent-recover"
 path = "src/recover.rs"
 
 [dependencies]
+bech32 = "0.11.1"
+sha2 = "0.10"
+tixology-identity = { path = "../identity" }
 clap = { version = "4.5", features = ["derive"] }
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
@@ -24,7 +27,3 @@ tixology-agent-host = { path = "../agent-host" }
 tixology-agent-journal = { path = "../agent-journal" }
 tixology-agent-upgrade = { path = "../agent-upgrade" }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "sync", "signal", "time"] }
-
-[dev-dependencies]
-sha2 = "0.10"
-tixology-identity = { path = "../identity" }

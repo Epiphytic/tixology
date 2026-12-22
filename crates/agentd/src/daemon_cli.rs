@@ -40,6 +40,8 @@ enum Command {
     LifecycleReport,
     /// Apply an operator-signed lifecycle command supplied as JSON on stdin.
     LifecycleControl,
+    /// Apply a host CI listener operation supplied as JSON on stdin.
+    CiListener { id: String },
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -94,6 +96,10 @@ fn execute(cli: Cli) -> Result<()> {
         },
         Command::LifecycleControl => Request::LifecycleControl {
             signed: read_signed_stdin()?,
+        },
+        Command::CiListener { id } => Request::CiListener {
+            id,
+            operation: read_signed_stdin()?,
         },
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,
@@ -155,7 +161,7 @@ pub fn main() -> ExitCode {
             .nth(1)
             .is_some_and(|arg| arg == "--recovery-format")
     {
-        println!("{}", crate::RECOVERY_FORMAT);
+        println!("{}", crate::ci_listener::RECOVERY_FORMAT);
         return ExitCode::SUCCESS;
     }
     // Apply a private default before configuring sockets or starting Tokio.

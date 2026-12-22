@@ -96,3 +96,38 @@ for this assignment and generation. Never derive trust from the envelope.
 Verify signature, request binding, live lease, expiry, replay protection,
 policy and archive before admitting a run. The vector verifier demonstrates
 only the fixed test assignment and cannot perform live checks.
+
+## Local CI listener control
+
+Add a `ci` object to an entry in the daemon's private `config.json` to
+enroll a CI listener. Set `npub` to the listener's public key. Set
+`issuer_npub` to the public key of the authority that issues its assignments.
+Use a different key for each listener and for the issuer. Set `audience`
+to the intended host identifier. Set `capacity` to an integer from 1 to
+32. In `bindings`, give each approved combination of `project`,
+`policy_sha256`, `check`, `platform`, and `image`. Use an image digest
+with the `sha256:` prefix.
+
+Apply the configuration with `tix agent configure --root ROOT`. Use
+`tix agent ci-listener --root ROOT ID --input FILE` with an owned mode 0600
+JSON file for host operations. Use `{"action":"status"}` to read the mode,
+generation, capacity, and active run IDs. Before `resume`, make sure that
+the host can run the configured checks. Use `pause` to suspend admission.
+Use `drain` before you change an enrollment. Wait for its active operations
+to finish before you apply the update.
+
+The host reserves capacity before it starts a guest. Use the
+`Assignment::signing_request` binding in the agent daemon crate to prepare
+the issuer and listener signatures for `reserve`. Issue assignments with
+a strictly increasing sequence for each listener generation. Use the
+current project check policy and an exclusive expiry. Keep the private keys
+and daemon socket on the host. After execution ends, use `finish` with the
+same assignment to release capacity.
+
+Use `revoke` to invalidate the current generation. A forced restart also
+invalidates that generation. In recovery, inspect the active run IDs.
+Stop each remaining guest and reconcile its lease with the issuer. Then
+apply `{"action":"reconcile","run":"RUN_ID"}` for that run. Resume after
+all pending operations are reconciled. The daemon records admission and
+recovery state. The host controls the guest and the issuer controls the
+project lease.

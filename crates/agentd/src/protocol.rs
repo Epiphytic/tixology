@@ -27,10 +27,22 @@ pub enum Request {
     RecoveryStatus,
     RecoveryHealth,
     Reload,
-    Notify { id: String },
-    LifecycleStatus { id: String },
-    LifecycleReport { signed: Box<Signed<AgentReport>> },
-    LifecycleControl { signed: Box<Signed<AgentControl>> },
+    Notify {
+        id: String,
+    },
+    LifecycleStatus {
+        id: String,
+    },
+    LifecycleReport {
+        signed: Box<Signed<AgentReport>>,
+    },
+    LifecycleControl {
+        signed: Box<Signed<AgentControl>>,
+    },
+    CiListener {
+        id: String,
+        operation: crate::ci_listener::Operation,
+    },
     Stop,
 }
 
@@ -43,10 +55,22 @@ enum RequestFields {
     RecoveryStatus {},
     RecoveryHealth {},
     Reload {},
-    Notify { id: String },
-    LifecycleStatus { id: String },
-    LifecycleReport { signed: Box<Signed<AgentReport>> },
-    LifecycleControl { signed: Box<Signed<AgentControl>> },
+    Notify {
+        id: String,
+    },
+    LifecycleStatus {
+        id: String,
+    },
+    LifecycleReport {
+        signed: Box<Signed<AgentReport>>,
+    },
+    LifecycleControl {
+        signed: Box<Signed<AgentControl>>,
+    },
+    CiListener {
+        id: String,
+        operation: crate::ci_listener::Operation,
+    },
     Stop {},
 }
 
@@ -61,6 +85,7 @@ impl From<RequestFields> for Request {
             RequestFields::LifecycleStatus { id } => Self::LifecycleStatus { id },
             RequestFields::LifecycleReport { signed } => Self::LifecycleReport { signed },
             RequestFields::LifecycleControl { signed } => Self::LifecycleControl { signed },
+            RequestFields::CiListener { id, operation } => Self::CiListener { id, operation },
             RequestFields::Stop {} => Self::Stop,
         }
     }
@@ -70,6 +95,8 @@ impl From<RequestFields> for Request {
 pub struct AgentStatus {
     pub id: String,
     pub events: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<crate::ci_listener::Status>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -86,6 +113,7 @@ pub struct Status {
 pub enum Reply {
     Success(Status),
     Lifecycle(Box<LifecycleStatus>),
+    CiListener(crate::ci_listener::Status),
     Error { error: String },
 }
 
