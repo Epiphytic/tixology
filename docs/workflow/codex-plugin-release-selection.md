@@ -320,6 +320,24 @@ for activation.
 
 ### Retain and retire managed releases
 
+The shell path `$CODEX_HOME/tixology-releases/current` follows the last
+verified activation or rollback. With the default home, inspect it with
+`readlink ~/.codex/tixology-releases/current`. Staging alone leaves it
+unchanged. An interrupted update can leave this link stale. To rebuild
+it from the active registry entry, run the following from a trusted
+release checkout.
+
+```sh
+python3 -I -B integrations/agent-turn/scripts/codex_release_registry.py repair-current "${CODEX_HOME:-$HOME/.codex}"
+```
+
+For an interactive shell shortcut use `alias tcodex='tix codex'`.
+The enrolled launcher verifies the selected release independently and
+keeps hook paths tied to the session. Never use the moving link for
+hook commands or as evidence of trust. Older sessions that started from
+the canonical marketplace cache still depend on those exact files.
+Avoid a native marketplace refresh until those sessions have exited.
+
 The staging helper writes a private digest anchor at
 `tixology-releases/release-COMMIT.json`. It records the verified bundle
 identity and the staged manifest and marketplace digests. The launcher holds
@@ -367,7 +385,7 @@ python3 -I -B integrations/agent-turn/scripts/codex_release_registry.py collect 
 
 Reproduce staging, retention and native Codex discovery with disposable
 homes. The native fixture checks exact release discovery across a real
-startup refresh of the canonical marketplace on Codex CLI 0.177.4 and 0.178.0.
+startup refresh of the canonical marketplace on Codex CLI 0.177.4, 0.178.0 and 0.179.0.
 It does not write native trust.
 
 ```sh
@@ -506,7 +524,7 @@ the fixture CLI. The simulated v1.38.0 installer is separate from the
 attested v1.38.0 binary exercised in the [cross-host upgrade
 matrix](../../qa/upgrade-matrix.md).
 
-The macOS ARM64 release checks run Codex CLI 0.177.4 and 0.178.0 in separate disposable homes.
+The macOS ARM64 release checks run Codex CLI 0.177.4, 0.178.0 and 0.179.0 in separate disposable homes.
 The assigned-host lanes use these exact predecessor snapshots.
 
 | Plugin | Source |
@@ -538,7 +556,7 @@ reviewed release. Collection reduced retained state from 2,907,910 to
 marketplace, plugin enrollment and hook trust entries remain unchanged
 except for the fixture's explicit native-trust setup.
 
-For a local test, put Codex CLI 0.177.4 or 0.178.0 on PATH.
+For a local test, put Codex CLI 0.177.4, 0.178.0 or 0.179.0 on PATH.
 Each Mac release job installs one version in a temporary npm prefix. The scripts use disposable Codex
 state and a loopback model. They do not use a user API key.
 
