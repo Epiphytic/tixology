@@ -670,3 +670,6 @@ tx:ciListenerAdmission a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/ci_listener.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent_cli/tests.rs> .
+
+tx:localAgentRecovery rdfs:seeAlso tx:ciListenerAdmission ;
+    rdfs:comment "The daemon reports recovery format 2. Install, supervised upgrade and rollback require at least format 2 when the accepted configuration has a CI listener or retains a nonzero CI generation. Preserve any higher requested minimum." .
