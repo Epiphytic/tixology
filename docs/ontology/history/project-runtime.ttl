@@ -1561,3 +1561,26 @@ tx:deferIncompleteTicketReviews a tx:Decision ;
     rdfs:comment "A generated excerpt cannot supply a reliable before image. Use a temporary failure so reviewers can retry the same proposal after the original is restored." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/crates/domain/src/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/crates/domain/src/archive_consumers.rs> .
+
+tx:history tx:includes tx:ticketArchiveCompactionChange .
+
+tx:ticketArchiveCompactionChange a tx:PullRequest ;
+    rdfs:label "feat(archive): require separate approval and bounded unattended compaction" ;
+    tx:number 638 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/638> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveExactConsumersChange ;
+    tx:affects tx:runtime, tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveProjection, tx:ticketArchiveEligibility, tx:ticketArchiveCompaction, tx:repositoryOntologies ;
+    rdfs:comment "Introduce a separately signed eviction policy, explicit unread baseline option and durable reservations in migration 0141. Restrict the prior single-ticket entry point to tests. Update four rewind fixtures and reconcile PR 637. Leave live eviction disabled." ;
+    tx:verification "Fourteen archive domain tests, 16 schema replay checks and Clippy passed. Signed native SQLite and local workerd policy checks covered independent approval, acknowledgment, expiry, stale revisions, pause, resume and revocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/qa/ticket_archive_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/crates/domain/src/ticket_archive_compaction/policy.rs> .
+
+tx:chargeArchiveReservationsBeforeUpload a tx:Decision ;
+    rdfs:label "Charge archive reservations before storage operations" ;
+    tx:recordedIn tx:ticketArchiveCompactionChange ;
+    tx:affects tx:ticketArchiveCompaction ;
+    rdfs:comment "Keep daily usage separate from policy settings so retries and policy changes cannot refund upload capacity. A failed upload leaves the original available for a later scan." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/migrations/0141_ticket_archive_compaction.sql>,
+        <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/crates/domain/src/ticket_archive_compaction.rs> .

@@ -185,3 +185,65 @@ and an independent timer wake on native SQLite and local workerd. Run
 using either `--native` or `--worker`. The harness builds the fixture signer
 and local host as needed. Use `--signer PATH` and `--native PATH` to
 select existing test binaries.
+
+## Unattended compaction approval
+
+Migration 0141 adds a separate signed policy for payload eviction.
+The existing archive configuration and approval still govern previews.
+The compaction policy is absent by default and starts paused whenever
+configured or approved.
+
+The signed project API supports these operations.
+
+- `PUT /archive/compaction` accepts `expected_revision` (zero for the
+  first configuration), `preview_generation`, and a `settings` object.
+  Set `max_batch_items`, `max_batch_bytes`, `max_daily_items` and
+  `max_daily_bytes`. Optional `baseline_unread` defaults to false.
+- `POST /archive/compaction/approve` accepts the exact `revision`,
+  `expires_at` in Unix seconds, and `acknowledge_eviction: true`.
+  The independent approver and configurator each require live,
+  delegable project roots on tasks, specs and history. Deployment
+  operator access without stored roots can administer previews and
+  can pause or revoke compaction, but cannot enable it. The approval
+  advances the compaction revision. It expires within 30 days or sooner
+  if preview approval or either credential expires. Every reservation and commit
+  rechecks grant validity, revocation and credential deadlines.
+- `POST /archive/compaction/{resume,pause,revoke}` accepts
+  `{"revision": current_revision}`. Resume requires live approval
+  and its own signed action. Pause and revoke discard pending
+  reservations while keeping the daily charges. Revocation also
+  clears approval and advances the revision.
+- `GET /archive/compaction` reports the revision, settings, pause
+  state, approval expiry, wake time and last batch counts. This describes
+  policy state. It does not attest that the runtime is configured.
+
+If approved, the unread baseline starts 60 seconds after the separate
+approval. The inactivity interval starts at the latest of that baseline,
+completion and any available coverage. The added minute conservatively
+covers reads coalesced shortly before approval. Reads under the current
+policy generation use recorded coverage. An unknown completion time or
+untrusted coverage remains ineligible. Preview reconfiguration and
+operator restore invalidate unattended approval through the bound
+preview generation. With baseline off, missing current-generation
+coverage remains ineligible.
+
+A reservation scans one indexed keyset page, charges the UTC-day count
+and plaintext bytes, and advances the scan cursor in the same transaction.
+Maximum limits are four objects and 2 MiB per reservation, and 64 objects
+and 32 MiB per UTC day. Empty scans are at least 60 seconds apart. A batch
+with uploads is valid for 120 seconds, and another reservation cannot replace it during that
+window. Expired or superseded reservations cannot commit. A transient upload
+failure leaves the hot ticket intact. The next scan cycle reconsiders
+it, subject to the limits. Reconfiguration does not reset daily usage.
+The pending journal keeps only locator metadata, never document bytes.
+
+The host evaluates its separate runtime capability before reserving a
+batch and again before committing a candidate. Require the explicit host
+compaction switch, the qualified dedicated bucket and active key version,
+current deployment authorization, and qualified consumers. A disabled
+capability affects eviction only. Existing cold reads and operator
+recovery must keep working. Enter the serialized project transaction to
+reserve, release it while performing bounded authenticated R2 writes,
+then enter a fresh serialized transaction to commit each verified
+candidate. Upload failures or authority errors must not pass a locator to
+the commit primitive. The domain does not enable any live host.
