@@ -138,6 +138,109 @@ fn pointer(db: &dyn Db, id: &str) -> Result<Option<ColdTicketDocument>, Failure>
     .transpose()
 }
 
+fn unavailable() -> Failure {
+    Failure::new(503, "ticket archive unavailable")
+}
+
+pub(crate) fn require_hot_detail(db: &dyn Db, id: &str) -> Result<(), Failure> {
+    if pointer(db, id)?.is_some() {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+fn archive_detail_id(request: &Request) -> Option<&str> {
+    if request.method != "GET" {
+        return None;
+    }
+    let path = request
+        .route
+        .strip_suffix("?access=foreground")
+        .unwrap_or(&request.route);
+    path.strip_prefix("/nodes/")
+        .filter(|id| !id.is_empty() && !id.contains(['/', '?']))
+}
+
+/// Inspect an ordinary detail read under the project's current authority.
+/// Do not fetch storage or mutate coverage in this phase.
+pub fn archive_detail_pointer(
+    db: &dyn Db,
+    request: &Request,
+    project: &str,
+    evidence: Option<&PoolEvidence>,
+    credential_expires_at: Option<i64>,
+) -> Result<Option<ColdTicketDocument>, Failure> {
+    let Some(id) = archive_detail_id(request) else {
+        return Ok(None);
+    };
+    if request.now > request.valid_until
+        || credential_expires_at.is_some_and(|expiry| request.now >= expiry)
+    {
+        return Err(Failure::new(401, "authentication event expired"));
+    }
+    crate::validate_id(id)?;
+    if request.body.len() > crate::project_body_limit(&request.method, &request.route) {
+        return Err(Failure::new(413, "request body too large"));
+    }
+    let Some(reference) = pointer(db, id)? else {
+        return Ok(None);
+    };
+    match read_ticket_document(db, request, project, evidence, id, None)? {
+        TicketDocument::Cold(current) if current == reference => Ok(Some(reference)),
+        _ => Err(changed()),
+    }
+}
+
+/// Complete a previously authorized read in a fresh serialized transaction.
+/// The host supplies only bytes returned by authenticated object recovery.
+#[allow(clippy::too_many_arguments)]
+pub fn finish_archive_detail(
+    db: &dyn Db,
+    request: &Request,
+    project: &str,
+    evidence: Option<&PoolEvidence>,
+    mechanism: &'static str,
+    credential_expires_at: Option<i64>,
+    expected: &ColdTicketDocument,
+    original: Option<&str>,
+) -> Result<crate::Reply, Failure> {
+    let id = archive_detail_id(request).ok_or_else(changed)?;
+    // The second inspection checks expiry and ensures a failed object read
+    // cannot be reported in place of a concurrent authorization denial.
+    let current = archive_detail_pointer(db, request, project, evidence, credential_expires_at)?;
+    if current.as_ref() != Some(expected) {
+        // Even when the pointer disappeared, recheck node authority before
+        // reporting the changed state.
+        read_ticket_document(db, request, project, evidence, id, None)?;
+        return Err(changed());
+    }
+    let original = original.ok_or_else(unavailable)?;
+    let TicketDocument::Original(verified) = read_ticket_document(
+        db,
+        request,
+        project,
+        evidence,
+        id,
+        Some((expected, original)),
+    )?
+    else {
+        return Err(changed());
+    };
+    let mut operation = Operation::new(db, request, project, request.now.saturating_mul(1_000_000));
+    operation.evidence = evidence;
+    operation.mechanism = Some(mechanism);
+    operation.credential_expires_at = credential_expires_at;
+    let mut node = operation.load_node(id)?;
+    node.document = verified;
+    let body = operation.visible_task_node(&node)?;
+    if tixology::is_foreground_node_detail(&request.method, &request.route)
+        && matches!(mechanism, "nostr" | "jwt_dpop" | "oidc_dpop")
+    {
+        operation.record_archive_access(id, &node.path)?;
+    }
+    Ok(crate::Reply { status: 200, body })
+}
+
 fn current(row: &Value, cold: &ColdTicketDocument) -> bool {
     row["path"]
         .as_str()
@@ -361,9 +464,19 @@ pub fn qualify_projection(
     check(hot_bytes < original.len() / 4 && !projection.contains("coldtailmarker"))?;
     check(observable(db, TASK)? == before)?;
     check(!description_search_hit(db, TASK)?)?;
+    crate::archive_consumers::qualify_exact_consumers(db, &request)?;
     check(
         read_ticket_document(db, &request, "fixture", None, TASK, None)?
             == TicketDocument::Cold(cold.clone()),
+    )?;
+    let mut request = request;
+    request.method = "GET".into();
+    request.route = format!("/nodes/{TASK}?access=foreground");
+    request.body.clear();
+    check(
+        crate::dispatch(db, &request)
+            .err()
+            .is_some_and(|error| error.status == 503),
     )?;
     Ok(ProjectionFixture {
         request,
@@ -562,6 +675,61 @@ mod tests {
         assert_eq!(pointer(&db, "legacy").unwrap(), Some(cold.clone()));
         restore_ticket_document(&db, &cold, original).unwrap();
         assert_eq!(source(&db, "legacy").unwrap()["document"], original);
+    }
+
+    #[test]
+    fn hydrated_detail_rechecks_expiry_and_revocation_before_coverage() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        for migration in crate::MIGRATIONS {
+            db.0.execute_batch(migration).unwrap();
+        }
+        let original = projection_fixture_document();
+        let cold = ColdTicketDocument {
+            task_id: "projection-example".into(),
+            node_version: 3,
+            completed_at: 200,
+            object_key: format!("v1/{}", "9".repeat(64)),
+            key_version: 1,
+            original_digest: ticket_document_digest(&original),
+        };
+        let fixture = qualify_projection(&db, &original, &cold).unwrap();
+        let req = fixture.request;
+        db.0.execute_batch(
+            "INSERT INTO ticket_archive_policy(singleton,generation,settings,configured_by,configured_grants,paused)
+             VALUES (1,1,'{\"scope\":\"/task/\"}','fixture','[]',1)",
+        ).unwrap();
+        let coverage = || query(&db, "SELECT task_id FROM ticket_archive_access", &[]).unwrap();
+        assert_eq!(
+            archive_detail_pointer(&db, &req, "fixture", None, None).unwrap(),
+            Some(cold.clone())
+        );
+        let finish = |mechanism, expires, recovered| {
+            finish_archive_detail(
+                &db, &req, "fixture", None, mechanism, expires, &cold, recovered,
+            )
+        };
+        assert_eq!(
+            finish("nostr", Some(req.now), Some(&original))
+                .err()
+                .unwrap()
+                .status,
+            401
+        );
+        assert_eq!(finish("nostr", None, None).err().unwrap().status, 503);
+        assert!(finish("nostr", None, Some("{}")).is_err());
+        let bearer = finish("jwt_bearer", None, Some(&original)).unwrap().body;
+        assert_eq!(
+            bearer["document"],
+            serde_json::from_str::<Value>(&original).unwrap()
+        );
+        assert!(coverage().is_empty());
+        db.0.execute("INSERT INTO revoked_keys VALUES(?1,300)", [&req.principal])
+            .unwrap();
+        assert_eq!(finish("nostr", None, None).err().unwrap().status, 403);
+        assert!(coverage().is_empty());
+        db.0.execute_batch("DELETE FROM revoked_keys;").unwrap();
+        assert_eq!(finish("nostr", None, Some(&original)).unwrap().body, bearer);
+        assert_eq!(coverage().len(), 1);
     }
 
     #[test]
