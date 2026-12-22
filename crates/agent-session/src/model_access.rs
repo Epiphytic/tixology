@@ -57,6 +57,7 @@ pub enum Denial {
 
 struct Grant {
     binding: Binding,
+    placement: Placement,
     expires_at_ms: u64,
 }
 
@@ -112,6 +113,7 @@ impl Ledger {
             id,
             Grant {
                 binding: binding.clone(),
+                placement: approval.placement,
                 expires_at_ms,
             },
         );
@@ -137,6 +139,9 @@ impl Ledger {
         self.check(id, binding, now_ms)?;
         verify_approval(binding, approval, now_ms, expires_at_ms)?;
         let grant = self.grants.get_mut(&id).ok_or(Denial::UnknownGrant)?;
+        if approval.placement != grant.placement {
+            return Err(Denial::Placement);
+        }
         if expires_at_ms <= grant.expires_at_ms {
             return Err(Denial::InvalidRenewal);
         }
@@ -287,6 +292,24 @@ mod tests {
             approved.valid_until_ms = 40;
             assert_eq!(
                 ledger.start(&approved.binding, &approved, 1, 50),
+                Err(Denial::Expired)
+            );
+        }
+    }
+
+    #[test]
+    fn renewal_cannot_change_placement() {
+        for mode in [Mode::DelegatedOAuth, Mode::Api] {
+            let mut approval = approval(mode);
+            let mut ledger = Ledger::new(1);
+            let id = ledger.start(&approval.binding, &approval, 1, 20).unwrap();
+            approval.placement = Placement::Remote;
+            assert_eq!(
+                ledger.renew(id, &approval.binding, &approval, 2, 40),
+                Err(Denial::Placement)
+            );
+            assert_eq!(
+                ledger.check(id, &approval.binding, 20),
                 Err(Denial::Expired)
             );
         }
