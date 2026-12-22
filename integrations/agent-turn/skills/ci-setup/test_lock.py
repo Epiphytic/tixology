@@ -69,12 +69,12 @@ class Lock(unittest.TestCase):
         with self.assertRaises(ValueError):
             ci.render(self.root, dict(self.spec, inputs=[".env"]))
         for args in (["bash", "-c", "exit"], ["env", "TOKEN=x"], ["python", "a\u202e"],
-                     ["python", "x\x7f"], ["python", "ghp_" + "x"*36], ["python", "--token=x"]):
+                     ["python", "x\x7f"], ["python", "ghp_" + "x"*36], ["python", "--token=x"], ["python", "--accessToken=x"], ["python", "https://user:pass@host/x"]):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 ci.render(self.root, dict(self.spec, tools={args[0]:"1.2"},
                           checks=[dict(self.spec["checks"][0], argv=args)]))
 
     def test_test_names_do_not_look_like_credentials(self):
-        for name in ("secrets", "secrets_cli", "tokenizer", "task-queue", "test_token", "tests.test_password", "refresh_token", "token"):
+        for name in ("secrets", "secrets_cli", "tokenizer", "task-queue", "test_token", "tests.test_password", "refresh_token", "token", "tests.test_highs_and_lows_are_reported", "test_weighs_packages_correctly"):
             self.spec["checks"][0]["argv"] = ["python", "-m", "unittest", name]
             ci.render(self.root, self.spec)
