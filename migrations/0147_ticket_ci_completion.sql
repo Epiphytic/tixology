@@ -44,6 +44,17 @@ WHEN OLD.task_open=1 AND NEW.task_open=0
   AND NOT EXISTS (
       SELECT 1 FROM ticket_ci_passing_requests WHERE task_id=OLD.id
   )
+  -- Unsuccessful resolution writes its event before closing the node and
+  -- leaves completion unset. Reopening removes it from the current view.
+  AND NOT EXISTS (
+      SELECT 1 FROM task_resolution_current resolution
+      WHERE resolution.task_id=OLD.id AND resolution.node_version=OLD.version
+        AND resolution.outcome IN ('duplicate','obsolete','rejected','superseded')
+        AND NOT EXISTS (
+            SELECT 1 FROM task_state completed
+            WHERE completed.task_id=OLD.id AND completed.completed_at IS NOT NULL
+        )
+  )
 BEGIN
     SELECT RAISE(ABORT, 'required CI checks have not passed');
 END;

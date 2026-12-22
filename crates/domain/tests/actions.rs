@@ -800,3 +800,58 @@ fn ci_preserves_historical_reads_after_ticket_completion() {
     assert_eq!(host.call("GET", &detail, Value::Null, 200), request);
     assert_eq!(host.call("POST", route, selection, 200), request);
 }
+
+#[test]
+fn required_ci_blocks_completion_but_allows_recorded_unsuccessful_resolution() {
+    let (mut host, _) = Host::new();
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"ci","path":"/task/ci/","title":"CI fixture"}),
+        201,
+    );
+    let plan = host.call("POST", "/ci/plans", json!({
+        "repository":"example/code","head":"a".repeat(40),"tree":"b".repeat(40),
+        "policy_sha256":"c".repeat(64),"execution_sha256":"d".repeat(64),
+        "execution":{
+            "approval":"e".repeat(64),"image":format!("sha256:{}", "f".repeat(64)),
+            "devcontainer":{"repository":"example/image","commit":"a".repeat(40),"version":"1","platform":"linux/arm64"},
+            "error_tail_limit":10
+        },
+        "checks":[{"check_id":"build","kind":"command","version":"1","argv":["build"]}]
+    }), 200);
+    host.call(
+        "POST",
+        "/tasks/ci/ci/requests",
+        json!({
+            "revision":1, "plan_sha256":plan["plan_sha256"], "check_ids":["build"]
+        }),
+        200,
+    );
+    let close = "UPDATE nodes SET task_open=0 WHERE id='ci'";
+    assert!(
+        host.conn
+            .execute(close, [])
+            .unwrap_err()
+            .to_string()
+            .contains("required CI checks")
+    );
+    host.call("POST", "/tasks/ci/resolve", json!({
+        "expected_version":1,"outcome":"obsolete","reason":"No longer needed","evidence":["fixture"]
+    }), 200);
+    let (open, resolution): (i64, String) = host.conn.query_row(
+        "SELECT n.task_open,e.event_id FROM nodes n JOIN task_resolution_current e ON e.task_id=n.id
+         WHERE n.id='ci' AND e.outcome='obsolete'", [], |row| Ok((row.get(0)?,row.get(1)?))
+    ).unwrap();
+    assert_eq!(open, 0);
+    host.call("POST", "/tasks/ci/resolve", json!({
+        "expected_version":1,"expected_resolution":resolution,"outcome":"reopened","reason":"Needed again","evidence":["fixture"]
+    }), 200);
+    assert!(
+        host.conn
+            .execute(close, [])
+            .unwrap_err()
+            .to_string()
+            .contains("required CI checks")
+    );
+}
