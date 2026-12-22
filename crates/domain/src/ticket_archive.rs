@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn archive_replay_index_backfills_and_tracks_exact_receipt_references() {
-        let db = fixture(MIGRATIONS.len() - 1);
+        let db = fixture(138);
         db.0.execute_batch(
             "INSERT INTO task_handoffs(principal,idempotency_key,request_digest,response)
              VALUES ('fixture','handoff','digest','{\"task\":{\"id\":\"old\"}}');
@@ -757,7 +757,7 @@ mod tests {
                ('fixture','phase','digest','{\"task_ids\":{\"build\":\"planned\"},\"relationships\":[{\"from_id\":\"planned\",\"to_id\":\"external\"}]}');",
         )
         .unwrap();
-        db.0.execute_batch(MIGRATIONS.last().unwrap()).unwrap();
+        db.0.execute_batch(MIGRATIONS[138]).unwrap();
         let retained =
             |id: &str| archive_retained(&db, &json!(id), &json!(format!("/task/{id}/"))).unwrap();
         assert!(retained("old"));
