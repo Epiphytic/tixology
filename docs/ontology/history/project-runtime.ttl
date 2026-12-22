@@ -1540,7 +1540,9 @@ tx:history tx:includes tx:ticketArchiveExactConsumersChange .
 
 tx:ticketArchiveExactConsumersChange a tx:PullRequest ;
     rdfs:label "fix(archive): guard exact document consumers against incomplete ticket data" ;
-    tx:number 636 ; tx:state "open" ;
+    tx:number 636 ; tx:state "merged" ;
+    tx:mergeCommit commit:a8c39d6462960551d0c84d359dca8d93bb0a378c ;
+    tx:mergedAt "2026-12-22T01:19:31Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/636> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveDetailChange ;

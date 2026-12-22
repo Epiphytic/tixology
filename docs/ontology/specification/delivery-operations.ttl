@@ -227,6 +227,9 @@ tx:secretDelivery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/secrets.rs> .
 
 tx:signingSession a tx:Capability ;
+    rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
+    rdfs:comment "Strict worker attachment requires an authenticated enrolled broker for the same project. Check any supplied profile and identity public key against the broker. Accept only its original supervisor while it remains the broker parent." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
     rdfs:comment "Use credentials binding to inspect public checkout configuration. Distinguish an unavailable configuration directory from a linked worktree with no enrolled signer. Show the repository target separately for the latter. Outside the session, credentials cleanup-status groups pending work by kind and stage with recovery actions and omits credential references." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs> ;
@@ -818,6 +821,11 @@ tx:signingProfiles a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:workerCredentialLifecycle a tx:Capability ;
+    rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
+    rdfs:comment "For credentials attach --pid PID --require-worker, recheck the worker inventory binding, current user and original process start stamp under the inventory lock. Reject an unavailable or changed enrollment. Keep the enrolled credential through sweeps between brokers while its supervisor is live." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
     rdfs:comment "During worker removal only, strip the exact signing profile prefix for the pending worker before matching known cleanup reasons. A different profile, extra text or a profile-prefixed error during inspection or lease removal gets the generic reason. Keep profile names out of group summaries and warnings." ;
     rdfs:comment "Inside a signing session credentials gc exits successfully for hooks and reports zero removed, skipped true, reason signing_session and a next action to run outside the session. Group cleanup failures by kind, stage and known reason with suggested actions. Accept older reports without a reason. Treat an unknown reason string as other and omit it on serialization. Group by the known stage without including private references, raw error text or unrecognized reason strings in warnings." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
