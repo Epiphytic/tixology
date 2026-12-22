@@ -1168,3 +1168,19 @@ tx:ticketCiDispatchChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/crates/domain/src/ticket_ci.rs>,
         <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/migrations/0146_ticket_ci_dispatch.sql>,
         <https://github.com/Epiphytic/tixology/blob/66e9d91787b8bbb5675e21bb9379f134cf26914d/qa/ticket_ci_hosts.py> .
+
+tx:history tx:includes tx:ciReceiptAdmissionChange .
+
+tx:ciReceiptAdmissionChange a tx:Change ;
+    rdfs:label "Verify signed CI results against the retained archive" ;
+    tx:workItem "CI-09" ;
+    tx:follows tx:ticketCiDispatchChange, tx:ciLogArchiveChange ;
+    tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:ciReceiptAdmission, tx:ciLogArchive, tx:repositoryOntologies ;
+    rdfs:comment "Share identity validation across plan approval and result authentication. Verify archive contents before recording an immutable outcome. Leave new native HTTP submissions unavailable until a storage adapter exists." ;
+    tx:verification "Two signed SQLite CI tests, identity checks and twelve archive tests passed, including a synthetic 8192-chunk archive. Local workerd exercised a partial 5122-byte archive of two chunks in 22.4 ms and a complete 326611-byte archive of 65 chunks in 161.7 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/domain/src/ticket_ci/receipt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/domain/src/ticket_ci/receipt/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/ticket-archive/tests/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/qa/ticket_ci_receipts.py> .

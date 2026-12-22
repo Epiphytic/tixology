@@ -631,7 +631,7 @@ tx:ciImageQualification a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_prebuild.py> .
 
 tx:ticketCheckContract rdfs:seeAlso tx:ticketCiState ;
-    rdfs:comment "The domain stores Ready for CI requests and their attempts separately from the ticket document. Receipt submission returns 503 pending verification support." .
+    rdfs:comment "The domain stores Ready for CI requests and their attempts separately from the ticket document. The Worker accepts verified receipts at the project endpoint. New receipts on native HTTP and submissions to the legacy task endpoint return 503." .
 
 tx:ticketCiState a tx:Capability ;
     rdfs:label "Store scoped CI requests and attempt history" ;
