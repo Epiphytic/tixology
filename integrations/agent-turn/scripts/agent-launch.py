@@ -287,7 +287,7 @@ def verify_enrolled_signer(binary, expected):
         if actual != expected:
             raise ValueError("signing session differs from the enrolled signer")
     except (OSError, subprocess.SubprocessError) as error:
-        raise ValueError("the enrolled signing session is unavailable") from error
+        raise ValueError("the session for the enrolled signer is unavailable") from error
     try:
         binding = os.environ.get("TIXOLOGY_TURN_BINDING")
         read = ["read", read_binding(Path(binding))["ticket"]] if binding else ["ready"]
