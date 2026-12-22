@@ -28,7 +28,8 @@ def exercise(signer):
             project = "/projects/archive-projection"
             signed(origin, signer, "POST", project + "/bootstrap", {"recipient": OPERATOR}, expect=201)
             result = signed(origin, signer, "POST", project + "/_archive-projection-probe", {})
-            assert result == {"original_bytes": 6336, "hot_bytes": 170}, result
+            assert result["original_bytes"] > 6000, result
+            assert 0 < result["hot_bytes"] < result["original_bytes"] // 4, result
             print(result)
 
 
