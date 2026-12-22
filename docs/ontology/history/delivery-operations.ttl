@@ -4505,26 +4505,29 @@ tx:phaseRelease1480 a tx:PullRequest ;
 
 tx:history tx:includes tx:codexPoolLaunchContinuityChange .
 
-tx:codexPoolLaunchContinuityChange a tx:Change ;
-    rdfs:label "Preserve Codex hook continuity and scope worker inventory lock access" ;
+tx:codexPoolLaunchContinuityChange a tx:PullRequest ;
+    rdfs:label "fix(agents): preserve Codex worker hooks and grant scoped signer lock access" ;
+    tx:number 625 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/625> ;
     tx:workItem "finding-3821de100a24f0f5dbb17dfbf7c512c59c4357bfc3dc1abfe7d8f81ee0c0f2e0",
         "finding-c8176181cf711f3aa810ac9072aec48c6c9f4ab258618a141de065d51b7c2124" ;
     tx:follows tx:phaseRelease1480, tx:codexHookCacheContinuityChange, tx:managedCodexSignerPreflightChange ;
     tx:affects tx:codexHookUpgradeReview, tx:codexPluginActiveSessionDeferral, tx:codexManagedReleaseLaunch,
         tx:managedCodexSignerPreflight, tx:supervisedWorkerLoop, tx:repositoryOntologies ;
     rdfs:comment "Use the existing Git checkout for installer hook discovery and review. Guard supported launches before staging and allow the managed builder profile through release selection. Add a scoped macOS lock selector and diagnose confirmed inventory lock denials. Reconcile PR 623 and its release evidence." ;
-    tx:verification "Six lock helper tests and 55 release and telemetry tests passed. On macOS with Codex 0.178.0 the native contract reproduced EPERM and confirmed the exact lock grant preserved workspace writes and denied sibling writes. At 26a6baa the isolated native launch fixture and installer assertions passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/qa/codex_preflight_contract.py>,
-        <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/qa/test_codex_inventory_lock.py>,
-        <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/qa/test_codex_release_launch.py>,
-        <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/qa/codex_release_launch_native.py>,
-        <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/qa/installer.sh> .
+    tx:verification "Six lock helper tests and 55 release and telemetry tests passed. On macOS with Codex 0.178.0 the native contract reproduced EPERM and confirmed the exact lock grant preserved workspace writes and denied sibling writes. The isolated native launch fixture passed. The installer passed 35 tests and the launcher passed 127. After the inline option fix at 71e46f5b, 17 release selector tests passed, including a marketplace override after an allowed option. Eight ontology tests passed with one opt-in check skipped." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/codex_preflight_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/test_codex_inventory_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/test_codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/installer.sh> .
 
 tx:scopeCodexPoolStartup a tx:Decision ;
     rdfs:label "Limit pool startup changes to the worker process and the session lock" ;
     tx:recordedIn tx:codexPoolLaunchContinuityChange ;
     tx:affects tx:codexManagedReleaseLaunch, tx:codexHookUpgradeReview, tx:managedCodexSignerPreflight ;
     rdfs:comment "An active session still needs the original hook entry point. Use process-local marketplace options to avoid refreshing its source during discovery. Socket access alone cannot synchronize a signer with its inventory. Select only the validated lock to keep credential data outside the writable workspace." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/integrations/agent-turn/scripts/codex_release_launch.py>,
-        <https://github.com/Epiphytic/tixology/blob/a6b9adca2cdcaf81845deaf270eb935dc119db6b/integrations/agent-turn/scripts/codex_inventory_lock.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/integrations/agent-turn/scripts/codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/integrations/agent-turn/scripts/codex_inventory_lock.py> .

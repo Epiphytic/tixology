@@ -1221,7 +1221,7 @@ tx:codexManagedReleaseRetention a tx:Capability ;
 
 
 tx:codexManagedReleaseLaunch a tx:Capability ;
-    rdfs:comment "Protect eligible agent-turn launches with an installed canonical Git marketplace even before staging the first release. A supervised pool generation can use the documented builder permission keys, shell environment settings and network proxy flag after exec while retaining release selection. Other configuration keys do not qualify for this exception." ;
+    rdfs:comment "Protect eligible agent-turn launches with an installed canonical Git marketplace even before staging the first release. A supervised pool generation can use the documented builder permission keys, shell environment settings and network proxy flag after exec while retaining release selection. Check each inline or separate option value independently. A marketplace override disqualifies the invocation even after an allowed builder option." ;
     rdfs:seeAlso tx:managedCodexSignerPreflight, tx:codexPluginActiveSessionDeferral ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent_turn.py> ;
     rdfs:seeAlso tx:managedSessionRollout, <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#pin-a-fresh-managed-launch> ;
