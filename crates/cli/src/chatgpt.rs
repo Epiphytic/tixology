@@ -109,11 +109,10 @@ struct Discovery {
 #[derive(Deserialize, Serialize)]
 struct Tokens {
     access_token: String,
-    #[serde(default)]
-    refresh_token: String,
+    refresh_token: Option<String>,
     id_token: Option<String>,
     token_type: String,
-    scope: String,
+    scope: Option<String>,
     expires_in: i64,
     earliest_refresh_at: Option<i64>,
 }
@@ -239,12 +238,19 @@ fn scopes_cover(scope: &str, required: &str) -> bool {
 }
 
 fn plan_granted(tokens: &Tokens) -> bool {
-    !tokens.refresh_token.is_empty() && scopes_cover(&tokens.scope, SCOPES)
+    tokens
+        .refresh_token
+        .as_deref()
+        .is_some_and(|token| !token.is_empty())
+        && tokens
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scopes_cover(scope, SCOPES))
 }
 
 fn accept(
     keys: &jsonwebtoken::jwk::JwkSet,
-    tokens: Tokens,
+    mut tokens: Tokens,
     host: String,
     client: String,
     nonce: Option<&str>,
@@ -254,7 +260,11 @@ fn accept(
         || tokens.access_token.is_empty()
         || tokens.access_token.contains(char::from(0))
         || !(1..=3600).contains(&tokens.expires_in)
-        || !scopes_cover(&tokens.scope, "openid")
+        || (nonce.is_some()
+            && !tokens
+                .scope
+                .as_deref()
+                .is_some_and(|scope| scopes_cover(scope, "openid")))
     {
         return Err(rejected());
     }
@@ -287,9 +297,19 @@ fn accept(
         return Err(rejected());
     }
     let expires_at = oidc::now()?.saturating_add(tokens.expires_in);
-    let mut tokens = tokens;
-    if tokens.id_token.is_none() {
-        tokens.id_token = previous.and_then(|prior| prior.tokens.as_ref()?.id_token.clone());
+    if nonce.is_none() {
+        let prior = previous
+            .and_then(|account| account.tokens.as_ref())
+            .ok_or_else(rejected)?;
+        if tokens.refresh_token.is_none() {
+            tokens.refresh_token = prior.refresh_token.clone();
+        }
+        if tokens.scope.is_none() {
+            tokens.scope = prior.scope.clone();
+        }
+        if tokens.id_token.is_none() {
+            tokens.id_token = prior.id_token.clone();
+        }
     }
     Ok(Account {
         host,
@@ -442,11 +462,7 @@ fn login(label: &str) -> Output<()> {
             ("code_challenge", &challenge),
             ("code_challenge_method", "S256"),
         ]);
-        if let Some(account) = &previous {
-            if let Some(hint) = account.tokens.as_ref().and_then(|t| t.id_token.as_deref()) {
-                query.append_pair("id_token_hint", hint);
-            }
-        } else {
+        if previous.is_none() {
             query.append_pair("agent_name_hint", APP);
         }
     }
@@ -517,12 +533,13 @@ fn logout(label: &str) -> Output<()> {
     let Some(tokens) = prior.tokens.as_ref() else {
         return Ok(());
     };
-    let confirmed = tokens.refresh_token.is_empty()
+    let refresh_token = tokens.refresh_token.as_deref().unwrap_or_default();
+    let confirmed = refresh_token.is_empty()
         || (|| -> Output<bool> {
             let endpoint = discovery()?.revocation_endpoint.ok_or_else(rejected)?;
             let endpoint = issuer_endpoint(&endpoint)?;
             let fields = [
-                ("token", tokens.refresh_token.as_str()),
+                ("token", refresh_token),
                 ("token_type_hint", "refresh_token"),
                 ("client_id", prior.client.as_str()),
             ];
@@ -591,7 +608,10 @@ fn access(label: &str) -> Output<(String, Zeroizing<String>)> {
                 let replacement = exchange(&[
                     ("grant_type", "refresh_token"),
                     ("client_id", &prior.client),
-                    ("refresh_token", &tokens.refresh_token),
+                    (
+                        "refresh_token",
+                        tokens.refresh_token.as_deref().ok_or_else(rejected)?,
+                    ),
                     ("resource", RESOURCE),
                 ])?;
                 accept(
@@ -690,13 +710,13 @@ mod tests {
             let signature: Signature = key.sign(message.as_bytes());
             Tokens {
                 access_token: "synthetic-opaque".into(),
-                refresh_token: "fixture".into(),
+                refresh_token: Some("fixture".into()),
                 id_token: Some(format!(
                     "{message}.{}",
                     URL_SAFE_NO_PAD.encode(signature.to_bytes())
                 )),
                 token_type: "Bearer".into(),
-                scope: scopes.into(),
+                scope: Some(scopes.into()),
                 expires_in: 3600,
                 earliest_refresh_at: None,
             }
@@ -713,6 +733,23 @@ mod tests {
         };
         let granted = accept_for(mint("subject", SCOPES), Some("fixture"), None).unwrap();
         assert!(plan_granted(granted.tokens.as_ref().unwrap()));
+        let minimal = r#"{"access_token":"replacement","token_type":"Bearer","expires_in":3600}"#;
+        let refreshed =
+            accept_for(serde_json::from_str(minimal).unwrap(), None, Some(&granted)).unwrap();
+        assert!(plan_granted(refreshed.tokens.as_ref().unwrap()));
+        assert_eq!(
+            serde_json::to_value(refreshed.tokens.as_ref().unwrap()).unwrap()["refresh_token"],
+            "fixture"
+        );
+        let limited = r#"{"access_token":"replacement","token_type":"Bearer","expires_in":3600,"scope":"openid profile email"}"#;
+        let denied =
+            accept_for(serde_json::from_str(limited).unwrap(), None, Some(&granted)).unwrap();
+        assert!(!plan_granted(denied.tokens.as_ref().unwrap()));
+        assert_eq!(
+            serde_json::to_value(denied.tokens.as_ref().unwrap()).unwrap()["refresh_token"],
+            "fixture"
+        );
+
         let identity_only = accept_for(
             mint("subject", "openid profile email"),
             Some("fixture"),

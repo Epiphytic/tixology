@@ -56,7 +56,7 @@ impl ChatGpt {
             return Err(Error::Outstanding);
         }
         let mut mode = Self {
-            lock: lock,
+            lock,
             home: launch.home.clone(),
             binding: Binding {
                 account: account.to_owned(),
