@@ -103,6 +103,19 @@ class NativeClaudeTests(unittest.TestCase):
 
 
 class NeonReadiness(unittest.TestCase):
+    def setUp(self):
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        env = patch.dict(os.environ, HOME=home)
+        env.start()
+        self.addCleanup(env.stop)
+
+    @patch("subprocess.run")
+    def test_wrong_home(self, run):
+        with patch.dict(os.environ, HOME=""), self.assertRaisesRegex(ValueError, "^native_probe_failed$"):
+            harness.neon_ready(self.model)
+        run.assert_not_called()
+
     model = "gemini-4-neon-high"
     policy = {"provider": "antigravity", "mode": "native"}
     success = dict(status="SUCCESS", response="READY\n", num_turns=1)

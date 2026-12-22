@@ -802,7 +802,7 @@ tx:nativeNeonReadinessChange a tx:PullRequest ;
     tx:follows tx:nativeClaudeTurnChange ;
     tx:affects tx:localSubscriptionTestPilot, tx:nativeNeonReadiness, tx:repositoryOntologies ;
     rdfs:comment "Leave authentication and renewal with agy. Limit the integration to a fixed local probe because the JSON reply omits the served model. Keep review approval outside this probe. Record the merge of PR 669." ;
-    tx:verification "All 64 worker tests passed. The Neon tests cover placement, expiry, logout, malformed responses and rejection of remote execution. A local probe succeeded with gemini-4-neon-high requested." ;
+    tx:verification "All 65 worker tests passed. The Neon tests cover placement, expiry, logout, malformed responses and rejection of remote execution. A local probe succeeded with gemini-4-neon-high requested." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/670>,
         <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/subscription.md>,
         <https://github.com/Epiphytic/tixology/blob/905ce73903bad8439e221c8c3f5eeca32408a206/.devcontainer/tix-worker/harness.py>,
