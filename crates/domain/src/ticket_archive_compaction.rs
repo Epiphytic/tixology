@@ -502,7 +502,11 @@ pub fn record_upload_failure(
         increment(&mut report, "local_errors");
     }
     pending.remove(slot);
-    let (streak, breaker) = if pending.is_empty() && report["reserved"] == report["upload_failed"] {
+    let infrastructure_failures = report["upload_failed"]
+        .as_u64()
+        .unwrap_or(0)
+        .saturating_add(report["local_errors"].as_u64().unwrap_or(0));
+    let (streak, breaker) = if pending.is_empty() && report["reserved"] == infrastructure_failures {
         let streak = config["failure_streak"]
             .as_i64()
             .ok_or_else(changed)?

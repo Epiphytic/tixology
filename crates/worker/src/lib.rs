@@ -797,12 +797,6 @@ impl DurableObject for Project {
             None
         };
         let archive_storage = self.compaction_storage();
-        let compaction = archive_storage.as_ref().map(|_| {
-            let now = unix_seconds();
-            // A later request may recompute the alarm. Retain the backoff
-            // across such requests while the authority projection is unavailable.
-            self.archive_retry_after.get().max(now + 1)
-        });
         let fresh_authority = match snapshot.as_ref() {
             Some(AuthoritySnapshot::Current) => true,
             Some(AuthoritySnapshot::Updated(page)) => page.is_complete(),
@@ -812,7 +806,10 @@ impl DurableObject for Project {
         if archive_storage.is_some() && !fresh_authority && self.archive_retry_after.get() <= now {
             self.archive_retry_after.set(now + 60);
         }
-        let compaction = compaction.map(|floor| floor.max(self.archive_retry_after.get()));
+        // Retain the backoff if a request later recomputes the alarm.
+        let compaction = archive_storage
+            .as_ref()
+            .map(|_| self.archive_retry_after.get());
         let watch_deadline = self
             .expiring_watches()
             .filter_map(|(socket, expiry)| {
@@ -950,6 +947,9 @@ impl DurableObject for Project {
             }
             _ => None,
         };
+        if reserved.is_some() {
+            self.refresh_archive_alarm().await;
+        }
         drop(_order);
         let archive = async {
             if let Some((storage, project, batch)) = reserved {
@@ -1244,6 +1244,7 @@ impl Project {
             self.record_archive_failure(batch.id, &receipt, failure);
         }
         if verified.is_empty() {
+            self.refresh_archive_alarm().await;
             return;
         }
         let sql = self.storage.sql();
@@ -1283,6 +1284,26 @@ impl Project {
                     console_error!("ticket archive candidate commit unavailable");
                 }
             }
+        }
+    }
+
+    // Caller holds transaction_order. Preserve the alarm already armed by
+    // regular maintenance if refreshing the persisted archive wake fails.
+    async fn refresh_archive_alarm(&self) {
+        let result = async {
+            let sql = self.storage.sql();
+            let deadline = project_deadline(&Sqlite(&sql), self.compaction_wake_floor())?;
+            rearm(
+                &self.storage,
+                deadline,
+                self.next_watch_deadline(),
+                self.mirror_interval(),
+            )
+            .await
+        }
+        .await;
+        if result.is_err() {
+            console_error!("ticket archive alarm refresh unavailable");
         }
     }
 
