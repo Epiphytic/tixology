@@ -702,7 +702,9 @@ tx:localSubscriptionTestPilotChange a tx:PullRequest ;
 tx:history tx:includes tx:modelAccessGrantsChange .
 
 tx:modelAccessGrantsChange a tx:PullRequest ;
-    tx:number 666 ; tx:state "open" ;
+    tx:number 666 ; tx:state "merged" ;
+    tx:mergeCommit commit:9c97287f428a271344b2562db612f69210a40728 ;
+    tx:mergedAt "2026-12-22T21:28:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/666> ;
     rdfs:label "feat(agents): bind model access grants to claims and test Rust modules remotely" ;
     tx:workItem "AUTH-01" ;
@@ -723,11 +725,11 @@ tx:subscriptionAllocationGateChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/667> ;
     rdfs:label "feat(agents): gate provisioning on a fresh Codex subscription turn" ;
     tx:workItem "AUTH-02" ;
-    tx:verification "All 38 Python tests passed. A native Codex allocation check invoked a harmless fixture once in 6.918 seconds. An unsupported model returned missing_model without another invocation. The fixture did not allocate resources." ;
+    tx:verification "All 40 Python tests passed, including command input isolation and subscription usage limits. A native Codex allocation check invoked a harmless fixture once in 6.918 seconds. An unsupported model returned missing_model without another invocation. The fixture did not allocate resources." ;
     tx:follows tx:modelAccessGrantsChange ;
     tx:affects tx:localSubscriptionTestPilot, tx:subscriptionAllocationGate, tx:repositoryOntologies ;
-    rdfs:comment "Require a successful turn for the requested model before a helper can allocate capacity. Use the verified helper bytes to avoid executing a replacement file. Keep provider diagnostics and helper output private." ;
+    rdfs:comment "Require a successful turn for the requested model before a helper can allocate capacity. Use the verified helper bytes to avoid executing a replacement file. Give the shell a separate script descriptor so a command that reads standard input cannot consume subsequent instructions. Keep provider diagnostics and helper output private. Record the merge of PR 666." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/667>,
-        <https://github.com/Epiphytic/tixology/blob/accbd6417782a00c041df26a5b803cc4b123c19b/.devcontainer/tix-worker/subscription.md>,
-        <https://github.com/Epiphytic/tixology/blob/accbd6417782a00c041df26a5b803cc4b123c19b/.devcontainer/tix-worker/subscription.py>,
-        <https://github.com/Epiphytic/tixology/blob/accbd6417782a00c041df26a5b803cc4b123c19b/.devcontainer/tix-worker/test_preflight.py> .
+        <https://github.com/Epiphytic/tixology/blob/097839c34b467ef170144912512a07936c26c224/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/097839c34b467ef170144912512a07936c26c224/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/097839c34b467ef170144912512a07936c26c224/.devcontainer/tix-worker/test_preflight.py> .
