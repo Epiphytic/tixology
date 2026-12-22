@@ -151,6 +151,17 @@ impl Root {
         )
     }
 
+    pub fn advance_ci_generation(&self, generation: u64) -> Result<()> {
+        let mut desired = self
+            .accepted_desired()?
+            .ok_or("accepted configuration is missing")?;
+        if generation <= desired.ci_generation {
+            return Err("CI listener generation did not advance".into());
+        }
+        desired.ci_generation = generation;
+        self.persist(&desired)
+    }
+
     pub fn lifecycle_policy(&self) -> Result<Option<Vec<u8>>> {
         self.optional_private_file(LIFECYCLE_POLICY, MAX_FILE_BYTES)
     }

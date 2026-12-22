@@ -232,8 +232,10 @@ fn activate(root: &Root) -> Result<Supervisor> {
     root.remove_abandoned_snapshot()?;
     let (mut desired, ci, accepted) = startup_config(root).map_err(classify_config_error)?;
     let lifecycle = Lifecycle::start(root, &desired.config)?;
+    // Store the complete registry first. A crash between writes leaves it
+    // ahead of the accepted watermark, so recovery can reserve a newer fence.
     ci.persist(root)?;
-    if !accepted || (desired.ci_generation == 0 && ci.generation() != 0) {
+    if !accepted || desired.ci_generation != ci.generation() {
         desired.ci_generation = ci.generation();
         root.persist(&desired)?;
     }
@@ -392,6 +394,12 @@ pub async fn run(root: &Root) -> Result<()> {
                         match next.apply(&id, &operation, crate::lifecycle::now()?) {
                             Ok(status) => {
                                 next.persist(root)?;
+                                if next.generation() != supervisor.ci.generation() {
+                                    // Acknowledge the generation only after both
+                                    // the registry and its independent watermark
+                                    // have reached durable storage.
+                                    root.advance_ci_generation(next.generation())?;
+                                }
                                 supervisor.ci = next;
                                 Ok(Reply::CiListener(status))
                             }

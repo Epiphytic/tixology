@@ -262,6 +262,102 @@ fn scope_capacity_rotation_and_daemon_recovery() {
 }
 
 #[test]
+fn generation_watermark_rejects_checkpoint_restored_after_activation() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+    config(root, listener(LISTENER));
+    let ledger = root.join("ci-listeners.json");
+    let mut running = Running::start(root);
+    let old_checkpoint = fs::read(&ledger).unwrap();
+    running.kill();
+    let mut replacement = Running::start(root);
+    replacement.kill();
+
+    fs::write(&ledger, old_checkpoint).unwrap();
+    assert_managed_invalid_config(root, "CI listener checkpoint generation is stale");
+}
+
+#[test]
+fn generation_watermark_rejects_checkpoint_restored_after_restart_or_revocation() {
+    for action in ["restart", "revoke"] {
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path();
+        fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+        config(root, listener(LISTENER));
+        let ledger = root.join("ci-listeners.json");
+        let mut running = Running::start(root);
+        let old_checkpoint = fs::read(&ledger).unwrap();
+        cli(root, &["ci-listener", "ci"], Some(json!({"action":action}))).unwrap();
+        running.kill();
+
+        fs::write(&ledger, old_checkpoint).unwrap();
+        assert_managed_invalid_config(root, "CI listener checkpoint generation is stale");
+    }
+}
+
+#[test]
+fn only_the_enrolled_issuer_can_reserve_and_finish_frees_capacity() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+    config(root, listener(LISTENER));
+    let _running = Running::start(root);
+    let ci = |operation| cli(root, &["ci-listener", "ci"], Some(operation));
+    let generation = ci(json!({"action":"resume"})).unwrap()["generation"]
+        .as_u64()
+        .unwrap();
+    let first = assignment(generation, 1);
+    let signed = reserve(first.clone(), LISTENER);
+    let mut forged = signed.clone();
+    let rogue_request = first.signing_request(&public_key(OTHER).unwrap()).unwrap();
+    forged["signed"]["issuer"]["signature"] =
+        json!(sign_request(OTHER, rogue_request).unwrap().signature);
+    assert!(
+        ci(forged)
+            .unwrap_err()
+            .contains("invalid CI assignment signature")
+    );
+    ci(signed).unwrap();
+    let freed = ci(json!({"action":"finish","assignment":first})).unwrap();
+    assert_eq!(freed["in_flight"], 0);
+    assert_eq!(freed["accepts_assignments"], true);
+    ci(reserve(assignment(generation, 2), LISTENER)).unwrap();
+}
+
+#[test]
+fn generation_recovery_accepts_a_checkpoint_ahead_of_the_watermark() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+    config(root, listener(LISTENER));
+    let desired = root.join("desired.json");
+    let mut running = Running::start(root);
+    let earlier_watermark = fs::read(&desired).unwrap();
+    let fenced = cli(
+        root,
+        &["ci-listener", "ci"],
+        Some(json!({"action":"revoke"})),
+    )
+    .unwrap();
+    running.kill();
+
+    // Reproduce a stop after the ledger rename and before the watermark rename.
+    fs::write(&desired, earlier_watermark).unwrap();
+    let _replacement = Running::start(root);
+    let status = cli(
+        root,
+        &["ci-listener", "ci"],
+        Some(json!({"action":"status"})),
+    )
+    .unwrap();
+    let generation = status["generation"].as_u64().unwrap();
+    assert!(generation > fenced["generation"].as_u64().unwrap());
+    let accepted: Value = serde_json::from_slice(&fs::read(desired).unwrap()).unwrap();
+    assert_eq!(accepted["ci_generation"], generation);
+}
+
+#[test]
 fn missing_ci_ledger_stops_managed_startup() {
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
