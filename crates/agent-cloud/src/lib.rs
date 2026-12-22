@@ -2,6 +2,7 @@
 
 pub mod budget;
 mod evidence;
+pub mod gcp;
 pub mod simulator;
 
 use std::{

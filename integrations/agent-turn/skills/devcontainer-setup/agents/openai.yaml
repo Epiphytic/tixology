@@ -1,0 +1,3 @@
+interface:
+  display_name: "Dev Container Setup"
+  short_description: "Adapt a worker Dev Container to this repository"

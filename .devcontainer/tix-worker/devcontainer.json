@@ -1,0 +1,13 @@
+{
+  "name": "Tix worker",
+  "build": {
+    "dockerfile": "../../.github/ci/Dockerfile",
+    "context": "../../.github/ci"
+  },
+  "containerUser": "ubuntu",
+  "remoteUser": "ubuntu",
+  "containerEnv": {
+    "CARGO_HOME": "/home/ubuntu/.cargo",
+    "npm_config_cache": "/home/ubuntu/.npm"
+  }
+}

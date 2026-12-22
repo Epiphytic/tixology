@@ -728,7 +728,27 @@ tx:managedSimulatorBudget a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/budget/sweep.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/budget.rs> .
 
+tx:managedGoogleCompute a tx:Capability ;
+    rdfs:comment "Accept delete or compute.instances.deferredDelete only for a successful operation on the exact target." ;
+    rdfs:label "Probe and reconcile Google Compute Engine capacity" ;
+    tx:partOf tx:managedCloudInstances ;
+    rdfs:seeAlso tx:managedGuestBootstrap, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/gcp.md> ;
+    rdfs:comment "Report project or zone inventory counts and reject incomplete listings. Bind creation to the approved project, zone, subnet, machine type and numeric image ID. Reconcile the original request against the operation and running VM. Require successful deletion evidence for the exact instance before settling expiry. Do not resize or delete by name." ;
+    rdfs:comment "The disposable example requires explicit confirmation and a private empty ledger directory. Request one private e2-micro with a five-minute deadline and no attached service account. The separate Dev Container recipe selects the CI build and an unprivileged user. Neither step enrolls a worker." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/gcp.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/gcp/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/bin/tix-gcp.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/examples/gcp_smoke.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/devcontainer.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/gcp.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/gcp_http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/examples/gcp_smoke.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_config.py> .
+
 tx:managedCloudInstances a tx:Capability ;
+    rdfs:seeAlso tx:managedGoogleCompute ;
+    rdfs:comment "The Google Compute Engine adapter uses provider expiry for cleanup. The read-only probe checks inventory independently of provisioning authority." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/tests/gcp.rs> ;
     rdfs:seeAlso tx:managedInstanceSimulator ;
     rdfs:seeAlso tx:managedSimulatorBudget, tx:managedGuestBootstrap ;
     rdfs:comment "Cloud reservation rejects a size outside the approved machine set. If a caller reserves directly through the ledger, provisioning still rejects that size before dispatch. The unused reservation remains cancellable." ;
@@ -863,6 +883,8 @@ tx:managedTerraformPlans a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedCapacityProviders a tx:Capability ;
+    rdfs:comment "The provider matrix links the Compute Engine row to its lost insert response test. The combined fixture still uses the generic cloud adapter." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> ;
     rdfs:seeAlso tx:managedGuestBootstrap, tx:managedSimulatorBudget ;
     rdfs:seeAlso tx:managedLimaTransport, tx:managedEnvironmentRegistry ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/provider-conformance.md> ;

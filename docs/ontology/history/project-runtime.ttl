@@ -1735,3 +1735,29 @@ tx:recoveryFixtureIsolationChange a tx:PullRequest ;
     tx:verification "Linux job 157361434239 failed with WouldBlock during the fixture upgrade. A temporary fork probe reproduced the error on macOS. The agentd library suite passed 21 tests including the absent-filter regression. The outer harness skipped three fixtures. Eleven repeated runs with 16 test threads passed. Both recovery child fixtures passed independently and strict Clippy passed on all targets." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434239>,
         <https://github.com/Epiphytic/tixology/blob/3b66ee393b8706732a4ab5e3d03a4c60cbc56baf/crates/agentd/src/recovery/tests.rs> .
+
+tx:history tx:includes tx:googleComputeCapacityChange .
+
+tx:googleComputeCapacityChange a tx:PullRequest ;
+    tx:number 662 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/662> ;
+    rdfs:label "feat(agents): add a Google Compute Engine capacity provider" ;
+    tx:workItem "gcp-compute-plugin" ;
+    tx:affects tx:agentWorkflows, tx:agentOperatorGuidance, tx:devContainerSetup ;
+    rdfs:comment "Recognize the deferred deletion operation observed at expiry. Bundle devcontainer-setup in agent-turn 0.35.0 as the default for workspace image preparation. Preserve project-specific build profiles." ;
+    tx:verification "Automatic expiry restored both VM and disk ID sets. The compute.instances.deferredDelete operation matched the exact target and reported no errors. Seven Compute Engine tests and provider conformance passed. The FindingGuidance and assignment telemetry suites passed six and seven tests respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/acfc1fe573ed801f82fe9a07c9b65e7e26f0ef4b/crates/agent-cloud/tests/gcp.rs>,
+        <https://github.com/Epiphytic/tixology/pull/662/files> ;
+    tx:verification "The first smoke check rejected the new Compute Engine row. All eight local split QA tests passed after the matrix check required its link to the lost insert response test." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51130400158/job/157899292873> ;
+    tx:verification "The live test reconciled creation of one private e2-micro with a pinned Debian 12 image and no attached service account. The Dev Container check was static." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/662>,
+        <https://github.com/Epiphytic/tixology/blob/50f78f45d426cef4c2d07e2324e8e8c8d54992bf/.devcontainer/tix-worker/test_config.py>,
+        <https://github.com/Epiphytic/tixology/blob/50f78f45d426cef4c2d07e2324e8e8c8d54992bf/docs/managed-services/gcp.md> ;
+    tx:follows tx:offlineSimulatorQualificationChange, tx:phaseRelease1492 ;
+    tx:affects tx:managedGoogleCompute, tx:managedCloudInstances, tx:managedCapacityProviders, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Separate inventory access from reviewed inserts. Use provider expiry because a replacement VM can reuse the same name. Add a guarded disposable example and a separate Dev Container recipe that shares the CI toolchain. Reconcile the merge and publication of PR 661." ;
+    tx:verification "Offline cloud tests cover scoped inventory, lost insert replies, placement drift and exact deletion evidence. Provider conformance passed with all features. The Python configuration test checks the CI build path, user and caches." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1d45dbf4cd5eac7c5a3a9a0218e0eff280f35223/crates/agent-cloud/src/gcp.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1d45dbf4cd5eac7c5a3a9a0218e0eff280f35223/crates/agent-cloud/tests/gcp_http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1d45dbf4cd5eac7c5a3a9a0218e0eff280f35223/crates/agent-cloud/examples/gcp_smoke.rs> .

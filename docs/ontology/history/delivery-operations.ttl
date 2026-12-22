@@ -4700,7 +4700,13 @@ tx:history tx:includes tx:phaseRelease1492 .
 
 tx:phaseRelease1492 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.49.2" ;
-    tx:number 661 ; tx:state "open" ;
+    tx:number 661 ; tx:state "merged" ;
+    tx:mergeCommit commit:c55cd8b736ac67c7351ea175b01da9392b8d7f9c ;
+    tx:mergedAt "2026-12-22T11:27:38Z"^^xsd:dateTime ;
+    tx:verification "Release run 51045765525 succeeded at the merge commit. GitHub published v1.49.2 at 2026-12-22T13:30:01Z with four attested CLI binaries and the agent-turn bundle. The tag resolves to the merge commit." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51045765525>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51045765525/job/157686388116>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.49.2> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/661> ;
     tx:follows tx:phaseRelease1491, tx:scopedWorkerProvisionHelpChange, tx:poolAdoptionResumeChange, tx:boundLeaseDiagnosticChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;

@@ -15,6 +15,23 @@ RECORD_FINDINGS = "skills/record-findings/SKILL.md"
 
 
 class FindingGuidance(unittest.TestCase):
+    def test_worker_starter_limits_the_workspace(self):
+        skill = PLUGIN / "skills/devcontainer-setup"
+        self.assertIn("name: devcontainer-setup", (skill / "SKILL.md").read_text())
+        assets = skill / "assets"
+        config = json.loads((assets / "devcontainer.json").read_text())
+        compose = json.loads((assets / config["dockerComposeFile"]).read_text())
+        service = compose["services"][config["service"]]
+        self.assertEqual(service["volumes"], ["..:" + config["workspaceFolder"]])
+        self.assertEqual(service["user"], config["remoteUser"])
+        self.assertEqual(service["user"], "ubuntu")
+        self.assertFalse(service.get("privileged"))
+        self.assertNotIn("initializeCommand", config)
+        self.assertFalse(config.get("mounts"))
+        self.assertFalse(config.get("features"))
+        self.assertIn("@sha256:", (assets / service["build"] / "Dockerfile").read_text())
+
+
     def test_agent_operations_cover_recovery_and_authority(self):
         path = PLUGIN / "skills/manage-agents/SKILL.md"
         self.assertTrue(path.is_file())
@@ -162,6 +179,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:tix-knowledge", skills)
         self.assertIn("agent-turn:dashboard-invite", skills)
         self.assertIn("agent-turn:manage-agents", skills)
+        self.assertIn("agent-turn:devcontainer-setup", skills)
 
 
 if __name__ == "__main__":

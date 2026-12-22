@@ -59,10 +59,11 @@ class SplitQA(unittest.TestCase):
 
         matrix = ROOT / "docs/managed-services/provider-conformance.md"
         links = dict(re.findall(r"^\| \[([^]]+)\]\(([^)]+)\)", matrix.read_text(), re.M))
-        self.assertEqual(set(links), {"Static", "Cloud", "Kubernetes", "Local VM", "Terraform"})
+        self.assertEqual(set(links), {"Static", "Cloud", "Compute Engine", "Kubernetes", "Local VM", "Terraform"})
         expected = {
             "Static": "static_idle_first_reuse_does_not_permit_create_or_destroy",
             "Cloud": "cloud_timeout_reopen_reconciles_create_and_delete_without_second_dispatch",
+            "Compute Engine": "lost_insert_response_reconciles_with_matching_operation_and_instance",
             "Kubernetes": "replacement_needs_fresh_enrollment_and_teardown_leaves_no_workloads_or_grants",
             "Local VM": "reboot_finds_orphan_and_proves_only_scoped_guest_and_overlay_disposed",
             "Terraform": "signed_ledger_reopens_after_interruption_and_applies_only_separately_reviewed_destroy",

@@ -1,0 +1,705 @@
+//! Deadline-bounded Compute Engine transport and read-only inventory probe.
+
+use std::{
+    collections::HashSet,
+    io::{Read, Write},
+    os::{fd::AsRawFd, unix::process::CommandExt},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde_json::Value;
+
+use super::ComputeTransport;
+
+const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+const MAX_REQUEST: usize = 64 * 1024;
+const MAX_TOKEN: usize = 16 * 1024;
+const MAX_PAGES: usize = 100;
+
+pub struct GcloudTransport {
+    project: String,
+    insert: Option<InsertScope>,
+}
+
+struct InsertScope {
+    zone: String,
+    credentials: InsertCredentials,
+}
+
+enum InsertCredentials {
+    Impersonated(String),
+    Disposable { account: String, attempted: bool },
+}
+
+impl GcloudTransport {
+    pub fn read_only(project: &str) -> Option<Self> {
+        project_id(project).then(|| Self {
+            project: project.into(),
+            insert: None,
+        })
+    }
+
+    /// Enable instance insertion with the reviewed service account in one zone.
+    pub fn reviewed_insert(project: &str, zone: &str, service_account: &str) -> Option<Self> {
+        let mut transport = Self::read_only(project)?;
+        let (account, domain) = service_account.split_once('@')?;
+        let account_project = domain.strip_suffix(".iam.gserviceaccount.com")?;
+        if !zone_id(zone) || !project_id(account) || !project_id(account_project) {
+            return None;
+        }
+        transport.insert = Some(InsertScope {
+            zone: zone.into(),
+            credentials: InsertCredentials::Impersonated(service_account.into()),
+        });
+        Some(transport)
+    }
+
+    /// Use an explicitly selected operator account for one disposable smoke-test insert.
+    pub fn disposable_test(project: &str, zone: &str, account: &str) -> Option<Self> {
+        let mut transport = Self::read_only(project)?;
+        let (local, domain) = account.split_once('@')?;
+        if !zone_id(zone)
+            || account.len() > 254
+            || local.is_empty()
+            || local.len() > 64
+            || !local.as_bytes()[0].is_ascii_alphanumeric()
+            || !local
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
+            || !domain.contains('.')
+            || !domain.split('.').all(resource_name)
+            || domain.ends_with(".gserviceaccount.com")
+        {
+            return None;
+        }
+        transport.insert = Some(InsertScope {
+            zone: zone.into(),
+            credentials: InsertCredentials::Disposable {
+                account: account.into(),
+                attempted: false,
+            },
+        });
+        Some(transport)
+    }
+
+    fn request_path<'a>(&'a self, path: &'a str) -> (&'a str, &'a str) {
+        if let Some(image) = path.strip_prefix("public/debian-cloud/") {
+            return ("debian-cloud", image);
+        }
+        (&self.project, path)
+    }
+
+    fn disposable_body(&self, body: &Value, now: u64) -> Option<()> {
+        let zone = &self.insert.as_ref()?.zone;
+        let zonal = format!("projects/{}/zones/{zone}", self.project);
+        if !only_fields(
+            body,
+            &[
+                "name",
+                "machineType",
+                "labels",
+                "metadata",
+                "disks",
+                "networkInterfaces",
+                "serviceAccounts",
+                "canIpForward",
+                "scheduling",
+            ],
+        ) || !resource_name(body["name"].as_str()?)
+            || body["machineType"] != format!("{zonal}/machineTypes/e2-micro")
+            || !body["serviceAccounts"].as_array()?.is_empty()
+            || body["canIpForward"] != false
+        {
+            return None;
+        }
+        let [disk] = body["disks"].as_array()?.as_slice() else {
+            return None;
+        };
+        let params = &disk["initializeParams"];
+        let image = params["sourceImage"]
+            .as_str()?
+            .strip_prefix("projects/debian-cloud/global/images/")?;
+        if !only_fields(disk, &["autoDelete", "boot", "initializeParams"])
+            || disk["autoDelete"] != true
+            || disk["boot"] != true
+            || !only_fields(params, &["diskType", "diskSizeGb", "sourceImage"])
+            || params["diskType"] != format!("{zonal}/diskTypes/pd-standard")
+            || !(1..=10).contains(&params["diskSizeGb"].as_str()?.parse::<u32>().ok()?)
+            || !resource_name(image)
+            || !image.starts_with("debian-")
+        {
+            return None;
+        }
+        let [network] = body["networkInterfaces"].as_array()?.as_slice() else {
+            return None;
+        };
+        let (region, _) = zone.rsplit_once('-')?;
+        let subnet = format!("projects/{}/regions/{region}/subnetworks/", self.project);
+        if !only_fields(network, &["subnetwork", "stackType"])
+            || network["stackType"] != "IPV4_ONLY"
+            || !resource_name(network["subnetwork"].as_str()?.strip_prefix(&subnet)?)
+        {
+            return None;
+        }
+        let metadata = &body["metadata"];
+        if !only_fields(metadata, &["items"]) {
+            return None;
+        }
+        let items = metadata["items"].as_array()?;
+        let mut keys = HashSet::new();
+        for item in items {
+            let key = item["key"].as_str()?;
+            let value = item["value"].as_str()?;
+            let approved = match key {
+                "block-project-ssh-keys" => value == "TRUE",
+                "tix-units" => value == "1",
+                "tix-create-token" => crate::identifier(value),
+                _ => false,
+            };
+            if !only_fields(item, &["key", "value"]) || !approved || !keys.insert(key) {
+                return None;
+            }
+        }
+        if keys.len() != 3 {
+            return None;
+        }
+        let schedule = &body["scheduling"];
+        let expires = canonical_utc_ms(schedule["terminationTime"].as_str()?)?;
+        (only_fields(schedule, &["terminationTime", "instanceTerminationAction"])
+            && schedule["instanceTerminationAction"] == "DELETE"
+            && now < expires
+            && expires - now <= 300_000)
+            .then_some(())
+    }
+
+    fn request(&self, path: &str, body: Option<&Value>, deadline: Instant) -> Option<Value> {
+        let mut auth = Command::new("gcloud");
+        auth.args(["auth", "print-access-token", "--quiet"]);
+        if let Some(scope) = &self.insert {
+            auth.env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN")
+                .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE");
+            match &scope.credentials {
+                InsertCredentials::Impersonated(service_account) => {
+                    auth.arg(format!("--impersonate-service-account={service_account}"));
+                }
+                InsertCredentials::Disposable { account, .. } => {
+                    auth.arg(format!("--account={account}"))
+                        .env("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "")
+                        .env("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "")
+                        .env("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "");
+                }
+            }
+        }
+        let token = bounded_output(auth, &[], MAX_TOKEN, deadline)?;
+        let token = std::str::from_utf8(&token).ok()?.trim_ascii();
+        if token.is_empty()
+            || !token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._~+/=".contains(&byte))
+        {
+            return None;
+        }
+
+        let mut config = format!("header = \"Authorization: Bearer {token}\"\n");
+        if let Some(body) = body {
+            let body = serde_json::to_string(body).ok()?;
+            if body.len() > MAX_REQUEST || !body.starts_with('{') {
+                return None;
+            }
+            let escaped = body.replace('\\', "\\\\").replace('"', "\\\"");
+            config.push_str("header = \"Content-Type: application/json\"\n");
+            config.push_str(&format!("data-binary = \"{escaped}\"\n"));
+        }
+
+        let (project, path) = self.request_path(path);
+        let mut curl = Command::new("curl");
+        curl.args([
+            "--disable",
+            "--silent",
+            "--fail",
+            "--globoff",
+            "--proto",
+            "=https",
+            "--noproxy",
+            "*",
+            "--max-redirs",
+            "0",
+            "--max-time",
+            &format!("{:.3}", remaining(deadline)?.as_secs_f64().max(0.001)),
+            "--write-out",
+            "%{http_code}",
+            "--config",
+            "-",
+            "--url",
+            &format!("https://compute.googleapis.com/compute/v1/projects/{project}/{path}"),
+        ]);
+        let response = bounded_output(curl, config.as_bytes(), MAX_RESPONSE, deadline)?;
+        let (body, status) = response.split_at_checked(response.len().checked_sub(3)?)?;
+        if status != b"200" {
+            return None;
+        }
+        let response: Value = serde_json::from_slice(body).ok()?;
+        (Instant::now() < deadline && response.is_object()).then_some(response)
+    }
+}
+
+impl ComputeTransport for GcloudTransport {
+    fn project(&self) -> &str {
+        &self.project
+    }
+
+    fn get(&mut self, path: &str, deadline: Instant) -> Option<Value> {
+        if !allowed_get(path, self.insert.as_ref().map(|scope| scope.zone.as_str())) {
+            return None;
+        }
+        self.request(path, None, deadline)
+    }
+
+    fn insert(&mut self, path: &str, body: &Value, deadline: Instant) -> Option<Value> {
+        let scope = self.insert.as_ref()?;
+        let id = path.strip_prefix(&format!("zones/{}/instances?requestId=", scope.zone))?;
+        if !uuid(id) || !body.is_object() {
+            return None;
+        }
+        if let InsertCredentials::Disposable { attempted, .. } = scope.credentials {
+            if attempted {
+                return None;
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis()
+                .try_into()
+                .ok()?;
+            self.disposable_body(body, now)?;
+            let InsertCredentials::Disposable { attempted, .. } =
+                &mut self.insert.as_mut()?.credentials
+            else {
+                return None;
+            };
+            // Consume the attempt before dispatch because a timeout can hide acceptance.
+            *attempted = true;
+        }
+        self.request(path, Some(body), deadline)
+    }
+}
+
+fn only_fields(value: &Value, allowed: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
+}
+
+fn canonical_utc_ms(value: &str) -> Option<u64> {
+    if value.len() != 24 || !value.is_ascii() {
+        return None;
+    }
+    // Zero initializes the optional tm fields before timegm computes UTC seconds.
+    let mut calendar: libc::tm = unsafe { std::mem::zeroed() };
+    calendar.tm_year = value.get(0..4)?.parse::<i32>().ok()?.checked_sub(1900)?;
+    calendar.tm_mon = value.get(5..7)?.parse::<i32>().ok()?.checked_sub(1)?;
+    calendar.tm_mday = value.get(8..10)?.parse().ok()?;
+    calendar.tm_hour = value.get(11..13)?.parse().ok()?;
+    calendar.tm_min = value.get(14..16)?.parse().ok()?;
+    calendar.tm_sec = value.get(17..19)?.parse().ok()?;
+    let seconds: u64 = unsafe { libc::timegm(&mut calendar) }.try_into().ok()?;
+    let millis = seconds
+        .checked_mul(1_000)?
+        .checked_add(value.get(20..23)?.parse().ok()?)?;
+    (super::timestamp(millis)?.as_str() == value).then_some(millis)
+}
+
+fn remaining(deadline: Instant) -> Option<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|time| !time.is_zero())
+}
+
+fn bounded_output(
+    mut command: Command,
+    input: &[u8],
+    limit: usize,
+    deadline: Instant,
+) -> Option<Vec<u8>> {
+    remaining(deadline)?;
+    let mut child = command
+        .process_group(0)
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut reaped = false;
+    let result = (|| {
+        let mut stdin = child.stdin.take();
+        let mut stdout = child.stdout.take()?;
+        nonblocking(stdout.as_raw_fd())?;
+        if let Some(writer) = stdin.as_ref() {
+            nonblocking(writer.as_raw_fd())?;
+        }
+        let mut pending = input;
+        let mut response = Vec::new();
+        let mut buffer = [0; 16 * 1024];
+        let mut eof = false;
+        loop {
+            remaining(deadline)?;
+            if let Some(writer) = stdin.as_mut() {
+                match writer.write(pending) {
+                    Ok(0) => return None,
+                    Ok(written) => pending = &pending[written..],
+                    Err(error) if retry_io(&error) => {}
+                    Err(_) => return None,
+                }
+                if pending.is_empty() {
+                    stdin.take();
+                }
+            }
+            match stdout.read(&mut buffer) {
+                Ok(0) => eof = true,
+                Ok(count) if response.len() + count <= limit => {
+                    response.extend_from_slice(&buffer[..count]);
+                    continue;
+                }
+                Ok(_) => return None,
+                Err(error) if retry_io(&error) => {}
+                Err(_) => return None,
+            }
+            if eof && let Some(status) = child.try_wait().ok()? {
+                reaped = true;
+                return (status.success() && pending.is_empty()).then_some(response);
+            }
+            thread::sleep(remaining(deadline)?.min(Duration::from_millis(5)));
+        }
+    })();
+    if result.is_none() && !reaped {
+        // The private process group includes subprocesses that could retain the pipes.
+        unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
+        let _ = child.wait();
+    }
+    result
+}
+
+fn nonblocking(fd: std::os::fd::RawFd) -> Option<()> {
+    // Preserve the existing descriptor flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    (flags >= 0 && unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } >= 0)
+        .then_some(())
+}
+
+fn retry_io(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+    )
+}
+
+fn project_id(value: &str) -> bool {
+    (6..=30).contains(&value.len()) && resource_name(value)
+}
+
+fn zone_id(value: &str) -> bool {
+    value.rsplit_once('-').is_some_and(|(region, suffix)| {
+        resource_name(region)
+            && region.as_bytes().last().is_some_and(u8::is_ascii_digit)
+            && suffix.len() == 1
+            && suffix.as_bytes()[0].is_ascii_lowercase()
+    })
+}
+
+fn resource_name(value: &str) -> bool {
+    (1..=63).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_lowercase()
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn numeric_id(value: &str) -> bool {
+    value
+        .parse::<u64>()
+        .is_ok_and(|id| id > 0 && id.to_string() == value)
+}
+
+fn uuid(value: &str) -> bool {
+    value.len() == 36
+        && value != "00000000-0000-0000-0000-000000000000"
+        && value.bytes().enumerate().all(|(i, byte)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn page_token_query(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        match bytes[cursor] {
+            b'%' if bytes
+                .get(cursor + 1..cursor + 3)
+                .is_some_and(|pair| pair.iter().all(u8::is_ascii_hexdigit)) =>
+            {
+                cursor += 3
+            }
+            byte if unreserved(byte) => cursor += 1,
+            _ => return false,
+        }
+    }
+    !value.is_empty() && value.len() <= 16 * 1024
+}
+
+fn allowed_get(value: &str, pinned_zone: Option<&str>) -> bool {
+    let (path, query) = value
+        .split_once('?')
+        .map_or((value, None), |(path, query)| (path, Some(query)));
+    let segments: Vec<_> = path.split('/').collect();
+    match segments.as_slice() {
+        ["public", "debian-cloud", "global", "images", name] => {
+            query.is_none() && resource_name(name)
+        }
+        ["global", "images", id] => query.is_none() && (resource_name(id) || numeric_id(id)),
+        ["aggregated", "instances"] if pinned_zone.is_none() => query.is_some_and(|query| {
+            query == "returnPartialSuccess=true"
+                || query
+                    .strip_prefix("returnPartialSuccess=true&pageToken=")
+                    .is_some_and(page_token_query)
+        }),
+        ["zones", zone, rest @ ..]
+            if zone_id(zone) && pinned_zone.is_none_or(|pin| pin == *zone) =>
+        {
+            match rest {
+                ["instances"] => query.is_none_or(|query| {
+                    query
+                        .strip_prefix("pageToken=")
+                        .is_some_and(page_token_query)
+                }),
+                ["instances" | "disks", id] => {
+                    query.is_none() && (resource_name(id) || numeric_id(id))
+                }
+                ["operations"] => query.is_some_and(|query| {
+                    query
+                        .strip_prefix("filter=clientOperationId%20%3D%20")
+                        .is_some_and(uuid)
+                        || query
+                            .strip_prefix("filter=targetId%20%3D%20")
+                            .is_some_and(numeric_id)
+                }),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn unreserved(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"-._~".contains(&byte)
+}
+
+fn encode_page_token(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if unreserved(byte) {
+            encoded.push(byte.into());
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut encoded, "%{byte:02X}");
+        }
+    }
+    encoded
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct InventoryCount {
+    pub instances: usize,
+    pub managed_instances: usize,
+}
+
+/// Scan complete pages and return counts without exposing inventory names.
+pub fn probe_inventory(
+    transport: &mut impl ComputeTransport,
+    zone: Option<&str>,
+    deadline: Instant,
+) -> Option<InventoryCount> {
+    if zone.is_some_and(|zone| !zone_id(zone)) {
+        return None;
+    }
+    let base = zone.map_or_else(
+        || "aggregated/instances?returnPartialSuccess=true".to_string(),
+        |zone| format!("zones/{zone}/instances"),
+    );
+    let separator = if zone.is_some() { '?' } else { '&' };
+    let mut path = base.clone();
+    let mut seen = HashSet::new();
+    let mut count = InventoryCount::default();
+    for _ in 0..MAX_PAGES {
+        remaining(deadline)?;
+        let page = transport.get(&path, deadline)?;
+        remaining(deadline)?;
+        let page = page.as_object()?;
+        if page.contains_key("unreachables") && !page.get("unreachables")?.as_array()?.is_empty() {
+            return None;
+        }
+        if page.contains_key("error") {
+            return None;
+        }
+        check_warning(page.get("warning"))?;
+        if let Some(items) = page.get("items") {
+            if zone.is_some() {
+                count_instances(items, &mut count)?;
+            } else {
+                for scope in items.as_object()?.values() {
+                    let scope = scope.as_object()?;
+                    check_warning(scope.get("warning"))?;
+                    if let Some(instances) = scope.get("instances") {
+                        count_instances(instances, &mut count)?;
+                    } else if !scope.contains_key("warning") {
+                        return None;
+                    }
+                }
+            }
+        } else if !page.contains_key("warning") {
+            let kind = if zone.is_some() {
+                "compute#instanceList"
+            } else {
+                "compute#instanceAggregatedList"
+            };
+            if page.get("kind")?.as_str()? != kind {
+                return None;
+            }
+        }
+        let Some(next) = page.get("nextPageToken") else {
+            return Some(count);
+        };
+        let next = next.as_str()?;
+        if next.is_empty() {
+            return Some(count);
+        }
+        if next.len() > 4096 || !seen.insert(next.to_string()) {
+            return None;
+        }
+        path = format!("{base}{separator}pageToken={}", encode_page_token(next));
+    }
+    None
+}
+
+fn check_warning(warning: Option<&Value>) -> Option<()> {
+    if let Some(warning) = warning
+        && warning.get("code")?.as_str()? != "NO_RESULTS_ON_PAGE"
+    {
+        return None;
+    }
+    Some(())
+}
+
+fn count_instances(instances: &Value, count: &mut InventoryCount) -> Option<()> {
+    for instance in instances.as_array()? {
+        let instance = instance.as_object()?;
+        count.instances += 1;
+        if let Some(labels) = instance.get("labels") {
+            let labels = labels.as_object()?;
+            if let Some(managed) = labels.get("tix-managed")
+                && managed.as_str()? == "true"
+            {
+                count.managed_instances += 1;
+            }
+        }
+    }
+    Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deadline_terminates_a_process_group_with_open_pipes() {
+        let mut child = Command::new("/bin/sh");
+        child.args(["-c", "sleep 20 & wait"]);
+        let start = Instant::now();
+        assert!(bounded_output(child, &[], 16, start + Duration::from_millis(50)).is_none());
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod disposable_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn enforces_short_lived_disposable_shape() {
+        let now = 1_800_000_000_000;
+        let scope = disposable_fixture();
+        let expiry = super::super::timestamp(now + 300_000).unwrap();
+        let body = json!({
+            "name": "tix-smoke",
+            "machineType": "projects/reviewed-project/zones/us-central1-a/machineTypes/e2-micro",
+            "disks": [{"autoDelete": true, "boot": true, "initializeParams": {
+                "sourceImage": "projects/debian-cloud/global/images/debian-12-v20260101",
+                "diskSizeGb": "10",
+                "diskType": "projects/reviewed-project/zones/us-central1-a/diskTypes/pd-standard"
+            }}],
+            "networkInterfaces": [{"subnetwork": "projects/reviewed-project/regions/us-central1/subnetworks/internal", "stackType": "IPV4_ONLY"}],
+            "serviceAccounts": [],
+            "canIpForward": false,
+            "metadata": {"items": [
+                {"key": "block-project-ssh-keys", "value": "TRUE"},
+                {"key": "tix-units", "value": "1"},
+                {"key": "tix-create-token", "value": "test-create"}
+            ]},
+            "scheduling": {"terminationTime": expiry, "instanceTerminationAction": "DELETE"}
+        });
+        assert!(scope.disposable_body(&body, now).is_some());
+        for (pointer, replacement) in [
+            ("/canIpForward", json!(true)),
+            ("/metadata/items/0/value", json!("FALSE")),
+            ("/metadata/items/1/value", json!("2")),
+            ("/metadata/items/2/value", json!("")),
+            ("/metadata/items/2/key", json!("tix-units")),
+            ("/metadata/items", json!([])),
+            (
+                "/machineType",
+                json!("zones/us-central1-a/machineTypes/e2-standard-2"),
+            ),
+            (
+                "/disks/0/initializeParams/sourceImage",
+                json!("projects/other/global/images/debian-12"),
+            ),
+            ("/disks/0/initializeParams/diskType", json!("pd-ssd")),
+            ("/disks/0/initializeParams/diskSizeGb", json!("11")),
+            ("/disks", json!([body["disks"][0], body["disks"][0]])),
+            (
+                "/networkInterfaces/0",
+                json!({"accessConfigs": [{"type": "ONE_TO_ONE_NAT"}]}),
+            ),
+            ("/serviceAccounts", json!([{"email": "default"}])),
+            ("/scheduling/instanceTerminationAction", json!("STOP")),
+            (
+                "/scheduling/terminationTime",
+                json!(super::super::timestamp(now + 300_001).unwrap()),
+            ),
+            (
+                "/scheduling/terminationTime",
+                json!(super::super::timestamp(now).unwrap()),
+            ),
+        ] {
+            let mut rejected = body.clone();
+            *rejected.pointer_mut(pointer).unwrap() = replacement;
+            assert!(scope.disposable_body(&rejected, now).is_none(), "{pointer}");
+        }
+    }
+
+    fn disposable_fixture() -> GcloudTransport {
+        GcloudTransport::disposable_test("reviewed-project", "us-central1-a", "owner@example.com")
+            .unwrap()
+    }
+}
