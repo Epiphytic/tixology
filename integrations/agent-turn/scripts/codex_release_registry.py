@@ -40,6 +40,7 @@ class LaunchSelection:
     plugin_id: str
     hook_path: Path
     reference: str
+    pending: bool = False
 
 
 def matches(pattern, value):
@@ -471,7 +472,8 @@ def reserve(codex_home, *, scope, codex_version, resume=None, follow=False, pin=
                     f"marketplaces.{marketplace}.source={json.dumps(str(runtime))}",
                     f'marketplaces.{marketplace}.source_type="local"')
         options = tuple(item for setting in settings for item in ("-c", setting))
-        return LaunchSelection(receipt, options, plugin_id, hook_path, reference)
+        awaiting_activation = staged is not None and staged["commit"] == sha and value["active"] != sha
+        return LaunchSelection(receipt, options, plugin_id, hook_path, reference, awaiting_activation)
 
 
 def bind(codex_home, reference, pid, *, retained=False):

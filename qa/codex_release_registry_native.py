@@ -13,7 +13,7 @@ from test_codex_release_registry import SESSION, collect, finish, mark_good, rem
 from test_codex_release_stage import stage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"))
-from codex_release_launch import marketplace_guard, running_version
+from codex_release_launch import PendingHookReview, marketplace_guard, review_native, running_version
 
 
 class UnreviewedMarketplace(SyntheticMarketplace):
@@ -82,6 +82,13 @@ def exercise(directory):
     newest = launch()
     with client(fixture, "http://127.0.0.1:1/v1", overrides=newest.options) as (send, _):
         new_hooks = observed(send, fixture, newest)
+    assert newest.pending
+    try:
+        review_native(["codex"], fixture.env, scope, newest, hold_options=guard, pending_review=True)
+    except PendingHookReview:
+        pass
+    else:
+        raise AssertionError("native hook probe did not identify the staged alias awaiting review")
     resumed = launch(session_receipt(fixture.home, SESSION))
     assert resumed.hook_path == first.hook_path
     with client(fixture, "http://127.0.0.1:1/v1", overrides=resumed.options) as (send, _):

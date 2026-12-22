@@ -23,6 +23,80 @@ class SlotInspectionTests(unittest.TestCase):
             capture_output=True, text=True, timeout=5, env={"PATH": ""},
         )
 
+    def test_pool_path_without_rollout_gate_uses_normal_preflight(self):
+        from unittest.mock import Mock, patch
+        import worker_loop
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "native-pool" / "slot-1" / "loop"
+            loop.mkdir(parents=True, mode=0o700)
+            admission = Mock(side_effect=AssertionError("unexpected managed admission"))
+            normal = Mock(side_effect=ValueError("ordinary preflight"))
+            with (patch.dict(os.environ, {}, clear=True),
+                  patch.object(worker_loop.signal, "signal"),
+                  patch.object(worker_loop.subprocess, "run"),
+                  patch.object(worker_loop, "supports_linked_intake", return_value=False),
+                  self.assertRaisesRegex(ValueError, "ordinary preflight")):
+                worker_loop.run_worker("fixture", loop, 1, normal, Mock(), protocols=set(),
+                                       admission_preflight=admission)
+            admission.assert_not_called()
+
+    def test_pending_adoption_admission_for_both_pools(self):
+        from unittest.mock import Mock, patch
+        import worker_loop
+        from codex_release_launch import PendingHookReview
+
+        for pool in ("native-pool", "build-pool"):
+            for outcome in ("trusted", "signer lost", "unresolved assignment", "unrelated", "drain"):
+                with self.subTest(pool=pool, outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                    loop = Path(tmp).resolve() / pool / "slot-1" / "loop"
+                    loop.mkdir(parents=True, mode=0o700)
+                    self.assertTrue(roll.managed(loop))
+                    acquire = Mock(side_effect=ValueError("fixture stopped after admission"))
+                    launch = Mock()
+                    second = {
+                        "signer lost": ValueError("signer lost"),
+                        "unrelated": ValueError("unrelated preflight error"),
+                    }.get(outcome)
+                    pending = PendingHookReview("fixture alias")
+                    probes = [pending, pending, None] if outcome == "trusted" else [pending, second]
+                    preflight = Mock(side_effect=probes)
+
+                    def wait(_):
+                        acquire.assert_not_called()
+                        launch.assert_not_called()
+                        with roll.lock(loop):
+                            if outcome == "unresolved assignment":
+                                (loop / ".pool-claiming").touch()
+                            if outcome == "drain":
+                                roll.write(loop, ".pool-taint", "drain")
+
+                    env = {"TIXOLOGY_POOL_LOOP": str(loop), roll.GENERATION: "generation:fingerprint"}
+                    with (patch.dict(os.environ, env, clear=True),
+                          patch.object(worker_loop.signal, "signal"),
+                          patch.object(worker_loop.subprocess, "run") as register,
+                          patch.object(worker_loop, "read_result", acquire),
+                          patch.object(worker_loop, "supports_linked_intake", return_value=False),
+                          patch.object(roll.Fingerprint, "current", return_value="fingerprint"),
+                          patch.object(worker_loop.time, "sleep", side_effect=wait)):
+                        if outcome == "drain":
+                            self.assertEqual(worker_loop.run_worker(
+                                "fixture-tix", loop, None, Mock(), launch, protocols=set(),
+                                admission_preflight=preflight), roll.RESTART)
+                        else:
+                            with self.assertRaisesRegex(ValueError, {
+                                "trusted": "fixture stopped after admission",
+                                "signer lost": "signer lost",
+                                "unresolved assignment": "unresolved assignment",
+                                "unrelated": "unrelated preflight error",
+                            }[outcome]):
+                                worker_loop.run_worker("fixture-tix", loop, None, Mock(), launch, protocols=set(),
+                                                       admission_preflight=preflight)
+                    self.assertEqual(acquire.call_count, int(outcome == "trusted"))
+                    expected_probes = {"trusted": 3, "unresolved assignment": 1, "drain": 1}
+                    self.assertEqual(preflight.call_count, expected_probes.get(outcome, 2))
+                    register.assert_called_once()
+
     def test_verified_launcher_imports_leave_no_bytecode(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {"HOME": tmp, "PATH": os.defpath, "TIXOLOGY_TURN_BINARY": sys.executable,

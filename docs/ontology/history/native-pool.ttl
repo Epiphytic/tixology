@@ -3683,3 +3683,21 @@ tx:poolBytecodeChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/qa/test_pool_rollout.py>,
         <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/qa/test_assignment_telemetry.py> .
+
+tx:history tx:includes tx:poolAdoptionResumeChange .
+
+tx:poolAdoptionResumeChange a tx:PullRequest ;
+    rdfs:label "fix(agents): resume managed pools after native hook review" ;
+    tx:number 659 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/659> ;
+    tx:workItem "pool-adoption-resume" ;
+    tx:follows tx:poolBytecodeChange, tx:managedSupervisorSignerChange ;
+    tx:affects tx:managedPoolUpdate, tx:supervisedWorkerLoop, tx:codexManagedReleaseLaunch, tx:codexManagedReleaseRetention, tx:repositoryOntologies ;
+    rdfs:comment "Agent-turn 0.34.7 keeps idle managed workers available while a verified pending alias awaits native review. Require an active rollout gate and enrolled signer. Cancel the reservation and recheck before claiming without modifying trust. Preserve drain handling and stop on unresolved assignments, invalid hook evidence or other preflight errors. Record the merge of PR 658." ;
+    tx:verification "The regression for a pool directory without a rollout gate failed before the fix and passed afterward. All 64 targeted tests passed. The disposable Codex 0.179.0 registry test detected pending review, observed six old and six new hooks and measured 14.73 ms for reservation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/integrations/agent-turn/scripts/worker_loop.py>,
+        <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/integrations/agent-turn/scripts/codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/integrations/agent-turn/scripts/codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/qa/codex_release_registry_native.py> .

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 import assignment
 import pool_rollout
@@ -16,6 +17,7 @@ import stop_supervisor
 from opencode_adapter import EXIT_UNCONFIRMED
 
 from codex_preflight import require_bound_claim_read
+from codex_release_launch import PendingHookReview
 from detached_handoff import (
     ENABLED, PROTOCOL, RECOVERY_ATTEMPT, StaleHandoff, arm, arm_replacement, begin_replacement,
     load as load_handoff, prove_replacement, settle, supported,
@@ -30,7 +32,7 @@ from turn_binding import read_binding, remove_status_hint
 
 
 def serve(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False,
-          protocols=None):
+          protocols=None, *, admission_preflight=None):
     if not directory.is_absolute():
         raise ValueError("worker state directory must be absolute")
     metadata = directory.stat()
@@ -39,7 +41,8 @@ def serve(binary, directory, max_tickets, preflight, launch, recovery=None, resu
     fd = os.open(directory, os.O_RDONLY)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        return run_worker(binary, directory, max_tickets, preflight, launch, recovery, resume_stop, reconcile, protocols)
+        return run_worker(binary, directory, max_tickets, preflight, launch, recovery, resume_stop, reconcile,
+                          protocols, admission_preflight=admission_preflight)
     finally:
         os.close(fd)
 
@@ -362,7 +365,7 @@ def finish_or_resume(binary, binding, bound, context, revision, env, preflight, 
 
 
 def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None, resume_stop=False, reconcile=False,
-               protocols=None):
+               protocols=None, *, admission_preflight=None):
     os.umask(0o077)
     subprocess.run(
         [binary, "credentials", "attach", "--pid", str(os.getpid())],
@@ -440,10 +443,28 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
     else:
         intake_option = ["--linked-intake"] if supports_linked_intake(binary) else []
     admission_scope = pool_rollout.admission_scope(binary, protocols) if gate else None
+    check = admission_preflight if gate and admission_preflight else preflight
+    waiting_for_review = False
     while max_tickets is None or launched < max_tickets:
+        if waiting_for_review:
+            with pool_rollout.lock(directory):
+                if (pool_rollout.retained_binding(directory)
+                        or os.path.lexists(directory / ".pool-claiming")
+                        or os.path.lexists(directory / ".pool-admission-operation")):
+                    raise ValueError("unresolved assignment during native hook review")
+                if gate and gate.draining(launched):
+                    return pool_rollout.RESTART
         if gate and not gate.ready(launched):
             return pool_rollout.RESTART
-        preflight()
+        try:
+            check()
+        except PendingHookReview as error:
+            if not waiting_for_review:
+                print(f"{error}. Waiting before claiming work.", file=sys.stderr)
+            waiting_for_review = True
+            time.sleep(5)
+            continue
+        waiting_for_review = False
         if resume_stop:
             stop_supervisor.checkout(workspace)
         state = Path(tempfile.mkdtemp(prefix="claim-", dir=directory))

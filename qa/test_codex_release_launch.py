@@ -241,6 +241,30 @@ for line in sys.stdin:
                                                   self.scope, self.selection))
         self.assertFalse(self.launch.review_native([str(native)], {**env, "TRUST": "modified"},
                                                    self.scope, self.selection))
+        with self.assertRaises(self.launch.PendingHookReview):
+            self.launch.review_native([str(native)], {**env, "TRUST": "untrusted"},
+                                      self.scope, self.selection, pending_review=True)
+        self.assertFalse(self.launch.review_native([str(native)], {**env, "TRUST": "modified"},
+                                                   self.scope, self.selection, pending_review=True))
+
+    def test_pool_waits_only_for_a_pending_candidate(self):
+        def probe(*_, pending_review=False, **__):
+            if pending_review:
+                raise self.launch.PendingHookReview("fixture alias")
+            return False
+
+        for staged in (True, False):
+            self.selection.pending = staged
+            with self.subTest(staged=staged):
+                error = self.launch.PendingHookReview if staged else ValueError
+                with self.assertRaises(error) as caught:
+                    self.launch.select_launch(
+                        ["codex", "exec", "test"], self.env, self.scope,
+                        registry=self.registry, version=lambda *_: "0.177.4", review=probe,
+                        pool_admission=True,
+                    )
+                self.assertIs(type(caught.exception), error)
+                self.registry.cancel.assert_called_with(self.home, self.reference)
 
     def test_startup_record_is_bound_to_the_reference_and_exact_session(self):
         env = {**self.env, self.launch.REFERENCE: self.reference,
