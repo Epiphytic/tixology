@@ -1,9 +1,11 @@
 """Read slot capacity without modifying the pool or its signing scope."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 
@@ -174,6 +176,167 @@ def reservation_present(slot):
     return True
 
 
+MANAGED_FENCES = (RESERVATION, "detached-reassignment-reservation.json",
+                  "held-provider-supervisor.json", "held-provider-authorization.json",
+                  "supervisor.pid", "supervisor.next.pid", "active.json")
+ADMISSION_FENCES = (".pool-taint", ".pool-drained", ".pool-claiming", ".pool-admitted")
+
+
+def require_absent(directory, names):
+    for name in names:
+        try:
+            (directory / name).lstat()
+        except FileNotFoundError:
+            continue
+        raise ValueError("conflicting managed slot evidence")
+
+
+def directory_stamp(path, *, private=False):
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & (0o077 if private else 0o022)):
+        raise ValueError("unprotected managed slot directory")
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns
+
+
+def managed_wait(slot):
+    # Admission modifies the loop directory even when the marker is removed
+    # after an empty claim response. Check the empty attempt directory too.
+    loop = slot / "loop"
+    slot_stamp = directory_stamp(slot)
+    loop_stamp = directory_stamp(loop, private=True)
+    require_absent(slot, MANAGED_FENCES)
+    require_absent(loop, ADMISSION_FENCES)
+    attempts = list(loop.glob("claim-*"))
+    if len(attempts) != 1:
+        raise ValueError("no unique managed claim attempt")
+    attempt, = attempts
+    attempt_stamp = directory_stamp(attempt, private=True)
+    if any(attempt.iterdir()):
+        raise ValueError("managed claim attempt has activity")
+    return slot_stamp, loop_stamp, attempt, attempt_stamp
+
+
+def managed_process(slot, guardian, identity):
+    from native_pool import DEV, private_json, process_arguments, process_checkout, process_info
+
+    owner = identity["public_key"]
+    if not re.fullmatch(r"[a-f0-9]{64}", owner):
+        raise ValueError("invalid enrolled signer")
+    _, env = guardian.runtime(identity)
+    base = next((Path(env[key]) for key in ("XDG_STATE_HOME", "XDG_CONFIG_HOME")
+                 if key in env and Path(env[key]).is_absolute()), None)
+    if base is None:
+        base = Path(env["HOME"]) / ".local/state"
+    if not base.is_absolute():
+        raise ValueError("invalid credential inventory directory")
+    namespace = sha256(os.fsencode(env.get("TIXOLOGY_KEYCHAIN", ""))).hexdigest()
+    inventory = private_json(base / "tixology" / "credentials" / (namespace + ".json"))
+    workers = [(profile, worker) for profile, worker in inventory["workers"].items()
+               if worker["public_key"] == owner]
+    if len(workers) != 1:
+        raise ValueError("no unique managed enrollment")
+    profile, worker = workers[0]
+    if (worker["origin"], worker["project"]) != DEV or any(
+        lease["owner"] == owner for lease in inventory["leases"].values()
+    ):
+        raise ValueError("managed credential scope or lease differs")
+    selector, value = guardian.scoped_selector(identity)
+    if (selector, value) != ("--identity-file", identity["pointer"]) or profile != identity["profile"]:
+        raise ValueError("managed identity selector differs")
+    selectors = {"--identity-file": "TIXOLOGY_IDENTITY_FILE", "--profile": "TIXOLOGY_PROFILE"}
+    identity_env = selectors[selector]
+    required = {"TIXOLOGY_ORIGIN": DEV[0], "TIXOLOGY_PROJECT": DEV[1], identity_env: value,
+                "TIXOLOGY_SESSION_INVENTORY": namespace, "TIXOLOGY_POOL_LOOP": str(slot / "loop")}
+    generation_key = "TIXOLOGY_POOL_GENERATION"
+    forbidden = {"TIXOLOGY_TURN_BINDING", "TIXOLOGY_CLAIM_CONTEXT",
+                 "TIXOLOGY_NATIVE_HELD_LAUNCH_FD", *selectors.values()} - {identity_env}
+    matches = []
+    for raw_pid, recorded in worker["processes"].items():
+        if not re.fullmatch(r"[1-9][0-9]*", raw_pid) or int(raw_pid) < 2:
+            raise ValueError("invalid managed process ID")
+        pid = int(raw_pid)
+        stamp = process_start(pid, inventory_stamp=True)
+        if stamp == "":
+            continue
+        if not stamp or not isinstance(recorded, str) or not recorded:
+            raise ValueError("managed process birth unavailable")
+        if stamp != recorded:
+            continue
+        process = process_info(pid)
+        if not process or process["uid"] != os.getuid():
+            raise ValueError("managed process changed")
+        args, raw_env = process_arguments(pid)
+        if len(args) < 4 or Path(args[1]).name != "agent-launch.py" or args[2] != "--supervised-loop":
+            continue
+        options = args[3:args.index("--", 3)]
+        for flag, expected in (("--loop", str(slot / "loop")), ("--expected-signer", owner)):
+            if options.count(flag) != 1 or options[options.index(flag) + 1:][:1] != [expected]:
+                raise ValueError("managed launcher differs")
+        if (process["group"] != pid or process_checkout(pid) != slot / "work"
+                or {"--recover-review-handoff", "--reconcile-stop"} & set(options)):
+            raise ValueError("managed launcher scope differs")
+        actual = {}
+        for field in raw_env:
+            name, delimiter, value = field.partition(b"=")
+            key = os.fsdecode(name)
+            if delimiter and (key in required or key == generation_key or key in forbidden):
+                if key in actual or key in forbidden:
+                    raise ValueError("ambiguous or bound managed process")
+                actual[key] = os.fsdecode(value)
+        if any(actual.get(key) != expected for key, expected in required.items()):
+            raise ValueError("managed process scope differs")
+        generation = actual[generation_key]
+        if not re.fullmatch(r"[a-f0-9]{32}:[a-f0-9]{64}", generation):
+            raise ValueError("invalid managed generation")
+        if process_info(pid) != process:
+            raise ValueError("managed process changed during inspection")
+        matches.append((process, stamp, generation))
+    if len(matches) != 1:
+        raise ValueError("no unique managed waiting process")
+    return profile, matches[0]
+
+
+def managed_identity(slot):
+    from native_pool import private_json
+
+    require_absent(slot, ("guardian-identity-selection.json", "guardian-runtime.json"))
+    if any(slot.glob("identity-*.json")):
+        raise ValueError("ambiguous managed enrollment")
+    pointer = slot / "identity.json"
+    identity = private_json(pointer)
+    if (set(identity) != {"profile", "public_key"} or not isinstance(identity["profile"], str)
+            or not identity["profile"] or private_json(slot / "receipt.json")["identity"] != identity):
+        raise ValueError("managed enrollment differs")
+    # The guardian's detached selector passes the exact pointer to the CLI.
+    return dict(identity, pointer=str(pointer), detached=True)
+
+
+def observe_managed_slot(slot, guardian, read_ready, clock):
+    def local():
+        waiting = managed_wait(slot)
+        identity = managed_identity(slot)
+        process = managed_process(slot, guardian, identity)
+        if managed_wait(slot) != waiting:
+            raise ValueError("managed admission changed during inspection")
+        return dict(identity), process, waiting
+
+    try:
+        started = clock()
+        before = local()
+        identity = before[0]
+        owner = identity["public_key"]
+        if guardian.signed_command(identity, "pubkey") != owner:
+            return {"state": "unknown"}
+        ready = sorted(read_ready(identity, started + SAMPLE_MAX_AGE))
+        if guardian.signed_command(identity, "pubkey") == owner and local() == before:
+            if 0 <= clock() - started <= SAMPLE_MAX_AGE:
+                return {"state": "idle", "sampled_at": started, "ready": ready}
+    except OBSERVATION_ERRORS + (AttributeError, UnicodeError):
+        pass
+    return {"state": "unknown"}
+
+
 def observe_slots(pool, guardian, candidates, clock=time.time, *, reservations_only=False, numbers=None):
     reserved_unknown = {"state": "unknown", "coordinator_reserved": True}
 
@@ -226,7 +389,14 @@ def observe_slots(pool, guardian, candidates, clock=time.time, *, reservations_o
                 candidates, deadline, clock,
             )
 
-        row = observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
+        try:
+            (slot / "supervisor.pid").lstat()
+        except FileNotFoundError:
+            row = observe_managed_slot(slot, guardian, ready, clock)
+        except OSError:
+            row = {"state": "unknown"}
+        else:
+            row = observe_slot(local, guardian.signed_status, settled, clock, read_ready=ready)
         return reserved_unknown if reservation_present(slot) else row
 
     rows = {}

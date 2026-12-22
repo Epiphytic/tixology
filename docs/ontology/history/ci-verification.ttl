@@ -1110,7 +1110,9 @@ tx:history tx:includes tx:localScheduledArchiveChange .
 
 tx:localScheduledArchiveChange a tx:PullRequest ;
     rdfs:label "test(archive): qualify bounded encrypted batches and recovery on local R2" ;
-    tx:number 626 ; tx:state "open" ;
+    tx:number 626 ; tx:state "merged" ;
+    tx:mergeCommit commit:17a7984b584f7b7fac1c4ec920748864de7b3801 ;
+    tx:mergedAt "2026-12-22T00:07:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/626> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:offlineColdArchiveChange ;
