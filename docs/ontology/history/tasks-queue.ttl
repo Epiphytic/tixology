@@ -1410,3 +1410,18 @@ tx:findingAliasChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/crates/cli/src/ux_cli_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/crates/cli/tests/finding_capture.rs>,
         <https://github.com/Epiphytic/tixology/blob/33efed72258def1ff63e316b0633809d6f1550b7/docs/workflow/add-finding.md> .
+
+tx:history tx:includes tx:scopedWorkerProvisionHelpChange .
+
+tx:scopedWorkerProvisionHelpChange a tx:PullRequest ;
+    rdfs:label "fix(cli): make scoped worker provisioning discoverable" ;
+    tx:number 658 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/658> ;
+    tx:workItem "pool-provision-help" ;
+    tx:follows tx:phaseRelease1491 ;
+    tx:affects tx:cliRoleHelp, tx:subagentProvisioning, tx:handoff, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Expose provision as an alias of new under subagent and subagents. Document how to save and reuse the generated operation ID for a retry. Explain when --identity-out replaces an existing file. Reconcile the merge of PR 657 and publication of v1.49.1." ;
+    tx:verification "Both parser and help regressions failed before the fix and passed afterward. The tests check all four command forms, alias visibility, retry instructions and public signer reference replacement. The CLI suite passed 352 tests with 21 ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f9eeb52b28b11713cdd2a50e964cfc582ab88c67/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f9eeb52b28b11713cdd2a50e964cfc582ab88c67/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f9eeb52b28b11713cdd2a50e964cfc582ab88c67/crates/cli/README.md> .
