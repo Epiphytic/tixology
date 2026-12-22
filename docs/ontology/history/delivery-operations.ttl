@@ -4659,7 +4659,13 @@ tx:history tx:includes tx:phaseRelease1490AfterConformanceFixes .
 
 tx:phaseRelease1490AfterConformanceFixes a tx:PullRequest ;
     rdfs:label "chore(release): complete verified phase v1.49.0" ;
-    tx:number 655 ; tx:state "open" ;
+    tx:number 655 ; tx:state "merged" ;
+    tx:mergeCommit commit:caadeab4efc962aa2f03152763911b075508bcc8 ;
+    tx:mergedAt "2026-12-22T06:21:44Z"^^xsd:dateTime ;
+    tx:verification "Release run 50989497971 succeeded at the merge commit. GitHub published v1.49.0 at 2026-12-22T08:32:33Z with four attested CLI binaries and the agent-turn bundle. The tag resolves to the merge commit." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50989497971>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50989497971/job/157488354848>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.49.0> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/655> ;
     tx:follows tx:phaseRelease1490AfterQualityFix, tx:archiveNativeSelectionChange, tx:findingAliasChange,
         tx:recoveryFixtureIsolationChange, tx:memoryCheckpointScanChange ;

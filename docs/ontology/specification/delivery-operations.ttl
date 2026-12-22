@@ -293,6 +293,8 @@ tx:standaloneMacSigning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:cliReleasePublication a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50989497971> ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.49.0> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50889875692> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.48.0> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50797121760> ;
@@ -1235,6 +1237,8 @@ tx:codexStablePluginStaging a tx:Capability ;
 
 
 tx:codexManagedReleaseRetention a tx:Capability ;
+    rdfs:comment "For shell launches following the active release, keep the current symlink in the launcher path under CODEX_HOME/tixology-releases/current/integrations/agent-turn. Keep active hook registrations on their verified release paths." ;
+    rdfs:seeAlso tx:managedPoolUpdate, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> ;
     rdfs:comment "Under the staging lock, mirror verified activation and rollback with an atomic relative symlink at CODEX_HOME/tixology-releases/current. Staging alone leaves it unchanged. Remove the managed link when no release remains active. Preserve unrelated files and links. A failed refresh leaves the registry authoritative. The repair-current command revalidates the active release before rebuilding the mirror. Collection removes only recognized temporary release links." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_registry.py> ;

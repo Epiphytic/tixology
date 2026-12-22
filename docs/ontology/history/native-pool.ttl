@@ -3664,3 +3664,20 @@ tx:separateMarkerInspectionFromAdmission a tx:Decision ;
     rdfs:comment "Operators can inspect a slot even when signing is unavailable. Concurrent changes make the snapshot insufficient to decide lease ownership. Preserve markers and bindings until signed reconciliation." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/integrations/agent-turn/scripts/pool_rollout.py>,
         <https://github.com/Epiphytic/tixology/blob/e7c03a65f65b8660610dec1af6b9a837460e6381/integrations/agent-turn/README.md#pool-updates> .
+
+tx:history tx:includes tx:poolBytecodeChange .
+
+tx:poolBytecodeChange a tx:PullRequest ;
+    rdfs:label "fix(agents): keep worker bytecode out of verified plugin releases" ;
+    tx:number 656 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/656> ;
+    tx:workItem "finding-a9d6803e2c56b36b962526c567d1d44846d0e849647d83c44947ee4bbbc288b0" ;
+    tx:follows tx:phaseRelease1490AfterConformanceFixes, tx:managedSupervisorSignerChange, tx:codexCurrentReleaseChange ;
+    tx:affects tx:supervisedWorkerLoop, tx:managedPoolUpdate, tx:codexManagedReleaseRetention, tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Agent-turn 0.34.6 suppresses bytecode before launcher and rollout imports. Pass the setting through the broker because child interpreters do not inherit the parent Python -B flag. Document shell launches through current and separate worker provisioning from the pool signing session. Record PR 655 and publication of v1.49.0." ;
+    tx:verification "Before the fix both standalone commands created bytecode and the broker and manifest version checks failed. Afterward all 20 pool rollout, seven assignment telemetry and six inventory lock tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/integrations/agent-turn/scripts/pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/qa/test_pool_rollout.py>,
+        <https://github.com/Epiphytic/tixology/blob/bfe15bae54c4b2b037680567f409af753af9c12b/qa/test_assignment_telemetry.py> .
