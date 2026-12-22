@@ -1359,6 +1359,7 @@ tx:credentialCleanupAudit a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/secret-service.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
