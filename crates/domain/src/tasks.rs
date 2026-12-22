@@ -49,10 +49,21 @@ pub(super) use detached_review_gate;
 
 macro_rules! graph_task_dependency_gate {
     () => {
-        "NOT EXISTS (
-          SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
-          WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL
-        )"
+        crate::tasks::graph_task_dependency_gate!(
+            "AND NOT EXISTS (SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id=e.to_id)"
+        )
+    };
+    (strict) => {
+        crate::tasks::graph_task_dependency_gate!("")
+    };
+    ($retirement:literal) => {
+        concat!(
+            "NOT EXISTS (
+             SELECT 1 FROM edges e LEFT JOIN task_state dependency ON dependency.task_id = e.to_id
+             WHERE e.from_id = n.id AND e.kind = 'depends_on' AND dependency.completed_at IS NULL ",
+            $retirement,
+            ")"
+        )
     };
 }
 pub(super) use graph_task_dependency_gate;
@@ -67,9 +78,9 @@ macro_rules! human_condition_gate {
 pub(super) use human_condition_gate;
 
 macro_rules! task_dependency_gate {
-    () => {
+    ($($mode:ident)?) => {
         concat!(
-            crate::tasks::graph_task_dependency_gate!(),
+            crate::tasks::graph_task_dependency_gate!($($mode)?),
             " AND ",
             crate::tasks::human_condition_gate!()
         )

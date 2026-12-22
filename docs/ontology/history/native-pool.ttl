@@ -3606,3 +3606,29 @@ tx:retainSignerThroughSupervisor a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/crates/cli/src/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/df0595456eaeb5d214d98174b8d51f8b652844d8/integrations/agent-turn/scripts/pool_rollout.py> .
+
+tx:history tx:includes tx:retainedReviewDispositionChange .
+
+tx:retainedReviewDispositionChange a tx:PullRequest ;
+    rdfs:label "feat(review): resume held reviews and retire superseded artifacts" ;
+    tx:number 644 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/644> ;
+    tx:workItem "retained-review-disposition" ;
+    tx:follows tx:retainedReviewClaimsEvidenceChange, tx:taskResolutionHistoryChange ;
+    tx:affects tx:ordinaryDetachedWorkerHandoff, tx:retainedReviewDisposition, tx:taskResolutionHistory, tx:phaseAcceptanceGates, tx:workflowPhaseIntake, tx:workflowStagedSuggestionSelection, tx:claimExecutionBrief, tx:scopedGraphDependencies, tx:queue, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Add CLI hold recovery and independently authorized retirement with receipt readback. Migration 0144 tracks replacement authority for ordinary dependencies. Preserve successful integration requirements and direct completion requirements for workflow phase evidence and staged follow-up intake. Reconcile PR 643." ;
+    tx:verification "Signed native SQLite and local workerd tests covered hold recovery, replay, replacement authority loss and Git-only retirement. The domain suite passed 118 with four ignored, including a strict workflow phase regression. The targeted staged intake test with workflow-role-preview passed. Six CLI tests, 16 schema replay checks and Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/proposals/staged_follow_up/intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/qa/detached_review_disposition.py>,
+        <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/cli/src/detached_review_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/workflow_events.rs> .
+
+tx:honorBoundRetainedReplacement a tx:Decision ;
+    rdfs:label "Allow an independently bound replacement completion for ordinary prerequisites" ;
+    tx:recordedIn tx:retainedReviewDispositionChange ;
+    tx:supersedes tx:requireOriginalCompletionAfterUnsuccessfulResolution ;
+    tx:affects tx:retainedReviewDisposition, tx:taskResolutionHistory, tx:phaseAcceptanceGates ;
+    rdfs:comment "Narrow the prior rule only for ordinary dependencies on a retired review with a current, exact ticket completion. Keep generic resolution links and Git-only evidence insufficient. Preserve the original acceptance record and require separate proof for successful integration and workflow gates." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/migrations/0144_retained_review_disposition.sql>,
+        <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/task_detached_review/disposition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/29a78e3e3b23d9a9fad689f8b7b3f85306f81934/crates/domain/src/tasks.rs> .
