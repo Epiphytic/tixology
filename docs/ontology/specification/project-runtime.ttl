@@ -1180,6 +1180,8 @@ tx:staticHostQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#recorded-dev-run> .
 
 tx:ticketArchivePreview a tx:Capability ;
+    rdfs:comment "Use the same host selection for signed policy, retry, compaction approval and foreground access checks in native and Worker conformance." ;
+    rdfs:seeAlso tx:verification ;
     rdfs:comment "With known access coverage ending after completion, the default preview excludes the ticket exactly eight hours after coverage ends. One second later it can become a candidate while tickets with unknown access remain excluded." ;
     rdfs:comment "Preview approval alone grants no eviction permission. A new preview generation invalidates the separate compaction approval." ;
     rdfs:seeAlso tx:ticketArchiveCompaction ;
@@ -1219,6 +1221,7 @@ tx:ticketArchiveObjects a tx:Capability ;
 
 
 tx:ticketArchiveAccess a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> ;

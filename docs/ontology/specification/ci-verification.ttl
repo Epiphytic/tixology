@@ -318,6 +318,10 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
+    rdfs:comment "Run signed ticket archive policy and access checks on both conformance hosts. Require exactly one host selection. Bare --native selects the default SQLite server, --native PATH selects a specific executable and --worker selects local workerd." ;
+    rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveAccess ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_access.py> ;
     rdfs:seeAlso tx:scheduledArchiveQualification ;
     rdfs:seeAlso tx:offlineColdArchiveQualification ;
     rdfs:comment "Run the signed managed command fixture once in each native and Worker conformance target against SQLite and local workerd respectively. The fixture builds the Tix CLI, command client and signing test harness from the checkout." ;

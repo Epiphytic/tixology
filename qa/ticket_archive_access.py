@@ -94,7 +94,9 @@ def exercise(host, signer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--native", nargs="?", type=Path)
+    # Older argparse compares the parsed value to the default to detect presence.
+    # Bare --native must pass None to native() while still selecting the group.
+    group.add_argument("--native", nargs="?", type=Path, default=argparse.SUPPRESS)
     group.add_argument("--worker", action="store_true")
     parser.add_argument("--signer", type=Path)
     args = parser.parse_args()
