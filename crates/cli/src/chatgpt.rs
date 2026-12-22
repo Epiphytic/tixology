@@ -654,7 +654,9 @@ fn run_turn(label: &str, executable: &Path, home: &Path, model: &str) -> Output<
     }
     let output = session
         .chatgpt_output()
-        .ok_or_else(|| failure("ChatGPT plan returned no verified turn output"))?;
+        .ok_or_else(|| failure("ChatGPT plan returned no verified turn output"))?
+        .to_owned();
+    session.drain().map_err(failure)?;
     println!("{output}");
     Ok(())
 }
