@@ -18,6 +18,7 @@ use tixology_identity::{CredentialMechanism, FederatedEvidence, JwtConfig, verif
 use wasm_bindgen::prelude::*;
 use worker::*;
 
+mod archive;
 mod deployment;
 mod federation;
 mod mirror;
@@ -417,6 +418,8 @@ pub struct Project {
     remote_trust: federation::RemoteTrust,
     #[cfg(feature = "storage-probe")]
     watch_instance: f64,
+    #[cfg(feature = "storage-probe")]
+    archive_fixture_pending: Cell<bool>,
 }
 
 impl DurableObject for Project {
@@ -434,6 +437,8 @@ impl DurableObject for Project {
             remote_trust: federation::RemoteTrust::default(),
             #[cfg(feature = "storage-probe")]
             watch_instance: js_sys::Math::random(),
+            #[cfg(feature = "storage-probe")]
+            archive_fixture_pending: Cell::new(false),
         }
     }
 
@@ -458,7 +463,7 @@ impl DurableObject for Project {
         } else {
             request.json().await?
         };
-        let _order = self.transaction_order.lock().await;
+        let mut order = self.transaction_order.lock().await;
         let now = unix_seconds();
         if now > input.valid_until
             || input
@@ -523,9 +528,21 @@ impl DurableObject for Project {
             return probe::run(&self.storage, &sql);
         }
         #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "GET" && input.route == "/_archive-fixture-pending" {
+            return Response::from_json(&self.archive_fixture_pending.get());
+        }
+        #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "POST" && input.route == "/_archive-projection-probe" {
             let bucket = self.env.bucket("ARCHIVE_PROJECTION_FIXTURE")?;
-            return probe::archive_projection(&self.storage, &sql, &bucket).await;
+            return probe::archive_projection(
+                &self.storage,
+                &sql,
+                &self.env,
+                &bucket,
+                &input.project,
+                &input.body,
+            )
+            .await;
         }
         #[cfg(feature = "storage-probe")]
         let fail_alarm = input.fail_alarm;
@@ -533,7 +550,7 @@ impl DurableObject for Project {
         if input.probe && input.method == "GET" && input.route == "/_watch-instance" {
             return Response::from_json(&self.watch_instance);
         }
-        let (snapshot, mut projection_events) = self.persist_authority(snapshot).await?;
+        let (mut snapshot, mut projection_events) = self.persist_authority(snapshot).await?;
         if matches!(snapshot, AuthoritySnapshot::Pending) {
             return error_response("deployment authority synchronization pending", 503);
         }
@@ -553,6 +570,49 @@ impl DurableObject for Project {
             self.publish(&projection_events).await;
             return self.subscribe_relay(input, &sql, &snapshot);
         }
+        let mut recovered_archive = None;
+        if input.method == "GET" && input.route.starts_with("/nodes/") {
+            let now = unix_seconds();
+            let pointer = snapshot.reconcile(&Sqlite(&sql), now).and_then(|()| {
+                tixology_domain::ticket_archive_document::archive_detail_pointer(
+                    &Sqlite(&sql),
+                    &input.to_domain(now),
+                    &input.project,
+                    input.evidence.as_ref(),
+                    input.credential_expires_at,
+                )
+            });
+            let pointer = match pointer {
+                Ok(pointer) => pointer,
+                Err(failure) => return failure_response(failure),
+            };
+            if let Some(pointer) = pointer {
+                if !projection_events.is_empty() {
+                    self.publish(&projection_events).await;
+                    projection_events.clear();
+                }
+                // No project order guard or SQL transaction is held across R2.
+                drop(order);
+                let original = archive::read(&self.env, &input.project, &pointer).await;
+                #[cfg(feature = "storage-probe")]
+                if input.probe
+                    && tixology::is_foreground_node_detail(&input.method, &input.route)
+                    && self.env.var("TIXOLOGY_ARCHIVE_FIXTURE_DELAY").is_ok()
+                {
+                    self.archive_fixture_pending.set(true);
+                    worker::Delay::from(std::time::Duration::from_millis(500)).await;
+                    self.archive_fixture_pending.set(false);
+                }
+                order = self.transaction_order.lock().await;
+                let fresh = match self.current_deployment(&sql, &input.project).await {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => return error.response(),
+                };
+                (snapshot, projection_events) = self.persist_authority(fresh).await?;
+                recovered_archive = Some((pointer, original));
+            }
+        }
+        let _order = order;
         let project = input.project.clone();
         let project_url = input.project_url.clone();
         let credential_expires_at = input.credential_expires_at;
@@ -586,6 +646,18 @@ impl DurableObject for Project {
                 }
                 let db = Sqlite(&sql);
                 let reply = match snapshot.reconcile(&db, input.now).and_then(|()| {
+                    if let Some((pointer, original)) = &recovered_archive {
+                        return tixology_domain::ticket_archive_document::finish_archive_detail(
+                            &db,
+                            &input,
+                            &project,
+                            evidence.as_ref(),
+                            mechanism.audit_name(),
+                            credential_expires_at,
+                            pointer,
+                            original.as_deref(),
+                        );
+                    }
                     dispatch_authenticated_project(
                         &db,
                         &input,
@@ -628,6 +700,11 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
+                if recovered_archive.is_some() {
+                    response
+                        .headers()
+                        .set("Cache-Control", "private, no-store")?;
+                }
                 let events = if project_write {
                     drain_watch_events(&db).map_err(database_error)?
                 } else {

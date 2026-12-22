@@ -94,19 +94,31 @@ pub fn run(storage: &Storage, sql: &SqlStorage) -> Result<Response> {
 pub async fn archive_projection(
     storage: &Storage,
     sql: &SqlStorage,
+    env: &Env,
     bucket: &Bucket,
+    project: &str,
+    body: &[u8],
 ) -> Result<Response> {
     use tixology_domain::ticket_archive_document::{
         ColdTicketDocument, projection_fixture_document, qualify_projection, qualify_recovery,
-        ticket_document_digest,
+        restore_ticket_document, ticket_document_digest,
     };
     use tixology_ticket_archive::{ArchiveKeys, ArchiveRecord, r2::ArchiveBucket};
 
     let storage_error = |error| Error::from(format!("archive projection R2 fixture: {error:?}"));
+    let mode: serde_json::Value = serde_json::from_slice(body)?;
+    let additional_bucket;
+    let bucket = if mode["mode"].is_string() {
+        additional_bucket = env.bucket(super::archive::BUCKET)?;
+        &additional_bucket
+    } else {
+        bucket
+    };
     let original = projection_fixture_document();
-    let record = ArchiveRecord::new("fixture", "projection-example", 3, original.as_bytes())
+    let record = ArchiveRecord::new(project, "projection-example", 3, original.as_bytes())
         .map_err(storage_error)?;
-    let keys = ArchiveKeys::new(1, [31; 32], [51; 32]).map_err(storage_error)?;
+    let version = if mode["mode"] == "unkeyed" { 2 } else { 1 };
+    let keys = ArchiveKeys::new(version, [31; 32], [51; 32]).map_err(storage_error)?;
     let adapter = ArchiveBucket::new(bucket, &keys);
     let verified = adapter
         .put_verified(&record, original.as_bytes())
@@ -121,6 +133,14 @@ pub async fn archive_projection(
         key_version: reference.key_version,
         original_digest: ticket_document_digest(&original),
     };
+    if mode["mode"] == "restore" {
+        transaction_sync(storage, || {
+            restore_ticket_document(&crate::Sqlite(sql), &cold, &original)
+                .map_err(crate::database_error)?;
+            Ok(())
+        })?;
+        return Response::from_json(&serde_json::json!({"restored": true}));
+    }
     let fixture =
         || qualify_projection(&crate::Sqlite(sql), &original, &cold).map_err(crate::database_error);
     let rollback = transaction_sync(storage, || {
@@ -141,6 +161,12 @@ pub async fn archive_projection(
         projection.replace(Some(fixture()?));
         Ok(())
     })?;
+    if matches!(mode["mode"].as_str(), Some("keep" | "corrupt" | "unkeyed")) {
+        if mode["mode"] == "corrupt" {
+            bucket.put(&reference.key, vec![0u8; 80]).execute().await?;
+        }
+        return Response::from_json(&serde_json::json!({"original": original}));
+    }
     let recovered = adapter
         .read(&record, reference)
         .await
