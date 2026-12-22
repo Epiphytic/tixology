@@ -1017,6 +1017,7 @@ tx:managedClaimAdmissionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
 
 tx:retainedReviewDisposition a tx:Capability ;
+    rdfs:comment "Help for retire-authorize and retire lists the shared binding fields and the two mutually exclusive replacements. Use the same binding for both commands. For Git evidence run both in the repository containing the replacement commit. Dependency effects begin at retirement and the graph guard can reject newly infeasible work." ;
     rdfs:label "Resume held reviews and retire accepted artifacts with an exact replacement" ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
     rdfs:seeAlso tx:taskResolutionHistory, tx:phaseAcceptanceGates, tx:claimExecutionBrief, tx:scopedGraphDependencies, tx:migrations,
