@@ -6,6 +6,9 @@ explicit parent with `--parent ID`. An unbound command requires an
 explicit parent. The service checks access to both the parent and the
 source tix.
 
+`tix finding` and `tix report` are aliases for `tix add`. Run
+`tix finding --help` to see all options without creating a ticket.
+
 ```sh
 tix add "Invalid input reaches the parser" --kind bug --priority 20
 tix add "Trace the duplicate event" --parent build-7 --description "Observed after reconnect"
