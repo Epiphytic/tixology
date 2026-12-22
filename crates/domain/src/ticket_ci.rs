@@ -1,4 +1,5 @@
 mod dispatch;
+pub mod receipt;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,6 +27,23 @@ struct Plan {
     checks: Vec<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     optional_checks: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    review_accounts: BTreeMap<String, ReviewAccounts>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewAccounts {
+    author: String,
+    reviewer: String,
+}
+
+impl ReviewAccounts {
+    fn valid(&self) -> bool {
+        identifier(&self.author)
+            && identifier(&self.reviewer)
+            && !self.author.eq_ignore_ascii_case(&self.reviewer)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -215,6 +233,12 @@ impl Operation<'_> {
             || !hex(&plan.execution_sha256, 64)
             || !unique_ids(plan.checks.iter().map(Check::id))
             || !plan.checks.iter().all(Check::valid)
+            || !plan.review_accounts.iter().all(|(id, accounts)| {
+                accounts.valid()
+                    && plan.checks.iter().any(
+                        |check| matches!(check, Check::PrReview { check_id, .. } if check_id == id),
+                    )
+            })
             || (!plan.optional_checks.is_empty()
                 && (!unique_ids(plan.optional_checks.iter().map(String::as_str))
                     || !plan

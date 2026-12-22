@@ -38,6 +38,7 @@ mod imports;
 mod knowledge_memory;
 mod ticket_ci;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
+pub use ticket_ci::receipt as ticket_ci_receipt;
 mod knowledge_policy;
 mod managed_commands;
 mod managed_status;
@@ -401,6 +402,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "POST" && route == "ci/receipts" {
+        return ticket_ci_receipt::MAX_BODY_BYTES;
+    }
     if method == "POST" && route.starts_with("archive/restore/") {
         return ticket_archive_restore::MAX_BODY_BYTES;
     }
@@ -621,6 +625,9 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if ticket_ci_receipt::is_route(&req.method, &req.route) {
+        return ticket_ci_receipt::without_storage(operation);
+    }
     if ticket_archive_restore::is_route(&req.method, &req.route) {
         return ticket_archive_restore::restore_without_storage(
             operation.db,
