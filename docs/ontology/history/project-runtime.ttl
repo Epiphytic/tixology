@@ -1533,3 +1533,27 @@ tx:recheckAuthorityAfterArchiveFetch a tx:Decision ;
     rdfs:comment "Allow concurrent project operations during object retrieval. A restore or revocation can invalidate the earlier read, so check again before reporting storage failures, rendering the document or extending coverage." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/crates/worker/src/archive.rs> .
+
+tx:history tx:includes tx:ticketArchiveExactConsumersChange .
+
+tx:ticketArchiveExactConsumersChange a tx:PullRequest ;
+    rdfs:label "fix(archive): guard exact document consumers against incomplete ticket data" ;
+    tx:number 636 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/636> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveDetailChange ;
+    tx:affects tx:ticketArchiveProjection, tx:ticketArchiveExactConsumers, tx:graphSelection, tx:serialization, tx:reviewedProposals, tx:claimExecutionBrief, tx:claimedTicketRevisions, tx:tasks, tx:repositoryOntologies ;
+    rdfs:comment "Check for cold references after authorization and before using a live ticket as a complete document. Keep scoped exports independent of unrelated archived tickets and preserve pending proposals across recovery." ;
+    tx:verification "Native domain tests passed 111 with four ignored. A separate SQLite profile of 100 passes over 512 IDs took 42.5 ms for hot IDs and 42.0 ms with a final-batch cold hit. Integrated local workerd R2 checks projected 6,524 bytes to 300 and exercised export and review guards. Three ordinary hydrated reads had a median of 7.3 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/crates/domain/src/archive_consumers.rs>,
+        <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/docs/ticket-archive-exact-consumers.md>,
+        <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/qa/ticket_archive_projection.py> .
+
+tx:deferIncompleteTicketReviews a tx:Decision ;
+    rdfs:label "Keep ticket edit approvals pending while the original is unavailable" ;
+    tx:recordedIn tx:ticketArchiveExactConsumersChange ;
+    tx:affects tx:ticketArchiveExactConsumers, tx:reviewedProposals ;
+    rdfs:comment "A generated excerpt cannot supply a reliable before image. Use a temporary failure so reviewers can retry the same proposal after the original is restored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/859834df3298fdf7b30ef3952741916200fc5982/crates/domain/src/archive_consumers.rs> .
