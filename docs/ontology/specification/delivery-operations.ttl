@@ -293,7 +293,6 @@ tx:standaloneMacSigning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:cliReleasePublication a tx:Capability ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50959830444> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50889875692> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.48.0> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50797121760> ;
@@ -909,6 +908,7 @@ tx:cliWorkflowStatus a tx:Capability ;
 
 tx:release a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50959604107> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50959830444> ;
     rdfs:label "Release tooling and operations" ;
     rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. An operator starts a release at the end of a build phase. Install make before testing version selection in the Ubuntu container. After the labeled release PR merges into main, the checks must pass before the fleet builds four attested CLI binaries. With release signing enabled, GitHub attests the signed macOS binaries. An operator can also sign a local copy after the installer verifies the download. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Selected ordinary pull requests run one targeted smoke job. A release PR receives a separate notes preview. Successful preparation establishes the candidate version and notes. Publication still requires the merge and release checks. Recover interrupted publication from the original run and preserve completed uploads. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
     rdfs:seeAlso tx:privateRunnerFleetRecovery,
