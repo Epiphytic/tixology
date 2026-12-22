@@ -4675,3 +4675,17 @@ tx:phaseRelease1490AfterConformanceFixes a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50985445019>,
         <https://github.com/Epiphytic/tixology/blob/2b0a6134ae321d096a665018cb8a1f4192b476ca/releases/v1.49.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.48.1...a3503da386309f723d41894654d8b1694a7b895f> .
+
+tx:history tx:includes tx:phaseRelease1491 .
+
+tx:phaseRelease1491 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.49.1" ;
+    tx:number 657 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/657> ;
+    tx:follows tx:phaseRelease1490AfterConformanceFixes, tx:poolBytecodeChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.49.1 patch candidate for agent-turn 0.34.6 to keep worker bytecode out of verified releases. Record the merge of PR 656, the only change since v1.49.0." ;
+    tx:verification "Preparation run 51014641035 succeeded at b92a0763. At e63aa086 phase.validate selected v1.49.1 and PR 657 and verified all 307 bytes of the generated notes. All six phase tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51014641035>,
+        <https://github.com/Epiphytic/tixology/blob/e63aa086ab53aa29f6d20bd4c90dc0c6ae711af8/releases/v1.49.1.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.49.0...b92a076338b3b3d5d0060f6a95319c4eb3d1a396> .

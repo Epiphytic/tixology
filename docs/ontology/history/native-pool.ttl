@@ -3669,7 +3669,9 @@ tx:history tx:includes tx:poolBytecodeChange .
 
 tx:poolBytecodeChange a tx:PullRequest ;
     rdfs:label "fix(agents): keep worker bytecode out of verified plugin releases" ;
-    tx:number 656 ; tx:state "open" ;
+    tx:number 656 ; tx:state "merged" ;
+    tx:mergeCommit commit:b92a076338b3b3d5d0060f6a95319c4eb3d1a396 ;
+    tx:mergedAt "2026-12-22T08:48:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/656> ;
     tx:workItem "finding-a9d6803e2c56b36b962526c567d1d44846d0e849647d83c44947ee4bbbc288b0" ;
     tx:follows tx:phaseRelease1490AfterConformanceFixes, tx:managedSupervisorSignerChange, tx:codexCurrentReleaseChange ;

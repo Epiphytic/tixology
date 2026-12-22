@@ -339,6 +339,8 @@ tx:cliReleasePublication a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.48.1.md>,
         tx:phaseRelease1490, tx:phaseRelease1490AfterQualityFix, tx:phaseRelease1490AfterConformanceFixes,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.49.0.md>,
+        tx:phaseRelease1491,
+        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.49.1.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>, tx:boundHostActivityChange,
         tx:officialWorkflowSourceInventory,
         tx:stackIntegrationEvidenceVerification,
@@ -911,6 +913,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51014641035> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50985445019> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50965262585> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50959604107> ;
