@@ -80,6 +80,19 @@ def exercise(origin, signer):
     assert len(send("GET", attempts)["attempts"]) == 2
     assert send("GET", route)["requests"] == [request, replacement]
     print(f"8 concurrent signed submissions replayed one request in {elapsed:.3f}s", flush=True)
+    maximum = [{"check_id": f"check-{i}", "kind": "command", "version": "1",
+                "argv": ["fixture"]} for i in range(32)]
+    started = monotonic()
+    maximum_plan = send("POST", "/ci/plans", {**plan_input, "checks": maximum})
+    maximum_selection = {**selection, "plan_sha256": maximum_plan["plan_sha256"],
+                         "operation_key": "maximum", "check_ids": [item["check_id"] for item in maximum]}
+    assert len(send("POST", route, maximum_selection)["checks"]) == len(maximum)
+    limit_time = monotonic() - started
+    send("POST", route, {**maximum_selection, "check_ids": maximum_selection["check_ids"] + ["extra"]},
+         expect=400)
+    send("GET", route + "?limit=101", expect=400)
+    assert len(send("GET", route + "?limit=100")["requests"]) == 3
+    print(f"32-check plan approval and submission completed in {limit_time:.3f}s", flush=True)
 
 
 def main():
