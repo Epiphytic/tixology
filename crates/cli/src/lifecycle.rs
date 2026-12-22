@@ -38,9 +38,13 @@ pub(crate) enum Command {
     },
     /// Diagnose the checkout’s public signing binding before starting a signing session
     Binding,
+    /// Register a live process with the worker credential inventory
     Attach {
         #[arg(long)]
         pid: u32,
+        /// Require the active enrolled worker broker and its original supervisor PID
+        #[arg(long)]
+        require_worker: bool,
     },
 }
 
@@ -581,6 +585,27 @@ impl ManagedLeases {
         })
     }
 
+    pub(crate) fn attach_supervisor(&self, pid: u32, expected_start: &str) -> Result<()> {
+        inventory(false, |inv, _| {
+            if !self.matches_worker(inv) {
+                return Err(input_error(
+                    "managed signing profile changed during the session",
+                ));
+            }
+            let stamp = worker_process_identity(pid)?;
+            if stamp != expected_start {
+                return Err(input_error("worker supervisor process identity changed"));
+            }
+            let worker = inv
+                .workers
+                .get_mut(&self.profile)
+                .ok_or_else(|| input_error("managed signing profile inventory is unavailable"))?;
+            worker.processes.insert(pid, stamp);
+            Ok(())
+        })?
+        .ok_or_else(|| input_error("managed signing profile inventory is unavailable"))
+    }
+
     pub(crate) fn save(&self, claim: &str, token: &str, time: i64, expires: i64) -> Result<()> {
         let entry = keystore::lease_entry(&self.origin, &self.project, claim)?;
         inventory(false, |inv, path| {
@@ -697,22 +722,25 @@ pub(crate) fn retire_lease(origin: &str, project: &str, claim: &str) -> Result<(
     Ok(())
 }
 
+pub(crate) fn worker_process_identity(pid: u32) -> Result<String> {
+    let stamp = process_start(pid)?.ok_or_else(|| input_error("worker PID is not running"))?;
+    let uid = std::process::Command::new("/usr/bin/id")
+        .arg("-u")
+        .output()
+        .map_err(failure)?;
+    if !uid.status.success()
+        || stamp.split_whitespace().next()
+            != Some(std::str::from_utf8(&uid.stdout).map_err(failure)?.trim())
+    {
+        return Err(input_error("worker PID must belong to the current user"));
+    }
+    Ok(stamp)
+}
+
 pub(crate) fn attach(profile: Option<&str>, pid: u32) -> Result<()> {
     inventory(false, |inv, _| {
         if let Some(worker) = profile.and_then(|p| inv.workers.get_mut(p)) {
-            let stamp =
-                process_start(pid)?.ok_or_else(|| input_error("worker PID is not running"))?;
-            let uid = std::process::Command::new("/usr/bin/id")
-                .arg("-u")
-                .output()
-                .map_err(failure)?;
-            if !uid.status.success()
-                || stamp.split_whitespace().next()
-                    != Some(std::str::from_utf8(&uid.stdout).map_err(failure)?.trim())
-            {
-                return Err(input_error("worker PID must belong to the current user"));
-            }
-            worker.processes.insert(pid, stamp);
+            worker.processes.insert(pid, worker_process_identity(pid)?);
         }
         Ok(())
     })?;
@@ -745,6 +773,15 @@ pub(crate) fn collect_explicit() -> Result<serde_json::Value> {
         }));
     }
     Ok(serde_json::json!({"removed": collect(true)?}))
+}
+
+#[cfg(test)]
+pub(crate) fn collect_fixture() -> Result<usize> {
+    // Use the real inventory lock and forced sweep with no platform key store.
+    Ok(inventory(false, |inv, _| {
+        Ok(sweep(inv, now()?, |_| Ok(()), |_, _| Ok(())))
+    })?
+    .unwrap_or_default())
 }
 
 pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
