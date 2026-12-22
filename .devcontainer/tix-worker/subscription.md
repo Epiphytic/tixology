@@ -117,3 +117,35 @@ Do not use third-party adapters that extract native session credentials or
 call private subscription endpoints. Store only logical references on tickets.
 The ledger authorizes operations. Provider adapters must perform renewal
 and stop the associated processes on revocation.
+
+## Gate an operator provisioner
+
+For a single allocation, use `pilot --allocate` instead of a separate
+`--preflight` and a manual start. This command supports native Codex only.
+It makes a fresh model request each time. It requires the exact model
+in the CLI diagnostic header and an exact `READY` reply. A CLI format
+change can cause a refusal. The header reports the CLI selection.
+It does not attest to the serving model or the account owner.
+
+Use an operator-controlled directory outside the checkout.
+Set its permissions to 0700. Install a reviewed POSIX shell script in it.
+Use a regular file of at most 64 KiB with permissions 0700.
+Start it with `#!/bin/sh` and a newline.
+Add these fields to the private policy before you run the pilot.
+
+- Set `provisioner` to the absolute physical path of the script.
+- Set `sha256` to its lowercase SHA-256 digest.
+
+Never take the policy or script from a ticket or model response.
+Run the command with the policy lock held by the pilot.
+It rechecks the claim after inference. The reply expires after 15 seconds.
+The shell reads the verified script from a separate file descriptor.
+Commands in the script receive empty standard input.
+The working directory is the script directory. The environment includes
+only HOME, PATH and USER. Use trusted absolute program paths.
+The script runs with local operator permissions. It must enforce the
+approved account, cost limit, automatic deletion deadline and cleanup.
+Do not start background services. The pilot stops the process group
+when the script exits or after 180 seconds. It discards helper output.
+A timeout does not prove that allocation failed. Reconcile provider
+inventory before a retry. The pilot does not delete resources itself.

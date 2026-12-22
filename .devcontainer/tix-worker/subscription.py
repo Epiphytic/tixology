@@ -9,6 +9,7 @@ import pwd
 from pathlib import Path
 import re
 import shlex
+import signal
 import stat
 import subprocess
 import tarfile
@@ -29,20 +30,28 @@ def local(*args, **kwargs):
                           timeout=180, **kwargs).stdout.strip()
 
 
-def infer(model, prompt):
+def infer(model, prompt, *, capture=False):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", model):
         raise ValueError("invalid model")
     with tempfile.TemporaryDirectory() as cwd:
         options = dict(cwd=cwd, env=model_env())
         # The native CLI can write login status on stderr.
-        result = local("codex", "login", "status", **options)
+        try:
+            result = local("codex", "login", "status", **options)
+        except subprocess.CalledProcessError:
+            raise ValueError("login_required") from None
         if result != b"Logged in using ChatGPT":
-            raise ValueError("native ChatGPT login required")
-        return local("codex", "exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
+            raise ValueError("login_required")
+        command = ("codex", "exec", "--ephemeral", "--ignore-user-config", "--no-subagents",
                      "--disable", "shell_tool", "--disable", "unified_exec",
                      "--disable", "hooks", "--disable", "plugins",
                      "--skip-git-repo-check", "--sandbox", "read-only", "--model", model,
-                     "-c", 'forced_login_method="chatgpt"', "-", input=prompt, **options)
+                     "-c", 'forced_login_method="chatgpt"', "-")
+        if capture:
+            result = subprocess.run(command, input=prompt, capture_output=True, timeout=60,
+                                    check=True, **options)
+            return result.stdout.strip(), result.stderr
+        return local(*command, input=prompt, **options)
 
 
 def source(root, name):
@@ -170,6 +179,103 @@ def propose(ticket, model, files, instruction, policy):
     return answer
 
 
+def probe(model):
+    return infer(model, b"Reply exactly READY. No tools.", capture=True)
+
+
+def category(error):
+    diagnostic = (error.stderr or b"").lower()
+    for reason, markers in (
+        ("invalid_key", (b"invalid_api_key",)),
+        ("billing", (b"codex_byok_restricted_by_api_credit_promo", b"insufficient_quota")),
+        ("missing_model", (b"model_not_found", b"model is not supported")),
+        ("login_required", (b"token_expired", b"not logged in", b"refresh_token_expired")),
+        ("rate_limit", (b"rate_limit_exceeded", b"rate limit", b"usage_limit_reached",
+                        b"hit your usage limit")),
+    ):
+        if any(marker in diagnostic for marker in markers):
+            return reason
+    return "unclassified"
+
+
+def public_reason(error):
+    allowed = {"login_required", "timeout", "invalid_key", "billing", "missing_model",
+               "rate_limit", "unclassified", "unexpected_response", "invalid_helper",
+               "stale", "helper_timeout", "helper_failed", "helper_interrupted"}
+    return str(error) if type(error) is ValueError and str(error) in allowed else "admission_failed"
+
+
+def allocate(ticket, model, policy):
+    """Consume a fresh subscription check once, under the CLI's operator policy lock."""
+    check(ticket, model, policy)
+    try:
+        reply, diagnostic = probe(model)
+    except subprocess.CalledProcessError as error:
+        raise ValueError(category(error)) from None
+    except subprocess.TimeoutExpired:
+        raise ValueError("timeout") from None
+    finished = time.monotonic()
+    models = re.findall(rb"(?m)^model: ([^\r\n]+)", diagnostic)
+    if reply != b"READY" or models != [model.encode()]:
+        raise ValueError("unexpected_response")
+    path = Path(policy.get("provisioner", ""))
+    if not path.is_absolute() or path.resolve() != path:
+        raise ValueError("invalid_helper")
+    for item in (path.parent, path):
+        info = item.stat()
+        if info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("invalid_helper")
+    program = bounded_file(path)
+    if not program.startswith(b"#!/bin/sh\n") or hashlib.sha256(program).hexdigest() != policy.get("sha256"):
+        raise ValueError("invalid_helper")
+    check(ticket, model, policy)
+    if time.monotonic() - finished >= 15:
+        raise ValueError("stale")
+    # Use the verified bytes. A replacement at the original path must not run.
+    with tempfile.TemporaryFile() as script:
+        script.write(program)
+        script.seek(0)
+        interrupted = False
+
+        def stop(*_):
+            nonlocal interrupted
+            interrupted = True
+
+        previous = {}
+        try:
+            for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+                previous[sig] = signal.signal(sig, stop)
+            if interrupted:
+                raise ValueError("helper_interrupted")
+            with subprocess.Popen(["/bin/sh", f"/dev/fd/{script.fileno()}"], cwd=path.parent,
+                                  env=model_env(), pass_fds=(script.fileno(),),
+                                  start_new_session=True, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+                try:
+                    deadline = time.monotonic() + 180
+                    while not interrupted:
+                        try:
+                            status = child.wait(timeout=0.2)
+                            break
+                        except subprocess.TimeoutExpired:
+                            if time.monotonic() >= deadline:
+                                raise ValueError("helper_timeout") from None
+                finally:
+                    try:
+                        os.killpg(child.pid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        # macOS may deny signals to a group of exiting processes.
+                        if child.poll() is None:
+                            child.kill()
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+        if interrupted:
+            raise ValueError("helper_interrupted")
+    if status:
+        raise ValueError("helper_failed")
+
+
 def preflight(ticket, model, policy):
     check(ticket, model, policy)
     if infer(model, b"Reply exactly READY. No tools.") != b"READY":
@@ -189,6 +295,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--propose", metavar="INSTRUCTION")
+    mode.add_argument("--allocate", action="store_true")
     mode.add_argument("--preflight", action="store_true")
     mode.add_argument("--rust-test", metavar="MODULE")
     parser.add_argument("--policy", required=True)
@@ -208,7 +315,13 @@ if __name__ == "__main__":
         except BlockingIOError:
             parser.error("this policy is in use")
         policy = json.load(lock)
-        if args.preflight:
+        if args.allocate:
+            try:
+                allocate(args.ticket, args.model, policy)
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                parser.error(public_reason(error))
+            print("provisioner_completed")
+        elif args.preflight:
             preflight(args.ticket, args.model, policy)
             print("ready")
         elif args.propose:
