@@ -39,7 +39,7 @@ def finish(child):
         return child.communicate(timeout=5)
 
 
-def exercise(origin, signer, cli, broker, root):
+def exercise(origin, signer, cli, broker, root, *, delegated=False):
     project = "scoped-recipient"
     worker = public(signer, 3)
     manager = public(signer, 2)
@@ -114,17 +114,42 @@ def exercise(origin, signer, cli, broker, root):
     checkout = []
     fixture_inputs = set()
     for name in names:
-        source = private(settings / f"{name}.json", json.dumps({"bundle": {"value": values[name]}}))
-        fixture_inputs.add(source)
-        recipe_text.append(f'<urn:fixture:{name}> r:reference "{name}" ; r:version "v1" ; '
+        version = "delegated-v1" if delegated and name == "publish" else "v1"
+        if delegated and name == "publish":
+            allowlist = private(settings / "delegated-providers.json",
+                                json.dumps({"version": 1, "providers": ["synthetic"]}))
+            state_directory = settings / "delegated-state"
+            state_directory.mkdir(mode=0o700)
+            helper = Path("/usr/bin/printf").resolve(strict=True)
+            access = json.dumps({"value": values[name], "expires_at": int(time.time()) + 40},
+                                separators=(",", ":"))
+            command = json.dumps([str(helper), "%s", access], separators=(",", ":"))
+            delegation = json.dumps({
+                "consent": True, "provider": "synthetic", "account": "fixture",
+                "allowlist": str(allowlist),
+                "allowlist_sha256": hashlib.sha256(allowlist.read_bytes()).hexdigest(),
+                "state_directory": str(state_directory),
+                "argv_sha256": hashlib.sha256(command.encode()).hexdigest(),
+                "sha256": hashlib.sha256(helper.read_bytes()).hexdigest(),
+            }, separators=(",", ":"))
+            # Turtle decodes its own escape layer before the recipe parses JSON.
+            quoted = command.replace("\\", "\\\\")
+            provider = f"r:command '{quoted}' ; r:delegation '{delegation}'"
+        else:
+            source = private(settings / f"{name}.json", json.dumps({"bundle": {"value": values[name]}}))
+            fixture_inputs.add(source)
+            provider = f'r:file "{source}"'
+        recipe_text.append(f'<urn:fixture:{name}> r:reference "{name}" ; r:version "{version}" ; '
                            f'r:recipient "{worker}" ; r:recipient "{trusted}" ; r:scopedRecipient "true" ; '
-                           f'r:preemptive "{str(name == "build").lower()}" ; r:file "{source}" .')
+                           f'r:preemptive "{str(name == "build").lower()}" ; {provider} .')
         scope = {"scope_kind": "project", "scope_path": "", "reference": name}
         send("POST", "/secrets/designate", scope | {"manager": manager, "max_ttl": 60,
                                                    "purpose": name, "recipients": [worker, trusted]})
         checkout.append(scope | {"ttl": 60})
     recipes = private(settings / "recipes.ttl", "\n".join(recipe_text))
     checkouts = private(settings / "checkout.json", json.dumps(checkout))
+    if delegated:
+        fixture_inputs.add(recipes)
     env = {"HOME": str(workspace), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(root / "manager-state"),
            "XDG_CONFIG_HOME": str(root / "worker-config"), "PYTHONDONTWRITEBYTECODE": "1",
            "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_PROJECT": project, "TIXOLOGY_PROFILE": "fixture", "TIX_TEST_LEASE_STORE": str(root / "lease-store"),
@@ -213,7 +238,7 @@ def exercise(origin, signer, cli, broker, root):
                 transcript = run("consume", probe, left)
                 assert "Codex sandbox confirmed" in transcript
             else:
-                run("consume", name, left)
+                run("delegated" if delegated and name == "publish" else "consume", name, left)
             assert paths[name].read_text() == values[name]
         death = run("death", "publish", left)
         [socket_path] = [Path(line.removeprefix("closed-parent ")) for line in death.splitlines()
@@ -254,6 +279,12 @@ def exercise(origin, signer, cli, broker, root):
         assert gate() != "ready"
         run("denied", "publish", left)
         assert time.monotonic() - claim_start < 115, "provider denial test approached lease expiry"
+    if delegated and not env.get("TIX_QA_CODEX"):
+        outcomes = {entry["request_id"] for item in logs for line in item.splitlines()
+                    if line.startswith("{") and '"outcome":"encrypted"' in line
+                    and '"recipe_version":"delegated-v1"' in line
+                    for entry in [json.loads(line)]}
+        assert len(outcomes) == 2, "two delegated consumes did not issue distinct credentials"
     for value in values.values():
         assert all(value not in item for item in logs), "canary appeared in output"
         for path in root.rglob("*"):
@@ -280,7 +311,7 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
             if phase == "plain":
                 assert session.receipt is None
                 return
-            assert phase in {"consume", "death", "expiry", "takeover", "revoke"}, "unauthorized worker acquired a recipient"
+            assert phase in {"consume", "delegated", "death", "expiry", "takeover", "revoke"}, "unauthorized worker acquired a recipient"
             assert session.receipt is not None
             path = session.receipt["path"]
             env = {**os.environ, managed_secrets.SOCKET: path,
@@ -310,6 +341,8 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
                 invoke("consume", "publish" if reference == "build" else "build", code=1)
                 invoke("exec", reference, "--", "/usr/bin/false", code=2)
                 invoke("consume", reference)
+                if phase == "delegated":
+                    invoke("consume", reference)
         assert not Path(path).exists()
     except ValueError:
         if phase != "denied":
@@ -323,6 +356,7 @@ def main():
     parser.add_argument("--host", choices=("native", "workerd"), required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--broker-test", type=Path, required=True)
+    parser.add_argument("--delegated", action="store_true", help="use one synthetic delegated provider")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     broker = args.broker_test.resolve(strict=True)
@@ -330,7 +364,7 @@ def main():
         root = Path(state).resolve()
         host = native if args.host == "native" else suite_worker()
         with host(root / "host") as origin:
-            exercise(origin, build_signer(), cli, broker, root)
+            exercise(origin, build_signer(), cli, broker, root, delegated=args.delegated)
 
 
 if __name__ == "__main__":

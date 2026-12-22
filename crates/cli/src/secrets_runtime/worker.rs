@@ -451,10 +451,12 @@ impl Worker<'_> {
                 }
                 self.fetch(reference, false, false)?;
                 let frame = self.get(reference)?;
-                self.managed
-                    .as_ref()
-                    .expect("checked scoped recipient")
-                    .consume(&frame)?;
+                let claim = self.managed.as_ref().expect("checked scoped recipient");
+                let plain = claim.open(&frame)?;
+                if plain.one_time {
+                    self.cache.remove(reference);
+                }
+                claim.consume(plain)?;
                 Ok(LocalResponse::Ok)
             }
             Action::Probe => {
@@ -1107,6 +1109,7 @@ mod tests {
                 recipient: None,
             };
             let plain = Envelope {
+                one_time: false,
                 binding: binding.clone(),
                 recipe_version: "v1".into(),
                 expires_at,
@@ -1217,6 +1220,7 @@ mod tests {
             recipient: None,
         };
         let envelope = Envelope {
+            one_time: false,
             binding: binding.clone(),
             recipe_version: "v1".into(),
             expires_at,

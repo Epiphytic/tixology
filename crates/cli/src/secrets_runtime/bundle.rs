@@ -49,6 +49,12 @@ pub(super) struct Envelope {
     pub(super) recipe_version: String,
     pub(super) expires_at: i64,
     pub(super) bundle: Bundle,
+    #[serde(default, skip_serializing_if = "is_reusable")]
+    pub(super) one_time: bool,
+}
+
+fn is_reusable(one_time: &bool) -> bool {
+    !one_time
 }
 
 pub(super) fn seal(target: &Target<'_>, envelope: &Envelope) -> Output<String> {
@@ -149,6 +155,7 @@ mod tests {
             expires_at: binding.expires_at,
             binding,
             recipe_version: "v1".into(),
+            one_time: false,
             bundle: Bundle::Value {
                 value: "scoped-fixture-canary".into(),
             },
@@ -201,6 +208,7 @@ mod tests {
         let mut envelope = Envelope {
             binding: binding.clone(),
             recipe_version: "v1".into(),
+            one_time: false,
             expires_at: binding.expires_at,
             bundle: Bundle::Env {
                 env: [

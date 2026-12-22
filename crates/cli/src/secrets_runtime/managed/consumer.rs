@@ -22,8 +22,8 @@ const MAX_ARGS: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Consumer {
-    argv: Vec<String>,
+pub(in crate::secrets_runtime) struct Consumer {
+    pub(in crate::secrets_runtime) argv: Vec<String>,
     sha256: String,
     timeout_seconds: u32,
     #[serde(default)]
@@ -57,7 +57,7 @@ impl Policy {
 }
 
 impl Consumer {
-    pub(super) fn verify(&self) -> Output<()> {
+    pub(in crate::secrets_runtime) fn verify(&self) -> Output<()> {
         let invalid = || failure("unsupported scoped secret consumer");
         if !(1..=MAX_ARGS).contains(&self.argv.len())
             || !hex_digest(&self.sha256)
@@ -140,7 +140,7 @@ impl Consumer {
     }
 }
 
-fn exited(pid: libc::pid_t) -> io::Result<bool> {
+pub(in crate::secrets_runtime) fn exited(pid: libc::pid_t) -> io::Result<bool> {
     loop {
         // SAFETY: WNOWAIT leaves the owned child unreaped and fills this live output.
         let mut status: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -163,7 +163,7 @@ fn exited(pid: libc::pid_t) -> io::Result<bool> {
     }
 }
 
-fn terminate(child: &Child) {
+pub(in crate::secrets_runtime) fn terminate(child: &Child) {
     let pid = child.id() as libc::pid_t;
     if exited(pid).is_ok() {
         // SAFETY: The pinned, still waitable original child owns the group it created.
@@ -171,7 +171,7 @@ fn terminate(child: &Child) {
     }
 }
 
-fn secure_artifact(path: &Path, executable: bool) -> Output<File> {
+pub(in crate::secrets_runtime) fn secure_artifact(path: &Path, executable: bool) -> Output<File> {
     let invalid = || failure("secret consumer policy or executable has an unsafe path");
     if !path.is_absolute() || path.canonicalize().map_err(|_| invalid())? != path {
         return Err(invalid());

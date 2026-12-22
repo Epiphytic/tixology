@@ -13,7 +13,7 @@ use std::{
 use tixology_identity::SecretRecipient;
 
 mod channel;
-mod consumer;
+pub(super) mod consumer;
 
 pub(super) use channel::fence_inherited;
 use channel::{Control, ControlReply, authorize, read_record, take_stream, write_record};
@@ -248,8 +248,7 @@ impl<'a> Claim<'a> {
         self.entries.contains_key(reference)
     }
 
-    pub(super) fn consume(&self, frame: &SecretFrame) -> Output<()> {
-        let plain = self.open(frame)?;
+    pub(super) fn consume(&self, plain: bundle::Envelope) -> Output<()> {
         let bundle::Bundle::Value { value } = &plain.bundle else {
             return Err(failure("scoped recipients support stdin delivery only"));
         };
