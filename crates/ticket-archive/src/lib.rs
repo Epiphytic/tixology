@@ -50,7 +50,7 @@ impl ArchiveRecord {
         Ok(record)
     }
 
-    /// Bind readback to a digest from the caller's authorized trusted manifest.
+    /// Bind readback to a digest from an authorized ticket pointer or trusted recovery manifest.
     pub fn from_digest(
         project: &str,
         id: &str,
