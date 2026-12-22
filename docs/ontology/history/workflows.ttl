@@ -868,3 +868,18 @@ tx:ticketCiStateChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/migrations/0145_ticket_ci.sql>,
         <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/crates/domain/tests/actions.rs>,
         <https://github.com/Epiphytic/tixology/blob/11a04192c2c7ada708b592f6732d39b8bae62963/qa/ticket_ci_hosts.py> .
+
+tx:history tx:includes tx:ciLogArchiveChange .
+
+tx:ciLogArchiveChange a tx:Change ;
+    rdfs:label "Archive redacted CI streams and bound receipt summaries" ;
+    tx:workItem "CI-05" ;
+    tx:follows tx:ticketCheckContractChange ;
+    tx:affects tx:ticketCheckContract, tx:ticketArchiveObjects, tx:ciLogArchive, tx:repositoryOntologies ;
+    rdfs:comment "Keep full logs in encrypted archive storage. Distinguish partial reads from complete verification and limit the combined error tail by line count and encoded JSON size. Preserve late error matches in long lines." ;
+    tx:verification "Fifteen archive tests and nine contract tests passed. The local workerd example passed on an earlier revision." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/src/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/src/r2.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/tests/ci_log.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8db6e182ac4a2c8df5ebe0c0551bb6040ce59aad/crates/ticket-archive/examples/workerd_archive.rs> .
