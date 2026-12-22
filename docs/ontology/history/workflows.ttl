@@ -916,14 +916,17 @@ tx:ciListenerAdmissionChange a tx:PullRequest ;
 
 tx:history tx:includes tx:lockedCiRunnerChange .
 
-tx:lockedCiRunnerChange a tx:Change ;
-    rdfs:label "Execute locked CI commands in disposable Podman containers" ;
+tx:lockedCiRunnerChange a tx:PullRequest ;
+    tx:number 677 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/677> ;
+    rdfs:label "feat(ci): execute approved checks in fresh offline containers" ;
     tx:workItem "CI-07" ;
     tx:follows tx:ciImageQualificationChange ;
     tx:affects tx:ticketCheckContract, tx:lockedCiRunner, tx:parallelPhaseChecks, tx:repositoryOntologies ;
-    rdfs:comment "Separate command execution from setup and host admission. Compare output streams across fresh containers. Leave arbitrary clock and entropy reads outside the guarantee. Include runner and profile fixtures in phase checks. Record the merge of PR 675." ;
-    tx:verification "Twenty CI tests passed in 2.830 seconds including live offline Podman on ARM64. Independent containers ran on the same host. Six profile tests and 33 workflow tests passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/523d7d046130cf81c5b568a22a5f6c915b43f372/.devcontainer/tix-ci/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/523d7d046130cf81c5b568a22a5f6c915b43f372/.devcontainer/tix-ci/runner.py>,
-        <https://github.com/Epiphytic/tixology/blob/523d7d046130cf81c5b568a22a5f6c915b43f372/.devcontainer/tix-ci/test_runner.py>,
-        <https://github.com/Epiphytic/tixology/blob/523d7d046130cf81c5b568a22a5f6c915b43f372/.github/workflows/phase-checks.yml> .
+    rdfs:comment "Separate command execution from setup and host admission. Require complete stream and identity evidence for agreement across fresh containers. Classify unmarked nonzero exits as infrastructure failures. Leave arbitrary clock and entropy reads outside the guarantee. Include runner and profile fixtures in phase checks. Record the merge of PR 675." ;
+    tx:verification "Twenty CI tests passed in 2.830 seconds including live offline Podman on ARM64. Independent containers ran on the same host. All twenty passed again after the runner fixes. Six profile tests, three CI image tests and 33 workflow tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/677>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/runner.py>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/test_runner.py>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.github/workflows/phase-checks.yml> .
