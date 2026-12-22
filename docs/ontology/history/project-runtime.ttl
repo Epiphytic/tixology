@@ -1566,7 +1566,9 @@ tx:history tx:includes tx:ticketArchiveCompactionChange .
 
 tx:ticketArchiveCompactionChange a tx:PullRequest ;
     rdfs:label "feat(archive): require separate approval and bounded unattended compaction" ;
-    tx:number 638 ; tx:state "open" ;
+    tx:number 638 ; tx:state "merged" ;
+    tx:mergeCommit commit:20c0e03355ec2ef29120d0ad070a28cbbe951228 ;
+    tx:mergedAt "2026-12-22T01:29:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/638> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveExactConsumersChange ;
@@ -1584,3 +1586,25 @@ tx:chargeArchiveReservationsBeforeUpload a tx:Decision ;
     rdfs:comment "Keep daily usage separate from policy settings so retries and policy changes cannot refund upload capacity. A failed upload leaves the original available for a later scan." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/migrations/0141_ticket_archive_compaction.sql>,
         <https://github.com/Epiphytic/tixology/blob/66e3942373ad7adcd09c10d6972fb30b5e7aa34d/crates/domain/src/ticket_archive_compaction.rs> .
+
+tx:history tx:includes tx:ticketArchiveWorkerAlarmChange .
+
+tx:ticketArchiveWorkerAlarmChange a tx:PullRequest ;
+    rdfs:label "feat(archive): compact approved tickets from Worker alarms" ;
+    tx:number 639 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/639> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveCompactionChange ;
+    tx:affects tx:runtime, tx:ticketArchiveCompaction, tx:ticketArchiveWorkerAlarm, tx:ticketArchiveProjection, tx:ticketArchiveEligibility, tx:repositoryOntologies ;
+    rdfs:comment "Connect separately approved reservations to Worker alarms behind a default-off deployment switch. Preserve independent preview and mirror delivery. Reconcile PR 638. Use local fixtures without enabling a live deployment." ;
+    tx:verification "Two Worker tests and WebAssembly Clippy passed. Signed workerd and Miniflare R2 checks archived four of four tickets normally, one of four with concurrent access, corruption and timeout, and zero after revocation. All scenarios retained the full reservation charge and returned original ticket details." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/72a4894c3bdcd7445e134466e717f640683b6208/qa/ticket_archive_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/72a4894c3bdcd7445e134466e717f640683b6208/docs/automatic-ticket-archive.md#worker-runtime> .
+
+tx:verifyWorkerUploadsIndividually a tx:Decision ;
+    rdfs:label "Recheck authority after uploads and commit verified tickets independently" ;
+    tx:recordedIn tx:ticketArchiveWorkerAlarmChange ;
+    tx:affects tx:ticketArchiveWorkerAlarm ;
+    rdfs:comment "Foreground access or revocation during storage operations can invalidate a reservation. Release project order during uploads and allow each verified ticket to proceed only if it remains eligible." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/72a4894c3bdcd7445e134466e717f640683b6208/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/72a4894c3bdcd7445e134466e717f640683b6208/crates/worker/src/archive.rs> .
