@@ -53,6 +53,7 @@ class Image(unittest.TestCase):
         profile = ci.profile("b"*64, "arm64")
         self.assertEqual(profile["image"], "sha256:"+"b"*64)
         self.assertEqual(profile["remoteUser"], "ci")
+        self.assertIs(profile["updateRemoteUserUID"], False)
         self.assertEqual(profile["workspaceMount"], "type=volume,target=/workspace")
         self.assertIn("--network=none", profile["runArgs"])
         self.assertIn("--pull=never", profile["runArgs"])

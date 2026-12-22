@@ -45,6 +45,7 @@ class Lock(unittest.TestCase):
         self.assertIn("Cargo.lock", plan["inputs"])
         self.assertEqual(plan["checks"][0]["argv"][2], "--frozen")
         self.assertEqual(len(digest), 64)
+        self.assertIs(json.loads(files["devcontainer.json"])["updateRemoteUserUID"], False)
 
     def test_bad_inputs(self):
         check = self.spec["checks"][0]

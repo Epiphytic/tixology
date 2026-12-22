@@ -50,7 +50,7 @@ def profile(image_id, arch):
     if not re.fullmatch("[a-f0-9]{64}", image_id) or arch not in PINS:
         raise ValueError("invalid local profile")
     return dict(name="Tix CI", image="sha256:"+image_id, remoteUser="ci", containerUser="ci",
-                workspaceMount="type=volume,target=/workspace", workspaceFolder="/workspace",
+                workspaceMount="type=volume,target=/workspace", workspaceFolder="/workspace", updateRemoteUserUID=False,
                 runArgs=["--platform=linux/"+arch, "--pull=never", "--network=none", "--read-only",
                          "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=256",
                          "--timeout=1800", "--memory=1600m", "--cpus=2"])
