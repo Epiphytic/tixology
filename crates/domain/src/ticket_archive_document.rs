@@ -412,9 +412,44 @@ mod tests {
         assert_eq!(pointer(&db, id).unwrap(), None);
 
         db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        let stale_swap = query(
+            &db,
+            "INSERT INTO ticket_archive_swap VALUES (?1, 2, 200, ?2, 1, ?3, ?4, ?5)",
+            &[
+                json!(id),
+                json!(cold.object_key),
+                json!(cold.original_digest),
+                json!(original),
+                json!(project(&db, &original).unwrap()),
+            ],
+        );
+        assert!(stale_swap.is_err());
+        assert_eq!(source(&db, id).unwrap()["document"], original);
+        assert_eq!(pointer(&db, id).unwrap(), None);
         let before_swap = db.0.total_changes();
         compact_ticket_document(&db, &cold).unwrap();
         let swap_changes = db.0.total_changes() - before_swap;
+        assert!(
+            db.0.execute("DELETE FROM nodes WHERE id = ?1", [id])
+                .is_err()
+        );
+        let wrong_projection = query(
+            &db,
+            "INSERT INTO ticket_archive_restore VALUES (?1, 3, 200, ?2, 1, ?3, ?4, '{}')",
+            &[
+                json!(id),
+                json!(cold.object_key),
+                json!(cold.original_digest),
+                json!(original),
+            ],
+        );
+        assert!(wrong_projection.is_err());
+        assert_eq!(pointer(&db, id).unwrap(), Some(cold.clone()));
+        assert!(
+            query(&db, "SELECT task_id FROM ticket_archive_restoring", &[])
+                .unwrap()
+                .is_empty()
+        );
         assert!(db.0.execute("INSERT OR REPLACE INTO ticket_archive_documents SELECT * FROM ticket_archive_documents", []).is_err());
         assert!(
             db.0.execute("DELETE FROM ticket_archive_documents", [])

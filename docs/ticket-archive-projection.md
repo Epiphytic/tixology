@@ -17,15 +17,16 @@ The compaction primitive is synchronous and requires a caller-owned
 SQLite write transaction. It consumes a previously verified object
 reference, rechecks current revision, path, completion, and source digest
 and inserts the pointer and projected document with a single SQLite statement.
-The scheduler
-must also recheck current policy and authoritative retention and access
+The scheduler must also recheck current policy and authoritative retention and access
 inside that transaction before calling the primitive. Archive eligibility
 remains disabled until that real wiring is complete. Restore authenticates
 the supplied original against the stored digest, checks projected state and
 revision, verifies the original still projects to the stored hot fields,
 restores the exact original and removes its sidecar in one SQLite statement.
 Restore also revokes policy approval in that statement. Ordinary sidecar
-updates, deletes and replacements are rejected.
+updates, deletes and replacements are rejected. The internal archive tables
+and views are restricted to trusted writers. The domain primitives validate
+recovered bytes before invoking the SQL operations.
 No cloud I/O occurs in either SQL transaction.
 
 Use the production trigger definitions in the qualification. Ticket facts
