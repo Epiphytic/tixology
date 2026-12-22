@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Migration 0141 adds separate tables for archive compaction policy and daily usage. All four schema rewind fixtures remove both before replay." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0141_ticket_archive_compaction.sql> ;
     rdfs:comment "Migration 0140 versions ticket projections and adds a digest for version 2. Existing rows default to version 1 without a projection digest. All four rewind fixtures drop the description swap view before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0140_ticket_archive_description.sql> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0139_ticket_archive_replay.sql> ;
@@ -1101,6 +1103,7 @@ tx:managedPtySessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:runtime a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
     rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Ordinary server builds leave ticket documents in place. The isolated storage probe exercises reversible description projection and restoration of full-text search with local R2." ;
@@ -1171,6 +1174,8 @@ tx:staticHostQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#recorded-dev-run> .
 
 tx:ticketArchivePreview a tx:Capability ;
+    rdfs:comment "Preview approval alone grants no eviction permission. A new preview generation invalidates the separate compaction approval." ;
+    rdfs:seeAlso tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_access.py> ;
     rdfs:label "Schedule bounded project archive previews on SQLite and Durable Objects" ;
@@ -1228,7 +1233,7 @@ tx:ticketArchiveProjection a tx:Capability ;
     rdfs:comment "Consumers requiring the complete ticket must recover the authorized original or report that it is unavailable. Metadata and summary search remain available." ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchiveEligibility ;
-    rdfs:comment "The domain exposes compaction through compact_eligible_ticket. The underlying document swap is private to the crate." ;
+    rdfs:comment "The domain exposes reserve_batch and commit_candidate for separately approved version 2 compaction. The underlying document swap is private to the crate." ;
     rdfs:label "Qualify reversible ticket description and legacy payload projections" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchivePreview, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md> ;
@@ -1243,11 +1248,13 @@ tx:ticketArchiveProjection a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
 
 tx:ticketArchiveEligibility a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveCompaction ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction.rs> ;
     rdfs:label "Recheck ticket eligibility inside the compaction transaction" ;
     tx:partOf tx:ticketArchiveProjection ;
     rdfs:seeAlso tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveAccess, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md#eligibility-before-storage-changes> ;
     rdfs:comment "Preview and compaction check task IDs and paths against indexed references from handoff, finding capture, phase plan and budget finding receipts. Track receipt inserts, updates and deletions. An empty reference marks an unreadable envelope or oversized extracted value and retains all candidates. Unrelated valid references leave other tickets eligible." ;
-    rdfs:comment "After authenticated object readback the host must serialize the write. Check the expected unpaused generation, distinct administrators, current approval and stored project root grants for both parties. Require a closed ticket in scope with matching revision and completion, current generation access coverage, inactivity strictly beyond the threshold and no retention witnesses. Reject changed eligibility with 409 before swapping the digest-checked document. Scheduled maintenance remains preview only." ;
+    rdfs:comment "After authenticated object readback the host must serialize the write. Check the expected unpaused generation, distinct administrators, current approval and stored project root grants for both parties. Require a closed ticket in scope with matching revision and completion, current generation access coverage or an approved unread baseline, inactivity strictly beyond the threshold and no retention witnesses. Reject changed eligibility with 409 before swapping the digest-checked document. Scheduled maintenance remains preview only." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0139_ticket_archive_replay.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs> ;
@@ -1300,3 +1307,19 @@ tx:ticketArchiveExactConsumers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
+
+tx:ticketArchiveCompaction a tx:Capability ;
+    rdfs:label "Require separate approval and bounded reservations for unattended ticket compaction" ;
+    tx:partOf tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:ticketArchiveEligibility, tx:ticketArchivePreview, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/automatic-ticket-archive.md#unattended-compaction-approval> ;
+    rdfs:comment "GET /archive/compaction starts unconfigured. PUT binds limits to the expected revision and preview generation. Require distinct configurator and approver with live delegable project roots on tasks, specs and history. POST approve requires the exact revision and explicit eviction acknowledgment. Bound approval by 30 days, preview approval and both credential deadlines. Configuration and approval each advance the revision and pause work. Require explicit resume. Pause and revoke discard pending reservations. Revoke also advances the revision and clears approval. Audit policy changes." ;
+    rdfs:comment "By default exclude tickets missing current-generation coverage. Explicit baseline_unread permits a baseline 60 seconds after approval for missing or stale generation coverage. Wait strictly beyond inactivity since the latest applicable baseline, known coverage and completion. Require trusted timestamps and recheck eligibility and both approvals at reservation and commit." ;
+    rdfs:comment "Reserve at most four version 2 documents and 2 MiB per batch, 64 documents and 32 MiB per UTC day. Advance the cursor and charge plaintext bytes and item count before upload. Persist only pending locators. Daily charges survive reconfiguration and failed uploads. Space empty scans by at least 60 seconds. In a fresh serialized transaction accept only an unexpired matching locator from the current 120-second batch, once, after authenticated upload. Hosts must separately qualify runtime capabilities. No live eviction is enabled." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction/policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0141_ticket_archive_compaction.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
