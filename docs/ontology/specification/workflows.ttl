@@ -524,3 +524,18 @@ tx:devContainerWorkerBuild a tx:Capability ;
     rdfs:comment "Default to a build with no required credential or a ready disposable canary. Require explicit Codex mode and its matching ready reference for review. Send the selected value through the Tix connector to the consumer over standard input and evict it after use." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_launch.py> .
+
+tx:devContainerWorkerBuild rdfs:seeAlso tx:localSubscriptionTestPilot ;
+    rdfs:comment "The subscription pilot separates local inference from remote unit tests for a claim that requires no secret references." .
+
+tx:localSubscriptionTestPilot a tx:Capability ;
+    rdfs:label "Check local subscription access and run selected remote tests" ;
+    tx:partOf tx:devContainerWorkerBuild ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md> ;
+    rdfs:comment "Lock the private policy file for a single operation. Check the claimant against the workspace signer. Compare the user, project, ticket, revision, generation, model, provider, host and expiration with the placement policy. Reject expired claims and requests at capacity." ;
+    rdfs:comment "Use a local model to propose source from up to eight selected modules. Return the proposal for review. Check the claim before and after inference." ;
+    rdfs:comment "Require a native subscription login and a successful local model turn before test dispatch. Check the claim again before and after remote tests. Send only selected Python modules through SSH. Run the tests in an offline container with a read-only root and a fixed image ID. Reject an empty test suite. Return the digest of the test archive on success." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_placement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_subscription.py> .
