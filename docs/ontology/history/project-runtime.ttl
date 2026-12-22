@@ -1440,7 +1440,9 @@ tx:history tx:includes tx:ticketArchiveEligibilityChange .
 
 tx:ticketArchiveEligibilityChange a tx:PullRequest ;
     rdfs:label "feat(archive): index replay references and recheck eligibility before compaction" ;
-    tx:number 632 ; tx:state "open" ;
+    tx:number 632 ; tx:state "merged" ;
+    tx:mergeCommit commit:b1140dc31e8bae18a798c3c8ae19ebda48b34748 ;
+    tx:mergedAt "2026-12-22T01:06:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/632> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveProjectionChange ;
