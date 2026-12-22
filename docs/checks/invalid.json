@@ -1,0 +1,3 @@
+[{"exit_code":1},{"exit_code":null},{"signal":"SIGKILL"},{"unknown":true},
+ {"stopped_at":"2020-01-01T00:00:00Z"},{"generation":0},
+ {"archive":{"manifest":"partial","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","complete":false}}]
