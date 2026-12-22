@@ -4,9 +4,15 @@ UNIT_CRATES := . crates/ticket-archive crates/identity crates/workflow crates/do
 
 check: unit runtime
 
+.PHONY: devcontainer-worker
+devcontainer-worker:
+	python3 -I .devcontainer/tix-worker/launch.py --ticket "$$TIX_WORKER_TICKET" --cloud "$${TIX_WORKER_CLOUD:-local}" --mode "$${TIX_WORKER_MODE:-build}" --agents "$$TIX_WORKER_AGENTS" --commit "$$(git rev-parse --verify refs/remotes/origin/main)"
+
 unit: unit-tests lint
 
 unit-tests:
+	python3 -B .devcontainer/tix-worker/test_config.py
+	python3 -B .devcontainer/tix-worker/test_launch.py
 	PYTHONPATH=qa python3 -B -m unittest test_agent_workflow_benchmark
 	PYTHONPATH=qa python3 -B -m unittest test_codex_release_stage test_codex_release_installer test_codex_release_registry
 	python3 -B -m unittest discover -s qa -p test_graph_solvability_oracle.py

@@ -1,8 +1,8 @@
 {
   "name": "Tix worker",
   "build": {
-    "dockerfile": "../../.github/ci/Dockerfile",
-    "context": "../../.github/ci"
+    "dockerfile": "../../integrations/agent-turn/skills/devcontainer-setup/assets/Dockerfile",
+    "context": "../../integrations/agent-turn/skills/devcontainer-setup/assets"
   },
   "containerUser": "ubuntu",
   "remoteUser": "ubuntu",
