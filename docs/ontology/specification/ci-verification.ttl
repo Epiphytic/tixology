@@ -318,6 +318,7 @@ tx:agentCliBaseline a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/agent-cli-baseline-v1.json> .
 
 tx:verification a tx:Capability ;
+    rdfs:seeAlso tx:scheduledArchiveQualification ;
     rdfs:seeAlso tx:offlineColdArchiveQualification ;
     rdfs:comment "Run the signed managed command fixture once in each native and Worker conformance target against SQLite and local workerd respectively. The fixture builds the Tix CLI, command client and signing test harness from the checkout." ;
     rdfs:seeAlso tx:managedTaskCommands ;
@@ -564,14 +565,29 @@ tx:matchedAgentWorkflowBenchmark a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-workflow-benchmark-guided-samples.jsonl> .
 
 tx:offlineColdArchiveQualification a tx:Capability ;
+    rdfs:seeAlso tx:scheduledArchiveQualification ;
     rdfs:label "Qualify reversible cold storage in a disposable Unix fixture" ;
     tx:partOf tx:verification ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/README.md> ;
-    rdfs:comment "An operator dry run scans one temporary SQLite snapshot. Count the first exclusion per record, retaining open, active, claimed, held, recently closed, unresolved, pinned or uncertain records and live replay receipts. Estimate staging and restore operations with synthetic tariffs. Mark zero tariffs unpriced. Report raw payload bytes separately from database size. Stage encrypted payloads in a local directory with conditional creation and authenticated readback. Resume without overwriting objects." ;
-    rdfs:comment "Require a separate fixture approver role to approve the exact plan before compaction. Consume unexpired approval in the compaction transaction. Restoration invalidates outstanding approvals. Recheck eligibility, revision, metadata and object contents before replacing payloads with pointers in one transaction. Keep searchable metadata, permissions, references and signed evidence in SQLite. Read under current permissions. Omit access lists and private eligibility flags from reader summaries. Deny the approver payload reads, summaries and search. Reserve the SQLite writer before inspecting item rows during restoration. Restore transactionally and idempotently while retaining the objects. Recover the authenticated plan by manifest ID after dropping the fixture handles. Recovery requires surviving SQLite metadata and separately supplied disposable keys. Reject tampered manifests, wrong keys and symbolic links. No live backend or object deletion is provided." ;
+    rdfs:comment "An operator dry run scans one temporary SQLite snapshot. Count the first exclusion per record, retaining open, active, claimed, held, recently closed, unresolved, pinned or uncertain records and live replay receipts. Estimate staging and restore operations with synthetic tariffs. Mark zero tariffs unpriced. Report raw payload bytes separately from database size. Stage encrypted payloads in a local directory or an isolated workerd R2 bucket with conditional creation and authenticated readback. Resume without overwriting objects." ;
+    rdfs:comment "For manual compaction, require a separate fixture approver role to approve the exact plan. Consume unexpired approval in the compaction transaction. Restoration invalidates outstanding approvals. Recheck eligibility, revision, metadata and object contents before replacing payloads with pointers in one transaction. Keep searchable metadata, permissions, references and signed evidence in SQLite. Read under current permissions. Omit access lists and private eligibility flags from reader summaries. Deny the approver payload reads, summaries and search. Reserve the SQLite writer before inspecting item rows during restoration. Restore transactionally and idempotently while retaining the objects. Recover the authenticated plan by manifest ID after dropping the fixture handles. Recovery requires surviving SQLite metadata and separately supplied disposable keys. Reject tampered manifests, wrong keys and symbolic links. No live backend or object deletion is provided." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/fixture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/object_store.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/pr_smoke.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+
+tx:scheduledArchiveQualification a tx:Capability ;
+    rdfs:label "Qualify scheduled encrypted ticket batches on disposable storage" ;
+    tx:partOf tx:offlineColdArchiveQualification ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/README.md#scheduling-and-access> ;
+    rdfs:comment "A fixture operator previews or configures a paused prefix policy. Require a separate approver role to authorize the current generation for at most 30 days before resuming. Default to a one-minute interval, 16 scanned IDs and eight hours of inactivity. A controlled clock drives fixture ticks. No production timer, authorization service or remote bucket is configured." ;
+    rdfs:comment "Require strictly more than the inactivity threshold after completion and recorded access coverage. An authorized hot or cold payload read extends durable coverage by one minute when prior coverage has elapsed. Summaries, searches and background verification do not extend it. Exclude uncertain records and recheck eligibility, revision and source metadata under the writer after authenticated object readback." ;
+    rdfs:comment "Scan at most 64 IDs per wake. Recheck the approved policy before swapping payloads. Roll back each failed swap independently. Commit the cursor and next wake with successful swaps and a manifest covering just those swaps. A restore that changes payloads pauses the policy and invalidates both manual and scheduled approvals." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/fixture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/scheduler.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/object_store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/local_r2.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/local-r2.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/tests.rs> .

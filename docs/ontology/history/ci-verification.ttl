@@ -1105,3 +1105,26 @@ tx:phase147GateConformanceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/qa/human_gates.py>,
         <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/qa/tests/human_gates.rs>,
         <https://github.com/Epiphytic/tixology/blob/25f10df0af2080722a983296d2d2fefbb09c48ca/.github/scripts/test_workflows.py> .
+
+tx:history tx:includes tx:localScheduledArchiveChange .
+
+tx:localScheduledArchiveChange a tx:PullRequest ;
+    rdfs:label "test(archive): qualify bounded encrypted batches and recovery on local R2" ;
+    tx:number 626 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/626> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:offlineColdArchiveChange ;
+    tx:affects tx:scheduledArchiveQualification, tx:offlineColdArchiveQualification, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Extend the disposable SQLite fixture with a controlled scheduler, bounded approval, access coverage, row savepoints and restore revocation. Add a local workerd R2 bridge for encrypted storage and readback. Reconcile PR 625. Production scheduling, migration, key custody, live authorization and deployment remain outside this change." ;
+    tx:verification "All 21 tests passed including local R2 on Miniflare 5.20261129.0-beta. Clippy passed with warnings denied. Each backend seeded 65 tickets of 4 KiB. The first batch archived 63 of 64 scanned tickets and excluded one recent read. It took 0.90 s on the directory backend and 1.11 s on local workerd. In each fixture 100 reads of one ticket caused one access update. The SQLite fixture has three primary-key autoindexes and no steady-state triggers. These measurements establish no production write budget or provider costs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/README.md#reproduction-and-measurements>,
+        <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/src/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/local-r2.mjs> .
+
+tx:coverArchiveReadsDurably a tx:Decision ;
+    rdfs:label "Coalesce foreground access with durable coverage before returning a payload" ;
+    tx:recordedIn tx:localScheduledArchiveChange ;
+    tx:affects tx:scheduledArchiveQualification ;
+    rdfs:comment "Record a minute of coverage in SQLite before returning a qualifying payload beyond the prior boundary. This lets subsequent reads reuse that write across restarts and can delay eligibility by up to a minute before scheduling delay." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/src/fixture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/src/scheduler.rs> .
