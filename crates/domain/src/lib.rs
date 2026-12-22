@@ -22,6 +22,7 @@ pub use deployment::{
     deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
     require_legacy_authority,
 };
+mod archive_consumers;
 mod claim_eligibility;
 mod dispatch_explanation;
 mod eligibility_policy;

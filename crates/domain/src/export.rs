@@ -236,6 +236,12 @@ fn graph(
     edges: BTreeSet<Edge>,
     boundaries: BTreeSet<Boundary>,
 ) -> Result<Value, Failure> {
+    let task_ids: Vec<_> = nodes
+        .values()
+        .filter(|node| node.path.starts_with("/task/"))
+        .map(|node| node.id.as_str())
+        .collect();
+    operation.require_original_documents(&task_ids)?;
     let nodes = nodes
         .into_values()
         .map(|node| operation.visible_task_node(&node))
