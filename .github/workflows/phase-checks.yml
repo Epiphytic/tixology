@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - '.github/**'
+      - '.devcontainer/tix-ci/**'
       - 'docs/ontology/**/*.ttl'
       - 'deploy/cloudflare/tests/test_publish_ontology.py'
       - 'deploy/cloudflare/ontology_batch.py'
@@ -107,11 +108,14 @@ jobs:
           umask 0002
           python3 -B -m unittest test_workflows test_phase test_release \
             test_release_inputs test_publish test_ci_images test_post_release_codex_adoption test_apple_release
+      - name: Check isolated CI runner and profile fixtures
+        run: |
+          python3 -B -m unittest discover -s .devcontainer/tix-ci
+          python3 -B -m unittest discover -s integrations/agent-turn/skills/ci-setup
       - name: Check agent-turn fixtures
         if: steps.changed.outputs.plugin == 'true'
         run: |
           umask 0002
-          python3 -B -m unittest discover -s integrations/agent-turn/skills/ci-setup
           python3 -B qa/plugin_discovery.py FindingGuidance
           python3 -B -m unittest discover -s qa -p test_phased_worker.py
           python3 -B qa/test_stop_supervisor.py

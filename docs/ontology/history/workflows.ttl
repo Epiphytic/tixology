@@ -894,7 +894,9 @@ tx:ciLogArchiveChange a tx:PullRequest ;
 tx:history tx:includes tx:ciListenerAdmissionChange .
 
 tx:ciListenerAdmissionChange a tx:PullRequest ;
-    tx:number 675 ; tx:state "open" ;
+    tx:number 675 ; tx:state "merged" ;
+    tx:mergeCommit commit:a855969a0cef581af373936de0179dec2fb3eb49 ;
+    tx:mergedAt "2026-12-22T22:58:58Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/675> ;
     rdfs:label "feat(agents): manage scoped CI listeners and recovery" ;
     tx:workItem "CI-06" ;
@@ -911,3 +913,20 @@ tx:ciListenerAdmissionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/bf788da5b3ab430eef6e9078aed5a4d1c3dc2e82/crates/agentd/src/files.rs>,
         <https://github.com/Epiphytic/tixology/blob/bf788da5b3ab430eef6e9078aed5a4d1c3dc2e82/crates/agentd/tests/ci_listener.rs>,
         <https://github.com/Epiphytic/tixology/blob/4a7f78b5dd5204b20e5697c5201950bd5cba120a/crates/cli/src/agent_cli/tests.rs> .
+
+tx:history tx:includes tx:lockedCiRunnerChange .
+
+tx:lockedCiRunnerChange a tx:PullRequest ;
+    tx:number 677 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/677> ;
+    rdfs:label "feat(ci): execute approved checks in fresh offline containers" ;
+    tx:workItem "CI-07" ;
+    tx:follows tx:ciImageQualificationChange ;
+    tx:affects tx:ticketCheckContract, tx:lockedCiRunner, tx:parallelPhaseChecks, tx:repositoryOntologies ;
+    rdfs:comment "Separate command execution from setup and host admission. Require complete stream and identity evidence for agreement across fresh containers. Classify unmarked nonzero exits as infrastructure failures. Leave arbitrary clock and entropy reads outside the guarantee. Include runner and profile fixtures in phase checks. Record the merge of PR 675." ;
+    tx:verification "Twenty CI tests passed in 2.830 seconds including live offline Podman on ARM64. Independent containers ran on the same host. All twenty passed again after the runner fixes. Six profile tests, three CI image tests and 33 workflow tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/677>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/runner.py>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/test_runner.py>,
+        <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.github/workflows/phase-checks.yml> .

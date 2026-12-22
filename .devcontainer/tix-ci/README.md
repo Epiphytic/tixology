@@ -32,3 +32,34 @@ host workspace or daemon socket are required. The command tests compilation,
 not runtime behavior or bit-for-bit reproducibility of linked binaries.
 Retain the approved image only as long as needed. Remove it by exact image ID
 after checking that no other job uses it.
+
+## Locked checks
+
+Load runner.py from the trusted listener installation. Supply run() with a
+read-only source snapshot, approved profile directory, independently verified
+assignment and image ID, a bounded archive writer, a cancellation callback
+and a durable journal callback. Record the random container name before
+creation and its ID before start. On interruption, wait for the runtime to
+finish any pending create and call recover() with the last recorded tuple.
+Retain records on runtime errors. Never retry a live assignment.
+
+Only declared files and fixtures enter the 2 GiB tmpfs workspace. Version 1
+supports tools qualified for the pinned image and cooperative reproducible
+builds using SOURCE_DATE_EPOCH and fixed seeds. It cannot virtualize arbitrary
+clock reads or entropy. Reject checks requiring those guarantees. The output
+artifacts are the stdout and stderr byte streams. No filesystem outputs are
+published. Compare independent listener results with agree() before granting
+success. A mismatch, missing evidence or host exception withholds success.
+
+Run the offline fixtures from the repository root. To include live container
+tests set TIX_CI_TEST_RECEIPT to the absolute path of a trusted local receipt.
+
+~~~sh
+python3 -B -m unittest discover -s .devcontainer/tix-ci
+~~~
+
+The binding includes the approved bundle digest (approval), lock plan digest
+(execution_sha256), policy_sha256, tools, platform, image digest, check ID
+(check), run ID (run), remaining lease seconds (remaining) and the frozen
+request_check object with check_id, kind, version and argv. The listener
+derives these from the accepted assignment, request and trusted qualification.
