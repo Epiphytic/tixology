@@ -4579,7 +4579,9 @@ tx:history tx:includes tx:phaseRelease1490 .
 
 tx:phaseRelease1490 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.49.0" ;
-    tx:number 646 ; tx:state "open" ;
+    tx:number 646 ; tx:state "merged" ;
+    tx:mergeCommit commit:be94f37cd88a9f9df58165cf07aa521674ab8274 ;
+    tx:mergedAt "2026-12-22T03:09:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/646> ;
     tx:follows tx:phaseRelease1481, tx:serverArchivePreviewChange, tx:codexCurrentReleaseChange,
         tx:ticketArchiveProjectionChange, tx:managedClaimAdmissionRecoveryChange, tx:ticketArchiveEligibilityChange,
@@ -4595,3 +4597,17 @@ tx:phaseRelease1490 a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/50959830444>,
         <https://github.com/Epiphytic/tixology/blob/399824abd8e33e2ccee4c37dabbfc9e593d6f3a0/releases/v1.49.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.48.1...e740a02fb8b7081011d332fec4bc7b693f125945> .
+
+tx:history tx:includes tx:codexAdoptionSigningChange .
+
+tx:codexAdoptionSigningChange a tx:PullRequest ;
+    rdfs:label "fix(codex): preserve local CLI signing during release adoption" ;
+    tx:number 647 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/647> ;
+    tx:follows tx:phaseRelease1490, tx:postReleaseCodexAdoptionChange ;
+    tx:affects tx:postReleaseCodexAdoption, tx:codexManagedReleaseLaunch, tx:repositoryOntologies ;
+    rdfs:comment "A held plugin can require setup even when the installed CLI version matches. Preserve a signed macOS CLI by requiring an explicit Developer ID choice before replacement unless codesign confirms ad hoc signing. Explain how to retry after inspection fails. Record the merge of PR 646." ;
+    tx:verification "All 16 adoption tests passed, covering fingerprint forwarding, malformed selections, failed and timed out probes, new installations, non-macOS hosts and reuse of a verified stage. Local macOS checks exercised the Developer ID CLI and a disposable ad hoc fixture." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8ce0cbccbc595cb00213a253087808996c4d56ed/.github/scripts/post_release_codex_adoption.py>,
+        <https://github.com/Epiphytic/tixology/blob/8ce0cbccbc595cb00213a253087808996c4d56ed/.github/scripts/test_post_release_codex_adoption.py>,
+        <https://github.com/Epiphytic/tixology/blob/8ce0cbccbc595cb00213a253087808996c4d56ed/docs/workflow/codex-plugin-release-selection.md#verify-adoption-after-stable-publication> .

@@ -469,6 +469,15 @@ the same. The fixture uses only its local trust.
 Run the release adoption command on the enrolled machine. Use an enrolled
 checkout at the published release commit. Use Python 3.11 or later.
 Set `release_run` to the Release CLI workflow run ID for that commit.
+On macOS, if you installed with a Developer ID, export the same certificate
+fingerprint before adoption. For example, after setting `fingerprint` to the
+40 hexadecimal digits used for installation, run
+`export TIX_LOCAL_DEVELOPER_ID_SHA1="$fingerprint"`. Retry the command below
+if adoption stopped for a missing fingerprint. Even a matching CLI version
+may require setup again when the plugin was held. Adoption preserves the
+installed CLI if it cannot confirm an ad hoc signature and no identity was
+selected. A verified matching staged release needs no reinstall.
+
 Start the command from a terminal outside a managed Codex session.
 
 ```sh

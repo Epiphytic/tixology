@@ -7,6 +7,7 @@ import fcntl
 from itertools import chain
 import json
 import os
+import re
 from pathlib import Path
 import selectors
 import stat
@@ -174,6 +175,36 @@ def guided_review(home, cwd, env, identity, staged, active):
         registry.cancel(home, selection.reference)
 
 
+def check_install_signature(binary, env):
+    """Avoid replacing a certificate-signed CLI with an ad hoc download."""
+    if sys.platform != "darwin" or not binary.exists():
+        return
+    fingerprint = env.get("TIX_LOCAL_DEVELOPER_ID_SHA1")
+    if fingerprint:
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", fingerprint):
+            raise ValueError("Expected a 40-digit hexadecimal Developer ID Application fingerprint")
+        return  # setup.sh verifies the selected identity on the attested download.
+    try:
+        signature = subprocess.run(
+            ["/usr/bin/codesign", "--display", "--verbose=4", str(binary)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+            env={**env, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("Could not inspect the CLI signature. Check codesign and retry adoption.") from error
+    if signature.returncode:
+        raise ValueError(
+            "Could not inspect the CLI signature. Check the installed binary with codesign "
+            "or select a Developer ID using TIX_LOCAL_DEVELOPER_ID_SHA1."
+        )
+    if "Signature=adhoc" not in signature.stderr.splitlines():
+        raise ValueError(
+            "Keeping the installed CLI because its signature is not confirmed ad hoc. "
+            "Set TIX_LOCAL_DEVELOPER_ID_SHA1 to the Developer ID Application fingerprint "
+            "used for installation and retry adoption."
+        )
+
+
 def adopt(cwd, env, run_id, *, review=False):
     if env.get("TIXOLOGY_TURN_BINDING") or env.get(launcher.REFERENCE):
         raise ValueError("start adoption outside an active managed Codex session")
@@ -220,6 +251,7 @@ def adopt(cwd, env, run_id, *, review=False):
 
         # Setup rechecks the tag and peeled commit before it downloads or installs.
         if not installed:
+            check_install_signature(binary, env)
             setup_env = {**env, "TIX_EXPECTED_RELEASE_TAG": tag, "TIX_EXPECTED_RELEASE_COMMIT": commit}
             command(["bash", cwd / "setup.sh"], setup_env, cwd, timeout=300)
             verify_versions(binary, env, tag)

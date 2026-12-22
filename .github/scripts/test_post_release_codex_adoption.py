@@ -1,6 +1,7 @@
 """Offline checks for the enrolled-host stable release command."""
 
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -82,6 +83,7 @@ class AdoptionTest(unittest.TestCase):
         if args[:2] == ["git", "status"]:
             return ""
         if args[0] == "bash":
+            self.assertEqual(env.get("TIX_LOCAL_DEVELOPER_ID_SHA1"), self.env.get("TIX_LOCAL_DEVELOPER_ID_SHA1"))
             self.assertEqual(env["TIX_EXPECTED_RELEASE_TAG"], TAG)
             self.assertEqual(env["TIX_EXPECTED_RELEASE_COMMIT"], COMMIT)
             if not self.held:
@@ -118,6 +120,74 @@ class AdoptionTest(unittest.TestCase):
         record = self.state / f"adoption-{COMMIT}.json"
         self.assertEqual(json.loads(record.read_bytes()), receipt)
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_setup_requires_signing_choice_for_signed_installation(self):
+        self.install_dir.mkdir()
+        binary = self.install_dir / "tix"
+        binary.write_bytes(b"signed")
+        self.held = True
+        with patch.object(adoption.subprocess, "run") as probe:
+            probe.return_value.returncode = 0
+            probe.return_value.stderr = "Authority=Developer ID Application: Fixture\n"
+            with self.assertRaisesRegex(ValueError, "TIX_LOCAL_DEVELOPER_ID_SHA1"):
+                self.adopt()
+            self.assertFalse(any(args[0] == "bash" for args in self.calls))
+            self.assertEqual(binary.read_bytes(), b"signed")
+            self.assertIn(str(binary), probe.call_args.args[0])
+            self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = "a" * 40
+            with self.assertRaisesRegex(ValueError, "staging held"):
+                self.adopt()
+            self.assertEqual(sum(args[0] == "bash" for args in self.calls), 1)
+            probe.assert_called_once()
+
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_adhoc_installation_and_staged_repeat(self):
+        self.install_dir.mkdir()
+        (self.install_dir / "tix").touch()
+        with patch.object(adoption.subprocess, "run") as probe:
+            probe.return_value.returncode = 0
+            probe.return_value.stderr = "Signature=adhoc\n"
+            receipt = self.adopt()
+            probe.assert_called_once()
+            probe.reset_mock()
+            self.assertEqual(self.adopt(), receipt)
+            probe.assert_not_called()
+
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_unknown_signature_and_invalid_identity_stop_before_setup(self):
+        self.install_dir.mkdir()
+        (self.install_dir / "tix").touch()
+        with patch.object(adoption.subprocess, "run") as probe:
+            probe.return_value.returncode = 1
+            probe.return_value.stderr = "cannot inspect"
+            with self.assertRaisesRegex(ValueError, "signature"):
+                self.adopt()
+            self.env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = "invalid"
+            with self.assertRaisesRegex(ValueError, "fingerprint"):
+                self.adopt()
+            self.assertFalse(any(args[0] == "bash" for args in self.calls))
+
+    @patch.object(adoption.sys, "platform", "darwin")
+    def test_signature_probe_failure_holds_existing_cli(self):
+        self.install_dir.mkdir()
+        (self.install_dir / "tix").touch()
+        for failure in (OSError("unavailable"), subprocess.TimeoutExpired("codesign", 20)):
+            with self.subTest(failure=failure), patch.object(adoption.subprocess, "run", side_effect=failure):
+                with self.assertRaisesRegex(ValueError, "inspect.*signature"):
+                    self.adopt()
+        self.assertFalse(any(args[0] == "bash" for args in self.calls))
+
+    def test_signature_probe_only_for_existing_macos_binary(self):
+        with patch.object(adoption.subprocess, "run") as probe:
+            binary = self.install_dir / "tix"
+            with patch.object(adoption.sys, "platform", "darwin"):
+                adoption.check_install_signature(binary, self.env)
+            self.install_dir.mkdir()
+            binary.touch()
+            with patch.object(adoption.sys, "platform", "linux"):
+                adoption.check_install_signature(binary, self.env)
+            probe.assert_not_called()
 
     def test_unpublished_run_has_no_installation(self):
         self.run["conclusion"] = "failure"
