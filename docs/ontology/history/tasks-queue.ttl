@@ -1397,7 +1397,9 @@ tx:history tx:includes tx:findingAliasChange .
 
 tx:findingAliasChange a tx:PullRequest ;
     rdfs:label "fix(cli): make finding an alias for add" ;
-    tx:number 652 ; tx:state "open" ;
+    tx:number 652 ; tx:state "merged" ;
+    tx:mergeCommit commit:601f7bbbe94ad3b6a15a6b818cd66092c4464ef0 ;
+    tx:mergedAt "2026-12-22T05:09:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/652> ;
     tx:workItem "finding-cdd4a43d0c953a271477338335737a95c83761469c4db77063b56f798b94bc2c" ;
     tx:follows tx:scopedFindingCaptureChange ;

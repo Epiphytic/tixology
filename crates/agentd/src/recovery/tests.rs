@@ -4,6 +4,7 @@ use std::{
     fs::{self, Permissions},
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixListener},
+    process::{Command as Process, Output},
     sync::mpsc,
 };
 
@@ -12,8 +13,56 @@ fn private_file(path: &Path, bytes: &[u8], mode: u32) {
     fs::set_permissions(path, Permissions::from_mode(mode)).unwrap();
 }
 
+const FIXTURE_COMPLETED: &str = "recovery fixture assertions completed";
+
+fn run_recovery_fixture(name: &str) -> Output {
+    Process::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            name,
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .output()
+        .unwrap()
+}
+
+fn recovery_fixture_completed(output: &Output) -> bool {
+    output.status.success()
+        && String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .any(|line| line.ends_with(FIXTURE_COMPLETED))
+}
+
+fn assert_recovery_fixture(name: &str) {
+    // A sibling test can fork while a flock is held and retain the open file
+    // description until exec. Run the lock-sensitive assertions in their own process.
+    let output = run_recovery_fixture(name);
+    assert!(
+        recovery_fixture_completed(&output),
+        "{name} did not complete ({}), stdout={:?}, stderr={:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
+#[test]
+fn recovery_fixture_rejects_a_filter_that_runs_no_test() {
+    let output = run_recovery_fixture("recovery::tests::absent_recovery_fixture");
+    assert!(output.status.success());
+    assert!(!recovery_fixture_completed(&output));
+}
+
 #[test]
 fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verification() {
+    assert_recovery_fixture("recovery::tests::verification_assertions");
+}
+
+#[test]
+#[ignore = "run alone by the verification test"]
+fn verification_assertions() {
     let dir = tempfile::Builder::new()
         .prefix("tad-verify-")
         .tempdir_in("/tmp")
@@ -124,6 +173,7 @@ fn verify_uses_paused_health_then_stops_exact_manager_before_recording_verificat
             .phase,
         Phase::Verified
     );
+    println!("{FIXTURE_COMPLETED}");
 }
 
 #[test]
@@ -144,6 +194,12 @@ fn supervised_upgrade_is_explicit_and_requires_rollback() {
 
 #[test]
 fn supervised_paused_health_verifies_rolls_back_or_holds() {
+    assert_recovery_fixture("recovery::tests::supervised_health_assertions");
+}
+
+#[test]
+#[ignore = "run alone by the supervised recovery test"]
+fn supervised_health_assertions() {
     use super::supervise::{Candidate, Health};
     use std::cell::RefCell;
     for (health, phase, message) in [
@@ -262,6 +318,7 @@ fn supervised_paused_health_verifies_rolls_back_or_holds() {
             );
         }
     }
+    println!("{FIXTURE_COMPLETED}");
 }
 
 #[test]

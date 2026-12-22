@@ -996,6 +996,8 @@ tx:managedSessionRollout a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:localAgentRecovery a tx:Capability ;
+    rdfs:comment "Run the paused verification and supervised health assertions in separate invocations of the test binary with one test thread and an exact fixture name. Require both successful exit and a completion marker printed after the assertions. Reject a successful invocation that matched no test." ;
+    rdfs:seeAlso tx:recoveryFixtureIsolationChange ;
     rdfs:seeAlso tx:managedSessionRollout ;
     rdfs:comment "For supervise-upgrade require a fresh candidate, resolved prior state and a rollback executable that can read the effective format floor. Start the candidate paused and check local recovery health. Confirm stop before verification or rollback. Restore the prior executable on rejection or deadline. Unknown health or uncertain stop requires explicit recovery. Leave the service stopped and paused after verification or rollback." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/supervise.rs>,
@@ -1109,6 +1111,7 @@ tx:managedPtySessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:runtime a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/recovery/tests.rs> ;
     rdfs:seeAlso tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
