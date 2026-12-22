@@ -266,7 +266,15 @@ class ManagedCapacityTests(unittest.TestCase):
         self.key = "a" * 64
         self.identity = {"public_key": self.key}
         self.guardian = Mock()
-        self.guardian.selected.return_value = self.identity
+        pointer = self.slot / "identity.json"
+        owner = {"profile": "fixture", "public_key": self.key}
+        self.identity = dict(owner, pointer=str(pointer), detached=True)
+        self.receipt = self.slot / "receipt.json"
+        pointer.write_text(json.dumps(owner))
+        self.receipt.write_text(json.dumps({"identity": owner}))
+        for path in (pointer, self.receipt):
+            path.chmod(0o600)
+        self.guardian.selected.side_effect = AssertionError("legacy selection expects identity-*.json")
         self.guardian.runtime.return_value = ("/bin/tix", {"XDG_STATE_HOME": str(self.root)})
         self.guardian.scoped_selector.return_value = ["--identity-file", str(self.slot / "identity.json")]
         self.guardian.signed_command.side_effect = self.signed
@@ -316,6 +324,29 @@ class ManagedCapacityTests(unittest.TestCase):
     def test_fresh_managed_wait_requires_scoped_ready_match(self):
         self.assertEqual(self.sample(), {"state": "idle", "sampled_at": 100, "ready": ["match"]})
         self.guardian.signed_status.assert_not_called()
+
+    def test_mismatched_enrollment_or_legacy_override_is_unknown(self):
+        for name in ("guardian-identity-selection.json", "guardian-runtime.json", "identity-old.json"):
+            marker = self.slot / name
+            marker.touch()
+            self.assertEqual(self.sample(), {"state": "unknown"})
+            marker.unlink()
+        self.receipt.write_text(json.dumps({"identity": {"profile": "other", "public_key": self.key}}))
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.guardian.signed_command.assert_not_called()
+
+    def test_managed_lease_or_profile_override_fences_ready(self):
+        self.inventory.write_text(json.dumps({"workers": {"fixture": self.worker},
+                                              "leases": {"old": {"owner": self.key, "expires": 1}}}))
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.save_inventory()
+        self.guardian.scoped_selector.return_value = ["--profile", "fixture"]
+        self.assertEqual(self.sample(), {"state": "unknown"})
+        self.guardian.signed_command.assert_not_called()
+
+    def test_legacy_json_only_guardian_cannot_confirm_signer(self):
+        self.guardian.signed_command.side_effect = json.JSONDecodeError("raw pubkey", "", 0)
+        self.assertEqual(self.sample(), {"state": "unknown"})
 
     def test_fences_and_ambiguous_claims(self):
         for marker in (self.loop / ".pool-taint", self.loop / ".pool-claiming",

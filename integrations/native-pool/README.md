@@ -325,6 +325,18 @@ inventory. A single empty claim attempt gives local evidence that the
 worker is waiting. A claim binding, a second attempt, a taint, an admission
 record, or a reservation prevents a managed idle result.
 
+This path covers a fresh generation before its first assignment. It uses
+the private `identity.json` and matching `receipt.json` from shared worker
+enrollment. A legacy identity file, guardian override or retained inventory
+lease for that key makes the sample unknown. The guardian must support
+the exact `--identity-file` selector and return raw text for `pubkey`
+(as in `expired-reassignment.patch`). JSON-only guardians cannot confirm
+this signer. The observer never falls back to the operator identity.
+
+A poll overlapping the sample can also give an unknown result. Take a
+new sample between polls. Keep the admission fence after a ticket until
+the next managed generation starts.
+
 The observer reads the ready queue with the enrolled signer. It compares
 local evidence before and after the read. It reports only matching queue
 candidates from a sample that finishes within 60 seconds. Changes to the

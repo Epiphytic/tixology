@@ -242,10 +242,10 @@ def managed_process(slot, guardian, identity):
     ):
         raise ValueError("managed credential scope or lease differs")
     selector, value = guardian.scoped_selector(identity)
+    if (selector, value) != ("--identity-file", identity["pointer"]) or profile != identity["profile"]:
+        raise ValueError("managed identity selector differs")
     selectors = {"--identity-file": "TIXOLOGY_IDENTITY_FILE", "--profile": "TIXOLOGY_PROFILE"}
     identity_env = selectors[selector]
-    if selector == "--profile" and value != profile:
-        raise ValueError("managed profile differs")
     required = {"TIXOLOGY_ORIGIN": DEV[0], "TIXOLOGY_PROJECT": DEV[1], identity_env: value,
                 "TIXOLOGY_SESSION_INVENTORY": namespace, "TIXOLOGY_POOL_LOOP": str(slot / "loop")}
     generation_key = "TIXOLOGY_POOL_GENERATION"
@@ -297,10 +297,25 @@ def managed_process(slot, guardian, identity):
     return profile, matches[0]
 
 
-def observe_managed_slot(slot, guardian, number, read_ready, clock):
+def managed_identity(slot):
+    from native_pool import private_json
+
+    require_absent(slot, ("guardian-identity-selection.json", "guardian-runtime.json"))
+    if any(slot.glob("identity-*.json")):
+        raise ValueError("ambiguous managed enrollment")
+    pointer = slot / "identity.json"
+    identity = private_json(pointer)
+    if (set(identity) != {"profile", "public_key"} or not isinstance(identity["profile"], str)
+            or not identity["profile"] or private_json(slot / "receipt.json")["identity"] != identity):
+        raise ValueError("managed enrollment differs")
+    # The guardian's detached selector passes the exact pointer to the CLI.
+    return dict(identity, pointer=str(pointer), detached=True)
+
+
+def observe_managed_slot(slot, guardian, read_ready, clock):
     def local():
         waiting = managed_wait(slot)
-        identity = guardian.selected(slot, number)
+        identity = managed_identity(slot)
         process = managed_process(slot, guardian, identity)
         if managed_wait(slot) != waiting:
             raise ValueError("managed admission changed during inspection")
@@ -377,7 +392,7 @@ def observe_slots(pool, guardian, candidates, clock=time.time, *, reservations_o
         try:
             (slot / "supervisor.pid").lstat()
         except FileNotFoundError:
-            row = observe_managed_slot(slot, guardian, number, ready, clock)
+            row = observe_managed_slot(slot, guardian, ready, clock)
         except OSError:
             row = {"state": "unknown"}
         else:
