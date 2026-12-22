@@ -1615,7 +1615,9 @@ tx:history tx:includes tx:ticketArchiveRestoreChange .
 
 tx:ticketArchiveRestoreChange a tx:PullRequest ;
     rdfs:label "feat(archive): restore exact documents under signed operator authority" ;
-    tx:number 640 ; tx:state "open" ;
+    tx:number 640 ; tx:state "merged" ;
+    tx:mergeCommit commit:3fe1a99f8b67a1b517583ec8b99a91493a7f6f57 ;
+    tx:mergedAt "2026-12-22T01:42:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/640> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveWorkerAlarmChange ;
@@ -1633,3 +1635,26 @@ tx:commitArchiveRestoreWithReceipt a tx:Decision ;
     rdfs:comment "An interrupted receipt write must leave the cold reference and approvals intact. A lost reply after commit can be recovered from metadata under current authority without repeating the restore." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/crates/domain/src/ticket_archive_restore.rs>,
         <https://github.com/Epiphytic/tixology/blob/e937a92237c67cd5834ca66c9f2372d62dcec4f1/migrations/0142_ticket_archive_restore_receipts.sql> .
+
+tx:history tx:includes tx:ticketArchiveCostProfileChange .
+
+tx:ticketArchiveCostProfileChange a tx:PullRequest ;
+    rdfs:label "test(archive): measure Worker writes and storage across compaction" ;
+    tx:number 641 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/641> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveRestoreChange ;
+    tx:affects tx:ticketArchiveWorkerAlarm, tx:ticketArchiveCostProfile, tx:repositoryOntologies ;
+    rdfs:comment "Instrument the disposable local Worker success scenario and verify its SQL writes, SQLite storage deltas and encrypted object sizes. Reconcile PR 640." ;
+    tx:verification "Measurement checks passed. Four tickets reduced hot JSON from 34,084 to 800 bytes and produced four 8,562-byte blobs. The local run recorded 45 project row writes including 32 from swaps. Signed foreground reads wrote one access row then zero. Worker regression runs archived four, one and zero tickets in the success, mixed and revocation scenarios respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/test_ticket_archive_cost.py>,
+        <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/ticket_archive_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/docs/automatic-ticket-archive.md#measuring-local-archive-costs> .
+
+tx:isolateArchiveCostCounters a tx:Decision ;
+    rdfs:label "Collect SQL write counters only in the temporary Worker entry module" ;
+    tx:recordedIn tx:ticketArchiveCostProfileChange ;
+    tx:affects tx:ticketArchiveCostProfile ;
+    rdfs:comment "Inspect completed cursor counts without consuming application rows or adding a deployed diagnostics endpoint." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/archive_cost.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/ticket_archive_cost.py> .

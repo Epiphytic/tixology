@@ -591,3 +591,15 @@ tx:scheduledArchiveQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/local_r2.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/local-r2.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/src/tests.rs> .
+
+tx:ticketArchiveCostProfile a tx:Capability ;
+    rdfs:label "Measure Worker archive writes and storage in a disposable project" ;
+    tx:partOf tx:ticketArchiveWorkerAlarm ;
+    rdfs:seeAlso tx:verification, tx:ticketArchiveAccess, <https://github.com/Epiphytic/tixology/blob/main/docs/automatic-ticket-archive.md#measuring-local-archive-costs> ;
+    rdfs:comment "Use a temporary workerd entry module to count SQL cursor writes by initiating statement after the runtime consumes results. Isolate signed resume through ordinary detail checks from first and repeated signed foreground reads. Require observed swap writes and a first access write with no repeated access write." ;
+    rdfs:comment "Compare SQLite dbstat allocation, payload and unused bytes by tree, free pages, hot document lengths, locator count and local R2 blob sizes. Require smaller node and search document payloads and four encrypted objects with four locators. Exclude deployment storage and R2 metadata. Local counts do not establish billing or database file shrinkage." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/archive_cost.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_cost.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_ticket_archive_cost.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_cost.py> .
