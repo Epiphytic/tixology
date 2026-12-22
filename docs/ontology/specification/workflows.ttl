@@ -332,8 +332,7 @@ tx:agentWorkflows a tx:Capability ;
         tx:workflowProcedureInventory,
         tx:workflowProjectActivation,
         tx:workflowProjectPackageAdmission,
-        tx:workflowRuntimePinning,
-        tx:workflowScopedRoleStandby ;
+        tx:workflowRuntimePinning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#work-on-the-live-dev-project>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>,

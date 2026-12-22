@@ -64,8 +64,7 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0125_project_eligibility_policy.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0126_dispatch_waiter_eligibility.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0127_claim_eligibility_sessions.sql> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/restore_workflow_schema_25.sql> ;
     rdfs:seeAlso tx:completionSuggestions ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0123_completion_suggestions.sql> ;
     rdfs:seeAlso tx:atomicPhasePlans ;
@@ -85,8 +84,7 @@ tx:migrations a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0116_task_resolutions.sql> ;
     rdfs:seeAlso tx:productivePhaseScaling ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0113_workflow_schedule_scaling.sql> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_schedule_storage.rs> ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:seeAlso tx:agentMemoryLifecycle ;
     rdfs:seeAlso tx:scopedAgentMemory ;
@@ -262,7 +260,6 @@ tx:migrations a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_rework_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_role_storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/workflow_task_authorization_storage.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py>,
         <https://github.com/Epiphytic/tixology/blob/136676f239964bf6fb678ccac28f7a5e80e5762a/qa/rdf_mirror_capture.py>,
@@ -512,7 +509,6 @@ tx:managedAgentPool a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/files.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/release.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/pool.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/durability.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:managedHostPlacement a tx:Capability ;
@@ -813,7 +809,6 @@ tx:managedEnvironmentRegistry a tx:Capability ;
     rdfs:comment "Register a physical environment under a permanent ID. Require the exact environment generation, project, trust domain, image, engine, platform, toolchain, policy and dependency digests for a reservation. Replay a live reservation for the same assignment generation, environment and mode with the original lease. Do not transfer it to another environment." ;
     rdfs:comment "The supervisor must verify claim authority before access and cleanup before release. Release only the exact lease. Require an empty environment for retirement. Allow up to 256 active environments, 64 slots per environment and 8,192 active reservations. Archive released assignment generations and retired IDs in the same transaction that frees capacity. Retain these records to reject replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/environment.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/lib.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/tests/provider.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/durability.rs> .
@@ -884,7 +879,6 @@ tx:managedTerraformPlans a tx:Capability ;
 
 tx:managedCapacityProviders a tx:Capability ;
     rdfs:comment "The provider matrix links the Compute Engine row to its lost insert response test. The combined fixture still uses the generic cloud adapter." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> ;
     rdfs:seeAlso tx:managedGuestBootstrap, tx:managedSimulatorBudget ;
     rdfs:seeAlso tx:managedLimaTransport, tx:managedEnvironmentRegistry ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/provider-conformance.md> ;

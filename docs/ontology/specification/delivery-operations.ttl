@@ -31,7 +31,6 @@ tx:cliHttpRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "Explain which signing authority a rejected plan or acceptance requires. For unavailable phase destinations suggest listing or appending. Distinguish phase IDs from task IDs and explain how to include completed dependencies." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> ;
     rdfs:comment "Only the designated latest-history probe recognizes the exact legacy numeric cursor HTTP 400 reply within 256 bytes as a compatibility signal. Omit a permanent failure event for that signal. Preserve raw request errors, unrelated failures and any denial during the forward scan. When a task path lookup fails after an ID miss, show both diagnostics and return the lookup failure exit code." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_tail_recovery.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages/tests.rs> ;
@@ -158,8 +157,7 @@ tx:gitScopedIdentities a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md> ;
     tx:partOf tx:cli ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults/recreated.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/scoped_defaults/recreated.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/run.py>,
@@ -231,7 +229,6 @@ tx:secretDelivery a tx:Capability ;
 tx:signingSession a tx:Capability ;
     rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
     rdfs:comment "Strict worker attachment requires an authenticated enrolled broker for the same project. Check any supplied profile and identity public key against the broker. Accept only its original supervisor while it remains the broker parent." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
     rdfs:comment "Use credentials binding to inspect public checkout configuration. Distinguish an unavailable configuration directory from a linked worktree with no enrolled signer. Show the repository target separately for the latter. On session expiry, check credentials binding in the original worktree, relaunch with the same signer and project, run session check and verify any interrupted operation receipt before retrying." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scope_config.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs> ;
@@ -845,7 +842,6 @@ tx:workerCredentialLifecycle a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/session/tests.rs> ;
     rdfs:comment "During worker removal only, strip the exact signing profile prefix for the pending worker before matching known cleanup reasons. A different profile, extra text or a profile-prefixed error during inspection or lease removal gets the generic reason. Keep profile names out of group summaries and warnings." ;
     rdfs:comment "Inside a signing session credentials gc exits successfully for hooks and reports zero removed, skipped true, reason signing_session and a next action to run outside the session. Group cleanup failures by kind, stage and known reason with suggested actions. Accept older reports without a reason. Treat an unknown reason string as other and omit it on serialization. Group by the known stage without including private references, raw error text or unrecognized reason strings in warnings." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/credential_ux.rs> ;
     rdfs:comment "Report pending cleanup counts without printing identifiers in the warning. Outside signing sessions, credentials cleanup-status reads the last sweep time and pending references with their failure stages. Enroll linked worktrees outside the signing session." ;
@@ -1258,8 +1254,6 @@ tx:codexManagedReleaseRetention a tx:Capability ;
     rdfs:comment "For shell launches following the active release, keep the current symlink in the launcher path under CODEX_HOME/tixology-releases/current/integrations/agent-turn. Keep active hook registrations on their verified release paths." ;
     rdfs:seeAlso tx:managedPoolUpdate, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> ;
     rdfs:comment "Under the staging lock, mirror verified activation and rollback with an atomic relative symlink at CODEX_HOME/tixology-releases/current. Staging alone leaves it unchanged. Remove the managed link when no release remains active. Preserve unrelated files and links. A failed refresh leaves the registry authoritative. The repair-current command revalidates the active release before rebuilding the mirror. Collection removes only recognized temporary release links." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_release_registry.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_registry.py> ;
     rdfs:comment "Create private parent directories for the runtime package and the marketplace descriptor. A process mask of 0002 must permit a verified launch reservation without a change to the access checks. The private registry shares the staging lock. Before the launcher starts the host, verify the exact staged inventory, executable modes, digest anchor, compatible Codex version and launch scope. Record the release commit, manifest digest, home, origin, project, signer and worktree. Prepare a verified native runtime copy and its release-specific alias. Return invocation-local options without changing native hook trust or the canonical marketplace cache. Use the host PID and process start identity to track live use. Retain a release after exit while a handoff or recorded Codex session refers to it. Verify the recorded receipt, scope and digest anchor before selection on resume. Change the session release only when the previous reference still matches. A shared manifest lock keeps the selected hook files available until the hook exits. A caller can promote a verified pending release and mark a failed selection rejected. Keep the previous good release and select it after rejection of the active release. Refuse repeat selection of a rejected release. Collection removes only verified unreferenced release files and their managed alias, plus verified abandoned staging files. Retain both local and stable pending candidates unless rejected. Keep the separate hook marketplace copy and its anchor when collecting the original bundle. Keep live and retained references, the active release and the previous good release. Hold on unknown process state, incomplete startup evidence or unverifiable inventory. Report retained paths and reasons. The registry API and native discovery fixture qualify this lifecycle. The enrolled launcher uses the same registry for its native selection." ;
     rdfs:label "Retain and roll back releases used by managed Codex sessions" ;
     tx:partOf tx:codexStablePluginStaging ;

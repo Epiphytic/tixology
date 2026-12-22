@@ -902,7 +902,6 @@ tx:supervisedWorkerLoop a tx:Capability ;
         tx:exclusiveBoundHostLaunch,
         tx:interruptedWorkerSupervisionRecoveryChange,
         tx:managedCodexHookPreflight,
-        tx:managedCodexSignerPreflight,
         tx:nativePoolBuilderRoster,
         tx:nativePoolLegacyClaimHelpFixtureChange,
         tx:nativePoolPhasedPluginCutover,
