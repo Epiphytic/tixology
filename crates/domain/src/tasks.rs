@@ -858,8 +858,8 @@ impl Operation<'_> {
             )?;
             if !self
                 .query(
-                    "SELECT 1 FROM managed_claim_admission WHERE owner=?1 LIMIT 1 OFFSET 1023",
-                    &key[..1],
+                    "SELECT 1 FROM managed_claim_admission WHERE owner=?1 AND assigned=?2 LIMIT 1 OFFSET 1023",
+                    &[key[0].clone(), json!(i64::from(!result.is_null()))],
                 )?
                 .is_empty()
             {
@@ -1982,6 +1982,34 @@ mod tests {
         assert_eq!(
             op.claim_admission(committed, true).unwrap()["outcome"],
             "assigned"
+        );
+    }
+
+    #[test]
+    fn managed_admission_recovery_has_capacity_after_the_assignment_limit() {
+        let db = queue_fixture();
+        db.conn
+            .execute_batch(
+                "INSERT INTO managed_claim_admission
+             WITH RECURSIVE seed(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seed WHERE n<1024)
+             SELECT 'caller', printf('receipt-%d',n), 100, 1 FROM seed",
+            )
+            .unwrap();
+        let req = Request {
+            method: "POST".into(),
+            route: "/tasks/claim-admission".into(),
+            body: b"{\"lease_seconds\":30}".to_vec(),
+            principal: "caller".into(),
+            event_id: String::new(),
+            valid_until: 10,
+            now: 10,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &req, "", 10_000_000);
+        assert_eq!(
+            op.claim_admission("100-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)
+                .unwrap()["outcome"],
+            "unassigned"
         );
     }
 

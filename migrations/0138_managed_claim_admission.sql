@@ -6,3 +6,4 @@ CREATE TABLE managed_claim_admission (
     PRIMARY KEY (owner, operation)
 ) STRICT;
 CREATE INDEX managed_claim_admission_expiry ON managed_claim_admission(expires_at);
+CREATE INDEX managed_claim_admission_capacity ON managed_claim_admission(owner, assigned);

@@ -51,7 +51,9 @@ class AdmissionRecoveryTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "slot is busy"):
                         roll.recover_admission(loop, "tix")
                 self.assertEqual(cmd.call_count, 1)
+                roll.request(loop, "immediate")
                 roll.recover_admission(loop, "tix")
+                self.assertEqual(roll.taint(loop), "immediate")
                 self.assertIsNone(roll.read(loop, ".pool-claiming"))
                 self.assertTrue((loop / (".pool-unassigned-" + op)).exists())
 

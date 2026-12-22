@@ -120,10 +120,8 @@ def admission_scope(binary, protocols):
     try:
         if admission_request(binary, "GET", "/tasks/claim-admission") == {"protocol": ADMISSION}:
             return public_scope(binary, os.environ)
-    except subprocess.CalledProcessError as error:
-        # Older servers can continue using the legacy admission path.
-        if b"HTTP 404" not in (error.stderr or b""):
-            raise
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Without positive protocol and scope evidence, retain the legacy fence.
         return None
     return None
 
