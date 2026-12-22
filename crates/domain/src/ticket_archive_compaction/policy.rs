@@ -164,7 +164,7 @@ fn compaction_status(db: &dyn crate::Db, now: i64, row: Option<&Value>) -> Resul
     Ok(json!({
         "configured":true,"revision":row["revision"],"preview_generation":row["preview_generation"],
         "settings": settings,"paused":row["paused"] != 0,"approved_until":row["approved_until"],
-        "authorized": active(db, row, now, true)?.is_some(),
+        "authorized": active(db, row, now, true).is_ok_and(|state| state.is_some()),
         "next_run":row["next_run"],"breaker_until":row["breaker_until"],"last_report":row["last_report"].as_str().and_then(|value| serde_json::from_str::<Value>(value).ok()),
     }))
 }

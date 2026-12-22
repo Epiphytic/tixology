@@ -961,6 +961,22 @@ mod tests {
         assert!(later.candidates.is_empty());
         let rotated = reserve_batch(&db, 5060, 2).unwrap().unwrap();
         assert_eq!(rotated.candidates[0].task_id, "first");
+        assert_eq!(rotated.candidates.len(), 1);
+        record_upload_failure(
+            &db,
+            5061,
+            rotated.id,
+            &rotated.candidates[0].attempt(2),
+            UploadFailure::Local,
+        )
+        .unwrap();
+        assert!(reserve_batch(&db, 5700, 2).unwrap().is_none());
+        assert!(
+            crate::ticket_archive_compaction::next_deadline(&db, 5700)
+                .unwrap()
+                .unwrap()
+                > 5700
+        );
         let failed: i64 =
             db.0.query_row(
                 "SELECT count(*) FROM ticket_archive_compaction_failures WHERE quarantined=1",
