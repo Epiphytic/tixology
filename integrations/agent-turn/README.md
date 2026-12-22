@@ -1103,6 +1103,13 @@ Semble for typos, concept and capability questions, uncertain results and
 unsupported inputs. See the skill for stale, unavailable and exhaustive
 search rules. Do not use partial results as proof of absence.
 
+## Worker Dev Containers
+
+Use [devcontainer-setup](skills/devcontainer-setup/SKILL.md) by default for
+new worker images and Dev Container updates. The skill adapts the supplied
+Compose starter to the repository or extends an existing profile. It checks
+toolchain pins, workspaces and credentials before testing.
+
 ## Private dashboard invitations
 
 Use [dashboard-invite](skills/dashboard-invite/SKILL.md) when the requesting

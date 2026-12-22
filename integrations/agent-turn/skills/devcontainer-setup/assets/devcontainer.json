@@ -1,0 +1,9 @@
+{
+  "name": "Project workspace",
+  "dockerComposeFile": "compose.yaml",
+  "service": "workspace",
+  "workspaceFolder": "/workspace",
+  "shutdownAction": "stopCompose",
+  "remoteUser": "ubuntu",
+  "containerUser": "ubuntu"
+}

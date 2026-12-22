@@ -1,0 +1,11 @@
+{
+  "services": {
+    "workspace": {
+      "build": ".",
+      "user": "ubuntu",
+      "init": true,
+      "volumes": ["..:/workspace"],
+      "command": ["sleep", "infinity"]
+    }
+  }
+}
