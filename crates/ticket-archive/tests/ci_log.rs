@@ -387,3 +387,20 @@ fn receipt_tail_caps_the_combined_run_and_accounts_for_json_escapes() {
     assert!(summary.receipt_tail(2, 1).is_err());
     assert!(summary.receipt_tail(21, 8192).is_err());
 }
+
+#[test]
+fn late_error_matches_remain_visible_in_bounded_lines() {
+    let mut collector = SummaryCollector::new(10).unwrap();
+    let mut line = vec![b'\r'; 256];
+    line.extend_from_slice(b"error\n");
+    collector.push(Stream::Stderr, &line);
+    let mut line = vec![b'.'; 300];
+    line.extend_from_slice(b"error: real\n");
+    collector.push(Stream::Stderr, &line);
+    let summary = collector.finish();
+    assert!(summary.truncated);
+    assert_eq!(summary.lines.len(), 2);
+    assert!(summary.lines[0].contains("error"));
+    assert!(summary.lines[1].contains("error: real"));
+    assert!(summary.lines.iter().all(|line| line.len() <= 256));
+}

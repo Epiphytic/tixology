@@ -134,7 +134,7 @@ struct Line {
     prefix: Vec<u8>,
     suffix: Vec<u8>,
     length: usize,
-    error: bool,
+    match_start: Option<usize>,
 }
 
 impl Line {
@@ -143,10 +143,25 @@ impl Line {
             self.prefix.push(byte);
         }
         self.length = self.length.saturating_add(1);
-        self.suffix.push(byte.to_ascii_lowercase());
-        self.error |= [b"error".as_slice(), b"failed", b"fatal", b"panic"]
-            .iter()
-            .any(|word| self.suffix.ends_with(word));
+        if self.match_start.is_some() {
+            return;
+        }
+        self.suffix.push(byte);
+        for word in [b"error".as_slice(), b"failed", b"fatal", b"panic"] {
+            if self.suffix.len() < word.len() {
+                continue;
+            }
+            let suffix = &self.suffix[self.suffix.len() - word.len()..];
+            if suffix.eq_ignore_ascii_case(word) {
+                self.match_start = Some(self.length - word.len());
+                if self.length > MAX_LINE_BYTES {
+                    self.prefix.clear();
+                    self.prefix.extend_from_slice(suffix);
+                    self.match_start = Some(0);
+                }
+                break;
+            }
+        }
         if self.suffix.len() == 6 {
             self.suffix.remove(0);
         }
@@ -228,14 +243,19 @@ impl SummaryCollector {
 
     fn end_line(&mut self, stream: usize) {
         let line = std::mem::take(&mut self.pending[stream]);
-        if !line.error {
+        let Some(match_start) = line.match_start else {
             return;
-        }
+        };
         if self.limit == 0 {
             self.truncated = true;
             return;
         }
-        let display = String::from_utf8_lossy(&line.prefix);
+        let mut display = String::from_utf8_lossy(&line.prefix);
+        if display.len() > MAX_LINE_BYTES {
+            // Replacement characters can expand binary data before the match.
+            self.truncated = true;
+            display = String::from_utf8_lossy(&line.prefix[match_start..]);
+        }
         let mut end = display.len().min(MAX_LINE_BYTES);
         while !display.is_char_boundary(end) {
             end -= 1;
