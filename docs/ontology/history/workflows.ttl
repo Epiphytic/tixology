@@ -721,7 +721,9 @@ tx:modelAccessGrantsChange a tx:PullRequest ;
 tx:history tx:includes tx:subscriptionAllocationGateChange .
 
 tx:subscriptionAllocationGateChange a tx:PullRequest ;
-    tx:number 667 ; tx:state "open" ;
+    tx:number 667 ; tx:state "merged" ;
+    tx:mergeCommit commit:02d33ac5d85b933a938a19b4993436eac8704806 ;
+    tx:mergedAt "2026-12-22T21:33:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/667> ;
     rdfs:label "feat(agents): gate provisioning on a fresh Codex subscription turn" ;
     tx:workItem "AUTH-02" ;
@@ -733,3 +735,19 @@ tx:subscriptionAllocationGateChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/e530cf480032f2b2d4c515ea4052e31f4d379830/.devcontainer/tix-worker/subscription.md>,
         <https://github.com/Epiphytic/tixology/blob/e530cf480032f2b2d4c515ea4052e31f4d379830/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/e530cf480032f2b2d4c515ea4052e31f4d379830/.devcontainer/tix-worker/test_preflight.py> .
+
+tx:history tx:includes tx:devContainerGcpCanaryChange .
+
+tx:devContainerGcpCanaryChange a tx:PullRequest ;
+    tx:number 664 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/664> ;
+    rdfs:label "feat(agents): test scoped Codex output on a remote GCP worker" ;
+    tx:workItem "elastic-canary" ;
+    tx:follows tx:devContainerWorkerBuildChange ;
+    tx:affects tx:devContainerWorkerBuild, tx:devContainerGcpCanary, tx:repositoryOntologies ;
+    rdfs:comment "Limit model output to a simple addition expression. Keep the test separate from the container that receives the model credential. Use test discovery to include all worker test modules in the unit-tests target. Record the merges of PRs 663 and 667." ;
+    tx:verification "All 48 worker tests passed with unittest discovery. Canary tests use a mock Podman client. A successful remote Codex canary remains unverified." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/664>,
+        <https://github.com/Epiphytic/tixology/pull/664/files>,
+        <https://github.com/Epiphytic/tixology/blob/7a139d67ca7d90f5050832d76350bb46e1ae04a7/.devcontainer/tix-worker/launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/7a139d67ca7d90f5050832d76350bb46e1ae04a7/.devcontainer/tix-worker/test_canary.py> .

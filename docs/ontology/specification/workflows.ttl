@@ -557,3 +557,16 @@ tx:subscriptionAllocationGate a tx:Capability ;
     rdfs:comment "Require a private operator shell program with the expected SHA-256 digest. Pass the verified script to the shell through a separate file descriptor. Connect standard input to /dev/null. Enforce a 180-second timeout. Report usage_limit_reached as rate_limit. The operator helper controls resource limits and cleanup. Discard helper output and report only a public failure category or helper completion. Helper completion does not prove that a worker is ready." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_preflight.py> .
+
+tx:devContainerWorkerBuild rdfs:seeAlso tx:devContainerGcpCanary ;
+    rdfs:comment "The unit-tests target uses Python unittest discovery for all worker test modules, including the remote canary and subscription pilot." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    rdfs:comment "Use canary mode for a synthetic task on an existing remote worker. This mode skips the repository build." .
+
+tx:devContainerGcpCanary a tx:Capability ;
+    rdfs:label "Test a synthetic Codex addition expression on a GCP worker" ;
+    tx:partOf tx:devContainerWorkerBuild ;
+    rdfs:seeAlso tx:managedGoogleCompute ;
+    rdfs:comment "Select a named Podman SSH connection for GCP. Check the reported host name and full image ID. Require the ready codex-api reference. Accept only the sum of a and b in either order. Test the expression in a separate container without network access or the model credential." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_canary.py> .

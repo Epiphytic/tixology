@@ -26,7 +26,7 @@ def agents(selection):
 
 
 def delivery(references, status, mode="build"):
-    if mode == "codex":
+    if mode in ("codex", "canary"):
         if references == ["codex-api"] and status == "ready":
             return "codex-api"
         raise ValueError("Codex requires the codex-api reference")
@@ -86,6 +86,49 @@ def reviewed(commit):
         raise ValueError("select a reviewed commit reachable from origin/main")
 
 
+def verify_remote(host, image, cloud):
+    if (cloud != "gcp" or not re.fullmatch(r"tix-[a-z0-9-]{1,58}[a-z0-9]", host or "")
+            or not re.fullmatch("[0-9a-f]{64}", image or "")):
+        raise ValueError("specify the GCP instance connection and full approved image ID")
+    connections = json.loads(podman("system", "connection", "list", "--format=json"))
+    matches = [c for c in connections if c["Name"] == host]
+    if len(matches) != 1 or not matches[0]["URI"].startswith("ssh://"):
+        raise ValueError("expected a named SSH Podman connection")
+    if podman("info", "--format", "{{.Host.Hostname}}").split(".")[0] != host:
+        raise ValueError("unexpected worker hostname")
+    if podman("image", "inspect", "--format", "{{.Id}}", image).removeprefix("sha256:") != image:
+        raise ValueError("unexpected worker image")
+
+
+def solution(value):
+    if len(value) > 32 or not re.fullmatch(r"(a *[+] *b|b *[+] *a)", value):
+        raise ValueError("invalid synthetic patch")
+    return value
+
+
+def test_solution(image, expression):
+    source = f"""def add(a, b):
+    return {solution(expression)}
+"""
+    with container(image, offline=True) as cid:
+        podman("exec", "-i", cid, "sh", "-ec",
+               "mkdir /tmp/checkout && cd /tmp/checkout && cat > addition.py && "
+               """python3 -c 'from addition import add; assert add(3,4)==7 and add(-5,2)==-3'""",
+               input=source.encode())
+
+
+def generate_solution(cid):
+    podman("exec", "--env", "CODEX_HOME=/dev/shm/tix-codex", cid,
+           "codex", "exec", "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+           "--sandbox", "read-only", "--output-last-message", "/dev/shm/answer",
+           "Complete def add(a,b) for two integers. Return only the Python expression "
+           "using the variables and one arithmetic operator. No tools or Markdown.",
+           stderr=subprocess.DEVNULL, timeout=180)
+    encoded = podman("exec", cid, "python3", "-I", "-c",
+                     "print(open('/dev/shm/answer','rb').read(34).hex())")
+    return solution(bytes.fromhex(encoded).decode("ascii").removesuffix("\n"))
+
+
 def build(args):
     def readiness():
         receipt = json.loads(run("tix", "secrets", "claim-readiness", args.ticket,
@@ -107,7 +150,7 @@ def build(args):
     # Never execute repository build scripts in a container that received model credentials.
     if required:
         with container(args.image, offline=args.mode == "build") as cid:
-            if args.mode == "codex":
+            if args.mode in ("codex", "canary"):
                 podman("exec", cid, "mkdir", "-m700", "/dev/shm/tix-codex")
             run("tix", "secrets", "fetch", required)
             try:
@@ -118,17 +161,18 @@ def build(args):
                 run("tix", "secrets", "evict")
             print("Credential delivered", flush=True)
             readiness()
-            if args.mode == "codex":
-                unpack(cid)
-                try:
-                    print(podman("exec", "-w", "/home/ubuntu/source", "--env",
-                                 "CODEX_HOME=/dev/shm/tix-codex", cid, "codex", "exec",
-                                 "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
-                                 "--sandbox", "read-only",
-                                 "Review the Tix CLI build inputs and report likely build failures.",
-                                 timeout=180))
-                finally:
-                    podman("exec", cid, "rm", "-rf", "/dev/shm/tix-codex")
+            if args.mode in ("codex", "canary"):
+                if args.mode == "canary":
+                    expression = generate_solution(cid)
+                else:
+                    unpack(cid)
+                    review_source(cid)
+    if args.mode == "canary":
+        readiness()
+        test_solution(args.image, expression)
+        readiness()
+        print("Synthetic addition tests passed")
+        return
     with container(args.image) as cid:
         readiness()
         unpack(cid)
@@ -139,17 +183,37 @@ def build(args):
         readiness()
 
 
+def review_source(cid):
+    try:
+        print(podman("exec", "-w", "/home/ubuntu/source", "--env",
+                     "CODEX_HOME=/dev/shm/tix-codex", cid, "codex", "exec",
+                     "--ignore-user-config", "--ephemeral", "--skip-git-repo-check",
+                     "--sandbox", "read-only",
+                     "Review the Tix CLI build inputs and report likely build failures.",
+                     timeout=180))
+    finally:
+        podman("exec", cid, "rm", "-rf", "/dev/shm/tix-codex")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ticket", required=True)
-    parser.add_argument("--mode", choices=["build", "codex"], default="build")
+    parser.add_argument("--mode", choices=["build", "codex", "canary"], default="build")
     parser.add_argument("--cloud", choices=["local", "gcp"], default="local")
     parser.add_argument("--agents", help="Comma-separated CLIs. Defaults to supported CLIs on PATH.")
     parser.add_argument("--commit", default=run("git", "rev-parse", "HEAD"))
     parser.add_argument("--image", help="Approved local image ID. Otherwise build the reviewed profile.")
     parser.add_argument("--revision")
     parser.add_argument("--generation")
+    parser.add_argument("--connection", help="Trusted SSH Podman connection named for the GCE instance")
     args = parser.parse_args()
+    if args.mode == "canary":
+        if not args.connection:
+            parser.error("canary requires --connection")
+        os.environ["CONTAINER_CONNECTION"] = args.connection
+        verify_remote(args.connection, args.image, args.cloud)
+    elif args.connection:
+        parser.error("--connection requires canary mode")
     if args.generation:
         if not args.image or not args.revision:
             parser.error("inner worker requires image and work revision")
@@ -185,7 +249,8 @@ def main():
                       sys.executable, "-I", "-u", str(Path(__file__).resolve()),
                       "--ticket", args.ticket, "--generation", generation,
                       "--revision", revision, "--image", args.image, "--commit", args.commit,
-                      "--mode", args.mode])
+                      "--mode", args.mode, "--cloud", args.cloud,
+                      *(["--connection", args.connection] if args.connection else [])])
 
 
 if __name__ == "__main__":
