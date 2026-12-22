@@ -1135,7 +1135,9 @@ tx:history tx:includes tx:archiveNativeSelectionChange .
 
 tx:archiveNativeSelectionChange a tx:PullRequest ;
     rdfs:label "fix(qa): recognize bare native archive checks on older Python" ;
-    tx:number 651 ; tx:state "open" ;
+    tx:number 651 ; tx:state "merged" ;
+    tx:mergeCommit commit:8890617074f80e60e13cf1fbecc3d29524b477c9 ;
+    tx:mergedAt "2026-12-22T05:02:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/651> ;
     tx:workItem "finding-e24d03edab082576ab71442c00fa4a41eabf32efc12f3d1c227ffd2218728fe1" ;
     tx:follows tx:phaseRelease1490AfterQualityFix, tx:serverArchivePreviewChange, tx:ticketArchiveProjectionChange ;
