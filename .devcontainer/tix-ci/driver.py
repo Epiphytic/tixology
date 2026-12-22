@@ -193,3 +193,139 @@ class Archive:
         require(reply["archive"]["complete"] is True)
         self.closed = True
         return reply
+
+
+def statement(offer,out,proof,start,stop):
+    from datetime import datetime, timezone
+    import signal
+
+    def utc(seconds):
+        return datetime.fromtimestamp(seconds,timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    a,req = offer["assignment"],offer["request"]
+    check, = [c for c in req["checks"] if c["check_id"] == a["binding"]["check"]]
+    archive = proof["archive"]
+    predicate = {k:v for k,v in req.items() if k not in ("state","version","checks")}
+    predicate.update(request_sha256=a["request_sha256"], check=check, run_id=a["run"],
+                     attempt=offer["attempt"],listener=a["actor"],generation=a["generation"],
+                     container=out["container"],image=a["binding"]["image"],
+                     devcontainer=offer["execution"]["devcontainer"],
+                     started_at=utc(start), stopped_at=utc(stop), exit_code=out["exit_code"],
+                     signal=signal.Signals(out["signal"]).name if out.get("signal") else None,
+                     result_code=out["result"],archive=archive,error_tail=list(proof["error_tail"]),
+                     truncated=proof["truncated"],summary="Command "+out["result"],review=None)
+    document = {"_type":"https://in-toto.io/Statement/v1","predicateType":"https://tixology.org/check/v1",
+                "subject":[dict(name=archive["manifest"],digest=dict(sha256=archive["sha256"]))],
+                "predicate":predicate}
+    while len(runner.lock.encode(document)) > 8192:
+        require(predicate["error_tail"])
+        predicate["error_tail"].pop(0)
+        predicate["truncated"] = True
+    return document
+
+
+class Host:
+    """All paths, pins and signer profiles come from private operator config."""
+    def __init__(self, config):
+        self.config = config
+        self.listener,self.generation,self.actor,self.audience,self.project = (
+            config[k] for k in ("listener","generation","actor","audience","project"))
+        self.next_poll = 0
+
+    def call(self, args, body=None):
+        import subprocess
+        raw = subprocess.check_output(args, input=runner.lock.encode(body) if body is not None else None,
+                                      stdin=None if body is not None else subprocess.DEVNULL,
+                                      timeout=15,stderr=subprocess.DEVNULL,cwd=self.config["state"])
+        return runner.lock.parse(raw.decode())
+
+    def request(self, method, route, body=None):
+        cfg = self.config
+        args = [cfg["tix"],"--origin",cfg["origin"],"--project",self.project,
+                "--profile",cfg["profile"],"request",method,route]
+        return self.call(args + (["--json","-"] if body is not None else []),body)
+
+    def post(self, route, body):
+        return self.request("POST",route,body)
+
+    def control(self, action, **fields):
+        cfg = self.config
+        status = self.call([cfg["agentd"],"--root",cfg["root"],"ci-listener",self.listener],
+                           dict(action=action,**fields))
+        require(status["generation"] == self.generation and status["id"] == self.listener)
+        return status
+
+    def ready(self):
+        if not self.control("status")["accepts_assignments"]:
+            return {"assignment":None}
+        return self.post("/ci/ready",dict(listener=self.listener,generation=self.generation))
+
+    def sign_assignment(self, offer):
+        cfg = self.config
+        a = offer["assignment"]
+        def sign(role, profile):
+            return self.call([cfg["tix"],"--profile",profile,"ci","sign-assignment",
+                              "--role",role,"--enrollment",cfg["enrollment"]],a)
+        self.signed = dict(assignment=a,issuer=sign("issuer",cfg["issuer_profile"]),
+                           listener=sign("listener",cfg["profile"]))
+        return self.signed
+
+    def claim(self, signed):
+        return self.post("/ci/claim",signed)
+
+    def reserve(self, signed):
+        status = self.control("reserve",signed=signed)
+        require(signed["assignment"]["run"] in status["operations"])
+
+    def update(self,a,state):
+        self.post("/ci/update",dict(run_id=a["run"],generation=a["generation"],state=state))
+
+    def running(self,a):
+        self.update(a,"running")
+        self.start = int(time.time())
+        self.next_poll = 0
+
+    def fail(self,a):
+        if remaining(a) >= 0:
+            self.update(a,"infrastructure_error")
+
+    def finish(self,a):
+        if a["run"] in self.control("status")["operations"]:
+            self.control("finish",assignment=a)
+
+    def source(self,offer):
+        pins = self.config["source"]
+        req = offer["request"]
+        for field in ("repository","head","tree","plan_sha256"):
+            require(req[field] == pins[field])
+        require(offer["execution"]["approval"] == pins["approval"])
+        return Path(pins["path"]),Path(pins["bundle"]),pins["image_id"],pins["tools"]
+
+    def current(self,offer):
+        if time.monotonic() < self.next_poll:
+            return True
+        a,req = offer["assignment"],offer["request"]
+        if a["run"] not in self.control("status")["operations"]:
+            return False
+        for key in ("ticket","request_id"):
+            require(re.fullmatch("[a-zA-Z0-9_-]{1,128}",req[key]))
+        status = self.request("GET","/tasks/"+req["ticket"]+"/ci/requests/"+req["request_id"]+"/dispatch")
+        self.next_poll = time.monotonic()+1
+        return status["state"] != "superseded" and any(
+            c["run_id"] == a["run"] and c["state"] == "running" for c in status["checks"])
+
+    def archive(self,offer):
+        # v1 checks prohibit runtime credentials. Only public inputs are approved.
+        return Archive(offer["assignment"],self.post,[])
+
+    def seal(self,offer,result,proof):
+        cfg = self.config
+        doc = statement(offer,result,proof,self.start,int(time.time()))
+        body = dict(assignment=self.signed,request=offer["request"],attempt=offer["attempt"],statement=doc)
+        envelope = self.call([cfg["tix"],"--profile",cfg["profile"],"ci","sign-receipt",
+                              "--enrollment",cfg["enrollment"]],body)
+        return dict(run_id=offer["assignment"]["run"],archive_key_version=proof["archive_key_version"],
+                    envelope=runner.lock.encode(envelope).decode())
+
+    def submit(self,receipt):
+        return self.post("/ci/receipts",receipt)

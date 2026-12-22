@@ -114,3 +114,32 @@ class Driver(unittest.TestCase):
         with self.assertRaises(ValueError):
             writer.emit("stderr",b"error")
             writer.finish()
+
+    def test_statement(self):
+        req = self.offer["request"]
+        req.update(version=1,state="ready_for_ci")
+        proof = dict(archive=dict(complete=True,manifest="m",sha256="9"*64),
+                     error_tail=["x"*256]*20,truncated=False)
+        req["checks"][0]["argv"] += ["y"*255]*11
+        self.assignment["request_sha256"] = driver.digest(req)
+        out = dict(container="c"*64,exit_code=None,signal=15,result="failed")
+        statement = driver.statement(self.offer,out,proof,1700000000,1700000001)
+        self.assertLessEqual(len(driver.runner.lock.encode(statement)),8192)
+        self.assertTrue(statement["predicate"]["truncated"])
+        self.assertEqual(statement["predicate"]["signal"],"SIGTERM")
+        self.assertEqual(statement["predicate"]["stopped_at"],"2023-11-14T22:13:21Z")
+
+    def test_host_admission(self):
+        host = driver.Host(dict(listener="local",generation=2,actor="operator",
+                                audience="dev",project="project"))
+        host.control = Mock(return_value=dict(id="local",generation=2,operations=[]))
+        with self.assertRaises(ValueError):
+            host.reserve(dict(assignment=self.assignment))
+
+    def test_live_poll(self):
+        host = driver.Host(dict(listener="local",generation=2,actor="operator",
+                                audience="dev",project="project"))
+        host.control = Mock(return_value=dict(id="local",generation=2,operations=["a"*64]))
+        host.request = Mock(return_value=dict(state="superseded",checks=[dict(
+            run_id="a"*64,state="running")]))
+        self.assertFalse(host.current(self.offer))
