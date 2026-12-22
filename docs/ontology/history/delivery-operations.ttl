@@ -4636,6 +4636,10 @@ tx:managedAdmissionQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:phaseRelease1490AfterQualityFix .
 
 tx:phaseRelease1490AfterQualityFix a tx:PullRequest ;
+    tx:verification "Run 50972439333 also failed the agentd recovery unit test and the workerd memory scan. GitHub skipped publication after the three failed jobs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434239>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434264>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157413836451> ;
     rdfs:label "chore(release): complete corrected phase v1.49.0" ;
     tx:number 650 ; tx:state "merged" ;
     tx:mergeCommit commit:7f9c6176271230c5d0c89912a743105aace9bd8f ;
@@ -4650,3 +4654,18 @@ tx:phaseRelease1490AfterQualityFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50965262585>,
         <https://github.com/Epiphytic/tixology/blob/0f885489669464d2ea2041ec064a3f44ad25ab00/releases/v1.49.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.48.1...874db73e791b6d6989f563795a0b72d619dcca94> .
+
+tx:history tx:includes tx:phaseRelease1490AfterConformanceFixes .
+
+tx:phaseRelease1490AfterConformanceFixes a tx:PullRequest ;
+    rdfs:label "chore(release): complete verified phase v1.49.0" ;
+    tx:number 655 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/655> ;
+    tx:follows tx:phaseRelease1490AfterQualityFix, tx:archiveNativeSelectionChange, tx:findingAliasChange,
+        tx:recoveryFixtureIsolationChange, tx:memoryCheckpointScanChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare another candidate for the unpublished v1.49.0 version after the native, unit and workerd checks failed on PR 650. Include the previous candidate merge, the three test fixes and the finding alias. Record the merge of PR 654." ;
+    tx:verification "Preparation run 50985445019 succeeded at a3503da3. At 2b0a6134 phase.validate selected v1.49.0 and PR 655 and verified 4,832 bytes covering all 27 first-parent changes since v1.48.1. The combined base passed 21 agentd unit tests with 16 threads, the SQLite archive policy and access suites, the local workerd memory suite, seven memory scan tests and six phase tests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50985445019>,
+        <https://github.com/Epiphytic/tixology/blob/2b0a6134ae321d096a665018cb8a1f4192b476ca/releases/v1.49.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.48.1...a3503da386309f723d41894654d8b1694a7b895f> .
