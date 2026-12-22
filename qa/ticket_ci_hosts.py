@@ -218,6 +218,8 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
     assert last["operation_id"] == offer["operation_id"] and last["attempt"] == 3
     send("POST", "/ci/claim", ci_claim(last["assignment"], assignment_signer, listener), actor=2)
     fail(last["assignment"]["run"])
+    send("POST", "/ci/update", {"run_id": retry["assignment"]["run"], "state": "infrastructure_error",
+                                 "generation": 2}, actor=2, expect=409)
     assert send("POST", "/ci/ready", next_ready, actor=2)["assignment"] is None
 
 

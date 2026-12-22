@@ -434,13 +434,19 @@ impl Operation<'_> {
             return Err(Failure::bad_request("invalid CI listener update"));
         }
         let assignment = self.query(
-            "SELECT a.generation,a.expires_at,l.generation AS current_generation,q.task_id,q.request_id
+            "SELECT a.generation,a.expires_at,l.generation AS current_generation,q.task_id,q.request_id,
+                 (SELECT state FROM ticket_ci_run_transitions WHERE run_id=r.run_id ORDER BY step DESC LIMIT 1) AS state,
+                 EXISTS (SELECT 1 FROM ticket_ci_runs newer WHERE newer.request_id=r.request_id
+                   AND newer.check_id=r.check_id AND newer.attempt>r.attempt) AS superseded
              FROM ticket_ci_assignments a JOIN ticket_ci_listeners l ON l.id=a.listener_id
              JOIN ticket_ci_runs r USING(run_id) JOIN ticket_ci_requests q USING(request_id)
              WHERE a.run_id=?1 AND l.principal=?2",
             &[json!(update.run_id), json!(self.req.principal)],
         )?.pop().ok_or_else(Failure::forbidden)?;
-        if assignment["generation"] != update.generation
+        if assignment["superseded"] == 1
+            || (super::terminal(&assignment["state"])
+                && assignment["state"] != update.state.as_str())
+            || assignment["generation"] != update.generation
             || assignment["current_generation"] != update.generation
             || assignment["expires_at"]
                 .as_i64()
