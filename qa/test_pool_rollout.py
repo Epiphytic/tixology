@@ -1,4 +1,5 @@
 """Run real slot processes with a disposable queue and no service credentials."""
+import json
 import os
 from pathlib import Path
 import signal
@@ -12,6 +13,89 @@ import unittest
 SCRIPTS = Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import pool_rollout as roll
+
+
+class SlotInspectionTests(unittest.TestCase):
+    def invoke(self, *args):
+        return subprocess.run(
+            [sys.executable, "-I", "-B", SCRIPTS / "pool_rollout.py", *args],
+            capture_output=True, text=True, timeout=5, env={"PATH": ""},
+        )
+
+    def test_help_describes_session_and_inspection(self):
+        result = self.invoke("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run-session", result.stdout)
+        self.assertIn("status", result.stdout)
+
+    def test_local_status_preserves_slots_and_hides_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pool = Path(tmp).resolve() / "native-pool"
+            loops = [pool / f"slot-{n}" / "loop" for n in (1, 2)]
+            for loop in loops:
+                loop.mkdir(parents=True, mode=0o700)
+            roll.write(loops[1], ".pool-taint", "drain")
+            roll.write(loops[1], ".pool-claiming", ["private-generation", 1])
+            claim = loops[1] / "claim-xyz"
+            claim.mkdir(mode=0o700)
+            (claim / "binding.json").write_text("private-lease")
+
+            def snapshot():
+                return {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                        for p in pool.rglob("*")}
+
+            before = snapshot()
+            result = self.invoke("status", pool)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(snapshot(), before)
+            self.assertNotIn("private-", result.stdout + result.stderr)
+            empty, fenced = json.loads(result.stdout)["slots"]
+            self.assertFalse(empty["claiming"])
+            self.assertFalse(empty["binding"])
+            self.assertIsNone(empty["taint"])
+            self.assertTrue(fenced["claiming"])
+            self.assertTrue(fenced["binding"])
+            self.assertFalse(fenced["operation_record"])
+            self.assertEqual(fenced["taint"], "drain")
+            self.assertEqual(json.loads(self.invoke("status", loops[1]).stdout)["slots"], [fenced])
+            self.assertNotEqual(self.invoke("status", pool, "--binary", "tix").returncode, 0)
+
+    def test_partial_or_unsafe_pool_does_not_hide_a_slot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pool = Path(tmp).resolve() / "build-pool"
+            loop = pool / "slot-1" / "loop"
+            loop.mkdir(parents=True, mode=0o700)
+            (loop / "claim-empty").mkdir(mode=0o700)
+            roll.write(loop, ".pool-admission-operation", {"operation": "private-id"})
+            result = self.invoke("status", pool)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            slot, = json.loads(result.stdout)["slots"]
+            self.assertTrue(slot["operation_record"])
+            self.assertFalse(slot["binding"])
+            self.assertNotIn("private-id", result.stdout)
+            second = pool / "slot-2"
+            second.mkdir()
+            for invalid in ("missing", "link", "bad-taint"):
+                with self.subTest(invalid=invalid):
+                    if invalid == "link":
+                        (second / "loop").symlink_to(loop)
+                    if invalid == "bad-taint":
+                        (second / "loop").unlink()
+                        (second / "loop").mkdir(mode=0o700)
+                        roll.write(second / "loop", ".pool-taint", "unknown")
+                    result = self.invoke("status", pool)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+
+    def test_unsafe_loop_is_never_reported_clear(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "loop"
+            loop.mkdir(mode=0o700)
+            (loop / "claim-link").symlink_to(loop.parent)
+            result = self.invoke("status", loop)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unsafe", result.stderr)
+            self.assertEqual(result.stdout, "")
 
 
 class AdmissionRecoveryTests(unittest.TestCase):

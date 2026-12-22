@@ -243,7 +243,9 @@ python3 -B qa/test_native_pool_held_wrapper.py --source "$SOURCE_ONLY_POOL" \
 ## Worker updates
 
 Ordinary native-pool slots use the [managed pool launcher](../../integrations/agent-turn/README.md#pool-updates)
-with Python 3.11 or newer. To drain all running managed slots manually run
+with Python 3.11 or newer. Inspect local markers without a signing session
+using `python3 -I -B "$PLUGIN/scripts/pool_rollout.py" status "$POOL_ROOT"`.
+Check signed leases separately before recovery. To drain all running managed slots manually run
 `python3 "$PLUGIN/scripts/pool_rollout.py" drain "$POOL_ROOT"`.
 
 Use `python3 "$PLUGIN/scripts/pool_rollout.py" run-session "$slot/loop" -- COMMAND`
