@@ -12,7 +12,7 @@ class Driver(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.state = Path(tmp.name)
+        self.state = Path(tmp.name).resolve()
         self.host = Mock()
         self.host.current.return_value = True
         self.host.generation = 2
@@ -143,3 +143,23 @@ class Driver(unittest.TestCase):
         host.request = Mock(return_value=dict(state="superseded",checks=[dict(
             run_id="a"*64,state="running")]))
         self.assertFalse(host.current(self.offer))
+
+    def test_private_config(self):
+        path = self.state/"host.json"
+        pins = dict(path="/snapshot",bundle="/bundle",approval="d"*64,
+                    tools={"python3":"3.12.3"},image_id="f"*64,repository="example/test",
+                    head="1"*40,tree="2"*40,plan_sha256="c"*64)
+        cfg = dict(project="project",listener="local",audience="dev",generation=1,actor="operator",
+                   origin="https://ci.example",profile="listener",issuer_profile="issuer",
+                   tix="/opt/tix",agentd="/opt/agentd",root="/private/listener",state=str(self.state),
+                   enrollment="/private/enrollment",source=pins)
+        path.write_text(json.dumps(cfg))
+        path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            driver.load_host(path)
+        path.chmod(0o600)
+        self.assertEqual(driver.load_host(path).project,"project")
+        for change in (dict(profile="issuer"),dict(tix="./tix"),dict(origin="http://example.test")):
+            path.write_text(json.dumps(dict(cfg,**change)))
+            with self.assertRaises(ValueError):
+                driver.load_host(path)

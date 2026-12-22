@@ -8,6 +8,9 @@ import re
 import tempfile
 import time
 
+if __name__ == "__main__":
+    import sys
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
 import runner
 
 require = runner.require
@@ -234,7 +237,10 @@ class Host:
 
     def call(self, args, body=None):
         import subprocess
-        raw = subprocess.check_output(args, input=runner.lock.encode(body) if body is not None else None,
+        env = {k:v for k,v in os.environ.items() if k in {
+            "PATH","HOME","USER","LANG","DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR",
+            "XDG_CONFIG_HOME","XDG_STATE_HOME","TMPDIR"}}
+        raw = subprocess.check_output(args,env=env, input=runner.lock.encode(body) if body is not None else None,
                                       stdin=None if body is not None else subprocess.DEVNULL,
                                       timeout=15,stderr=subprocess.DEVNULL,cwd=self.config["state"])
         return runner.lock.parse(raw.decode())
@@ -329,3 +335,51 @@ class Host:
 
     def submit(self,receipt):
         return self.post("/ci/receipts",receipt)
+
+
+def load_host(path):
+    from urllib.parse import urlsplit
+    import stat
+    metadata = path.lstat()
+    require(path.is_absolute() and path.resolve() == path and stat.S_ISREG(metadata.st_mode)
+            and metadata.st_uid == os.getuid() and not metadata.st_mode & 0o077
+            and metadata.st_size <= 65536)
+    cfg = runner.lock.parse(path.read_text())
+    require(cfg["profile"] != cfg["issuer_profile"])
+    url = urlsplit(cfg["origin"])
+    require(url.scheme == "https" and url.hostname and url.username is None
+            and url.path in ("","/") and not url.query and not url.fragment)
+    for name in ("state","root","enrollment","agentd","tix"):
+        require(Path(cfg[name]).is_absolute())
+    for name in ("path","bundle"):
+        require(Path(cfg["source"][name]).is_absolute())
+    return Host(cfg)
+
+
+def main():
+    import argparse
+    import sys
+    parser = argparse.ArgumentParser(description="Poll one enrolled CI command slot")
+    parser.add_argument("config",type=Path)
+    parser.add_argument("--once",action="store_true")
+    args = parser.parse_args()
+    host = load_host(args.config)
+    root = Path(host.config["state"])
+    while True:
+        try:
+            result = tick(root,host)
+            if result:
+                print(json.dumps(result),flush=True)
+        except Exception as exc:
+            # Do not print request bodies, child command lines or log fragments.
+            print("CI poll failed ("+type(exc).__name__+"). Check the local journal and listener state.",
+                  file=sys.stderr,flush=True)
+            if args.once:
+                return 1
+        if args.once:
+            return 0
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -208,6 +208,7 @@ def main():
     config += '\n[vars]\nTIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION = "1"\n'
     config += f'TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_1 = "{bytes([31] * 32).hex()}"\n'
     config += f'TIXOLOGY_ARCHIVE_NAMING_KEY_1 = "{bytes([51] * 32).hex()}"\n'
+    import os
     with NamedTemporaryFile(mode="w", suffix=".toml", dir=directory) as settings, TemporaryDirectory() as state:
         settings.write(config)
         settings.flush()
@@ -216,6 +217,13 @@ def main():
                 stack.close()
                 return stack.enter_context(worker(Path(state), config=Path(settings.name)))
             exercise(restart(), signer, assignment_signer, restart)
+        if os.environ.get("TIX_CI_TEST_RECEIPT"):
+            import ci_driver_fixture
+            with TemporaryDirectory() as fresh, worker(Path(fresh), config=Path(settings.name)) as origin:
+                def send(method,path,body=None,**options):
+                    return signed(origin,signer,method,"/projects/ci-fixture"+path,body,**options)
+                send("POST","/bootstrap",{"recipient":OPERATOR},expect=201)
+                ci_driver_fixture.exercise(send,assignment_signer)
 
 
 if __name__ == "__main__":
