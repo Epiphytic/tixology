@@ -1334,6 +1334,9 @@ tx:ticketArchiveCompaction a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
 
 tx:ticketArchiveWorkerAlarm a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveCostProfile ;
+    rdfs:comment "The disposable Worker fixture can separately measure compaction writes and foreground coverage writes. The deployed Worker exposes no measurement route." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_cost.py> ;
     rdfs:label "Compact approved tickets from Durable Object alarms" ;
     tx:partOf tx:ticketArchiveCompaction ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchiveEligibility, tx:ticketArchiveDetail,
