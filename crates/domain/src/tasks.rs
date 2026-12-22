@@ -410,6 +410,7 @@ impl Operation<'_> {
         status: &str,
     ) -> Result<Value, Failure> {
         let response = if self.permitted("task", &node.path, READ)? {
+            self.require_original_document(id)?;
             self.visible_task_node(node)?
         } else {
             json!({"id": id})
@@ -1896,6 +1897,63 @@ mod tests {
                 .set(self.steps.get() + statement.get_status(StatementStatus::VmStep));
             Ok(results)
         }
+    }
+
+    #[test]
+    fn archived_task_response_preserves_id_only_access_and_rejects_projected_snapshots() {
+        use crate::authority::rdf_validation_tests::Sqlite;
+        use crate::ticket_archive_document::{
+            ColdTicketDocument, projection_fixture_document, qualify_projection,
+            ticket_document_digest,
+        };
+
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        for migration in MIGRATIONS {
+            db.0.execute_batch(migration).unwrap();
+        }
+        let original = projection_fixture_document();
+        let id = "projection-example";
+        let cold = ColdTicketDocument {
+            task_id: id.into(),
+            node_version: 3,
+            completed_at: 200,
+            object_key: format!("v1/{}", "a".repeat(64)),
+            key_version: 1,
+            original_digest: ticket_document_digest(&original),
+        };
+        qualify_projection(&db, &original, &cold).unwrap();
+        let actor = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+        let mut req = Request {
+            method: "GET".into(),
+            route: "/tasks/projection-example/status".into(),
+            body: vec![],
+            principal: actor.into(),
+            event_id: "3".repeat(64),
+            valid_until: 330,
+            now: 300,
+            operator: actor.into(),
+        };
+        let readable = Operation::new(&db, &req, "fixture", 300_000_000);
+        let node = readable.load_node(id).unwrap();
+        let state = readable.task_state(id).unwrap();
+        assert_eq!(
+            readable
+                .task_response(id, &node, &state, "completed")
+                .unwrap_err()
+                .status,
+            503
+        );
+        assert_eq!(
+            readable.ensure_work_revision(&node).unwrap_err().status,
+            503
+        );
+        req.principal = "f".repeat(64);
+        let redacted = Operation::new(&db, &req, "fixture", 300_000_000);
+        let response = redacted
+            .task_response(id, &node, &state, "completed")
+            .unwrap();
+        assert_eq!(response["id"], id);
+        assert!(response.get("document").is_none());
     }
 
     fn queue_fixture() -> MeasuredDb {

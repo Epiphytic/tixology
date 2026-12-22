@@ -391,6 +391,9 @@ impl Operation<'_> {
             record["live_version"] = json!(node.version);
             Ok(Some(record))
         } else {
+            if tree(&node.path) == "task" {
+                self.require_original_document(&node.id)?;
+            }
             let mut record = self.visible_task_node(&node)?;
             record["source"] = json!("live");
             record["live_version"] = json!(node.version);

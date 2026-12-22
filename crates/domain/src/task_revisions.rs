@@ -192,12 +192,16 @@ impl Operation<'_> {
                 let head = state.pending_revision.unwrap_or(state.effective_revision);
                 self.revision_content(&self.revision_row(&node.id, head)?)?
             }
-            None => node.response()?,
+            None => {
+                self.require_original_document(&node.id)?;
+                node.response()?
+            }
         };
         Ok(document["document"].clone())
     }
 
     fn current_work_content(&self, node: &StoredNode) -> Result<Value, Failure> {
+        self.require_original_document(&node.id)?;
         let assignee = self
             .query(
                 "SELECT assignee FROM task_state WHERE task_id = ?1",

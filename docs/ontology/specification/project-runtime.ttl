@@ -1224,6 +1224,8 @@ tx:ticketArchiveAccess a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs> .
 
 tx:ticketArchiveProjection a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveExactConsumers ;
+    rdfs:comment "Consumers requiring the complete ticket must recover the authorized original or report that it is unavailable. Metadata and summary search remain available." ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchiveEligibility ;
     rdfs:comment "The domain exposes compaction through compact_eligible_ticket. The underlying document swap is private to the crate." ;
@@ -1279,4 +1281,22 @@ tx:ticketArchiveDetail a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/probe.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_access.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
+
+tx:ticketArchiveExactConsumers a tx:Capability ;
+    rdfs:label "Prevent incomplete ticket documents from entering exports, reviews and snapshots" ;
+    tx:partOf tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:ticketArchiveDetail, tx:graphSelection, tx:serialization, tx:reviewedProposals, tx:claimExecutionBrief, tx:claimedTicketRevisions,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-exact-consumers.md> ;
+    rdfs:comment "Check only authorized task IDs selected for serialization, in indexed groups of at most 128. A cold hit stops the whole forest, subtree or neighborhood export with HTTP 503 in JSON-LD, YAML and Turtle. Hidden roots remain 404. Boundary nodes and unrelated cold tickets do not block an export." ;
+    rdfs:comment "Return 503 when a cold original is needed for a ticket edit proposal, approval, readable task response, live brief reference or work revision snapshot. An interrupted approval stays pending for retry after restore. Preserve ID-only responses, task status, stored revisions and frozen brief content." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/archive_consumers.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/export.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_revisions.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/archive_consumers.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .

@@ -464,6 +464,7 @@ pub fn qualify_projection(
     check(hot_bytes < original.len() / 4 && !projection.contains("coldtailmarker"))?;
     check(observable(db, TASK)? == before)?;
     check(!description_search_hit(db, TASK)?)?;
+    crate::archive_consumers::qualify_exact_consumers(db, &request)?;
     check(
         read_ticket_document(db, &request, "fixture", None, TASK, None)?
             == TicketDocument::Cold(cold.clone()),

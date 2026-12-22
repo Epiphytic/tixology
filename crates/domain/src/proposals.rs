@@ -556,6 +556,7 @@ impl Operation<'_> {
                 let node = self.task_for_proposal(target_id)?;
                 let scopes = Scopes::task(&node);
                 self.require_suggestion(&scopes)?;
+                self.require_original_document(&node.id)?;
                 check_base(*expected_version, node.version)?;
                 if title.is_none() && description.is_none() && ticket_fields.is_none() {
                     return Err(Failure::bad_request(
@@ -812,6 +813,7 @@ impl Operation<'_> {
                 ticket_fields,
             } => {
                 let node = self.task_for_proposal(&target_id)?;
+                self.require_original_document(&node.id)?;
                 check_base(expected_version, node.version)?;
                 let document = if description.is_some() || ticket_fields.is_some() {
                     Some(patch_task_document(
