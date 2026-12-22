@@ -1,0 +1,64 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["coincurve==21.0.0", "bech32==1.2.0", "jsonschema==4.25.1"]
+# ///
+"""Offline interoperability vectors, never an admission service."""
+import base64
+import json
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from coincurve import PrivateKey
+from jsonschema import ValidationError
+
+from vectors import verify, seal, fixtures
+
+ROOT = Path(__file__).parent
+
+
+class Contract(unittest.TestCase):
+    def setUp(self):
+        self.request, self.runs = fixtures()
+
+    def test_vectors(self):
+        expected = json.loads((ROOT / 'examples.json').read_text())
+        self.assertEqual(expected, dict(request=self.request, envelopes=self.runs))
+        for signed in self.runs:
+            verify(self.request, signed)
+
+    def test_signature_or_context_substitution(self):
+        for signed in self.runs:
+            other = deepcopy(self.request)
+            other['head'] = 'b' * 40
+            with self.assertRaises(ValueError):
+                verify(other, signed)
+            modified = deepcopy(signed)
+            content = base64.b64decode(signed['payload'])
+            modified['payload'] = base64.b64encode(content.replace(b'passed', b'failed')).decode()
+            with self.assertRaises(ValueError):
+                verify(self.request, modified)
+            with self.assertRaises(ValueError):
+                verify(self.request, seal(json.loads(content), PrivateKey.from_int(2)))
+
+    def test_invalid_results(self):
+        for signed in self.runs:
+            statement = json.loads(base64.b64decode(signed['payload']))
+            for change in json.loads((ROOT / 'invalid.json').read_text()):
+                with self.subTest(change=change):
+                    bad = deepcopy(statement)
+                    bad['predicate'].update(change)
+                    with self.assertRaises((ValueError, ValidationError)):
+                        verify(self.request, seal(bad))
+
+    def test_review_requires_explicit_matching_verdict(self):
+        statement = json.loads(base64.b64decode(self.runs[1]['payload']))
+        for verdict in [None, 'changes_requested', 'inconclusive', 'unknown']:
+            bad = deepcopy(statement)
+            bad['predicate']['review']['verdict'] = verdict
+            with self.assertRaises((ValueError, ValidationError)):
+                verify(self.request, seal(bad))
+
+
+if __name__ == '__main__':
+    unittest.main()

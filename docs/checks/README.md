@@ -1,0 +1,90 @@
+# Ticket checks v1
+
+This is a wire contract with offline test vectors. It grants no authority.
+Use [the schema](v1.schema.json) definitions request, run and envelope
+at the corresponding boundaries. Reject unknown versions and duplicate keys.
+Run `PYTHONDONTWRITEBYTECODE=1 uv run --no-project docs/checks/test_contract.py`.
+Regenerate examples.json with `uv run --no-project docs/checks/vectors.py`.
+The keys, policy, revision and archive hashes are synthetic. Never trust these
+keys in a deployment. [Invalid cases](invalid.json) replace predicate fields
+in either passing example before signing again.
+
+## Request and execution
+
+A transition to Ready for CI freezes one authorized request per ticket work
+revision and source tree. Resolve the ordered, unique check IDs from a
+trusted versioned plan. Pin toolchain, command argv, environment, inputs,
+network policy and OCI digest by platform. Hash the canonical resolved plan
+and policy separately. Never evaluate a shell fragment supplied by a ticket.
+A command runs with its exact argv. A review launches the assigned Claude Code
+Opus or Antigravity Neon session on the same isolated source. Record the exact
+observed harness, version and model in check and require equality to the pinned
+request. Hash the exact UTF-8 rendered prompt and the exact archived diff bytes
+with SHA-256. No model fallback. Pin the inputs and invocation. Model responses
+can differ between identical invocations.
+
+Each check moves from queued to leased to running to one terminal result.
+Timeout, cancellation or infrastructure failure can terminate an earlier
+state. If no container started, use the reserved container ID `unstarted`
+with the planned image and null exit code. Use UTC dispatch and termination
+times. Keep attempts immutable. Retry by incrementing attempt with a new
+run ID and current lease. Supersede on any change of inputs or PR base/head.
+Atomically enforce one result per project, request, check and attempt, and
+unique run IDs. Identical submissions are idempotent. Reject conflicting
+submissions and stale generations. Keep runs separate from the ticket body.
+Only verified passes for every current required check can advance the ticket.
+
+## Outcomes and evidence
+
+Record a null exit code for absent status or signal termination. Record
+signal only if known. A command passes with normal exit zero and complete
+evidence. Nonzero exit or signal means failed unless the supervisor reports
+timeout or cancellation. Missing status without a signal or supervisor reason
+means infrastructure_error. Incomplete archive takes precedence over other
+outcomes and requires infrastructure_error. Record any partial manifest.
+If no manifest can be retained, keep the request blocked without a receipt.
+
+Command runs set review to null. In reviews only an explicit approved verdict
+with zero blocking findings, normal zero exit and complete evidence can pass.
+Changes_requested and inconclusive mean failed with normal zero exit.
+Malformed output, missing verdict, unexpected model or abnormal exit means
+execution_failure with infrastructure_error. Timeout and cancellation use
+execution_failure with timeout and cancelled respectively. Never infer a
+verdict from summary text. Verify the listener is the assigned reviewer and
+independent from the author against trusted account mappings. Recheck current
+base, head, diff, authorization, policy and required CI immediately before merge.
+
+Stream all public output in order from start through termination, including
+tool results, stdout, stderr and diagnostics, directly to the authorized archive.
+Redact secrets before persistence. Exclude credentials and private reasoning.
+Hash exact stored manifest bytes. The manifest binds the run ID, ordered chunk
+digests, lengths and completion marker. Verify the manifest and every chunk
+before accepting success. Apply project retention and access policy on reads.
+Store the signed metadata, bounded summary and archive reference on the run.
+Use the last 10 redacted error lines by default, configurable from 0 to 20.
+Set truncated when dropping or shortening lines to fit the configured or byte
+limits. Never truncate identity fields or verdicts. Fail closed on overflow.
+
+## Signed bytes
+
+Canonicalize requests and in-toto statements as UTF-8 JSON with no whitespace,
+keys sorted by Unicode code point, no normalization, literal non-ASCII, and
+the escaping of Python json.dumps with ensure_ascii=False. Only schema integer
+fields permit numbers. Use decimal without fractions, exponent or negative zero.
+The request digest covers the complete canonical request. Copy all shared
+fields exactly and include the selected check. The single subject must match
+the archive manifest name and SHA-256. Use predicateType
+`https://tixology.org/check/v1` as the versioned domain.
+
+Follow the [Tix evidence convention](../../crates/identity/src/evidence.rs)
+with a distinct typed signer for checks. Use DSSE with payload type
+`application/vnd.in-toto+json` and exactly one BIP-340 signature over
+SHA-256 of DSSE PAE of that media type and the complete canonical statement.
+Use standard padded base64. Limit decoded payload to 8192 bytes and wire
+envelope to 16384 bytes. Check byte limits independently of schema character
+limits. Validate the npub checksum and compare the decoded x-only public key
+to both keyid (lowercase hex) and the independently authorized listener key
+for this assignment and generation. Never derive trust from the envelope.
+Verify signature, request binding, live lease, expiry, replay protection,
+policy and archive before admitting a run. The vector verifier demonstrates
+only the fixed test assignment and cannot perform live checks.

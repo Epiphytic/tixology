@@ -1,0 +1,629 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "state": {
+          "const": "ready_for_ci"
+        },
+        "project": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+        },
+        "ticket": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+        },
+        "head": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "tree": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "policy_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "check_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "kind": {
+                    "const": "command"
+                  },
+                  "argv": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "minItems": 1,
+                    "maxItems": 32
+                  }
+                },
+                "required": [
+                  "check_id",
+                  "version",
+                  "kind",
+                  "argv"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "check_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "version": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "kind": {
+                    "const": "pr_review"
+                  },
+                  "pr": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  "base": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{40}$"
+                  },
+                  "diff_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "author": {
+                    "type": "string",
+                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                  },
+                  "reviewer": {
+                    "type": "string",
+                    "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                  },
+                  "harness": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "model": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "harness_version": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                  },
+                  "prompt_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "check_id",
+                  "version",
+                  "kind",
+                  "pr",
+                  "base",
+                  "diff_sha256",
+                  "author",
+                  "reviewer",
+                  "harness",
+                  "model",
+                  "harness_version",
+                  "prompt_sha256"
+                ]
+              }
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "version",
+        "state",
+        "project",
+        "ticket",
+        "revision",
+        "repository",
+        "head",
+        "tree",
+        "request_id",
+        "plan_sha256",
+        "policy_sha256",
+        "checks"
+      ]
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "_type": {
+          "const": "https://in-toto.io/Statement/v1"
+        },
+        "predicateType": {
+          "const": "https://tixology.org/check/v1"
+        },
+        "subject": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+              },
+              "digest": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "sha256"
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "digest"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "predicate": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "project": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+            },
+            "ticket": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+            },
+            "revision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "repository": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+            },
+            "head": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "tree": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "request_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+            },
+            "plan_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "policy_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "request_sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "check": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "check_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "kind": {
+                      "const": "command"
+                    },
+                    "argv": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "minItems": 1,
+                      "maxItems": 32
+                    }
+                  },
+                  "required": [
+                    "check_id",
+                    "version",
+                    "kind",
+                    "argv"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "check_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "version": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "kind": {
+                      "const": "pr_review"
+                    },
+                    "pr": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "base": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{40}$"
+                    },
+                    "diff_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "author": {
+                      "type": "string",
+                      "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                    },
+                    "reviewer": {
+                      "type": "string",
+                      "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+                    },
+                    "harness": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "model": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "harness_version": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                    },
+                    "prompt_sha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "check_id",
+                    "version",
+                    "kind",
+                    "pr",
+                    "base",
+                    "diff_sha256",
+                    "author",
+                    "reviewer",
+                    "harness",
+                    "model",
+                    "harness_version",
+                    "prompt_sha256"
+                  ]
+                }
+              ]
+            },
+            "run_id": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "listener": {
+              "type": "string",
+              "pattern": "^npub1[023456789acdefghjklmnpqrstuvwxyz]{58}$"
+            },
+            "generation": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "container": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+            },
+            "image": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "devcontainer": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "repository": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                },
+                "commit": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "version": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                },
+                "platform": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                }
+              },
+              "required": [
+                "repository",
+                "commit",
+                "version",
+                "platform"
+              ]
+            },
+            "started_at": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "format": "date-time"
+            },
+            "stopped_at": {
+              "type": "string",
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+              "format": "date-time"
+            },
+            "exit_code": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 255
+            },
+            "signal": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "result_code": {
+              "enum": [
+                "passed",
+                "failed",
+                "timeout",
+                "cancelled",
+                "infrastructure_error"
+              ]
+            },
+            "archive": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "manifest": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._/-]{1,128}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "complete": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "manifest",
+                "sha256",
+                "complete"
+              ]
+            },
+            "error_tail": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minItems": 0,
+              "maxItems": 20
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "review": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "verdict": {
+                      "enum": [
+                        "approved",
+                        "changes_requested",
+                        "inconclusive",
+                        "execution_failure"
+                      ]
+                    },
+                    "blocking": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "advisory": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "verdict",
+                    "blocking",
+                    "advisory"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "project",
+            "ticket",
+            "revision",
+            "repository",
+            "head",
+            "tree",
+            "request_id",
+            "plan_sha256",
+            "policy_sha256",
+            "request_sha256",
+            "check",
+            "run_id",
+            "attempt",
+            "listener",
+            "generation",
+            "container",
+            "image",
+            "devcontainer",
+            "started_at",
+            "stopped_at",
+            "exit_code",
+            "signal",
+            "result_code",
+            "archive",
+            "error_tail",
+            "truncated",
+            "summary",
+            "review"
+          ]
+        }
+      },
+      "required": [
+        "_type",
+        "predicateType",
+        "subject",
+        "predicate"
+      ]
+    },
+    "envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "payloadType": {
+          "const": "application/vnd.in-toto+json"
+        },
+        "payload": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 10924
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "keyid": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "sig": {
+                "type": "string",
+                "pattern": "^[a-zA-Z0-9+/]{86}==$"
+              }
+            },
+            "required": [
+              "keyid",
+              "sig"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 1
+        }
+      },
+      "required": [
+        "payloadType",
+        "payload",
+        "signatures"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/run"
+    },
+    {
+      "$ref": "#/$defs/envelope"
+    }
+  ]
+}
