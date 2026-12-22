@@ -432,7 +432,11 @@ pub(crate) fn dashboard_reader(pointer: &crate::agent::Pointer) -> Result<Dashbo
         // Attach while the pin and inventory lock still protect the reader.
         let pid = std::process::id();
         worker.processes.insert(pid, worker_process_identity(pid)?);
-        worker.launch_until = None;
+        // Early attachment protects key lookup. Keep the original deadline
+        // until the validated dashboard completes its attachment.
+        worker
+            .launch_until
+            .get_or_insert(worker.created.saturating_add(LAUNCH_WINDOW));
         Ok(Some(DashboardReader {
             origin: worker.origin.clone(),
             project: worker.project.clone(),

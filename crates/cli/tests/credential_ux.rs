@@ -262,43 +262,77 @@ fn dashboard_registers_its_reader_before_attempting_to_load_the_key() {
         serde_json::json!({"profile":profile,"public_key":public}).to_string(),
     )
     .unwrap();
-    fs::write(
-        &inventory,
-        serde_json::json!({
-            "workers": {
-                profile: {
-                    "public_key":public,"created":1,"processes":{},
-                    "origin":"http://127.0.0.1:1","project":"fixture",
-                    "dashboard_branches":["/task/review/"]
-                }
-            },
-            "leases": {}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let child = cli()
-        .current_dir(state.path())
-        .env("XDG_STATE_HOME", state.path())
-        .args([
-            "--origin",
-            "http://127.0.0.1:2",
-            "dashboard",
-            "review",
-            "--viewer-identity",
-        ])
-        .arg(&identity)
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let pid = child.id().to_string();
-    let output = child.wait_with_output().unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("dashboard target differs")
-    );
-    let data: serde_json::Value = serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
-    assert!(data["workers"][profile]["processes"][&pid].is_string());
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let original = serde_json::json!({
+        "workers": {
+            profile: {
+                "public_key":public,"created":created,"processes":{},
+                "origin":"http://127.0.0.1:1","project":"fixture",
+                "dashboard_branches":["/task/review/"]
+            }
+        },
+        "leases": {}
+    });
+    for explicit in [None, Some(created + 1800)] {
+        let mut initial = original.clone();
+        if let Some(deadline) = explicit {
+            initial["workers"][profile]["launch_until"] = deadline.into();
+        }
+        fs::write(&inventory, initial.to_string()).unwrap();
+        let child = cli()
+            .current_dir(state.path())
+            .env("XDG_STATE_HOME", state.path())
+            .args([
+                "--origin",
+                "http://127.0.0.1:2",
+                "dashboard",
+                "review",
+                "--viewer-identity",
+            ])
+            .arg(&identity)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pid = child.id().to_string();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("dashboard target differs")
+        );
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+        assert!(data["workers"][profile]["processes"][&pid].is_string());
+        assert_eq!(
+            data["workers"][profile]["launch_until"],
+            explicit.unwrap_or(created + 86400)
+        );
+        let dry = cli()
+            .current_dir(state.path())
+            .env("XDG_STATE_HOME", state.path())
+            .args(["credentials", "gc", "--dry-run"])
+            .output()
+            .unwrap();
+        assert!(dry.status.success());
+        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+        assert_eq!(plan["counts"]["protected"], 1);
+        assert_eq!(plan["reasons"][0]["reason"], "launch_window");
+
+        // The dashboard uses this attachment after validating its target.
+        let attached = cli()
+            .current_dir(state.path())
+            .env("XDG_STATE_HOME", state.path())
+            .args(["--profile", profile, "credentials", "attach", "--pid"])
+            .arg(std::process::id().to_string())
+            .output()
+            .unwrap();
+        assert!(attached.status.success(), "{attached:?}");
+        let data: serde_json::Value =
+            serde_json::from_slice(&fs::read(&inventory).unwrap()).unwrap();
+        assert!(data["workers"][profile].get("launch_until").is_none());
+    }
 }
