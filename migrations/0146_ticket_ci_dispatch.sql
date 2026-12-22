@@ -26,6 +26,7 @@ CREATE TABLE ticket_ci_assignments (
     generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND 2147483647),
     sequence INTEGER NOT NULL CHECK (sequence > 0),
     expires_at INTEGER NOT NULL,
+    cancellation_confirmed_at INTEGER,
     archive_retention_seconds INTEGER NOT NULL CHECK (archive_retention_seconds > 0),
     document TEXT NOT NULL CHECK (json_valid(document)),
     UNIQUE (listener_id,generation,sequence)

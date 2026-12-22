@@ -229,6 +229,11 @@ impl Operation<'_> {
         {
             return Err(Failure::bad_request("invalid CI execution profile"));
         }
+        if plan.execution.is_some() && plan.optional_checks.len() == plan.checks.len() {
+            return Err(Failure::bad_request(
+                "profiled CI plans must include at least one required check",
+            ));
+        }
         let plan = serde_json::to_value(plan).map_err(|_| Failure::internal())?;
         let plan = canonical_json(&plan)?;
         let key = digest(&plan);

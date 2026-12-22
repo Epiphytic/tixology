@@ -124,6 +124,8 @@ def exercise(origin, signer, assignment_signer):
     configured = {**plan_input, "checks": maximum, "optional_checks": ["check-31"],
                   "execution": execution, "execution_sha256": execution_digest}
     send("POST", "/ci/plans", {**configured, "execution": {**execution, "approval": "invalid"}}, expect=400)
+    send("POST", "/ci/plans", {**configured, "optional_checks": [item["check_id"] for item in maximum]},
+         expect=400)
     maximum_plan = send("POST", "/ci/plans", configured)
     maximum_selection = {**selection, "plan_sha256": maximum_plan["plan_sha256"],
                          "operation_key": "maximum", "check_ids": [item["check_id"] for item in maximum]}
@@ -189,14 +191,14 @@ def dispatch_claims(send, assignment_signer, execution):
          actor=2, expect=409)
     assert send("POST", "/ci/ready", {**ready, "generation": 2}, actor=2)["assignment"] is None
 
-    return offer, attempt, ready
+    return offer, attempt, ready, registration
 
 
 def recover_dispatch(origin, signer, assignment_signer, recovery):
     def send(method, path, body=None, **options):
         return signed(origin, signer, method, "/projects/ci-fixture" + path, body, **options)
 
-    offer, attempt, ready = recovery
+    offer, attempt, ready, registration = recovery
     assignment = offer["assignment"]
     listener = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
     assert send("GET", attempt)["state"] == "running"
@@ -221,6 +223,43 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
     send("POST", "/ci/update", {"run_id": retry["assignment"]["run"], "state": "infrastructure_error",
                                  "generation": 2}, actor=2, expect=409)
     assert send("POST", "/ci/ready", next_ready, actor=2)["assignment"] is None
+
+    stopping = {**registration, "generation": 3, "lease_seconds": 60}
+    send("POST", "/ci/listeners", stopping)
+    next_ready["generation"] = 3
+    digest = offer["request"]["plan_sha256"]
+    checks = [f"check-{i}" for i in range(31)]
+    for task in ("stale-stop", "operator-stop", "listener-stop", "next"):
+        send("POST", "/nodes", {"id": task, "path": f"/task/{task}/", "title": task}, expect=201)
+        send("POST", f"/tasks/{task}/ci/requests",
+             {"revision": 1, "plan_sha256": digest, "check_ids": checks})
+
+    def claim_task(task):
+        offered = send("POST", "/ci/ready", next_ready, actor=2)
+        assert offered["assignment"] is not None, (task, offered)
+        assert offered["request"]["ticket"] == task
+        run = offered["assignment"]
+        send("POST", "/ci/claim", ci_claim(run, assignment_signer, listener), actor=2)
+        path = f"/tasks/{task}/ci/requests/{offered['request']['request_id']}/attempts/{run['run']}"
+        return path, {"run_id": run["run"], "generation": 3}
+
+    stale_path, stale = claim_task("stale-stop")
+    send("POST", "/ci/update", {**stale, "state": "running"}, actor=2)
+    send("PATCH", "/nodes/stale-stop", {"expected_version": 1, "title": "Changed"})
+    send("POST", "/ci/update", {**stale, "state": "running"}, actor=2, expect=409)
+    send("POST", "/ci/update", {**stale, "state": "infrastructure_error"}, actor=2)
+    assert send("GET", stale_path)["state"] == "infrastructure_error"
+    assert send("GET", stale_path.split("/attempts/")[0] + "/dispatch")["state"] == "superseded"
+
+    operator_path, operator = claim_task("operator-stop")
+    send("POST", operator_path, {"generation": 3, "state": "cancelled"})
+    assert send("POST", "/ci/ready", next_ready, actor=2)["assignment"] is None
+    confirmed = send("POST", "/ci/update", {**operator, "state": "cancelled"}, actor=2)
+    assert send("POST", "/ci/update", {**operator, "state": "cancelled"}, actor=2) == confirmed
+
+    _, stopped = claim_task("listener-stop")
+    send("POST", "/ci/update", {**stopped, "state": "cancelled"}, actor=2)
+    claim_task("next")
 
 
 def ci_claim(assignment, assignment_signer, listener):

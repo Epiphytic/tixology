@@ -254,11 +254,13 @@ impl Operation<'_> {
                          OR receipt.verified_outcome IN ('timeout','infrastructure_error')
                          OR (s.state IN ('leased','running') AND a.expires_at<=?3))
                     AND (SELECT count(*) FROM ticket_ci_assignments active WHERE active.expires_at>?3
+                        AND active.cancellation_confirmed_at IS NULL
                         AND active.listener_id=?4
                         AND NOT EXISTS (SELECT 1 FROM ticket_ci_run_transitions t
                             WHERE t.run_id=active.run_id AND t.state IN ('timeout','infrastructure_error'))
                         AND NOT EXISTS (SELECT 1 FROM ticket_ci_receipts c WHERE c.run_id=active.run_id))<?5
                     AND (SELECT count(*) FROM ticket_ci_assignments active WHERE active.expires_at>?3
+                        AND active.cancellation_confirmed_at IS NULL
                         AND NOT EXISTS (SELECT 1 FROM ticket_ci_run_transitions t
                             WHERE t.run_id=active.run_id AND t.state IN ('timeout','infrastructure_error'))
                         AND NOT EXISTS (SELECT 1 FROM ticket_ci_receipts c WHERE c.run_id=active.run_id))<?6
@@ -438,7 +440,8 @@ impl Operation<'_> {
             return Err(Failure::bad_request("invalid CI listener update"));
         }
         let assignment = self.query(
-            "SELECT a.generation,a.expires_at,l.generation AS current_generation,q.task_id,q.request_id,
+            "SELECT a.generation,a.expires_at,a.cancellation_confirmed_at,
+                 l.generation AS current_generation,q.task_id,q.request_id,
                  (SELECT state FROM ticket_ci_run_transitions WHERE run_id=r.run_id ORDER BY step DESC LIMIT 1) AS state,
                  EXISTS (SELECT 1 FROM ticket_ci_runs newer WHERE newer.request_id=r.request_id
                    AND newer.check_id=r.check_id AND newer.attempt>r.attempt) AS superseded
@@ -465,8 +468,10 @@ impl Operation<'_> {
         let request = assignment["request_id"]
             .as_str()
             .ok_or_else(Failure::internal)?;
-        self.require_current_ci(task, request)?;
-        self.record_ci_transition(
+        if matches!(update.state, RunState::Running) {
+            self.require_current_ci(task, request)?;
+        }
+        let result = self.record_ci_transition(
             task,
             request,
             &update.run_id,
@@ -474,7 +479,20 @@ impl Operation<'_> {
                 generation: update.generation,
                 state: update.state,
             },
-        )
+        )?;
+        if matches!(update.state, RunState::Cancelled)
+            && assignment["cancellation_confirmed_at"].is_null()
+        {
+            // An operator may have recorded the transition before the guest stopped.
+            if assignment["state"] == "cancelled" {
+                self.consume_event()?;
+            }
+            self.query(
+                "UPDATE ticket_ci_assignments SET cancellation_confirmed_at=?2 WHERE run_id=?1",
+                &[json!(update.run_id), json!(self.now_micros)],
+            )?;
+        }
+        Ok(result)
     }
 
     pub(super) fn ci_dispatch_status(&self, task: &str, request: &str) -> Result<Value, Failure> {
@@ -511,16 +529,16 @@ impl Operation<'_> {
              ) LIMIT 1",
             &[json!(request), json!(self.now_micros / 1000 - LISTENER_FRESHNESS_MS)],
         )?.is_empty();
+        let mut required = checks
+            .iter()
+            .filter(|check| check["required"] == 1)
+            .peekable();
         let (state, reason) = if !current {
             (
                 "superseded",
                 "request no longer matches the current open ticket",
             )
-        } else if checks
-            .iter()
-            .filter(|check| check["required"] == 1)
-            .all(|check| check["state"] == "passed")
-        {
+        } else if required.peek().is_some() && required.all(|check| check["state"] == "passed") {
             ("passed", "every required check has a verified pass")
         } else if !all_compatible {
             (
