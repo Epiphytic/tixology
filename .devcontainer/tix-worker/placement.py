@@ -12,8 +12,8 @@ def admit(policy, claim, *, now, active):
                 or not expected.strip() or actual != expected):
             raise ValueError(f"Invalid or mismatched {field}")
 
-    if claim["provider"] != "codex" or claim["host"] != "local":
-        raise ValueError("Only local Codex is permitted")
+    if claim["provider"] not in ("codex", "claude") or claim["host"] != "local":
+        raise ValueError("Only local native sessions are permitted")
 
     expires = claim.get("expires")
     capacity = policy.get("capacity")

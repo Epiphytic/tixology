@@ -1,7 +1,7 @@
-# Local Codex and remote Python tests
+# Local Codex or Claude Code and remote tests
 
 Use this pilot from a trusted, enrolled operator worktree on macOS or Linux.
-Sign in to the native Codex CLI with ChatGPT.
+Sign in to Codex with ChatGPT or to Claude Code with your Claude account.
 Use a claimed task that needs no secret references.
 The operator selects the files and reviews each proposal.
 Use only code approved for the model and the test host.
@@ -26,11 +26,21 @@ with open(sys.argv[3], "x") as out:
 PY
 ```
 
+For Claude Code, set MODEL to `opus` or an exact Opus model ID such as
+`claude-opus-5-6` and change the example to `provider="claude"` before running it.
+Use the native first-party login in the operator's home directory.
+The pilot runs in a temporary directory with only HOME, USER and PATH.
+The CLI manages renewal. If you see `login_required`, sign in locally again.
+The pilot disables tools and session persistence and checks the model reported
+in the response. It rejects API and cloud modes without retrying another provider.
+Use Claude for preflight, proposals and dispatch to an existing worker.
+Only Codex supports allocation.
+
 Check the signer, project, generation, revision and expiration before use.
 Use one policy file per claim. The lock applies to that file only.
 Replace the policy after a lease renewal or a revision change.
 Delete the policy when the claim ends.
-The policy identifies the Tix signer. It does not verify the ChatGPT account owner.
+The policy identifies the Tix signer. It does not verify the provider account owner.
 
 ## Check the model before you allocate a worker
 
