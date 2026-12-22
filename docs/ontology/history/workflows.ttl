@@ -825,6 +825,6 @@ tx:ciProfileSetupChange a tx:PullRequest ;
     tx:verification "Six offline tests passed using repository Cargo inputs and a Python fixture. They cover repeatability, approval, input changes, existing edits and invalid profiles. All eight plugin discovery tests passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/671>,
         <https://github.com/Epiphytic/tixology/blob/6d297b3c5e14c093abc653591d5acc3b0ad45c42/qa/plugin_discovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/6d297b3c5e14c093abc653591d5acc3b0ad45c42/integrations/agent-turn/skills/ci-setup/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/b611c47de0231ecb2b6ee2fabe261e9f694c8c87/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
-        <https://github.com/Epiphytic/tixology/blob/b611c47de0231ecb2b6ee2fabe261e9f694c8c87/integrations/agent-turn/skills/ci-setup/test_lock.py> .
+        <https://github.com/Epiphytic/tixology/blob/9bf448ebde992db724c6a54f2af7cf33c5e6017e/integrations/agent-turn/skills/ci-setup/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/9bf448ebde992db724c6a54f2af7cf33c5e6017e/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/9bf448ebde992db724c6a54f2af7cf33c5e6017e/integrations/agent-turn/skills/ci-setup/test_lock.py> .
