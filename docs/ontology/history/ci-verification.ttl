@@ -1148,3 +1148,18 @@ tx:archiveNativeSelectionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/qa/ticket_archive_access.py>,
         <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/qa/ticket_archive_policy.py>,
         <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/Makefile> .
+
+tx:history tx:includes tx:ticketCiDispatchChange .
+
+tx:ticketCiDispatchChange a tx:Change ;
+    rdfs:label "Dispatch ticket checks to enrolled listeners" ;
+    tx:workItem "CI-08" ;
+    tx:follows tx:ticketCiStateChange ;
+    tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Separate offers from signed claims and keep operation identity across retries. Require confirmation or expiry before reusing cancelled capacity. Retain manual control of unassigned attempts. Record the merge of PR 675." ;
+    tx:verification "Signed qa/ticket_ci_hosts.py exercises covered lease loss, cancellation confirmation and rejection of profiles with only optional checks. Eight concurrent replays took 0.530 seconds on SQLite and 0.047 seconds on local workerd. Approval and submission of the 32-check plan took 0.378 and 0.071 seconds respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/82bbef797ea49ddd052d97ac818e8ee764851af5/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/82bbef797ea49ddd052d97ac818e8ee764851af5/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/82bbef797ea49ddd052d97ac818e8ee764851af5/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/82bbef797ea49ddd052d97ac818e8ee764851af5/migrations/0146_ticket_ci_dispatch.sql>,
+        <https://github.com/Epiphytic/tixology/blob/82bbef797ea49ddd052d97ac818e8ee764851af5/qa/ticket_ci_hosts.py> .
