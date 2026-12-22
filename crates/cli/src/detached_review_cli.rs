@@ -105,10 +105,11 @@ Also include reason (a string) and evidence (an array of strings).
 
 Choose exactly one replacement:
   Completed ticket: replacement_id, replacement_revision, replacement_generation
-  Exact Git object: replacement_commit, replacement_tree
+  Exact Git commit and tree: replacement_commit, replacement_tree
 
-For Git, the CLI verifies the replacement commit's exact tree and ancestry
-against --trusted-main. Use the same binding for retire-authorize and retire.
+For a Git replacement, run both commands from the repository containing the
+commit. The CLI verifies its exact tree and ancestry against --trusted-main.
+Use the same binding for retire-authorize and retire.
 
 Dependency effects apply when the coordinator commits retirement. A completed
 ticket replacement satisfies ordinary task prerequisites while its exact bound

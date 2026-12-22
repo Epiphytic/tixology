@@ -32,6 +32,7 @@ fn retirement_help_documents_both_exact_binding_modes() {
             "replacement_generation",
             "replacement_commit",
             "replacement_tree",
+            "repository containing the",
             "ordinary task prerequisites",
             "leaves task dependencies unsatisfied",
         ] {
