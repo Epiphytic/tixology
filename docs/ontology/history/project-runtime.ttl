@@ -1440,7 +1440,9 @@ tx:history tx:includes tx:ticketArchiveEligibilityChange .
 
 tx:ticketArchiveEligibilityChange a tx:PullRequest ;
     rdfs:label "feat(archive): index replay references and recheck eligibility before compaction" ;
-    tx:number 632 ; tx:state "open" ;
+    tx:number 632 ; tx:state "merged" ;
+    tx:mergeCommit commit:b1140dc31e8bae18a798c3c8ae19ebda48b34748 ;
+    tx:mergedAt "2026-12-22T01:06:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/632> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveProjectionChange ;
@@ -1458,3 +1460,51 @@ tx:retainSearchableTicketDescriptions a tx:Decision ;
     tx:affects tx:ticketArchiveProjection ;
     rdfs:comment "Knowledge search builds its indexed body from the description. Limit projection to the reserved payload until search parity and reader behavior are verified." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/c8ff9198576ef567b2b8fd11205711af18823e7f/docs/ticket-archive-projection.md#eligibility-before-storage-changes> .
+
+tx:history tx:includes tx:ticketArchiveDescriptionChange .
+
+tx:ticketArchiveDescriptionChange a tx:PullRequest ;
+    rdfs:label "feat(archive): preserve searchable summaries when archiving ticket descriptions" ;
+    tx:number 633 ; tx:state "merged" ;
+    tx:mergeCommit commit:a155331ba510f28817d072cf297ac85c17f44367 ;
+    tx:mergedAt "2026-12-22T01:09:19Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/633> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveEligibilityChange ;
+    tx:affects tx:runtime, tx:migrations, tx:ticketArchiveProjection, tx:repositoryOntologies ;
+    rdfs:comment "Qualify reversible description projection with migration 0140 and four schema rewind fixtures. Bind the projected bytes to a digest while preserving legacy restoration. Keep production eviction disabled." ;
+    tx:verification "Eleven archive domain tests, 16 schema replay tests and Clippy passed. Tests covered legacy restore and the 511 and 512 byte savings boundary. Native SQLite and local workerd with R2 reduced the fixture from 6,524 to 300 bytes and restored it exactly. SQLite counted 10 changes for compaction and 13 for restore. Summary search persisted and a description-only term returned after restore." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bae37c8cc6e3b280376790980c72fd7308efc010/crates/domain/src/ticket_archive_document.rs>,
+        <https://github.com/Epiphytic/tixology/blob/bae37c8cc6e3b280376790980c72fd7308efc010/migrations/0140_ticket_archive_description.sql>,
+        <https://github.com/Epiphytic/tixology/blob/bae37c8cc6e3b280376790980c72fd7308efc010/qa/ticket_archive_projection.py> .
+
+tx:retainSearchableTicketSummaries a tx:Decision ;
+    rdfs:label "Keep summaries searchable while qualifying cold descriptions" ;
+    tx:recordedIn tx:ticketArchiveDescriptionChange ;
+    tx:supersedes tx:retainSearchableTicketDescriptions ;
+    tx:affects tx:ticketArchiveProjection ;
+    rdfs:comment "Allow the local qualification to measure savings on real descriptions. Preserve a searchable summary or bounded excerpt and accept reduced full-text coverage until restore. Production still requires verified handling of exact documents and replay." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/bae37c8cc6e3b280376790980c72fd7308efc010/docs/ticket-archive-projection.md> .
+
+tx:history tx:includes tx:ticketArchiveKeyRecoveryChange .
+
+tx:ticketArchiveKeyRecoveryChange a tx:PullRequest ;
+    rdfs:label "feat(archive): recover ticket objects with versioned read-only keys" ;
+    tx:number 634 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/634> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveDescriptionChange ;
+    tx:affects tx:ticketArchiveObjects, tx:ticketArchiveKeyRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Add a versioned key ring to the archive crate and R2 adapter. Exercise recovery after losing the live writer using separate fixture streams. Leave production custody, configuration and deployment unchanged." ;
+    tx:verification "Five native tests, native and WebAssembly Clippy and isolated workerd R2 rotation and recovery passed. The local in-memory profile sealed 32 objects of 4 KiB across two versions in 0.98 ms and recovered 132,384 encrypted bytes in 0.47 ms. These timings exclude filesystem and bucket latency." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/tests/envelope.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/examples/workerd_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/README.md> .
+
+tx:separateArchiveRecoveryFromWriting a tx:Decision ;
+    rdfs:label "Allow recovery without selecting a write key" ;
+    tx:recordedIn tx:ticketArchiveKeyRecoveryChange ;
+    tx:affects tx:ticketArchiveKeyRecovery ;
+    rdfs:comment "Bind reads to the trusted reference version so a backup reader can recover historical objects without trying alternate versions or enabling new writes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/src/r2.rs> .

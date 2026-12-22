@@ -3559,7 +3559,9 @@ tx:history tx:includes tx:managedClaimAdmissionRecoveryChange .
 
 tx:managedClaimAdmissionRecoveryChange a tx:PullRequest ;
     rdfs:label "fix(agents): recover interrupted managed claims before restarting idle workers" ;
-    tx:number 631 ; tx:state "open" ;
+    tx:number 631 ; tx:state "merged" ;
+    tx:mergeCommit commit:0054f81fb7380355998d2680855fad0952da5a29 ;
+    tx:mergedAt "2026-12-22T01:04:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/631> ;
     tx:workItem "managed-interrupted-admission-recovery" ;
     tx:follows tx:managedPoolUpdateChange, tx:managedPoolIdleObservationChange ;
