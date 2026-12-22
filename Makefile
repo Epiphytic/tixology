@@ -164,6 +164,7 @@ runtime: conformance-native conformance-worker
 
 conformance-native:
 	python3 qa/run.py --host native
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_claim_admission.py --host native
 	python3 -B qa/human_gates.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_policy.py --native
 	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_access.py --native
@@ -198,6 +199,7 @@ conformance-worker:
 	python3 crates/worker/tests/fixture_overlap.py
 	python3 crates/worker/tests/local.py
 	python3 qa/run.py --host worker
+	PYTHONPATH=crates/native/scripts python3 -B qa/managed_claim_admission.py --host workerd
 	python3 -B qa/human_gates.py --host worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_policy.py --worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_access.py --worker

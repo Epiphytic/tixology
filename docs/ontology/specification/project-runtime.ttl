@@ -18,6 +18,10 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Migration 0138 records managed claim outcomes by owner and operation with expiry and capacity indexes. Disposable rewinds to schemas 25, 117, 118 and 120 drop this table before replay." ;
+    rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0138_managed_claim_admission.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_claim_admission.py> ;
     rdfs:comment "Migration 0135 creates a singleton ticket archive policy, an audit table for policy changes and a partial index on closed task paths. Migration 0136 adds per-ticket access coverage and holds. Migration 0137 adds document references, a restore marker, swap and restore views and protective triggers. Disposable rewinds to schemas 25, 117, 118 and 120 remove the archive objects through 0137 before replay." ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveProjection ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0135_ticket_archive_policy.sql>,

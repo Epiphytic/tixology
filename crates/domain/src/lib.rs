@@ -318,6 +318,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0135_ticket_archive_policy.sql"),
     include_str!("../../../migrations/0136_ticket_archive_access.sql"),
     include_str!("../../../migrations/0137_ticket_archive_documents.sql"),
+    include_str!("../../../migrations/0138_managed_claim_admission.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -631,6 +632,12 @@ fn dispatch_route(
         return operation.managed_status(task, rest);
     }
     match (req.method.as_str(), parts) {
+        ("GET", ["tasks", "claim-admission"]) if req.route == path => {
+            return Ok(Reply {
+                status: 200,
+                body: json!({"protocol":"managed-claim-admission-v1"}),
+            });
+        }
         ("GET", ["tasks", task, "managed-events", "head"]) => {
             return operation.managed_stream_head(task);
         }
@@ -1649,6 +1656,9 @@ fn dispatch_route(
         #[cfg(feature = "workflow-role-preview")]
         ("POST", ["proposals", _, "staged", "approve"]) => false,
         ("POST", ["proposals", _, "approve" | "reject" | "advance"]) => false,
+        ("POST", ["tasks", "claim-admission", _, "acquire" | "cancel"]) if req.route == path => {
+            false
+        }
         (
             "POST",
             ["tasks", "claim-next"]
@@ -2012,6 +2022,9 @@ fn dispatch_route(
         }
         ["tasks", id, "human-condition", "receipts"] => operation.deliver_human_condition(id),
         ["tasks", "claim-next"] => operation.claim_next(),
+        ["tasks", "claim-admission", id, action] => {
+            operation.claim_admission(id, *action == "cancel")
+        }
         ["tasks", id, "claim"] => operation.claim_task(id),
         ["tasks", id, "force"] => operation.force_claim(id),
         ["tasks", id, "ack"] => operation.ack_work_revision(id),
