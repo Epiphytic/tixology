@@ -179,6 +179,9 @@ elif argv[:4] == ["claim-exact", "--operation", "-", "--state-dir"]:
 elif argv == ["claim-next", "--capabilities"]:
     assert binding
     print(json.dumps({"protocols": ["bound-claim-next-v1"]}))
+elif argv == ["secrets", "claim-readiness", "exact-ticket", "--generation", "6" * 64, "--revision", "1"]:
+    assert binding
+    print(json.dumps({"status": "not_required"}))
 elif argv == ["read", "exact-ticket"]:
     assert binding
 elif argv[:2] == ["request", "GET"]:

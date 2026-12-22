@@ -1120,6 +1120,14 @@ fresh signer session. It starts the worker one more time only after the
 server confirms the exact attempt had no assignment and the slot has no
 taint or retained work.
 
+Before the first claim, the worker registers the outer supervisor with
+`tix credentials attach --pid PID --require-worker` through its signing
+session. This keeps the enrolled credential available between broker
+processes. Install the matching CLI before starting the updated wrapper.
+If registration fails, the worker exits before attempting a claim. Check
+the enrolled worker identity and the supervisor process before relaunching.
+Keep existing claim markers and bindings for reconciliation.
+
 For manual recovery, stop the slot, enter its worktree, and open a fresh
 signing session for the same enrolled signer and project. Run
 `python3 /path/to/agent-turn/scripts/pool_rollout.py recover-admission /absolute/slot/loop`
@@ -1132,8 +1140,6 @@ This operation requires both a client and server with managed admission
 receipts. Recover within 24 hours of the operation's expiry. An older
 marker without an operation ID or a retained claim binding stays fenced
 for coordinator review. Recovery preserves any existing taint.
-
-
 
 Use Python 3.11 or later. New launches with `agent-launch.py --loop` under
 `build-pool/<slot>/loop` or `native-pool/<slot>/loop` are managed automatically.
