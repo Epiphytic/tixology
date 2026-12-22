@@ -4489,12 +4489,45 @@ tx:history tx:includes tx:phaseRelease1480 .
 
 tx:phaseRelease1480 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.48.0" ;
-    tx:number 623 ; tx:state "open" ;
+    tx:number 623 ; tx:state "merged" ;
+    tx:mergeCommit commit:5e5124f1c2be9ac2189d3be4240f623ad5883a33 ;
+    tx:mergedAt "2026-12-21T20:17:35Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/623> ;
     tx:follows tx:phaseRelease1471, tx:managedPoolUpdateChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
     rdfs:comment "Prepare the v1.48.0 release candidate for managed worker pool updates. Record the merge of PR 622 and link the generated notes to the release contract." ;
-    tx:verification "Prepare phase release run 50888894110 succeeded at b885b9b3. At f898c285 phase.validate returned v1.48.0 and PR 623. The notes match the single first-parent commit since v1.47.1." ;
+    tx:verification "Prepare phase release run 50888894110 succeeded at b885b9b3. At f898c285 phase.validate returned v1.48.0 and PR 623. The notes match the single first-parent commit since v1.47.1. Release CLI run 50889875692 succeeded on its second attempt at 5e5124f1. GitHub published v1.48.0 at 2026-12-21T22:14:29Z. The tag points to the merge. Release assets include four platform binaries, the agent-turn package and the macOS Developer ID archive." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50888894110>,
+        <https://github.com/Epiphytic/tixology/actions/runs/50889875692>,
+        <https://github.com/Epiphytic/tixology/releases/tag/v1.48.0>,
         <https://github.com/Epiphytic/tixology/blob/f898c285c09ff972d57ba215f9a075082b74f0f1/releases/v1.48.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.47.1...b885b9b3bf8db9a4153c732bb2a304ea089dbceb> .
+
+tx:history tx:includes tx:codexPoolLaunchContinuityChange .
+
+tx:codexPoolLaunchContinuityChange a tx:PullRequest ;
+    rdfs:label "fix(agents): preserve Codex worker hooks and grant scoped signer lock access" ;
+    tx:number 625 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/625> ;
+    tx:workItem "finding-3821de100a24f0f5dbb17dfbf7c512c59c4357bfc3dc1abfe7d8f81ee0c0f2e0",
+        "finding-c8176181cf711f3aa810ac9072aec48c6c9f4ab258618a141de065d51b7c2124" ;
+    tx:follows tx:phaseRelease1480, tx:codexHookCacheContinuityChange, tx:managedCodexSignerPreflightChange ;
+    tx:affects tx:codexHookUpgradeReview, tx:codexPluginActiveSessionDeferral, tx:codexManagedReleaseLaunch,
+        tx:managedCodexSignerPreflight, tx:supervisedWorkerLoop, tx:repositoryOntologies ;
+    rdfs:comment "Use the existing Git checkout for installer hook discovery and review. Guard supported launches before staging and allow the managed builder profile through release selection. Add a scoped macOS lock selector and diagnose confirmed inventory lock denials. Reconcile PR 623 and its release evidence." ;
+    tx:verification "Six lock helper tests and 55 release and telemetry tests passed. On macOS with Codex 0.178.0 the native contract reproduced EPERM and confirmed the exact lock grant preserved workspace writes and denied sibling writes. The isolated native launch fixture passed. The installer passed 35 tests and the launcher passed 127. After the inline option fix at 71e46f5b, 17 release selector tests passed, including a marketplace override after an allowed option. Eight ontology tests passed with one opt-in check skipped." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/codex_preflight_contract.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/test_codex_inventory_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/test_codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/codex_release_launch_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/agent_turn.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/qa/installer.sh> .
+
+tx:scopeCodexPoolStartup a tx:Decision ;
+    rdfs:label "Limit pool startup changes to the worker process and the session lock" ;
+    tx:recordedIn tx:codexPoolLaunchContinuityChange ;
+    tx:affects tx:codexManagedReleaseLaunch, tx:codexHookUpgradeReview, tx:managedCodexSignerPreflight ;
+    rdfs:comment "An active session still needs the original hook entry point. Use process-local marketplace options to avoid refreshing its source during discovery. Socket access alone cannot synchronize a signer with its inventory. Select only the validated lock to keep credential data outside the writable workspace." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/setup.sh>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/integrations/agent-turn/scripts/codex_release_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/71e46f5bb29373c4351fa150775cc80a4f905e9c/integrations/agent-turn/scripts/codex_inventory_lock.py> .
