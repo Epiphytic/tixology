@@ -45,7 +45,8 @@ python3 -I "$LOCK" ci-source.json .devcontainer/ci-candidate
 
 5. Review source.json, ci.lock.json and devcontainer.json as a unit. Compare
    against the previous approved version. Verify the platform-specific image
-   and toolchain independently. Have an authorized reviewer bind the printed
+   and toolchain independently. Have an authorized human review each exact argv, its order and any
+   indirect execution, then approve the commands and bind the printed
    SHA-256 to those exact bytes outside the checkout. Never take approval from
    the candidate. Set APPROVED from that trusted record. Verify offline before
    dispatch, including on every source, policy or image change.

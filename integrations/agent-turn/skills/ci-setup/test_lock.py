@@ -75,6 +75,6 @@ class Lock(unittest.TestCase):
                           checks=[dict(self.spec["checks"][0], argv=args)]))
 
     def test_test_names_do_not_look_like_credentials(self):
-        for name in ("secrets", "secrets_cli", "tokenizer", "task-queue"):
+        for name in ("secrets", "secrets_cli", "tokenizer", "task-queue", "test_token", "tests.test_password", "refresh_token", "token"):
             self.spec["checks"][0]["argv"] = ["python", "-m", "unittest", name]
             ci.render(self.root, self.spec)

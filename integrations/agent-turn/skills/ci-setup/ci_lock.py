@@ -92,7 +92,8 @@ def render(root, spec):
         for arg in args:
             require(all(not unicodedata.category(c).startswith("C") for c in arg))
             require(not re.search(r"(?i)(?:gh[pousr]_|github_pat_|\bsk-|AKIA)[a-z0-9_-]{16,}"
-                                  r"|(?i:Bearer\s+|(?:^|[-_])(?:password|token|secret|api[_-]?key)(?:=|$))", arg))
+                                  r"|Bearer\s+|(?:^|[-_])(?:password|passwd|token|secret|api[_-]?key)="
+                                  r"|^--?(?:[\w-]*[-_])?(?:password|passwd|token|secret|api[_-]?key)$", arg))
         require(type(check["timeout"]) is int and 1 <= check["timeout"] <= 3600)
         require(check["cwd"] == "." or relative(root, check["cwd"]).is_dir())
     lock = dict(plan=plan, policy=policy, plan_sha256=digest(encode(plan)),
