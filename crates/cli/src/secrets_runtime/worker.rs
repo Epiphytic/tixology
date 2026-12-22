@@ -327,7 +327,8 @@ impl Worker<'_> {
                     if outcome == FetchFailure::Ineligible {
                         self.cache.clear();
                         self.pending.clear();
-                    } else if outcome == FetchFailure::Rejected {
+                    } else if matches!(outcome, FetchFailure::Rejected | FetchFailure::Unavailable)
+                    {
                         self.pending.remove(reference);
                     }
                     return Err(outcome.error());

@@ -193,7 +193,8 @@ the result is uncertain, the operation stays pending.
 
 On a normal stop, the supervisor attempts to revoke each issued credential.
 It retries revocations that could not start for up to 40 seconds during
-shutdown. It keeps records for unresolved revocations.
+shutdown. The last helper can run for another 30 seconds. The supervisor
+keeps records for unresolved revocations.
 An active supervisor holds an owner lock for its records. A stopped
 supervisor's unresolved records prevent another supervisor from starting.
 

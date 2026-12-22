@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import json
 import os
@@ -252,6 +253,14 @@ def exercise(origin, signer, cli, broker, root, *, delegated=False):
             elif delegated and name == "publish":
                 def stop_provider():
                     assert list(state_directory.glob("*.revoke")), "no outstanding issued credential"
+                    with (state_directory / f"{account}.lock").open("r+") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        provider.terminate()
+                        deadline = time.monotonic() + 3
+                        while gate() == "ready" and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                        assert gate() != "ready", "draining supervisor still reports readiness"
+                        assert provider.poll() is None, "draining supervisor exited before lock release"
                     logs.extend(finish(provider))
                     assert not list(state_directory.glob("*.revoke")), "stopped supervisor left issued credentials"
                 run("delegated", name, left, on_ready=stop_provider)

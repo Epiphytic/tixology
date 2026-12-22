@@ -328,7 +328,7 @@ fn provider_output(
 }
 
 impl Recipe {
-    fn issue(&self, target: &Target<'_>, operation: &str, deadline: i64) -> Output<ProviderResult> {
+    fn issue(&self, target: &Target<'_>, operation: &str) -> Output<ProviderResult> {
         let unavailable = || failure("secret provider unavailable");
         let bytes = match &self.provider {
             Provider::File(file) => {
@@ -357,7 +357,7 @@ impl Recipe {
                     .map_err(|_| unavailable())?;
                 provider_output(child, None).map_err(|_| unavailable())?
             }
-            Provider::Delegated(helper) => return helper.issue(operation, deadline),
+            Provider::Delegated(_) => return Err(unavailable()),
         };
         let output: ProviderResult = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
         if !output.bundle.valid()
@@ -512,17 +512,28 @@ fn issue(
     let operation = hex::encode(Sha256::digest(
         serde_json::to_vec(&(binding, &recipe.version)).map_err(failure)?,
     ));
-    let Ok(mut result) = recipe.issue(target, &operation, deadline) else {
-        let status = if matches!(
-            recipe.provider,
-            Provider::Command(_) | Provider::Delegated(_)
-        ) {
-            "uncertain"
-        } else {
-            "unavailable"
-        };
-        outcome(target, binding, &recipe.version, status);
-        return Ok(None);
+    let result = match &recipe.provider {
+        Provider::Delegated(helper) => helper.issue(&operation, deadline).map_err(|error| {
+            if error == delegated::RunFailure::Uncertain {
+                "uncertain"
+            } else {
+                "unavailable"
+            }
+        }),
+        provider => recipe.issue(target, &operation).map_err(|_| {
+            if matches!(provider, Provider::Command(_)) {
+                "uncertain"
+            } else {
+                "unavailable"
+            }
+        }),
+    };
+    let mut result = match result {
+        Ok(result) => result,
+        Err(status) => {
+            outcome(target, binding, &recipe.version, status);
+            return Ok(None);
+        }
     };
     let encrypted = (|| -> Output<(SecretFrame, i64)> {
         if recipe.scoped_recipient && !matches!(result.bundle, Bundle::Value { .. }) {
@@ -577,6 +588,7 @@ fn issue(
                         && current.revoke_handle.as_deref().map(String::as_str) == Some(handle)
                 });
                 if !shared_live && recipe.revoke(Some(handle), &operation) == Revocation::Deferred {
+                    audit("revoke_deferred", &operation, &recipe.version);
                     issued.insert(
                         binding.request_id.clone(),
                         Issued {
@@ -646,6 +658,9 @@ fn prune(
                 &current.operation,
             ) == Revocation::Deferred
         {
+            if current.expires_at != i64::MIN {
+                audit("revoke_deferred", &current.operation, &recipe.version);
+            }
             deferred.push(binding.request_id.clone());
         }
     }
@@ -748,16 +763,17 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
 fn serve_relay(
     target: &Target<'_>,
     recipes: &BTreeMap<String, Recipe>,
-    managed: Option<&mut Supervision>,
+    mut managed: Option<&mut Supervision>,
 ) -> Output<()> {
     let mut issued = HashMap::new();
-    let result = relay_loop(target, recipes, managed, &mut issued);
+    let result = relay_loop(target, recipes, managed.as_deref_mut(), &mut issued);
+    let disconnected = managed.map_or(Ok(()), Supervision::disconnected);
     revoke_on_shutdown(
         recipes,
         &issued,
         Instant::now() + SHUTDOWN_REVOCATION_TIMEOUT,
     );
-    result
+    result.and(disconnected)
 }
 
 fn revoke_on_shutdown(
@@ -773,17 +789,28 @@ fn revoke_on_shutdown(
                 return None;
             };
             current.revoke_handle.as_ref()?;
-            Some((helper, &recipe.version, &current.operation))
+            Some((
+                helper,
+                &recipe.version,
+                &current.operation,
+                current.expires_at == i64::MIN,
+            ))
         })
         .collect();
     while !pending.is_empty() && Instant::now() < deadline {
-        pending.retain(|(helper, version, operation)| {
+        pending.retain_mut(|(helper, version, operation, logged)| {
             if Instant::now() >= deadline {
                 return true;
             }
             match helper.revoke_until(operation, version, deadline) {
                 Revocation::Complete => false,
-                Revocation::Deferred => true,
+                Revocation::Deferred => {
+                    if !*logged {
+                        audit("revoke_deferred", operation, version);
+                        *logged = true;
+                    }
+                    true
+                }
                 Revocation::Uncertain => {
                     audit("revoke_failed", operation, version);
                     false
@@ -795,6 +822,9 @@ fn revoke_on_shutdown(
                 Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())),
             );
         }
+    }
+    for (_, version, operation, _) in pending {
+        audit("revoke_shutdown_unresolved", operation, version);
     }
 }
 

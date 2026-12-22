@@ -88,42 +88,43 @@ impl Helper {
         Ok(command)
     }
 
-    pub(super) fn issue(&self, operation: &str, deadline: i64) -> Output<ProviderResult> {
+    pub(super) fn issue(
+        &self,
+        operation: &str,
+        deadline: i64,
+    ) -> std::result::Result<ProviderResult, RunFailure> {
         let cutoff = cutoff(now()?, deadline)?;
         let mut command = self.command(operation, Action::Issue)?;
-        self.journal
-            .run(operation, Action::Issue, || {
-                let (marker, created) = self
-                    .journal
-                    .record_revocation(operation, self.owner.as_ref())?;
-                if !created {
+        self.journal.run(operation, Action::Issue, || {
+            let (marker, created) = self
+                .journal
+                .record_revocation(operation, self.owner.as_ref())?;
+            if !created {
+                return Err(RunFailure::Deferred);
+            }
+            let child = match command
+                .stdout(Stdio::piped())
+                .env("TIX_SECRET_EXPIRES_BY", cutoff.to_string())
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(_) => {
+                    self.journal.finish_revocation(&marker)?;
                     return Err(RunFailure::Deferred);
                 }
-                let child = match command
-                    .stdout(Stdio::piped())
-                    .env("TIX_SECRET_EXPIRES_BY", cutoff.to_string())
-                    .spawn()
-                {
-                    Ok(child) => child,
-                    Err(_) => {
-                        self.journal.finish_revocation(&marker)?;
-                        return Err(RunFailure::Deferred);
-                    }
-                };
-                let bytes =
-                    provider_output(child, Some(cutoff)).map_err(|_| RunFailure::Uncertain)?;
-                let timestamp = now().map_err(|_| RunFailure::Uncertain)?;
-                let mut result =
-                    resolve(&bytes, timestamp, cutoff).map_err(|_| RunFailure::Uncertain)?;
-                Ok(ProviderResult {
-                    bundle: Bundle::Value {
-                        value: std::mem::take(&mut *result.value),
-                    },
-                    expires_at: Some(result.expires_at),
-                    revoke_handle: Some(operation.to_owned()),
-                })
+            };
+            let bytes = provider_output(child, Some(cutoff)).map_err(|_| RunFailure::Uncertain)?;
+            let timestamp = now().map_err(|_| RunFailure::Uncertain)?;
+            let mut result =
+                resolve(&bytes, timestamp, cutoff).map_err(|_| RunFailure::Uncertain)?;
+            Ok(ProviderResult {
+                bundle: Bundle::Value {
+                    value: std::mem::take(&mut *result.value),
+                },
+                expires_at: Some(result.expires_at),
+                revoke_handle: Some(operation.to_owned()),
             })
-            .map_err(|_| unavailable())
+        })
     }
 
     pub(super) fn start_owner(&mut self) -> Output<()> {
@@ -159,7 +160,7 @@ impl Helper {
         version: &str,
         deadline: Instant,
     ) -> Revocation {
-        let Ok((marker, created)) = self
+        let Ok((marker, _)) = self
             .journal
             .record_revocation(operation, self.owner.as_ref())
         else {
@@ -171,12 +172,12 @@ impl Helper {
             .map_err(|_| RunFailure::Deferred)
             .and_then(|mut command| {
                 self.journal.run(operation, Action::Revoke, || {
-                    let deadline = deadline.min(provider_deadline(None));
                     if Instant::now() >= deadline {
                         return Err(RunFailure::Deferred);
                     }
                     let child = command.spawn().map_err(|_| RunFailure::Deferred)?;
-                    wait_until(child, deadline, true).map_err(|_| RunFailure::Uncertain)
+                    wait_until(child, provider_deadline(None), true)
+                        .map_err(|_| RunFailure::Uncertain)
                 })
             });
         match result {
@@ -186,12 +187,7 @@ impl Helper {
                 }
                 Revocation::Complete
             }
-            Err(RunFailure::Deferred) => {
-                if created {
-                    audit("revoke_deferred", operation, version);
-                }
-                Revocation::Deferred
-            }
+            Err(RunFailure::Deferred) => Revocation::Deferred,
             Err(RunFailure::Uncertain) => Revocation::Uncertain,
         }
     }
@@ -205,7 +201,7 @@ pub(super) enum Revocation {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum RunFailure {
+pub(super) enum RunFailure {
     Recorded,
     Deferred,
     Uncertain,
@@ -485,7 +481,18 @@ impl Account {
             .open(self.directory.join(format!("{}.lock", self.key)))
             .map_err(|_| unavailable())?;
         private_file(&guard)?;
-        guard.try_lock().map_err(|_| unavailable())?;
+        let lock_until = Instant::now() + Duration::from_millis(250);
+        loop {
+            match guard.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock)
+                    if action == Action::Issue && Instant::now() < lock_until =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return Err(RunFailure::Deferred),
+            }
+        }
         let record_path = self.directory.join(format!("{}.json", self.key));
         let previous = match OpenOptions::new()
             .read(true)
@@ -641,6 +648,73 @@ mod tests {
             },
         )]);
         (recipes, issued)
+    }
+
+    #[test]
+    fn issuance_waits_for_a_brief_peer_lock_and_reports_long_contention_as_deferred() {
+        let (_root, account) = fixture();
+        let lock = || {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .open(account.directory.join("fixture.lock"))
+                .unwrap();
+            file.try_lock().unwrap();
+            file
+        };
+        let guard = lock();
+        assert_eq!(
+            account.run::<()>("blocked", Action::Issue, || panic!(
+                "helper launched while account locked"
+            )),
+            Err(RunFailure::Deferred)
+        );
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(75));
+            drop(guard);
+        });
+        account.run("fresh", Action::Issue, || Ok(())).unwrap();
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn shutdown_late_launch_gets_a_full_helper_timeout() {
+        let (_root, account) = fixture();
+        let root = account.directory.clone();
+        let program = Path::new("/bin/sleep").canonicalize().unwrap();
+        let mut helper = revoke_fixture(program.to_str().unwrap(), &root, account);
+        helper.command.argv.push("1".into());
+        let credentials = Credentials::Nostr(Zeroizing::new("02".repeat(32)));
+        let target = Target::new("http://127.0.0.1:1", "fixture", &credentials).unwrap();
+        let (recipes, issued) = prune_fixture(helper, &target, now().unwrap());
+        let guard = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(root.join("fixture.lock"))
+            .unwrap();
+        guard.try_lock().unwrap();
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            drop(guard);
+        });
+        revoke_on_shutdown(
+            &recipes,
+            &issued,
+            Instant::now() + Duration::from_millis(750),
+        );
+        release.join().unwrap();
+        assert!(!fs::read_dir(&root).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .path()
+                .extension()
+                .is_some_and(|ext| ext == "revoke")
+        }));
     }
 
     #[test]
