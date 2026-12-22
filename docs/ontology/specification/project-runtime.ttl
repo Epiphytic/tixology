@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Migration 0140 versions ticket projections and adds a digest for version 2. Existing rows default to version 1 without a projection digest. All four rewind fixtures drop the description swap view before replay." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0140_ticket_archive_description.sql> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0139_ticket_archive_replay.sql> ;
     rdfs:comment "Migration 0139 backfills replay references. Each of the four rewind fixtures removes the receipt triggers and reference table before replay." ;
     rdfs:comment "Migration 0138 records managed claim outcomes by owner and operation with expiry and capacity indexes. Disposable rewinds to schemas 25, 117, 118 and 120 drop this table before replay." ;
@@ -1100,7 +1102,7 @@ tx:managedPtySessions a tx:Capability ;
 
 tx:runtime a tx:Capability ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
-    rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Ordinary server builds leave ticket documents in place. Only the isolated storage probe exercises the reversible projection with local R2." ;
+    rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Ordinary server builds leave ticket documents in place. The isolated storage probe exercises reversible description projection and restoration of full-text search with local R2." ;
     rdfs:seeAlso tx:managedPtySessions ;
     rdfs:seeAlso tx:managedHostStatus ;
     rdfs:seeAlso tx:localAgentListenerService, tx:localAgentRecovery ;
@@ -1218,11 +1220,13 @@ tx:ticketArchiveAccess a tx:Capability ;
 tx:ticketArchiveProjection a tx:Capability ;
     rdfs:seeAlso tx:ticketArchiveEligibility ;
     rdfs:comment "The domain exposes compaction through compact_eligible_ticket. The underlying document swap is private to the crate." ;
-    rdfs:label "Qualify reversible projection of a reserved ticket payload" ;
+    rdfs:label "Qualify reversible ticket description and legacy payload projections" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchivePreview, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md> ;
-    rdfs:comment "After object verification, remove only the reserved _archive_payload string from a completed, unchanged ticket without work revision history. Bind the reference to the source revision, completion and digest in the same statement. Preserve indexed fields, permissions, dependencies and logical version. Fence edits, reopening and reference removal until validated restore. Restore exact original bytes, remove the reference and revoke policy approval atomically. The signed loopback storage probe qualifies recovery. Production eviction and hydration remain disabled pending consumer and replay checks." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0137_ticket_archive_documents.sql>,
+    rdfs:comment "After object verification, project a completed, unchanged ticket without work revision history. Version 1 removes the reserved _archive_payload string and checks the legacy projection on restore. Version 2 removes the top-level description and verifies both original and hot document digests on recovery. Bind the reference to the source revision, completion and digest in the same statement. Preserve exact duplicate signals, execution requirements, permissions, dependencies and logical version. Fence edits, reopening and reference removal until validated restore. Restore exact original bytes, remove the reference and revoke policy approval atomically. The signed loopback storage probe qualifies recovery. Production eviction and hydration remain disabled pending consumer and replay checks." ;
+    rdfs:comment "For version 2, retain a nonblank authored summary exactly. For absent, null or blank summaries generate a UTF-8 excerpt of at most 160 bytes including any truncation ellipsis. Require at least 512 bytes saved both in description text after excerpt cost and in serialized JSON. Reject duplicate keys, unsupported schemas, malformed summaries and empty or non-text descriptions. Summary terms remain searchable. Description-only terms outside the excerpt disappear from full-text search and matching until exact restore." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0140_ticket_archive_description.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0137_ticket_archive_documents.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/probe.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
