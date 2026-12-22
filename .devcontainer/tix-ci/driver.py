@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import time
 
@@ -71,12 +72,18 @@ def reconcile(host, path, entry):
         entry.pop("guest")
         save(path,entry)
     result = None
-    if "receipt" in entry:
-        result = host.submit(entry["receipt"])
-        require(result["run_id"] == a["run"] and result["outcome"] == entry["result"])
-    elif entry["phase"] != "claim":
-        host.fail(a)
     if entry["phase"] != "claim":
+        if remaining(a) >= 0:
+            try:
+                if "receipt" in entry:
+                    result = host.submit(entry["receipt"])
+                    require(result["run_id"] == a["run"] and result["outcome"] == entry["result"])
+                else:
+                    host.fail(a)
+            except subprocess.CalledProcessError:
+                # A transport error alone cannot prove operator cancellation.
+                if "request" not in entry or not host.terminal(a,entry["request"]):
+                    raise
         host.finish(a)
     path.unlink()
     sync(path.parent)
@@ -102,7 +109,7 @@ def tick(root, host):
         binding.update(remaining=remaining(a),tools=tools)
         runner.prepare(source,bundle,binding)
         signed = host.sign_assignment(offer)
-        entry = dict(assignment=a,phase="claim")
+        entry = dict(assignment=a,phase="claim",request=offer["request"])
         save(path,entry)
         require(host.claim(signed)["assignment"] == a)
         entry["phase"] = "reserve"
@@ -144,6 +151,8 @@ class Archive:
         self.pending = b""
         self.sources = []
         self.closed = False
+        self.buffer = bytearray()
+        self.stream = None
 
     def emit(self, stream, data):
         require(not self.closed and stream in ("stdout","stderr","tool","diagnostic"))
@@ -155,15 +164,29 @@ class Archive:
 
     def _flush(self, final):
         import base64
+        def upload():
+            body = dict(self.scope, action="append",position=self.position,stream=self.stream,
+                        data=base64.b64encode(self.buffer).decode("ascii"))
+            reply = self.post("/ci/log",body)
+            require(reply["next_position"] == self.position + 1)
+            self.position += 1
+            self.buffer.clear()
+
         def send(stream, data):
-            for i in range(0,len(data),16384):
-                body = dict(self.scope, action="append",position=self.position,stream=stream,
-                            data=base64.b64encode(data[i:i+16384]).decode("ascii"))
-                reply = self.post("/ci/log",body)
-                require(reply["next_position"] == self.position + 1)
-                self.position += 1
+            if stream != self.stream and self.buffer:
+                upload()
+            self.stream = stream
+            i = 0
+            while i < len(data):
+                size = min(len(data)-i,16384-len(self.buffer))
+                self.buffer.extend(data[i:i+size])
+                i += size
+                if len(self.buffer) == 16384:
+                    upload()
 
         if not self.pending:
+            if final and self.buffer:
+                upload()
             return
         offset = 0
         stream = self.sources[0]
@@ -185,6 +208,8 @@ class Archive:
                 out.append(self.pending[offset])
                 offset += 1
         send(stream,out)
+        if final and self.buffer:
+            upload()
         self.pending = self.pending[offset:]
         del self.sources[:offset]
 
@@ -236,12 +261,11 @@ class Host:
         self.next_poll = 0
 
     def call(self, args, body=None):
-        import subprocess
         env = {k:v for k,v in os.environ.items() if k in {
             "PATH","HOME","USER","LANG","DBUS_SESSION_BUS_ADDRESS","XDG_RUNTIME_DIR",
             "XDG_CONFIG_HOME","XDG_STATE_HOME","TMPDIR"}}
-        raw = subprocess.check_output(args,env=env, input=runner.lock.encode(body) if body is not None else None,
-                                      stdin=None if body is not None else subprocess.DEVNULL,
+        io = dict(input=runner.lock.encode(body)) if body is not None else dict(stdin=subprocess.DEVNULL)
+        raw = subprocess.check_output(args,env=env, **io,
                                       timeout=15,stderr=subprocess.DEVNULL,cwd=self.config["state"])
         return runner.lock.parse(raw.decode())
 
@@ -313,12 +337,21 @@ class Host:
         a,req = offer["assignment"],offer["request"]
         if a["run"] not in self.control("status")["operations"]:
             return False
-        for key in ("ticket","request_id"):
-            require(re.fullmatch("[a-zA-Z0-9_-]{1,128}",req[key]))
-        status = self.request("GET","/tasks/"+req["ticket"]+"/ci/requests/"+req["request_id"]+"/dispatch")
+        status = self.dispatch(req)
         self.next_poll = time.monotonic()+1
         return status["state"] != "superseded" and any(
             c["run_id"] == a["run"] and c["state"] == "running" for c in status["checks"])
+
+    def terminal(self,a,req):
+        status = self.dispatch(req)
+        return status["state"] == "superseded" or all(
+            c["run_id"] != a["run"] or c["state"] in ("cancelled","passed","failed","infrastructure_error")
+            for c in status["checks"])
+
+    def dispatch(self,req):
+        for key in ("ticket","request_id"):
+            require(re.fullmatch("[a-zA-Z0-9_-]{1,128}",req[key]))
+        return self.request("GET","/tasks/"+req["ticket"]+"/ci/requests/"+req["request_id"]+"/dispatch")
 
     def archive(self,offer):
         # v1 checks prohibit runtime credentials. Only public inputs are approved.

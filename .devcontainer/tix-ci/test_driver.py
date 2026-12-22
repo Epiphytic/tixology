@@ -163,3 +163,40 @@ class Driver(unittest.TestCase):
             path.write_text(json.dumps(dict(cfg,**change)))
             with self.assertRaises(ValueError):
                 driver.load_host(path)
+
+    def test_coalesce(self):
+        posts = []
+        def post(route, body):
+            posts.append(body)
+            return dict(next_position=len(posts),archive=dict(complete=True))
+        writer = driver.Archive(self.assignment,post,[])
+        for _ in range(513):
+            writer.emit("stdout", b"12345678")
+        writer.emit("stderr", b"end")
+        writer.finish()
+        self.assertEqual([p["stream"] for p in posts[:-1]], ["stdout","stderr"])
+
+    def test_expired_receipt(self):
+        self.assignment["expires_at"] = 1
+        path = self.state/"attempt.json"
+        driver.save(path,dict(assignment=self.assignment,phase="running",receipt={},result="passed"))
+        self.host.submit.side_effect = OSError()
+        driver.tick(self.state,self.host)
+        self.host.finish.assert_called_once()
+        self.assertFalse(path.exists())
+
+    def test_cancelled(self):
+        import subprocess
+        path = self.state/"attempt.json"
+        driver.save(path,dict(assignment=self.assignment,phase="running",request=self.offer["request"]))
+        self.host.fail.side_effect = subprocess.CalledProcessError(1,"tix")
+        self.host.terminal.return_value = True
+        driver.tick(self.state,self.host)
+        self.host.finish.assert_called_once()
+        self.assertFalse(path.exists())
+
+    def test_get(self):
+        import sys
+        host = driver.Host(dict(listener="local",generation=2,actor="operator",
+                                audience="dev",project="project",state=str(self.state)))
+        self.assertEqual(host.call([sys.executable,"-c","print('{}')"]),{})
