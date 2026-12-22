@@ -25,6 +25,7 @@ pub struct Compute<T> {
     definition: Definition,
     digest: [u8; 32],
     image_name: String,
+    public_debian_image: bool,
     zone: String,
     subnetwork: String,
     termination: String,
@@ -33,8 +34,9 @@ pub struct Compute<T> {
 
 impl<T: ComputeTransport> Compute<T> {
     /// The approved capability set binds the zone, subnetwork and image name.
-    /// Keep the image name protected against replacement by project IAM. Compute
-    /// Engine exposes the immutable source image ID on the resulting boot disk.
+    /// The gcp-debian-cloud capability selects a versioned public Debian image.
+    /// Keep private image names protected against replacement by project IAM.
+    /// Compute Engine reports the immutable source ID on the resulting boot disk.
     pub fn new(
         definition: Definition,
         zone: &str,
@@ -73,6 +75,7 @@ impl<T: ComputeTransport> Compute<T> {
         let termination = timestamp(definition.instance_expiry_ms).ok_or(InvalidDefinition)?;
         Ok(Self {
             image_name: image_name.into(),
+            public_debian_image: definition.capabilities.contains("gcp-debian-cloud"),
             definition,
             digest,
             zone: zone.into(),
@@ -108,16 +111,19 @@ impl<T: ComputeTransport> Compute<T> {
     }
 
     fn link_matches(&self, value: &Value, path: &str) -> bool {
-        let expected = self.project_path(path);
-        let Some(actual) = value.as_str() else {
-            return false;
-        };
-        [
-            "https://compute.googleapis.com/compute/v1/",
-            "https://www.googleapis.com/compute/v1/",
-        ]
-        .iter()
-        .any(|prefix| actual.strip_prefix(prefix) == Some(expected.as_str()))
+        link_matches(value, &self.project_path(path))
+    }
+
+    fn image_project_path(&self, path: &str) -> String {
+        if self.public_debian_image {
+            format!("projects/debian-cloud/{path}")
+        } else {
+            self.project_path(path)
+        }
+    }
+
+    fn disk_type(&self) -> String {
+        self.zonal("diskTypes/pd-standard")
     }
 
     fn subnet_path(&self) -> String {
@@ -129,11 +135,17 @@ impl<T: ComputeTransport> Compute<T> {
 
     fn insert_body(&mut self, request: &Create, name: &str, deadline: Instant) -> Option<Value> {
         let image_path = format!("global/images/{}", self.image_name);
-        let image = self.transport.get(&image_path, deadline)?;
+        let read_path = if self.public_debian_image {
+            format!("public/debian-cloud/{image_path}")
+        } else {
+            image_path.clone()
+        };
+        let image_source = self.image_project_path(&image_path);
+        let image = self.transport.get(&read_path, deadline)?;
         let disk_size = image["diskSizeGb"].as_str()?.parse::<u32>().ok()?;
         if image["id"] != self.definition.image
             || image["status"] != "READY"
-            || !self.link_matches(&image["selfLink"], &image_path)
+            || !link_matches(&image["selfLink"], &image_source)
             || !(1..=100).contains(&disk_size)
         {
             return None;
@@ -144,18 +156,21 @@ impl<T: ComputeTransport> Compute<T> {
             "labels": {"tix-managed": "true", "tix-fence": &name[4..]},
             "metadata": {"items": [
                 {"key": "tix-create-token", "value": request.token},
-                {"key": "tix-units", "value": request.placement.units.to_string()}
+                {"key": "tix-units", "value": request.placement.units.to_string()},
+                {"key": "block-project-ssh-keys", "value": "TRUE"}
             ]},
             "disks": [{
                 "autoDelete": true,
                 "boot": true,
                 "initializeParams": {
-                    "sourceImage": self.project_path(&image_path),
+                    "sourceImage": image_source,
+                    "diskType": self.project_path(&self.disk_type()),
                     "diskSizeGb": disk_size.max(10).to_string()
                 }
             }],
             "networkInterfaces": [{"subnetwork": self.project_path(&self.subnet_path()), "stackType": "IPV4_ONLY"}],
             "serviceAccounts": [],
+            "canIpForward": false,
             "scheduling": {"terminationTime": self.termination, "instanceTerminationAction": "DELETE"}
         }))
     }
@@ -167,7 +182,8 @@ impl<T: ComputeTransport> Compute<T> {
         let labels = &vm["labels"];
         let schedule = &vm["scheduling"];
         let expiry = schedule["terminationTime"].as_str()?;
-        if vm["name"] != name
+        if vm["status"] != "RUNNING"
+            || vm["name"] != name
             || !self.link_matches(&vm["selfLink"], &path)
             || !self.link_matches(&vm["zone"], &format!("zones/{}", self.zone))
             || labels["tix-managed"] != "true"
@@ -182,7 +198,9 @@ impl<T: ComputeTransport> Compute<T> {
                     })
                 })
             || !empty_array(&vm["serviceAccounts"])
-            || vm["canIpForward"].as_bool().unwrap_or(false)
+            || !empty_array(&vm["guestAccelerators"])
+            || !empty_array(&vm["tags"]["items"])
+            || !matches!(&vm["canIpForward"], Value::Null | Value::Bool(false))
         {
             return None;
         }
@@ -195,6 +213,10 @@ impl<T: ComputeTransport> Compute<T> {
         if !self.link_matches(&nic["subnetwork"], &self.subnet_path())
             || !empty_array(&nic["accessConfigs"])
             || !empty_array(&nic["ipv6AccessConfigs"])
+            || !empty_array(&nic["aliasIpRanges"])
+            || nic
+                .get("stackType")
+                .is_some_and(|stack| stack != "IPV4_ONLY")
             || nic.get("ipv6Address").is_some()
             || disk["boot"] != true
             || disk["autoDelete"] != true
@@ -202,6 +224,10 @@ impl<T: ComputeTransport> Compute<T> {
             return None;
         }
         let metadata = vm["metadata"]["items"].as_array()?;
+        if metadata.len() != 3 || metadata_value(metadata, "block-project-ssh-keys") != Some("TRUE")
+        {
+            return None;
+        }
         let units = metadata_value(metadata, "tix-units")?.parse().ok()?;
         let token =
             metadata_value(metadata, "tix-create-token").filter(|token| identifier(token))?;
@@ -222,7 +248,12 @@ impl<T: ComputeTransport> Compute<T> {
         let boot = self.transport.get(&disk_path, deadline)?;
         let image_path = format!("global/images/{}", self.image_name);
         if !self.link_matches(&boot["selfLink"], &disk_path)
-            || !self.link_matches(&boot["sourceImage"], &image_path)
+            || !link_matches(&boot["sourceImage"], &self.image_project_path(&image_path))
+            || !self.link_matches(&boot["type"], &self.disk_type())
+            || !boot["sizeGb"]
+                .as_str()
+                .and_then(|size| size.parse::<u32>().ok())
+                .is_some_and(|size| (10..=100).contains(&size))
             || boot["sourceImageId"] != self.definition.image
         {
             return None;
@@ -402,6 +433,18 @@ fn snapshot(lookup: &Lookup, evidence: Evidence, deadline: Instant) -> Option<Sn
         lookup: lookup.clone(),
         evidence,
     })
+}
+
+fn link_matches(value: &Value, expected: &str) -> bool {
+    let Some(actual) = value.as_str() else {
+        return false;
+    };
+    [
+        "https://compute.googleapis.com/compute/v1/",
+        "https://www.googleapis.com/compute/v1/",
+    ]
+    .iter()
+    .any(|prefix| actual.strip_prefix(prefix) == Some(expected))
 }
 
 fn resource_name(value: &str) -> bool {

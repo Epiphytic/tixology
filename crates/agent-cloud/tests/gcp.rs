@@ -78,6 +78,15 @@ fn link(path: &str) -> String {
     format!("https://www.googleapis.com/compute/v1/projects/approved-project/{path}")
 }
 
+fn image_link(public: bool) -> String {
+    if public {
+        "https://www.googleapis.com/compute/v1/projects/debian-cloud/global/images/reviewed-image"
+            .into()
+    } else {
+        link("global/images/reviewed-image")
+    }
+}
+
 #[derive(Default)]
 struct Backend {
     instance: Value,
@@ -85,6 +94,8 @@ struct Backend {
     expired_insert: Option<Value>,
     wrong_disk: bool,
     wrong_image: bool,
+    public_image: bool,
+    wrong_image_project: bool,
     hide_operations: bool,
     reply_lost: bool,
     writes: usize,
@@ -100,10 +111,15 @@ impl ComputeTransport for Fake {
 
     fn get(&mut self, path: &str, _: Instant) -> Option<Value> {
         let state = self.0.borrow();
-        if path == "global/images/reviewed-image" {
+        let image_path = if state.public_image {
+            "public/debian-cloud/global/images/reviewed-image"
+        } else {
+            "global/images/reviewed-image"
+        };
+        if path == image_path {
             let id = if state.wrong_image { "1235" } else { "1234" };
             return Some(
-                json!({"id": id, "selfLink": link(path), "diskSizeGb": "10", "status": "READY"}),
+                json!({"id": id, "selfLink": image_link(state.public_image && !state.wrong_image_project), "diskSizeGb": "10", "status": "READY"}),
             );
         }
         if path.starts_with("zones/us-central1-a/operations?filter=") {
@@ -122,7 +138,7 @@ impl ComputeTransport for Fake {
         if path == "zones/us-central1-a/disks/boot-disk" {
             let id = if state.wrong_disk { "1235" } else { "1234" };
             return Some(
-                json!({"sourceImageId": id, "selfLink": link(path), "sourceImage": link("global/images/reviewed-image")}),
+                json!({"sourceImageId": id, "selfLink": link(path), "sourceImage": image_link(state.public_image && !state.wrong_image_project), "sizeGb": "10", "type": link("zones/us-central1-a/diskTypes/pd-standard")}),
             );
         }
         if path.starts_with("zones/us-central1-a/instances/tix-") {
@@ -140,6 +156,18 @@ impl ComputeTransport for Fake {
         assert_eq!(uuid.len(), 36);
         assert_eq!(&uuid[14..15], "4");
         assert_eq!(body["serviceAccounts"], json!([]));
+        assert_eq!(body["disks"][0]["initializeParams"]["diskSizeGb"], "10");
+        assert_eq!(
+            body["disks"][0]["initializeParams"]["diskType"],
+            "projects/approved-project/zones/us-central1-a/diskTypes/pd-standard"
+        );
+        assert!(
+            body["metadata"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["key"] == "block-project-ssh-keys" && item["value"] == "TRUE")
+        );
         assert!(body["networkInterfaces"][0].get("accessConfigs").is_none());
         assert_eq!(
             body["networkInterfaces"][0]["subnetwork"],
@@ -148,7 +176,9 @@ impl ComputeTransport for Fake {
         assert_eq!(body["disks"][0]["autoDelete"], true);
         assert_eq!(
             body["disks"][0]["initializeParams"]["sourceImage"],
-            "projects/approved-project/global/images/reviewed-image"
+            image_link(state.public_image)
+                .strip_prefix("https://www.googleapis.com/compute/v1/")
+                .unwrap()
         );
         assert_eq!(body["scheduling"]["instanceTerminationAction"], "DELETE");
         let name = body["name"].as_str().unwrap();
@@ -160,6 +190,7 @@ impl ComputeTransport for Fake {
         });
         state.instance = body.clone();
         state.instance["id"] = json!("101");
+        state.instance["status"] = json!("RUNNING");
         state.instance["zone"] = json!(zone);
         state.instance["selfLink"] = json!(instance_link);
         state.instance["machineType"] = json!(link("zones/us-central1-a/machineTypes/e2-micro"));
@@ -382,4 +413,66 @@ fn cloud_observes_expired_create_as_absent_after_both_operations_finish() {
     fake.0.borrow_mut().operation["operationType"] = json!("delete");
     assert_eq!(cloud.observe(&request).unwrap().presence, Presence::Absent);
     assert_eq!(fake.0.borrow().writes, 0);
+}
+
+#[test]
+fn public_image_is_pinned_to_debian_project_and_numeric_id() {
+    let mut definition = live_definition();
+    definition.capabilities.insert("gcp-debian-cloud".into());
+    let request = create_request(&definition);
+    let fake = Fake::default();
+    fake.0.borrow_mut().public_image = true;
+    let mut compute = Compute::new(definition, "us-central1-a", "approved", fake.clone()).unwrap();
+    fake.0.borrow_mut().wrong_image_project = true;
+    assert!(compute.create(&request, deadline()).is_none());
+    assert_eq!(fake.0.borrow().writes, 0);
+    fake.0.borrow_mut().wrong_image_project = false;
+    assert!(compute.create(&request, deadline()).is_some());
+    fake.0.borrow_mut().wrong_image_project = true;
+    assert!(
+        compute
+            .lookup(&create_lookup(&request), deadline())
+            .is_none()
+    );
+}
+
+#[test]
+fn only_running_instances_with_approved_configuration_are_observed() {
+    let definition = live_definition();
+    let request = create_request(&definition);
+    let fake = Fake::default();
+    let mut compute = Compute::new(definition, "us-central1-a", "approved", fake.clone()).unwrap();
+    assert!(compute.create(&request, deadline()).is_some());
+    let instance = fake.0.borrow().instance.clone();
+    for (path, drift) in [
+        ("/status", json!("PROVISIONING")),
+        ("/guestAccelerators", json!([{"acceleratorCount": 1}])),
+        ("/tags", json!({"items": ["public"]})),
+        (
+            "/networkInterfaces/0/accessConfigs",
+            json!([{"natIP": "192.0.2.1"}]),
+        ),
+        (
+            "/metadata/items",
+            json!([
+                {"key": "tix-create-token", "value": request.token},
+                {"key": "tix-units", "value": "1"},
+                {"key": "startup-script", "value": "unexpected"}
+            ]),
+        ),
+    ] {
+        {
+            let mut state = fake.0.borrow_mut();
+            state.instance = instance.clone();
+            if let Some((parent, field)) = path.rsplit_once('/') {
+                state.instance.pointer_mut(parent).unwrap()[field] = drift;
+            }
+        }
+        assert!(
+            compute
+                .lookup(&create_lookup(&request), deadline())
+                .is_none(),
+            "accepted drift at {path}"
+        );
+    }
 }
