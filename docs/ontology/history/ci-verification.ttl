@@ -1175,10 +1175,10 @@ tx:ciReceiptAdmissionChange a tx:Change ;
     rdfs:label "Verify signed CI results against the retained archive" ;
     tx:workItem "CI-09" ;
     tx:follows tx:ticketCiDispatchChange, tx:ciLogArchiveChange ;
-    tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:ciReceiptAdmission, tx:ciLogArchive, tx:repositoryOntologies ;
-    rdfs:comment "Share identity validation across plan approval and result authentication. Verify archive contents before recording an immutable outcome. Leave new native HTTP submissions unavailable until a storage adapter exists." ;
+    tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:ciReceiptAdmission, tx:ciLogArchive, tx:ciListenerAdmission, tx:repositoryOntologies ;
+    rdfs:comment "Share identity validation across plan approval and result authentication. Verify archive contents before recording an immutable outcome. Leave new native HTTP submissions unavailable until a storage adapter exists. Document migration of mixed-project listeners before upgrade." ;
     tx:verification "Two signed SQLite CI tests, identity checks and twelve archive tests passed, including a synthetic 8192-chunk archive. Local workerd exercised a partial 5122-byte archive of two chunks in 22.4 ms and a complete 326611-byte archive of 65 chunks in 161.7 ms." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/docs/checks/README.md>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/551771e6b044370d86973c1a1050567a24d05b7f/docs/checks/README.md>,
         <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/identity/src/evidence/checks.rs>,
         <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/domain/src/ticket_ci/receipt.rs>,
         <https://github.com/Epiphytic/tixology/blob/179352a03985a7fd70d99c62a241490b651051c3/crates/domain/src/ticket_ci/receipt/tests.rs>,
