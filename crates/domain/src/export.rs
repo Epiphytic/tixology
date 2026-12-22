@@ -230,18 +230,34 @@ fn decode<T: DeserializeOwned>(row: Value) -> Result<T, Failure> {
 
 type Nodes = BTreeMap<String, StoredNode>;
 
+// Check the sidecar in the same indexed read as the exact document. The
+// branch and ID loaders only receive selections already scoped for export.
+const NODE_COLUMNS: &str = "n.id, n.path, n.title, n.document, n.version, n.priority,
+    CASE WHEN substr(n.path, 1, 6) = '/task/' THEN EXISTS (
+        SELECT 1 FROM ticket_archive_documents cold WHERE cold.task_id = n.id
+    ) ELSE 0 END AS archived";
+
+fn decode_node(row: Value) -> Result<StoredNode, Failure> {
+    match row["archived"].as_i64() {
+        Some(0) => decode(row),
+        Some(1) => Err(crate::archive_consumers::original_unavailable()),
+        _ => Err(Failure::internal()),
+    }
+}
+
+pub(super) fn selected_nodes_query() -> String {
+    format!(
+        "SELECT {NODE_COLUMNS}
+         FROM json_each(?1) AS selected CROSS JOIN nodes n ON n.id = selected.value"
+    )
+}
+
 fn graph(
     operation: &Operation<'_>,
     nodes: Nodes,
     edges: BTreeSet<Edge>,
     boundaries: BTreeSet<Boundary>,
 ) -> Result<Value, Failure> {
-    let task_ids: Vec<_> = nodes
-        .values()
-        .filter(|node| node.path.starts_with("/task/"))
-        .map(|node| node.id.as_str())
-        .collect();
-    operation.require_original_documents(&task_ids)?;
     let nodes = nodes
         .into_values()
         .map(|node| operation.visible_task_node(&node))
@@ -337,12 +353,10 @@ impl Operation<'_> {
 
     fn nodes_in_branches(&self, branches: &[String]) -> Result<Nodes, Failure> {
         let mut nodes = Nodes::new();
+        let sql = format!("SELECT {NODE_COLUMNS} FROM nodes n WHERE n.path >= ?1 AND n.path < ?2");
         for branch in branches {
-            for row in self.query(
-                "SELECT id, path, title, document, version, priority FROM nodes WHERE path >= ?1 AND path < ?2",
-                &[json!(branch), json!(path_upper(branch))],
-            )? {
-                let node: StoredNode = decode(row)?;
+            for row in self.query(&sql, &[json!(branch), json!(path_upper(branch))])? {
+                let node = decode_node(row)?;
                 nodes.insert(node.id.clone(), node);
             }
         }
@@ -505,13 +519,10 @@ impl Operation<'_> {
 
     fn nodes_by_id(&self, ids: &[&str]) -> Result<Nodes, Failure> {
         let mut nodes = Nodes::new();
+        let sql = selected_nodes_query();
         for batch in ids.chunks(BATCH_SIZE) {
-            for row in self.query(
-                "SELECT n.id, n.path, n.title, n.document, n.version, n.priority
-                 FROM json_each(?1) AS selected CROSS JOIN nodes n ON n.id = selected.value",
-                &[json!(batch).to_string().into()],
-            )? {
-                let node: StoredNode = decode(row)?;
+            for row in self.query(&sql, &[json!(batch).to_string().into()])? {
+                let node = decode_node(row)?;
                 nodes.insert(node.id.clone(), node);
             }
         }

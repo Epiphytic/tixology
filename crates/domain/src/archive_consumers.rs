@@ -1,11 +1,7 @@
 use crate::{Failure, Operation};
 use serde_json::json;
 
-const ARCHIVED_IDS: &str = "SELECT 1 FROM json_each(?1) ids
-    CROSS JOIN ticket_archive_documents cold ON cold.task_id=ids.value LIMIT 1";
-const EXPORT_BATCH: usize = 128;
-
-fn original_unavailable() -> Failure {
+pub(super) fn original_unavailable() -> Failure {
     // A temporary error leaves a pending proposal review undecided.
     Failure::new(
         503,
@@ -24,19 +20,6 @@ impl Operation<'_> {
             .is_empty()
         {
             return Err(original_unavailable());
-        }
-        Ok(())
-    }
-
-    /// Test only the visible nodes that will actually be serialized.
-    pub(super) fn require_original_documents(&self, ids: &[&str]) -> Result<(), Failure> {
-        for chunk in ids.chunks(EXPORT_BATCH) {
-            if !self
-                .query(ARCHIVED_IDS, &[json!(chunk).to_string().into()])?
-                .is_empty()
-            {
-                return Err(original_unavailable());
-            }
         }
         Ok(())
     }
@@ -242,12 +225,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hot.body["nodes"][0]["id"], "projection-reference");
-        assert_eq!(export(&"f".repeat(64), cold).err().unwrap().status, 404);
+
+        let neighborhood = |depth| json!({"mode":"neighborhood","roots":[{"id":"projection-reference","depth":depth}]});
+        let boundary = export(ACTOR, neighborhood(0)).unwrap().body;
+        assert_eq!(boundary["nodes"], hot.body["nodes"]);
+        assert_eq!(boundary["boundaries"][0]["id"], "projection-example");
+        assert_eq!(export(ACTOR, neighborhood(1)).err().unwrap().status, 503);
+        let outsider = "f".repeat(64);
+        assert_eq!(export(&outsider, cold).err().unwrap().status, 404);
+        let cold_neighborhood =
+            json!({"mode":"neighborhood","roots":[{"id":"projection-example","depth":0}]});
+        assert_eq!(
+            export(&outsider, cold_neighborhood).err().unwrap().status,
+            404
+        );
         let plan = db
             .query(
-                "EXPLAIN QUERY PLAN SELECT 1 FROM json_each(?1) ids
-             CROSS JOIN ticket_archive_documents cold ON cold.task_id=ids.value LIMIT 1",
-                &[json!("[\"unrelated\",\"projection-example\"]")],
+                &format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    crate::export::selected_nodes_query()
+                ),
+                &[json!("[\"projection-reference\",\"projection-example\"]")],
             )
             .unwrap();
         assert!(plan.iter().any(|row| {
@@ -258,36 +256,42 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run explicitly to measure archive guard batches"]
-    fn profile_archive_consumer_guard() {
+    #[ignore = "run explicitly to measure exact node export batches"]
+    fn profile_exact_export_node_batches() {
         use std::time::Instant;
 
         let db = projected_fixture();
-        let req = request(ACTOR, "POST", "/exports/jsonld", json!({"mode":"forest"}));
-        let op = crate::Operation::new(&db, &req, "fixture", 300_000_000);
+        db.0.execute_batch(
+            "WITH RECURSIVE ids(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM ids WHERE i<511)
+             INSERT INTO nodes(id,path,title)
+             SELECT 'hot-candidate-' || i, '/task/hot-candidate-' || i || '/', 'Hot' FROM ids",
+        )
+        .unwrap();
         let ids = (0..512)
             .map(|i| format!("hot-candidate-{i}"))
             .collect::<Vec<_>>();
         let mut batch = ids.iter().map(String::as_str).collect::<Vec<_>>();
-        let start = Instant::now();
-        for _ in 0..100 {
-            op.require_original_documents(&batch).unwrap();
-        }
-        println!(
-            "100 × 512 hot IDs, 4 indexed queries per call: {:?}",
-            start.elapsed()
-        );
-        batch[511] = "projection-example";
-        let start = Instant::now();
-        for _ in 0..100 {
-            assert_eq!(
-                op.require_original_documents(&batch).unwrap_err().status,
-                503
+        let sql = crate::export::selected_nodes_query();
+        let sample = |ids: &[&str], expected_archived: usize| {
+            let start = Instant::now();
+            for _ in 0..100 {
+                let mut count = 0;
+                let mut archived = 0;
+                for batch in ids.chunks(128) {
+                    let rows = db.query(&sql, &[json!(batch).to_string().into()]).unwrap();
+                    count += rows.len();
+                    archived += rows.iter().filter(|row| row["archived"] == 1).count();
+                }
+                assert_eq!(count, ids.len());
+                assert_eq!(archived, expected_archived);
+            }
+            println!(
+                "100 × 512 selected nodes ({expected_archived} archived per sample), 4 indexed queries per call: {:?}",
+                start.elapsed()
             );
-        }
-        println!(
-            "100 × 512 IDs with a cold hit in batch 4: {:?}",
-            start.elapsed()
-        );
+        };
+        sample(&batch, 0);
+        batch[511] = "projection-example";
+        sample(&batch, 1);
     }
 }
