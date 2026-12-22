@@ -11,18 +11,18 @@ Use one policy per project with a canonical task subtree, an eight-hour
 default inactivity threshold, a one-minute default timer, and a default
 limit of 16 scanned tickets. Bounds are 1 second to 365 days of inactivity,
 1 second to 24 hours between wakes, and 1 to 64 scanned tickets. Require
-the server's verified operator authority for configuration, dry run and
+verified project administrator authority for configuration, dry run and
 pause or resume. Require independent approval from a different verified
 principal for unattended execution. Bind approval to the project, exact
 policy generation, both principals and an expiry of at most 30 days.
 Recheck supporting authority and current generation before any swap.
 Configuration and restore clear approval and pause. Approval revocation
-also advances the generation. Audit principal IDs, generation, actions
-and counts without logging payloads.
+also advances the generation. Audit principal IDs, generation and actions without logging payloads.
+Keep batch counts in the latest scheduled report.
 
 Preview and scheduling share an indexed, bounded scan in canonical path
 and stable ID order, within the approved subtree. The preview reports the
-next batch, with counts, exclusions and byte estimates, without moving
+next batch’s counts and exclusions without moving
 the cursor. After each pass, clear the cursor so temporarily ineligible
 tickets can be reconsidered. The project alarm uses the minimum of the
 archive, existing project, watch and mirror deadlines. Each wake handles
@@ -172,9 +172,8 @@ and `batch_size`. Approval requires the generation returned by
 configuration and an absolute Unix-seconds `expires_at`. Pause, resume
 and revoke use an empty JSON object. Set or release a scoped hold with
 `{"held": true}` or `{"held": false}`. Previews report candidates pending replay checks and
-exclusions, including unknown access, recent access and retention. A
-scheduled report adds a durable cursor checkpoint
-and the next deadline.
+exclusions, including unknown access, recent access and retention. A scheduled preview stores its report, cursor checkpoint
+and next deadline separately in the same transaction.
 
 The focused domain tests use 512 SQLite task rows, including 65 closed
 paths. They assert the completed-path index plan, the 64-row limit,
@@ -183,5 +182,6 @@ exclusion and approval expiry. The signed integration harness checks
 permission denial, independent approval, read-only preview, revocation
 and an independent timer wake on native SQLite and local workerd. Run
 `qa/ticket_archive_policy.py` with `PYTHONPATH=crates/native/scripts`,
-the fixture request signer via `--signer`, and either `--native` with
-a debug native server binary or `--worker` with local Wrangler tools.
+using either `--native` or `--worker`. The harness builds the fixture signer
+and local host as needed. Use `--signer PATH` and `--native PATH` to
+select existing test binaries.

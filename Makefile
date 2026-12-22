@@ -1,6 +1,6 @@
 .PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal finding-exchange registry-mirror registry-checkpoint
 
-UNIT_CRATES := . crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
+UNIT_CRATES := . crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
 check: unit runtime
 
@@ -165,6 +165,8 @@ runtime: conformance-native conformance-worker
 conformance-native:
 	python3 qa/run.py --host native
 	python3 -B qa/human_gates.py --host native
+	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_policy.py --native
+	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_access.py --native
 	@set -e; out="$${CARGO_TARGET_DIR:-$$PWD/qa/target}"; \
 	for crate in native identity cli; do \
 		cargo build --locked --manifest-path crates/$$crate/Cargo.toml --target-dir "$$out"; \
@@ -197,6 +199,9 @@ conformance-worker:
 	python3 crates/worker/tests/local.py
 	python3 qa/run.py --host worker
 	python3 -B qa/human_gates.py --host worker
+	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_policy.py --worker
+	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_access.py --worker
+	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_projection.py
 	python3 qa/deployment.py worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py workerd

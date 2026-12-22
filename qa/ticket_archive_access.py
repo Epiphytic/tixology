@@ -94,7 +94,7 @@ def exercise(host, signer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--native", type=Path)
+    group.add_argument("--native", nargs="?", type=Path)
     group.add_argument("--worker", action="store_true")
     parser.add_argument("--signer", type=Path)
     args = parser.parse_args()

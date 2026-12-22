@@ -658,19 +658,15 @@ fn maintain_project(
         None
     };
     let archive_deadline = if version >= tixology_domain::TICKET_ARCHIVE_SCHEMA_VERSION {
-        match tixology_domain::run_ticket_archive_preview(&db, now)
-            .and_then(|()| tixology_domain::next_ticket_archive_deadline(&db, now))
-        {
-            Ok(deadline) => deadline,
-            Err(error) => {
-                eprintln!(
-                    "ticket archive preview for {}: {}",
-                    path.display(),
-                    error.body
-                );
-                None
-            }
+        let (deadline, error) = tixology_domain::maintain_ticket_archive(&db, now);
+        if let Some(error) = error {
+            eprintln!(
+                "ticket archive preview for {}: {}",
+                path.display(),
+                error.body
+            );
         }
+        deadline
     } else {
         None
     };

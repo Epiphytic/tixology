@@ -5,7 +5,7 @@ import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from run import ROOT, worker
-from signing import OPERATOR
+from signing import OPERATOR, build_signer
 from workflow_rework_profile import signed
 
 
@@ -34,5 +34,5 @@ def exercise(signer):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--signer", type=Path, required=True)
-    exercise(parser.parse_args().signer)
+    parser.add_argument("--signer", type=Path)
+    exercise(parser.parse_args().signer or build_signer())
