@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Migration 0144 stores retained review dispositions, checks current replacement completion through a view and marks affected dependents for queue revalidation. All four schema rewind fixtures remove its triggers, view and table before replay." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0144_retained_review_disposition.sql> ;
     rdfs:comment "Migration 0143 stores one failure record per ticket and adds project failure streak and retry deadline fields. All four schema rewind fixtures remove failure state before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0143_ticket_archive_quarantine.sql> ;
     rdfs:comment "Migration 0142 adds restore receipts unique by principal and operation ID with an expiry index. All four schema rewind fixtures drop this table before replay." ;

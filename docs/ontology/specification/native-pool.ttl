@@ -797,6 +797,8 @@ tx:attendedRecoveryReviewedTransformation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/d438a9c2aba7ebb1fb1369de2645d0de513cc6ef/qa/attended_recovery_hosts.py> .
 
 tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
+    rdfs:seeAlso tx:retainedReviewDisposition ;
+    rdfs:comment "Review inspection lists available actions. Resume a held handoff by its exact operation ID with evidence and a distinct operation ID. For a different landed implementation use independent retirement authorization. Successful closeout still requires verified ancestry or exact tree equality for the accepted artifact." ;
     rdfs:comment "Use review inspect for current custody or an exact operation receipt. Closeout requires a coordinator independent of both builder and reviewer. Bind the accepted handoff, revision, artifact head, merge commit and evidence to a distinct operation ID. Verify the signed receipt and use the same signer to resolve uncertainty before retrying." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/scoped_operation.rs> ;
@@ -1011,3 +1013,23 @@ tx:managedClaimAdmissionRecovery a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_rollout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:retainedReviewDisposition a tx:Capability ;
+    rdfs:label "Resume held reviews and retire accepted artifacts with an exact replacement" ;
+    tx:partOf tx:ordinaryDetachedWorkerHandoff ;
+    rdfs:seeAlso tx:taskResolutionHistory, tx:phaseAcceptanceGates, tx:claimExecutionBrief, tx:scopedGraphDependencies, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/retained-review-claims.md#resume-or-retire-a-retained-review> ;
+    rdfs:comment "Use tix review resume to requeue a hold. For unprotected accepted work, retire-authorize binds the exact handoff, work revision, generations, artifact head, reason, evidence and one replacement to a named coordinator. Require READ and APPROVE for the authorizer and READ and WRITE for the coordinator. Both must be distinct from each other and the submitter and able to read any replacement ticket. Retire rechecks authority, independent acceptance, snapshot and binding under the graph guard. Preserve signed receipts and report retired without a merge commit or completion. Recover uncertain replies by reading the same signer's operation receipt." ;
+    rdfs:comment "An exact ticket replacement records superseded. Ordinary prerequisites remain satisfied only while the disposition is current and the bound replacement remains closed with the same effective revision, generation and completion time, no pending revision and no alternate unsuccessful resolution. Revalidate dependents when that evidence changes. A Git-only replacement records obsolete and never satisfies a task prerequisite. Both CLI steps verify the exact commit tree and ancestry against the trusted local main ref, default origin/main. The server records signed evidence without fetching Git objects." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review/disposition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_resolution.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/graph_check/snapshot.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0144_retained_review_disposition.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/detached_review_disposition.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_events.rs> .
