@@ -1575,3 +1575,19 @@ tx:authorityFixtureBooleanBindingChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/409/files>, commit:4feec422f8eeb6af95724cdfed3b33a1f3a0b0d6,
         commit:038e43b815d4099c348076acd42917541a53f8e8,
         <https://github.com/Epiphytic/tixology/blob/4feec422f8eeb6af95724cdfed3b33a1f3a0b0d6/crates/domain/tests/authority/knowledge_policy.rs> .
+
+tx:history tx:includes tx:memoryCheckpointScanChange .
+
+tx:memoryCheckpointScanChange a tx:PullRequest ;
+    rdfs:label "fix(qa): check persisted memory across SQLite log removal" ;
+    tx:number 654 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/654> ;
+    tx:workItem "finding-1b56fa95281baa5c442088f7eaa40da503b34a5c46770920b4fcdb0751701092" ;
+    tx:follows tx:scopedAgentMemoryChange, tx:phaseRelease1490AfterQualityFix ;
+    tx:affects tx:memory, tx:scopedAgentMemory, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "A final SQLite checkpoint can remove the write-ahead log after discovery. Inspect each log once before checking databases and tolerate its disappearance only when the corresponding database will be scanned. Preserve all six redaction checks. Add the regression tests to the unit suite and record the merge of PR 653." ;
+    tx:verification "Job 157361434264 failed on a removed workerd log. On Python 3.12 the original scan failed the removal and missing database tests. All seven tests then passed on Python 3.11, 3.12 and 3.14, including detection of a sentinel after a real checkpoint and rejection of an unmatched log disappearance. Signed native SQLite and local workerd suites passed on Python 3.12 at schema 144." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434264>,
+        <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/qa/agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/qa/test_agent_knowledge_memory.py>,
+        <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/Makefile> .
