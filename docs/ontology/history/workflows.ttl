@@ -757,7 +757,9 @@ tx:devContainerGcpCanaryChange a tx:PullRequest ;
 tx:history tx:includes tx:nativeClaudeTurnChange .
 
 tx:nativeClaudeTurnChange a tx:PullRequest ;
-    tx:number 668 ; tx:state "open" ;
+    tx:number 668 ; tx:state "merged" ;
+    tx:mergeCommit commit:9f0e00cf97c5fe8bed77e8420a6826af5462d761 ;
+    tx:mergedAt "2026-12-22T21:41:15Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/668> ;
     rdfs:label "feat(agents): support native Claude Code in the worker pilot" ;
     tx:workItem "AUTH-05" ;
@@ -771,3 +773,19 @@ tx:nativeClaudeTurnChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/placement.py>,
         <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/d48eb10d6d4b371584b18969b9d90d3b5e0f2982/.devcontainer/tix-worker/test_harness.py> .
+
+tx:history tx:includes tx:ticketCheckContractChange .
+
+tx:ticketCheckContractChange a tx:PullRequest ;
+    tx:number 669 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/669> ;
+    rdfs:label "docs: define signed CI and PR review checks" ;
+    tx:workItem "CI-01", "PR-01" ;
+    tx:affects tx:agentWorkflows, tx:ticketCheckContract, tx:repositoryOntologies ;
+    rdfs:comment "Use one versioned contract for command checks and independent review. Bind each result to the request and archive manifest. Require an explicit approval for a passing review. Record the merge of PR 668." ;
+    tx:verification "Six offline interoperability tests passed with synthetic identities. They cover nonpassing attempts and rejection of success before container start. No live admission or merge was exercised." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/669>,
+        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/v1.schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/vectors.py>,
+        <https://github.com/Epiphytic/tixology/blob/ba399d9218a18191a2701c312a66b9986fb4d46b/docs/checks/test_contract.py> .
