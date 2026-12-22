@@ -1067,6 +1067,7 @@ dependencies = [
 name = "tixology-domain"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bech32",
  "chrono",
  "getrandom",
@@ -1128,6 +1129,7 @@ dependencies = [
 name = "tixology-worker"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "futures-util",
  "hex",
  "serde",

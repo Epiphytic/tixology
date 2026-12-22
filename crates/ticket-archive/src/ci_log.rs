@@ -656,8 +656,34 @@ pub async fn read_log(
     reference: &ManifestReference,
     now: u64,
     authorized: impl FnOnce(&RunScope) -> bool,
-    mut visit: impl FnMut(Stream, &[u8]) -> Result<(), ArchiveError>,
+    visit: impl FnMut(Stream, &[u8]) -> Result<(), ArchiveError>,
 ) -> Result<(), LogError> {
+    read_log_page(
+        store,
+        keys,
+        scope,
+        reference,
+        now,
+        0..MAX_CHUNKS,
+        authorized,
+        visit,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// Read only the selected authenticated chunk positions.
+#[allow(clippy::too_many_arguments)]
+pub async fn read_log_page(
+    store: &impl LogStore,
+    keys: &ArchiveKeyRing,
+    scope: &RunScope,
+    reference: &ManifestReference,
+    now: u64,
+    range: std::ops::Range<usize>,
+    authorized: impl FnOnce(&RunScope) -> bool,
+    mut visit: impl FnMut(Stream, &[u8]) -> Result<(), ArchiveError>,
+) -> Result<Option<usize>, LogError> {
     if now >= scope.retain_until || !authorized(scope) {
         return Err(LogError::Denied);
     }
@@ -671,32 +697,39 @@ pub async fn read_log(
     if entries.len() % ENTRY_BYTES != 0 || entries.len() / ENTRY_BYTES > MAX_CHUNKS {
         return Err(ArchiveError::Integrity.into());
     }
-    let reads = stream::iter(entries.chunks_exact(ENTRY_BYTES).enumerate())
-        .map(|(position, entry)| async move {
-            let stream = Stream::try_from(entry[0])?;
-            let length = u32::from_be_bytes(entry[1..5].try_into().unwrap());
-            if length == 0 || length as usize > MAX_CHUNK_BYTES {
-                return Err(ArchiveError::Integrity);
-            }
-            let chunk = Chunk {
-                stream,
-                length,
-                digest: entry[5..37].try_into().unwrap(),
-                object: ObjectReference {
-                    key_version: u32::from_be_bytes(entry[37..41].try_into().unwrap()),
-                    key: format!("v1/{}", hex::encode(&entry[41..])),
-                },
-            };
-            let bytes = read_chunk(store, keys, scope, position, &chunk).await?;
-            Ok((stream, bytes))
-        })
-        .buffered(CHUNK_READ_WINDOW);
+    let next = (range.end < entries.len() / ENTRY_BYTES).then_some(range.end);
+    let reads = stream::iter(
+        entries
+            .chunks_exact(ENTRY_BYTES)
+            .enumerate()
+            .skip(range.start)
+            .take(range.len()),
+    )
+    .map(|(position, entry)| async move {
+        let stream = Stream::try_from(entry[0])?;
+        let length = u32::from_be_bytes(entry[1..5].try_into().unwrap());
+        if length == 0 || length as usize > MAX_CHUNK_BYTES {
+            return Err(ArchiveError::Integrity);
+        }
+        let chunk = Chunk {
+            stream,
+            length,
+            digest: entry[5..37].try_into().unwrap(),
+            object: ObjectReference {
+                key_version: u32::from_be_bytes(entry[37..41].try_into().unwrap()),
+                key: format!("v1/{}", hex::encode(&entry[41..])),
+            },
+        };
+        let bytes = read_chunk(store, keys, scope, position, &chunk).await?;
+        Ok((stream, bytes))
+    })
+    .buffered(CHUNK_READ_WINDOW);
     let mut reads = std::pin::pin!(reads);
     while let Some(result) = reads.next().await {
         let (stream, bytes) = result?;
         visit(stream, &bytes)?;
     }
-    Ok(())
+    Ok(next)
 }
 
 /// Success is possible only for a complete, fully verified archive.

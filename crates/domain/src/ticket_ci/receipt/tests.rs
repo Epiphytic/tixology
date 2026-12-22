@@ -235,6 +235,76 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
             .body,
         receipt.body
     );
+    db.0.execute(
+        "INSERT INTO grants
+        (id,parent_id,issuer,recipient,tree,branch,actions,expires_at,delegable,depth)
+        VALUES ('ci-reader',NULL,'operator',?1,'task','/task/ticket/',1,NULL,0,1)",
+        [&signer],
+    )
+    .unwrap();
+    let mut read = Request {
+        method: "GET".into(),
+        route: format!("/tasks/ticket/ci/requests/req-1/runs/{run_id}/logs"),
+        principal: signer.clone(),
+        event_id: "9".repeat(64),
+        now: NOW,
+        valid_until: NOW + 60,
+        operator: request.operator.clone(),
+        body: Vec::new(),
+    };
+    let log_page =
+        crate::ticket_ci_read::prepare(&db, &read, "example", NOW * 1_000_000, None).unwrap();
+    assert_eq!(log_page.scope, scope);
+    assert_eq!(log_page.manifest, manifest);
+    assert_eq!(
+        crate::dispatch_project(&db, &read, "example", NOW * 1_000_000)
+            .unwrap_err()
+            .status,
+        503
+    );
+    read.principal = "reader-without-grant".into();
+    assert_eq!(
+        crate::dispatch_project(&db, &read, "example", NOW * 1_000_000)
+            .unwrap_err()
+            .status,
+        404
+    );
+    read.principal = signer.clone();
+    for attempt in 2..=123 {
+        let alternate = format!("{attempt:064x}");
+        db.0.execute(
+            "INSERT INTO ticket_ci_runs(run_id,request_id,check_id,attempt)
+            VALUES (?1,'req-1','unit',?2)",
+            params![alternate, attempt],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO ticket_ci_receipts
+            SELECT ?1,envelope,archive_name,archive_sha256,verified_outcome,archive_key_version
+            FROM ticket_ci_receipts WHERE run_id=?2",
+            params![alternate, run_id],
+        )
+        .unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut after = 0;
+    loop {
+        read.route = format!("/tasks/ticket/ci/requests/req-1/runs?after={after}&limit=7");
+        let page = crate::dispatch_project(&db, &read, "example", NOW * 1_000_000)
+            .unwrap()
+            .body;
+        let rows = page["runs"].as_array().unwrap();
+        assert!(rows.len() <= 7);
+        for row in rows {
+            assert!(row.get("envelope").is_none());
+            seen.push(row["attempt"].as_u64().unwrap());
+        }
+        let Some(next) = page["next_cursor"].as_u64() else {
+            break;
+        };
+        after = next;
+    }
+    assert_eq!(seen, (1..=123).collect::<Vec<_>>());
     let mut conflicting = read_input(&request).unwrap();
     conflicting.envelope.push(' ');
     request.body = json!({"run_id":run_id,"archive_key_version":1,"envelope":conflicting.envelope})

@@ -19,6 +19,7 @@ use wasm_bindgen::prelude::*;
 use worker::*;
 
 mod archive;
+mod ci_read;
 use tixology_domain::{
     deployment_projection_pending,
     ticket_archive_compaction::{self, CompactionAttempt, CompactionBatch, UploadFailure},
@@ -582,6 +583,9 @@ impl DurableObject for Project {
             return self.subscribe_relay(input, &sql, &snapshot);
         }
         use tixology_domain::ticket_ci_receipt::{self, Preparation as CiReceiptPreparation};
+        if tixology_domain::ticket_ci_read::is_route(&input.method, &input.route) {
+            return ci_read::logs(self, &input, &sql, &snapshot, projection_events, order).await;
+        }
         let receiving_ci = ticket_ci_receipt::is_route(&input.method, &input.route);
         let mut verified_ci_log = None;
         if receiving_ci {

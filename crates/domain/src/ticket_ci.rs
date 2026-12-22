@@ -1,4 +1,5 @@
 mod dispatch;
+pub mod read;
 pub mod receipt;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,9 +113,9 @@ fn conflict() -> Failure {
     Failure::new(409, "CI request conflicts with the current binding")
 }
 
-fn page(route: &str) -> Result<(i64, i64), Failure> {
+fn page(route: &str, default: i64, maximum: i64) -> Result<(i64, i64), Failure> {
     let Some((_, query)) = route.split_once('?') else {
-        return Ok((0, 50));
+        return Ok((0, default));
     };
     let mut fields = BTreeMap::new();
     for item in query.split('&') {
@@ -134,7 +135,7 @@ fn page(route: &str) -> Result<(i64, i64), Failure> {
     };
     Ok((
         parse("after", 0, 0..=i64::MAX)?,
-        parse("limit", 50, 1..=100)?,
+        parse("limit", default, 1..=maximum)?,
     ))
 }
 
@@ -228,6 +229,10 @@ impl Operation<'_> {
                 self.require_ci_supervisor()?;
                 self.transition_ci_attempt(task, request, run)?
             }
+            ("GET", ["requests", request, "runs"]) => {
+                self.ci_request(task, request)?;
+                self.list_ci_runs(request)?
+            }
             ("GET", ["requests", request, "runs", run]) if exact => {
                 self.ci_request(task, request)?;
                 self.ci_receipt(request, run)?
@@ -262,7 +267,7 @@ impl Operation<'_> {
     }
 
     fn list_ci_requests(&self, task: &str) -> Result<Value, Failure> {
-        let (after, limit) = page(&self.req.route)?;
+        let (after, limit) = page(&self.req.route, 50, 100)?;
         let mut rows = self.query(
             "SELECT sequence,document FROM ticket_ci_requests WHERE task_id=?1 AND sequence>?2 ORDER BY sequence LIMIT ?3",
             &[json!(task), json!(after), json!(limit + 1)],
@@ -454,7 +459,7 @@ impl Operation<'_> {
     }
 
     fn list_ci_attempts(&self, request: &str) -> Result<Value, Failure> {
-        let (after, limit) = page(&self.req.route)?;
+        let (after, limit) = page(&self.req.route, 50, 100)?;
         let mut rows = self.query(
             &format!("SELECT r.sequence,{ATTEMPT_FIELDS} FROM ticket_ci_runs r JOIN ticket_ci_run_transitions s USING(run_id)
                 WHERE r.request_id=?1 AND r.sequence>?2 AND s.step=(SELECT max(step) FROM ticket_ci_run_transitions WHERE run_id=r.run_id)
@@ -476,12 +481,39 @@ impl Operation<'_> {
         Ok(json!({"attempts":rows,"next_cursor":if more { next } else { Value::Null }}))
     }
 
+    fn list_ci_runs(&self, request: &str) -> Result<Value, Failure> {
+        let (after, limit) = page(&self.req.route, 50, 100)?;
+        let mut rows = self.query(
+            "SELECT r.sequence,r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.archive_key_version,c.verified_outcome
+             FROM ticket_ci_runs r JOIN ticket_ci_receipts c USING(run_id)
+             WHERE r.request_id=?1 AND r.sequence>?2 AND c.verified_outcome IS NOT NULL
+             ORDER BY r.sequence LIMIT ?3",
+            &[json!(request), json!(after), json!(limit + 1)],
+        )?;
+        let more = rows.len() > limit as usize;
+        if more {
+            rows.pop();
+        }
+        let next = if more {
+            rows.last()
+                .map_or(Value::Null, |row| row["sequence"].clone())
+        } else {
+            Value::Null
+        };
+        for row in &mut rows {
+            row.as_object_mut()
+                .ok_or_else(Failure::internal)?
+                .remove("sequence");
+        }
+        Ok(json!({"runs": rows, "next_cursor": next}))
+    }
+
     fn ci_receipt(&self, request: &str, run: &str) -> Result<Value, Failure> {
         let mut row = self
             .query(
                 "SELECT r.run_id,r.check_id,r.attempt,c.archive_name,c.archive_sha256,c.archive_key_version,c.verified_outcome,c.envelope
              FROM ticket_ci_runs r JOIN ticket_ci_receipts c USING(run_id)
-             WHERE r.request_id=?1 AND r.run_id=?2",
+             WHERE r.request_id=?1 AND r.run_id=?2 AND c.verified_outcome IS NOT NULL",
                 &[json!(request), json!(run)],
             )?
             .pop()

@@ -3,6 +3,7 @@
 # dependencies = ["coincurve==21.0.0", "bech32==1.2.0", "jsonschema==4.25.1"]
 # ///
 """Publish disposable scoped CI logs and qualify signed receipt admission in workerd."""
+from base64 import b64decode
 from datetime import datetime, timezone
 from pathlib import Path
 import json
@@ -106,12 +107,35 @@ def exercise(origin, signer, assignment_signer):
         assert expected == {"run_id": run, "outcome": outcome}
         assert send("POST", "/ci/receipts", exact, actor=2) == expected
         send("POST", "/ci/receipts", submission({**predicate, "summary": "conflict"}), actor=2, expect=409)
+        run_list = send("GET", detail + "/runs?limit=1")
+        assert len(run_list["runs"]) == 1
+        assert "envelope" not in run_list["runs"][0]
+        log_path = detail + "/runs/" + run + "/logs"
+        for path in (detail + "/runs", detail + "/runs/" + run, log_path):
+            send("GET", path, actor=3, expect=404)
+        logs = send("GET", log_path + "?limit=1")
+        assert logs["chunks"][0]["position"] == 0
+        assert logs["chunks"][0]["stream"] == "stdout"
+        assert logs["next_cursor"] == 1
+        assert logs["complete"] is complete
+        assert b"ordinary test output" in b64decode(logs["chunks"][0]["data"])
+        last = send("GET", log_path + f"?after={chunks}&limit=1")
+        assert last["next_cursor"] is None
+        assert b64decode(last["chunks"][0]["data"]) == b"error fixture tail\n"
+        send("GET", log_path + "?limit=5", expect=400)
         assert send("GET", detail + "/runs/" + run)["archive_sha256"] == digest
         assert (send("GET", detail + "/dispatch")["state"] == "passed") == complete
         print(f"{outcome}: {chunks + 1} chunks, {chunks * 243 * len(b'ordinary test output' + bytes([10])) + 19} bytes, admission {ms:.1f} ms")
 
+        return log_path
+
     receipt(False, 1)
-    receipt(True, 64)
+    last_log = receipt(True, 64)
+    first_page = send("GET", detail + "/runs?limit=1")
+    assert first_page["next_cursor"] is not None
+    second_page = send("GET", detail + f"/runs?limit=1&after={first_page['next_cursor']}")
+    assert second_page["runs"][0]["run_id"] != first_page["runs"][0]["run_id"]
+    assert second_page["next_cursor"] is None
 
     review = {
         "check_id": "review", "version": "1", "kind": "pr_review", "pr": 7, "base": "f" * 40,
@@ -153,6 +177,9 @@ def exercise(origin, signer, assignment_signer):
             assert ready["assignment"] is None
 
 
+    return project, last_log
+
+
 def main():
     signer = build_signer()
     manifest = ROOT / "qa/Cargo.toml"
@@ -173,7 +200,16 @@ def main():
         settings.write(config)
         settings.flush()
         with worker(Path(state), config=Path(settings.name)) as origin:
-            exercise(origin, signer, assignment_signer)
+            project, log = exercise(origin, signer, assignment_signer)
+        settings.seek(0)
+        settings.truncate()
+        settings.write(config.split("[vars]", 1)[0])
+        settings.flush()
+        with worker(Path(state), config=Path(settings.name)) as origin:
+            route = f"/projects/{project}{log}"
+            signed(origin, signer, "GET", route, expect=503)
+            signed(origin, signer, "GET", route, actor=3, expect=404)
+            signed(origin, signer, "GET", route.removesuffix("/logs"))
 
 
 if __name__ == "__main__":
