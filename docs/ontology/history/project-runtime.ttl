@@ -1414,7 +1414,9 @@ tx:history tx:includes tx:ticketArchiveProjectionChange .
 
 tx:ticketArchiveProjectionChange a tx:PullRequest ;
     rdfs:label "feat(archive): track qualifying reads and verify reversible ticket projection" ;
-    tx:number 630 ; tx:state "open" ;
+    tx:number 630 ; tx:state "merged" ;
+    tx:mergeCommit commit:3148c90a9014c07a89217a94a7e1dd2be917efb0 ;
+    tx:mergedAt "2026-12-22T01:00:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/630> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:serverArchivePreviewChange ;
