@@ -500,6 +500,11 @@ def run_worker(binary, directory, max_tickets, preflight, launch, recovery=None,
             preserve_updates = finish_or_resume(
                 binary, binding, bound, context, revision, turn_env, preflight, launch, hook, host_status, resume_stop,
             )
+        except pool_rollout.AdmissionInterrupted as error:
+            if state.is_dir() and not any(state.iterdir()):
+                state.rmdir()
+            print(f"{error}. Retained admission evidence in {directory}.", file=sys.stderr)
+            return pool_rollout.ADMISSION_INTERRUPTED
         except BaseException:
             if binding.exists():
                 print(f"Worker stopped. Retained binding {binding}. Review the exit receipt and signed tix status before resuming with the same signer.", file=sys.stderr)

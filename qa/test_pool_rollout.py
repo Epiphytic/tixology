@@ -15,6 +15,150 @@ import pool_rollout as roll
 
 
 class AdmissionRecoveryTests(unittest.TestCase):
+    def test_session_wrapper_restarts_once_only_after_unassigned_proof(self):
+        from unittest.mock import patch
+        for outcome in ("unassigned", "assigned", "signer-failed", "taint", "retained", "second-failure",
+                        "no-receipt", "wrong-run"):
+            with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
+                loop = Path(tmp).resolve() / "native-pool" / "slot-1" / "loop"
+                loop.mkdir(parents=True, mode=0o700)
+                operation = "100-" + "b" * 32
+                calls = []
+                def broker(binary, command, env):
+                    calls.append(command)
+                    if len(calls) == 1:
+                        if outcome == "signer-failed":
+                            return 1
+                        marker = {"generation": "g", "count": 1, "operation": operation,
+                                  "scope_digest": "a"*64,
+                                  "run": "wrong" if outcome == "wrong-run" else env[roll.SESSION_RUN]}
+                        roll.write(loop, ".pool-admission-operation", marker)
+                        roll.write(loop, ".pool-claiming", ["g", 1])
+                        if outcome == "taint":
+                            roll.request(loop, "drain")
+                        if outcome == "retained":
+                            retained = loop / "claim-active"
+                            retained.mkdir()
+                            (retained / "binding.json").touch()
+                        return roll.ADMISSION_INTERRUPTED
+                    if len(calls) == 2 and outcome in ("unassigned", "second-failure"):
+                        marker = roll.read(loop, ".pool-admission-operation")
+                        roll.write(loop, ".pool-unassigned-" + operation,
+                                   {"admission": marker, "response": {"operation": operation, "outcome": "unassigned"}})
+                        (loop / ".pool-claiming").unlink()
+                        (loop / ".pool-admission-operation").unlink()
+                        return 0
+                    return 0 if outcome in ("unassigned", "no-receipt") else 1
+                with patch.object(roll, "broker_run", broker):
+                    self.assertEqual(roll.run_session(loop, sys.executable, ["launch"]),
+                                     0 if outcome == "unassigned" else
+                                     (1 if outcome in ("signer-failed", "second-failure") else roll.ADMISSION_INTERRUPTED))
+                expected = 3 if outcome in ("unassigned", "second-failure") else (2 if outcome in ("assigned", "no-receipt") else 1)
+                self.assertEqual(len(calls), expected)
+                if expected == 3:
+                    self.assertIn("recover-admission", calls[1])
+                    self.assertEqual(calls[2], ["launch"])
+
+    def test_startup_waits_for_operator_and_respects_new_taints(self):
+        from unittest.mock import Mock, patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "build-pool" / "slot-1" / "loop"
+            loop.mkdir(parents=True, mode=0o700)
+            broker = Mock()
+            with patch.object(roll, "broker_run", broker):
+                with self.assertRaisesRegex(ValueError, "managed build-pool or native-pool"):
+                    roll.run_session(Path(tmp).resolve(), sys.executable, ["launch"])
+                with patch.dict(os.environ, {"TIXOLOGY_SESSION_SOCKET": "/fixture"}):
+                    with self.assertRaisesRegex(ValueError, "outside any signing session"):
+                        roll.run_session(loop, sys.executable, ["launch"])
+                roll.write(loop, ".pool-claiming", ["g", 1])
+                with self.assertRaisesRegex(ValueError, "reconcile the retained"):
+                    roll.run_session(loop, sys.executable, ["launch"])
+                (loop / ".pool-claiming").unlink()
+                retained = loop / "claim-retained"
+                retained.mkdir()
+                binding = retained / "binding.json"
+                binding.touch()
+                with self.assertRaisesRegex(ValueError, "reconcile the retained"):
+                    roll.run_session(loop, sys.executable, ["launch"])
+                binding.unlink()
+                retained.rmdir()
+                broker.assert_not_called()
+            roll.request(loop, "immediate")
+            launch = Mock()
+            with patch.dict(os.environ, {roll.SESSION_RESPAWN: "1"}):
+                self.assertEqual(roll.supervise(loop, sys.executable, launch, 1),
+                                 roll.ADMISSION_INTERRUPTED)
+            launch.assert_not_called()
+            self.assertEqual(roll.taint(loop), "immediate")
+
+    def test_fresh_broker_subprocess_recovers_both_pool_layouts(self):
+        import textwrap
+
+        for pool in ("native-pool", "build-pool"):
+            with self.subTest(pool=pool), tempfile.TemporaryDirectory() as tmp:
+                state = Path(tmp).resolve()
+                root = state / pool / "slot-1"
+                loop = root / "loop"
+                loop.mkdir(parents=True, mode=0o700)
+                broker = state / "tix"
+                broker.write_text(f"#!{sys.executable}\n" + textwrap.dedent("""
+                    import json, os, sys
+                    from pathlib import Path
+                    args = sys.argv[1:]
+                    if args[:2] == ["session", "run"]:
+                        log = Path("broker.log")
+                        with log.open("a") as out:
+                            print(os.getpid(), file=out)
+                        target, *rest = args[args.index("--") + 1:]
+                        env = dict(os.environ, TIXOLOGY_SESSION_SOCKET="/fixture/slot.sock",
+                                   TIXOLOGY_SESSION_CAPABILITY="fixture")
+                        os.execvpe(target, [target, *rest], env)
+                    if args == ["pubkey"]:
+                        print("a" * 64)
+                    elif args[:2] == ["request", "POST"]:
+                        operation = args[2].split("/")[-2]
+                        print(json.dumps({"operation": operation, "outcome": "unassigned"}))
+                    else:
+                        raise SystemExit(1)
+                """))
+                broker.chmod(0o700)
+                worker = root / "worker.py"
+                worker.write_text(textwrap.dedent("""
+                    import os, subprocess, sys
+                    from pathlib import Path
+                    sys.path.insert(0, sys.argv[1])
+                    import pool_rollout as roll
+                    loop, binary = Path(sys.argv[2]), sys.argv[3]
+                    if (len(Path("broker.log").read_text().splitlines()) == 3
+                            and os.environ.get(roll.SESSION_RESPAWN) == "1"):
+                        assert roll.read(loop, ".pool-claiming") is None
+                        raise SystemExit(0)
+                    os.environ[roll.GENERATION] = "b" * 32 + ":" + roll.Fingerprint(binary).current()
+                    os.environ.update(TIXOLOGY_POOL_INITIAL="1", TIXOLOGY_POOL_REMAINING="1")
+                    def interrupted(operation):
+                        assert roll.OPERATION.fullmatch(operation)
+                        raise subprocess.CalledProcessError(2, ["fixture-claim"])
+                    gate = roll.Gate(loop, binary)
+                    try:
+                        gate.claim(interrupted, 0, roll.public_scope(binary, os.environ))
+                    except roll.AdmissionInterrupted:
+                        raise SystemExit(roll.ADMISSION_INTERRUPTED)
+                    raise SystemExit(1)
+                """))
+                env = {**os.environ, "TIXOLOGY_ORIGIN": "https://fixture.invalid",
+                       "TIXOLOGY_PROJECT": "fixture"}
+                for key in ("TIXOLOGY_SESSION_SOCKET", "TIXOLOGY_SESSION_CAPABILITY"):
+                    env.pop(key, None)
+                subprocess.run([sys.executable, "-B", SCRIPTS / "pool_rollout.py", "run-session",
+                                "--binary", broker, loop, "--", sys.executable, "-B", worker,
+                                SCRIPTS, loop, broker], cwd=root, env=env, check=True, timeout=15)
+                pids = (root / "broker.log").read_text().splitlines()
+                self.assertEqual(len(pids), 3)
+                self.assertEqual(len(set(pids)), 3)
+                self.assertEqual(len(list(loop.glob(".pool-unassigned-*"))), 1)
+
     def test_legacy_marker_cannot_be_inferred_into_receipt(self):
         from unittest.mock import Mock, patch
         with tempfile.TemporaryDirectory() as tmp:
@@ -44,6 +188,14 @@ class AdmissionRecoveryTests(unittest.TestCase):
                     roll.recover_admission(loop, "tix")
                 self.assertEqual(roll.read(loop, ".pool-admission-operation"), record)
                 cmd.return_value["outcome"] = "unassigned"
+                with self.assertRaisesRegex(ValueError, "own first attempt"):
+                    roll.recover_admission(loop, "tix", expected_run="missing")
+                roll.write(loop, ".pool-claiming", ["g", 2])
+                roll.write(loop, ".pool-admission-operation", {**record, "count": 2, "run": "fixture"})
+                with self.assertRaisesRegex(ValueError, "own first attempt"):
+                    roll.recover_admission(loop, "tix", expected_run="fixture")
+                roll.write(loop, ".pool-claiming", ["g", 1])
+                roll.write(loop, ".pool-admission-operation", record)
                 with patch.object(roll, "public_scope", return_value={**scope, "signer": "c"*64}):
                     with self.assertRaisesRegex(ValueError, "original signer"):
                         roll.recover_admission(loop, "tix")
