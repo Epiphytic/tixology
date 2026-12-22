@@ -178,7 +178,7 @@ const SHARED: &str = "
     JOIN edges peer ON peer.to_id=first.to_id AND peer.kind='depends_on' AND peer.from_id<>first.from_id
     WHERE f.kind='task' AND NOT EXISTS (
         SELECT 1 FROM task_state done WHERE done.task_id=first.to_id AND done.completed_at IS NOT NULL
-    )
+    ) AND NOT EXISTS (SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id=first.to_id)
 ), all_edges AS (
     SELECT * FROM edges_to_show
     UNION ALL
@@ -191,6 +191,7 @@ SELECT e.relation, e.consumer_kind, e.consumer_id, e.producer_kind, e.producer_i
        CASE WHEN ct.id IS NOT NULL THEN cdone.completed_at IS NOT NULL END AS consumer_done,
        CASE WHEN pt.id IS NOT NULL THEN pdone.completed_at IS NOT NULL END AS producer_done,
        CASE WHEN e.relation='depends_on' THEN pdone.completed_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM task_retained_review_satisfied s WHERE s.task_id=pt.id)
             WHEN e.gate_consumer IS NOT NULL THEN EXISTS (
                 SELECT 1 FROM workflow_blocked_phase_edges blocked
                 WHERE blocked.consumer_id=e.gate_consumer AND blocked.producer_id=e.producer_id

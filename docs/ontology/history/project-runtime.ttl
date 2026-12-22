@@ -1690,7 +1690,9 @@ tx:history tx:includes tx:ticketArchiveBoundaryChange .
 
 tx:ticketArchiveBoundaryChange a tx:PullRequest ;
     rdfs:label "test(archive): cover exact inactivity and reopened reservations" ;
-    tx:number 643 ; tx:state "open" ;
+    tx:number 643 ; tx:state "merged" ;
+    tx:mergeCommit commit:21e20b16dadc8960502e52e1dc8f8edd2dacd10c ;
+    tx:mergedAt "2026-12-22T01:57:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/643> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveQuarantineChange ;

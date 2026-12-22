@@ -255,12 +255,13 @@ impl Operation<'_> {
                 .iter()
                 .cloned(),
         );
+        let managed = claim.workflow.is_some();
         let workflow = claim
             .workflow
             .unwrap_or_else(|| brief_workflow(&task["document"], revision));
 
         let references = self.brief_references(id, revision, &task, &branches, &mut budget)?;
-        let dependencies = self.brief_dependencies(&mut task, &mut budget)?;
+        let dependencies = self.brief_dependencies(&mut task, &mut budget, managed)?;
         let requirements = requirements::project(&task, revision, references.len(), &policy);
 
         envelope(json!({
@@ -405,6 +406,7 @@ impl Operation<'_> {
         &self,
         task: &mut Value,
         budget: &mut BriefBudget,
+        managed: bool,
     ) -> Result<Vec<Value>, Failure> {
         let ids = task_edges(task, "depends_on")?
             .into_iter()
@@ -416,8 +418,11 @@ impl Operation<'_> {
         let completed = self
             .query(
                 "SELECT task_id FROM task_state WHERE completed_at IS NOT NULL
-                 AND task_id IN (SELECT value FROM json_each(?1))",
-                &[json!(json!(ids).to_string())],
+                 AND task_id IN (SELECT value FROM json_each(?1))
+                 UNION ALL
+                 SELECT task_id FROM task_retained_review_satisfied
+                 WHERE ?2 = 0 AND task_id IN (SELECT value FROM json_each(?1))",
+                &[json!(json!(ids).to_string()), json!(i32::from(managed))],
             )?
             .into_iter()
             .map(|row| {

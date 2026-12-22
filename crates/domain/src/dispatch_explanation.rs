@@ -271,6 +271,7 @@ impl Operation<'_> {
             "SELECT dependency.id FROM edges e JOIN nodes dependency ON dependency.id = e.to_id
              LEFT JOIN task_state completed ON completed.task_id = e.to_id
              WHERE e.from_id = ?1 AND e.kind = 'depends_on' AND completed.completed_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM task_retained_review_satisfied disposition WHERE disposition.task_id=e.to_id)
                AND EXISTS (SELECT 1 FROM json_each(?2) branch
                            WHERE substr(dependency.path,1,length(branch.value))=branch.value)
              ORDER BY dependency.id LIMIT ?3",

@@ -1065,7 +1065,7 @@ impl Operation<'_> {
                 "SELECT n.id FROM nodes n WHERE n.id = ?1 AND ",
                 accepted_phase_gate!(),
                 " AND ",
-                crate::tasks::task_dependency_gate!()
+                crate::tasks::task_dependency_gate!(strict)
             ),
             &[json!(id)],
         )?;
@@ -1099,5 +1099,50 @@ impl Operation<'_> {
             ));
         }
         Ok(json!({"kind": "phaseReview", "tasks": tasks, "phases": phases}))
+    }
+}
+
+#[cfg(test)]
+mod retained_disposition_tests {
+    use super::*;
+    use crate::{MIGRATIONS, Request, authority::rdf_validation_tests::Sqlite};
+    use rusqlite::Connection;
+
+    #[test]
+    fn replacement_does_not_supply_workflow_phase_completion_evidence() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        for migration in MIGRATIONS {
+            db.0.execute_batch(migration).unwrap();
+        }
+        db.0.execute_batch(
+            "INSERT INTO nodes(id,path,title,document,accepted_at) VALUES
+                 ('work','/task/phase/work/','Work','{}',1),
+                 ('retired','/task/retired/','Retired','{}',1);
+             INSERT INTO workflow_phases(id,path) VALUES ('phase','/task/phase/');
+             INSERT INTO workflow_phase_members(phase_id,task_id) VALUES ('phase','work');
+             INSERT INTO edges(from_id,to_id,kind) VALUES ('work','retired','depends_on');
+             DROP VIEW task_retained_review_satisfied;
+             CREATE VIEW task_retained_review_satisfied AS SELECT 'retired' task_id;",
+        )
+        .unwrap();
+        let request = Request {
+            method: "GET".into(),
+            route: "/".into(),
+            body: Vec::new(),
+            principal: "fixture".into(),
+            event_id: "fixture".into(),
+            valid_until: 100,
+            now: 1,
+            operator: "fixture".into(),
+        };
+        let operation = Operation::new(&db, &request, "fixture", 1_000_000);
+        assert!(!operation.workflow_phase_ready("work").unwrap());
+        assert_eq!(
+            operation
+                .workflow_phase_evidence("work")
+                .unwrap_err()
+                .status,
+            409
+        );
     }
 }
