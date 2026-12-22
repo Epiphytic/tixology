@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    rdfs:comment "Migration 0142 adds restore receipts unique by principal and operation ID with an expiry index. All four schema rewind fixtures drop this table before replay." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0142_ticket_archive_restore_receipts.sql> ;
     rdfs:comment "Migration 0141 adds separate tables for archive compaction policy and daily usage. All four schema rewind fixtures remove both before replay." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0141_ticket_archive_compaction.sql> ;
     rdfs:comment "Migration 0140 versions ticket projections and adds a digest for version 2. Existing rows default to version 1 without a projection digest. All four rewind fixtures drop the description swap view before replay." ;
@@ -1229,6 +1231,8 @@ tx:ticketArchiveAccess a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs> .
 
 tx:ticketArchiveProjection a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveRestore ;
+    rdfs:comment "A signed administrator restore can return an archived ticket to ordinary editing while preserving the encrypted object. Restoration remains available on a configured Worker with unattended compaction disabled." ;
     rdfs:seeAlso tx:ticketArchiveExactConsumers ;
     rdfs:comment "Consumers requiring the complete ticket must recover the authorized original or report that it is unavailable. Metadata and summary search remain available." ;
     rdfs:seeAlso tx:ticketArchiveDetail ;
@@ -1309,6 +1313,8 @@ tx:ticketArchiveExactConsumers a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .
 
 tx:ticketArchiveCompaction a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveRestore ;
+    rdfs:comment "A successful operator restore pauses compaction and clears its approval and pending locators without refunding daily usage." ;
     rdfs:seeAlso tx:ticketArchiveWorkerAlarm ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py> ;
@@ -1339,3 +1345,18 @@ tx:ticketArchiveWorkerAlarm a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_compaction.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py> .
+
+tx:ticketArchiveRestore a tx:Capability ;
+    rdfs:label "Restore an exact archived ticket under signed project authority" ;
+    tx:partOf tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:ticketArchiveCompaction, tx:ticketArchiveDetail, tx:ticketArchiveKeyRecovery, tx:migrations,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md#signed-operator-restore> ;
+    rdfs:comment "POST /projects/{project}/archive/restore/{task} accepts at most 1,024 bytes with operation_id, positive node_version and the original_digest in 64 lowercase hexadecimal characters. Require a current project administrator and reject pool principals. Check authority, credential expiry and the exact reference before R2 access and again in the serialized commit after authenticated recovery. Return 409 for stale state or conflicting operation reuse. Missing storage or keys and failed authentication return 503 without changing the cold ticket." ;
+    rdfs:comment "Commit the original bytes, reference removal, preview generation advance, approval invalidation, pause and metadata receipt atomically. Return the same receipt for an authorized exact retry by the same principal within 30 days while among the last 4,096 project restores. Include the task, operation, version, digest and original restore time. Replay needs no object fetch and works on native hosts without storage." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_restore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0142_ticket_archive_restore_receipts.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
