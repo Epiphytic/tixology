@@ -4637,7 +4637,11 @@ tx:history tx:includes tx:phaseRelease1490AfterQualityFix .
 
 tx:phaseRelease1490AfterQualityFix a tx:PullRequest ;
     rdfs:label "chore(release): complete corrected phase v1.49.0" ;
-    tx:number 650 ; tx:state "open" ;
+    tx:number 650 ; tx:state "merged" ;
+    tx:mergeCommit commit:7f9c6176271230c5d0c89912a743105aace9bd8f ;
+    tx:mergedAt "2026-12-22T04:29:29Z"^^xsd:dateTime ;
+    tx:verification "The native conformance job in release run 50972439333 failed when the archive policy harness rejected the bare --native argument from the Makefile." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434271> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/650> ;
     tx:follows tx:phaseRelease1490, tx:codexAdoptionSigningChange, tx:managedAdmissionQualificationChange, tx:boundedArchiveExportChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;

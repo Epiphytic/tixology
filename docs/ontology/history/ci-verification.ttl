@@ -1130,3 +1130,19 @@ tx:coverArchiveReadsDurably a tx:Decision ;
     rdfs:comment "Record a minute of coverage in SQLite before returning a qualifying payload beyond the prior boundary. This lets subsequent reads reuse that write across restarts and can delay eligibility by up to a minute before scheduling delay." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/src/fixture.rs>,
         <https://github.com/Epiphytic/tixology/blob/1d3eea3870878663e28627939efd1a641a314b7a/qa/r2-archive/src/scheduler.rs> .
+
+tx:history tx:includes tx:archiveNativeSelectionChange .
+
+tx:archiveNativeSelectionChange a tx:PullRequest ;
+    rdfs:label "fix(qa): recognize bare native archive checks on older Python" ;
+    tx:number 651 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/651> ;
+    tx:workItem "finding-e24d03edab082576ab71442c00fa4a41eabf32efc12f3d1c227ffd2218728fe1" ;
+    tx:follows tx:phaseRelease1490AfterQualityFix, tx:serverArchivePreviewChange, tx:ticketArchiveProjectionChange ;
+    tx:affects tx:verification, tx:ticketArchivePreview, tx:ticketArchiveAccess, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 650 and its native conformance failure. Suppress the argparse default for --native in both archive harnesses so Python 3.11 distinguishes an omitted option from an explicit selection of the default SQLite server. Preserve explicit executable selection and mutual exclusion with --worker." ;
+    tx:verification "Both scripts previously exited with status 2 on Python 3.11.15 for bare --native. After the fix, 12 dispatch cases passed on each of Python 3.11.15 and 3.14.5. Both signed suites passed on Python 3.11.15 against SQLite and local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/50972439333/job/157361434271>,
+        <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/qa/ticket_archive_access.py>,
+        <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/qa/ticket_archive_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/38c80848e63dd25150c531428232e575309feec4/Makefile> .
