@@ -108,3 +108,30 @@ document bytes before recovery. Native SQLite reported 10 row changes
 for compaction and 13 for restore via `total_changes()`, including
 trigger and virtual-table activity. These are local statement-side counts
 and do not estimate provider billing, page occupancy, or retained WAL.
+
+## Eligibility before storage changes
+
+Preview and final compaction share indexed witness checks for task work,
+claims, replay receipts, handoffs, review, and import state. Migration 0139
+materializes identifier and path references for phase-plan, finding capture,
+budget finding, and legacy handoff receipts. It backfills old receipts and
+maintains the index as receipts change. A well-formed unrelated receipt
+does not retain a candidate. An unreadable or unrecognized envelope blocks
+eviction until its references can be recovered. This index holds references,
+not receipt bodies.
+
+The final compaction call requires the host's serialized write transaction.
+It checks the expected policy generation, current approval, project-root
+grant coverage, exact node revision and completion, same-generation
+foreground coverage, and retention witnesses before the SQL swap. The
+swap checks the original digest and current document. No normal host calls
+this operation yet.
+
+The description remains hot. The knowledge-search projection in migration
+0112 concatenates it into the indexed body, so removing it would change
+search. To move descriptions to cold storage while preserving search,
+separate search records from the hot JSON and ensure document triggers
+preserve the indexed text through compaction, reopen, and restore. Test
+the resulting index size and search parity before enabling the host path.
+Plan and member fields also stay hot until their readers and schemas are
+verified. The reserved payload member remains the qualified shape.

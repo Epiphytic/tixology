@@ -149,7 +149,10 @@ pub fn read_ticket_document(
 /// R2 readback. The caller also revalidates the policy, retention, and access
 /// before invoking this storage primitive. The runtime scheduler does not yet
 /// invoke it.
-pub fn compact_ticket_document(db: &dyn Db, cold: &ColdTicketDocument) -> Result<(), Failure> {
+pub(crate) fn compact_ticket_document(
+    db: &dyn Db,
+    cold: &ColdTicketDocument,
+) -> Result<(), Failure> {
     let row = source(db, &cold.task_id)?;
     let original = hot_text(&row)?;
     if !current(&row, cold)
