@@ -9,7 +9,7 @@ from time import monotonic, sleep, time
 from rdf_revision_index import project_db
 from run import native, suite_worker
 from signing import build_signer
-from workflow_rework_profile import PHASE_REVIEWER, signed
+from workflow_rework_profile import BUILDER, PHASE_REVIEWER, signed
 
 PROJECT = "/projects/archive-fixture"
 
@@ -97,6 +97,59 @@ def exercise_retry(host, signer):
                 raise AssertionError("preview never recovered at the persisted retry")
 
 
+def exercise_compaction_approval(host, signer):
+    with TemporaryDirectory(prefix="tix-archive-compaction-policy-") as state:
+        with host(state) as origin:
+            signed(origin, signer, "POST", PROJECT + "/bootstrap",
+                   {"recipient": PHASE_REVIEWER}, expect=201)
+        # Install a second explicit project root in the local fixture only.
+        # Deployment-operator privilege alone must never authorize eviction.
+        with closing(sqlite3.connect(project_db(state))) as db, db:
+            db.executemany("""
+                INSERT INTO grants(id,issuer,recipient,tree,branch,actions,delegable,depth)
+                VALUES (?,'fixture',?,?,?,?,1,1)
+            """, [
+                (f"archive-fixture-root-{tree}", BUILDER, tree, f"/{tree}/", actions)
+                for tree, actions in (("task", 7), ("spec", 3), ("history", 9))
+            ])
+        with host(state) as origin:
+            route = "/archive/compaction"
+            def call(method, path, body=None, **kwargs):
+                kwargs.setdefault("actor", 2)
+                return signed(origin, signer, method, PROJECT + path, body, **kwargs)
+
+            assert call("GET", route) == {"configured": False}
+            call("GET", route, actor=4, expect=403)
+            settings = {"scope": "/task/", "interval_seconds": 20}
+            generation = call("PUT", "/archive/policy", settings)["generation"]
+            expiry = int(time()) + 180
+            call("POST", "/archive/approve", {"generation": generation, "expires_at": expiry}, actor=3)
+            call("POST", "/archive/resume", {})
+            assert call("GET", route) == {"configured": False}
+            config = {
+                "expected_revision": 0, "preview_generation": generation,
+                "settings": {"max_batch_items": 2, "max_batch_bytes": 8192,
+                             "max_daily_items": 8, "max_daily_bytes": 32768, "baseline_unread": True},
+            }
+            call("PUT", route, config, actor=1, expect=403)
+            state = call("PUT", route, config)
+            pending = {"revision": state["revision"]}
+            approval = {**pending, "expires_at": expiry, "acknowledge_eviction": True}
+            assert state["paused"] and state["approved_until"] is None
+            call("POST", route + "/resume", pending, expect=403)
+            call("POST", route + "/approve", approval, expect=403)
+            call("POST", route + "/approve", {**approval, "acknowledge_eviction": False}, actor=3, expect=400)
+            call("POST", route + "/approve", {**approval, "expires_at": expiry + 1}, actor=3, expect=400)
+            assert call("POST", route + "/approve", approval, actor=3)["paused"]
+            assert not call("POST", route + "/resume", pending)["paused"]
+            assert call("POST", route + "/pause", pending)["paused"]
+            assert not call("POST", route + "/resume", pending)["paused"]
+            assert call("POST", route + "/revoke", pending, actor=3)["approved_until"] is None
+            call("POST", route + "/resume", pending, expect=409)
+            assert call("GET", route)["last_report"] is None
+
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group(required=True)
@@ -108,3 +161,4 @@ if __name__ == "__main__":
     signer = args.signer or build_signer()
     exercise(host, signer)
     exercise_retry(host, signer)
+    exercise_compaction_approval(host, signer)

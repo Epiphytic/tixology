@@ -71,10 +71,10 @@ mod task_progress;
 mod task_resolution;
 mod task_revisions;
 mod ticket_archive;
+pub mod ticket_archive_compaction;
 pub mod ticket_archive_document;
 pub use ticket_archive::{
-    TICKET_ARCHIVE_SCHEMA_VERSION, compact_eligible_ticket, maintain_ticket_archive,
-    next_ticket_archive_deadline,
+    TICKET_ARCHIVE_SCHEMA_VERSION, maintain_ticket_archive, next_ticket_archive_deadline,
 };
 mod ticket_duplicates;
 pub mod ticket_fields;
@@ -323,6 +323,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0138_managed_claim_admission.sql"),
     include_str!("../../../migrations/0139_ticket_archive_replay.sql"),
     include_str!("../../../migrations/0140_ticket_archive_description.sql"),
+    include_str!("../../../migrations/0141_ticket_archive_compaction.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -604,6 +605,24 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if req.route == path {
+        let compaction = match (req.method.as_str(), parts) {
+            ("GET", ["archive", "compaction"]) => Some("read"),
+            ("PUT", ["archive", "compaction"]) => Some("configure"),
+            (
+                "POST",
+                [
+                    "archive",
+                    "compaction",
+                    action @ ("approve" | "resume" | "pause" | "revoke"),
+                ],
+            ) => Some(*action),
+            _ => None,
+        };
+        if let Some(action) = compaction {
+            return operation.archive_compaction(action);
+        }
+    }
     if req.route == path {
         let archive = match (req.method.as_str(), parts) {
             ("GET", ["archive", "policy"]) => Some("read"),

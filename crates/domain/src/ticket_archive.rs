@@ -20,11 +20,11 @@ fn scan_sql(first_page: bool) -> String {
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
-struct Policy {
-    scope: String,
-    inactivity_seconds: i64,
-    interval_seconds: i64,
-    batch_size: i64,
+pub(super) struct Policy {
+    pub(super) scope: String,
+    pub(super) inactivity_seconds: i64,
+    pub(super) interval_seconds: i64,
+    pub(super) batch_size: i64,
 }
 
 impl Default for Policy {
@@ -69,11 +69,11 @@ struct Approval {
     expires_at: i64,
 }
 
-fn query(db: &dyn Db, sql: &str, values: &[Value]) -> Result<Vec<Value>, Failure> {
+pub(super) fn query(db: &dyn Db, sql: &str, values: &[Value]) -> Result<Vec<Value>, Failure> {
     db.query(sql, values).map_err(|_| Failure::internal())
 }
 
-fn state(db: &dyn Db) -> Result<Option<(Value, Policy)>, Failure> {
+pub(super) fn state(db: &dyn Db) -> Result<Option<(Value, Policy)>, Failure> {
     Ok(query(
         db,
         "SELECT * FROM ticket_archive_policy WHERE singleton = 1",
@@ -86,7 +86,7 @@ fn state(db: &dyn Db) -> Result<Option<(Value, Policy)>, Failure> {
     }))
 }
 
-fn approved(db: &dyn Db, row: &Value, now: i64) -> Result<bool, Failure> {
+pub(super) fn approved(db: &dyn Db, row: &Value, now: i64) -> Result<bool, Failure> {
     if row["approved_until"]
         .as_i64()
         .is_none_or(|expiry| now >= expiry)
@@ -279,7 +279,7 @@ const ARCHIVE_RETENTION_SQL: &str = "SELECT
         OR EXISTS (SELECT 1 FROM ticket_archive_documents WHERE task_id = ?1)
         AS retained";
 
-fn archive_retained(db: &dyn Db, id: &Value, path: &Value) -> Result<bool, Failure> {
+pub(super) fn archive_retained(db: &dyn Db, id: &Value, path: &Value) -> Result<bool, Failure> {
     let row = query(db, ARCHIVE_RETENTION_SQL, &[id.clone(), path.clone()])?
         .pop()
         .ok_or_else(Failure::internal)?;
@@ -293,7 +293,8 @@ fn archive_retained(db: &dyn Db, id: &Value, path: &Value) -> Result<bool, Failu
 /// Recheck an uploaded snapshot inside the host's serialized write transaction.
 /// The host must authenticate object readback before calling this primitive.
 /// Production callers must separately qualify exact-document readers and replay.
-pub fn compact_eligible_ticket(
+#[cfg(test)]
+fn compact_eligible_ticket(
     db: &dyn Db,
     cold: &crate::ticket_archive_document::ColdTicketDocument,
     expected_policy_generation: i64,
@@ -876,6 +877,116 @@ mod tests {
         compact_eligible_ticket(&db, &cold, 1, 200).unwrap();
         db.0.execute_batch("COMMIT;").unwrap();
         assert!(archive_retained(&db, &json!("candidate"), &json!("/task/candidate/")).unwrap());
+    }
+
+    #[test]
+    fn compaction_requires_separate_explicit_approval() {
+        let db = fixture(MIGRATIONS.len());
+        let reply = call(&db, 200, "GET", "/archive/compaction", Value::Null).unwrap();
+        assert_eq!(reply.body, json!({"configured": false}));
+    }
+
+    #[test]
+    fn compaction_reservation_bounds_uploads_and_rechecks_before_atomic_swap() {
+        use crate::ticket_archive_compaction::{commit_candidate, next_deadline, reserve_batch};
+        use crate::ticket_archive_document::{ColdTicketDocument, projection_fixture_document};
+        let db = fixture(MIGRATIONS.len());
+        let document = projection_fixture_document();
+        db.0.execute(
+            "INSERT INTO nodes(id,path,title,document,version,task_open) VALUES
+             ('first','/task/first/','First',?1,1,0), ('second','/task/second/','Second',?1,1,0)",
+            [&document],
+        )
+        .unwrap();
+        db.0.execute_batch(
+            "INSERT INTO task_state(task_id,completed_at) VALUES ('first',100),('second',100);
+             INSERT INTO grants(id,issuer,recipient,tree,branch,actions,delegable,depth)
+               VALUES ('c-task','owner','conf','task','/task/',7,1,1),
+                      ('c-spec','owner','conf','spec','/spec/',3,1,1),
+                      ('c-history','owner','conf','history','/history/',9,1,1),
+                      ('a-task','owner','approver','task','/task/',7,1,1),
+                      ('a-spec','owner','approver','spec','/spec/',3,1,1),
+                      ('a-history','owner','approver','history','/history/',9,1,1);
+             INSERT INTO ticket_archive_policy(singleton,generation,settings,configured_by,
+                     configured_grants,approved_by,approved_grants,approved_until,paused)
+               VALUES (1,1,'{\"scope\":\"/task/\",\"inactivity_seconds\":10}','conf',
+                       '[\"c-task\",\"c-spec\",\"c-history\"]','approver',
+                       '[\"a-task\",\"a-spec\",\"a-history\"]',100000,0);",
+        )
+        .unwrap();
+        assert!(reserve_batch(&db, 301, 1).unwrap().is_none());
+        db.0.execute_batch(
+            "INSERT INTO ticket_archive_compaction(singleton,revision,preview_generation,settings,
+                configured_by,configured_grants,approved_by,approved_grants,approved_at,approved_until,paused)
+             VALUES (1,1,1,'{\"max_batch_items\":2,\"max_batch_bytes\":7000,
+                 \"max_daily_items\":2,\"max_daily_bytes\":14000,\"baseline_unread\":true}','conf',
+                 '[\"c-task\",\"c-spec\",\"c-history\"]','approver','[\"a-task\",\"a-spec\",\"a-history\"]',230,100000,1);",
+        ).unwrap();
+        assert!(reserve_batch(&db, 300, 1).unwrap().is_none());
+        db.0.execute_batch("UPDATE ticket_archive_compaction SET paused=0;")
+            .unwrap();
+        let reserve = |now| {
+            db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
+            let result = reserve_batch(&db, now, 1).unwrap();
+            db.0.execute_batch("COMMIT;").unwrap();
+            result
+        };
+        assert!(reserve(300).unwrap().candidates.is_empty()); // Exact inactivity boundary
+        let first = reserve(360).unwrap();
+        assert_eq!(first.candidates.len(), 1);
+        assert_eq!(first.candidates[0].task_id, "first");
+        assert_eq!(first.candidates[0].original, document);
+        let reference =
+            |entry: &crate::ticket_archive_compaction::CompactionCandidate| ColdTicketDocument {
+                task_id: entry.task_id.clone(),
+                node_version: entry.node_version,
+                completed_at: entry.completed_at,
+                original_digest: entry.original_digest.clone(),
+                object_key: format!("v1/{}", "d".repeat(64)),
+                key_version: 1,
+            };
+        let first_ref = reference(&first.candidates[0]);
+        db.0.execute_batch("INSERT INTO ticket_archive_access VALUES ('first',1,421);")
+            .unwrap();
+        assert!(commit_candidate(&db, 361, first.id, &first_ref).is_err());
+        assert!(reserve(400).is_none()); // Duplicate or early alarm cannot retry upload
+        let second = reserve(420).unwrap();
+        assert_eq!(second.candidates.len(), 1);
+        assert_eq!(second.candidates[0].task_id, "second");
+        assert!(commit_candidate(&db, 421, first.id, &first_ref).is_err());
+        let second_ref = reference(&second.candidates[0]);
+        db.0.execute_batch("UPDATE grants SET revoked_at=421 WHERE id='a-task';")
+            .unwrap();
+        assert!(commit_candidate(&db, 421, second.id, &second_ref).is_err());
+        db.0.execute_batch("UPDATE grants SET revoked_at=NULL WHERE id='a-task';")
+            .unwrap();
+        assert!(
+            commit_candidate(
+                &db,
+                421,
+                second.id,
+                &ColdTicketDocument {
+                    key_version: 2,
+                    ..second_ref.clone()
+                }
+            )
+            .is_err()
+        );
+        db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        commit_candidate(&db, 421, second.id, &second_ref).unwrap();
+        db.0.execute_batch("COMMIT;").unwrap();
+        assert!(commit_candidate(&db, 422, second.id, &second_ref).is_err());
+        assert_eq!(next_deadline(&db, 421).unwrap(), Some(86400));
+        assert!(reserve(86399).is_none());
+        assert_eq!(reserve(86400).unwrap().candidates[0].task_id, "first");
+
+        let report = query(
+            &db,
+            "SELECT items,bytes FROM ticket_archive_compaction_usage",
+            &[],
+        )
+        .unwrap();
+        assert_eq!(report, vec![json!({"items":1,"bytes":document.len()})]);
     }
 
     #[test]

@@ -64,7 +64,7 @@ fn description_excerpt(description: &str) -> String {
     format!("{}…", text[..end].trim_end())
 }
 
-fn project(db: &dyn Db, original: &str) -> Result<(i64, String), Failure> {
+pub(super) fn project(db: &dyn Db, original: &str) -> Result<(i64, String), Failure> {
     let invalid = || Failure::bad_request("unsupported archive document");
     if original.len() > MAX_DOCUMENT_BYTES {
         return Err(invalid());
