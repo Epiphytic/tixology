@@ -1041,6 +1041,9 @@ tx:supervisorSetupGuide a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_telemetry.py> .
 
 tx:cliQueueEditing a tx:Capability ;
+    rdfs:comment "If heartbeat or complete relies on a matching turn binding and the local lease is unavailable, exit with code 2 before sending an update. Describe the lease as unavailable or expired. Direct the operator to tix status for the ticket and compare the signed claimant and generation with the original binding. For a live claim select the original signer and set TIXOLOGY_TURN_BINDING to the original file before launching tix session run." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent.rs> ;
     rdfs:comment "Comments accepts either --after or --cursor with a numeric sequence from 0 through 9007199254740991. Use .next_cursor for another available page and save .cursor for later polling even when --turns-only hides ordinary comments. List cursors remain opaque. Heartbeat help states the 1 through 3600 second lease bounds. Phase help pairs registered IDs and paths for membership checks." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/claim_commands/pages.rs> ;
@@ -1118,6 +1121,7 @@ tx:humanDaemonProtocol a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_protocol/tests.rs> .
 
 tx:cli a tx:Capability ;
+    rdfs:seeAlso tx:boundHostLeaseRenewal ;
     rdfs:comment "Accept finding and report as visible aliases of add for scoped finding capture." ;
     rdfs:seeAlso tx:scopedFindingCapture ;
     rdfs:seeAlso tx:humanDaemonProtocol ;

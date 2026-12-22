@@ -3688,7 +3688,9 @@ tx:history tx:includes tx:poolAdoptionResumeChange .
 
 tx:poolAdoptionResumeChange a tx:PullRequest ;
     rdfs:label "fix(agents): resume managed pools after native hook review" ;
-    tx:number 659 ; tx:state "open" ;
+    tx:number 659 ; tx:state "merged" ;
+    tx:mergeCommit commit:d3106ed525166e829afb4154154626e7bc00e29b ;
+    tx:mergedAt "2026-12-22T11:18:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/659> ;
     tx:workItem "pool-adoption-resume" ;
     tx:follows tx:poolBytecodeChange, tx:managedSupervisorSignerChange ;
@@ -3701,3 +3703,17 @@ tx:poolAdoptionResumeChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/integrations/agent-turn/scripts/codex_release_registry.py>,
         <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/qa/test_pool_rollout.py>,
         <https://github.com/Epiphytic/tixology/blob/845bd15ee4e09eaa79dd11af5156fcbbe733dfa0/qa/codex_release_registry_native.py> .
+
+tx:history tx:includes tx:boundLeaseDiagnosticChange .
+
+tx:boundLeaseDiagnosticChange a tx:PullRequest ;
+    rdfs:label "fix(cli): clarify missing bound lease recovery" ;
+    tx:number 660 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/660> ;
+    tx:workItem "pool-bound-lease-help" ;
+    tx:follows tx:boundHostLeaseRenewalChange ;
+    tx:affects tx:cli, tx:cliQueueEditing, tx:boundHostLeaseRenewal, tx:repositoryOntologies ;
+    rdfs:comment "A missing local lease can coincide with a live claim. Explain how to check signed status and restore the original signer and binding before starting a signing session. Preserve the existing lease and authorization checks. Record the merge of PR 659." ;
+    tx:verification "The isolated missing_bound_lease_explains_how_to_check_the_claim regression failed before the change and passed after the fix and on independent rerun. Both heartbeat and complete returned code 2 with recovery guidance. A signed status read on a claimed ticket exposed the claimant and generation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1fcf877d02c20d40b5e5e5f144ae7fd4f94c57ff/crates/cli/src/agent.rs>,
+        <https://github.com/Epiphytic/tixology/pull/660/files> .
