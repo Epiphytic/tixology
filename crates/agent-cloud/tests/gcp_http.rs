@@ -179,6 +179,10 @@ for arg; do :; done
 IFS= read -r header
 [ "$header" = 'header = "Authorization: Bearer scoped-test-token"' ] || exit 1
 case "$arg" in
+    'https://compute.googleapis.com/compute/v1/projects/debian-cloud/global/images/debian-12-v20260101')
+        if IFS= read -r extra; then exit 1; fi
+        printf 'image\n' >> "$TIX_GCP_TEST_LOG"
+        ;;
     'https://compute.googleapis.com/compute/v1/projects/reviewed-project/zones/us-central1-a/instances/instance-one')
         if IFS= read -r extra; then exit 1; fi
         printf 'get\n' >> "$TIX_GCP_TEST_LOG"
@@ -214,7 +218,7 @@ printf '{}200'
     );
     assert_eq!(
         fs::read_to_string(&log).unwrap(),
-        "auth\nget\nauth\ninsert\n"
+        "auth\nget\nauth\nimage\nauth\ninsert\n"
     );
 
     fs::remove_file(&log).unwrap();
@@ -227,7 +231,7 @@ printf '{}200'
         .output()
         .unwrap();
     assert!(result.status.success());
-    assert_eq!(fs::read_to_string(&log).unwrap(), "auth\nauth\n");
+    assert_eq!(fs::read_to_string(&log).unwrap(), "auth\nauth\nauth\n");
 }
 
 #[test]
@@ -260,5 +264,20 @@ fn reviewed_insert_child() {
         .is_none()
         .then(|| json!({}));
     assert_eq!(transport.get(get, deadline), expected);
+    assert_eq!(
+        transport.get(
+            "public/debian-cloud/global/images/debian-12-v20260101",
+            deadline
+        ),
+        expected
+    );
+    for path in [
+        "public/other/global/images/debian-12",
+        "public/debian-cloud/global/images/../debian-12",
+        "public/debian-cloud/global/images/debian-12?x=1",
+    ] {
+        assert!(transport.get(path, deadline).is_none());
+        assert!(transport.insert(path, &body, deadline).is_none());
+    }
     assert_eq!(transport.insert(insert, &body, deadline), expected);
 }

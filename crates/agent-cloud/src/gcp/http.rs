@@ -6,7 +6,7 @@ use std::{
     os::{fd::AsRawFd, unix::process::CommandExt},
     process::{Command, Stdio},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::Value;
@@ -25,7 +25,12 @@ pub struct GcloudTransport {
 
 struct InsertScope {
     zone: String,
-    service_account: String,
+    credentials: InsertCredentials,
+}
+
+enum InsertCredentials {
+    Impersonated(String),
+    Disposable { account: String, attempted: bool },
 }
 
 impl GcloudTransport {
@@ -46,9 +51,116 @@ impl GcloudTransport {
         }
         transport.insert = Some(InsertScope {
             zone: zone.into(),
-            service_account: service_account.into(),
+            credentials: InsertCredentials::Impersonated(service_account.into()),
         });
         Some(transport)
+    }
+
+    /// Use an explicitly selected operator account for one disposable smoke-test insert.
+    pub fn disposable_test(project: &str, zone: &str, account: &str) -> Option<Self> {
+        let mut transport = Self::read_only(project)?;
+        let (local, domain) = account.split_once('@')?;
+        if !zone_id(zone)
+            || account.len() > 254
+            || local.is_empty()
+            || local.len() > 64
+            || !local.as_bytes()[0].is_ascii_alphanumeric()
+            || !local
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._+-".contains(&byte))
+            || !domain.contains('.')
+            || !domain.split('.').all(resource_name)
+            || domain.ends_with(".gserviceaccount.com")
+        {
+            return None;
+        }
+        transport.insert = Some(InsertScope {
+            zone: zone.into(),
+            credentials: InsertCredentials::Disposable {
+                account: account.into(),
+                attempted: false,
+            },
+        });
+        Some(transport)
+    }
+
+    fn request_path<'a>(&'a self, path: &'a str) -> (&'a str, &'a str) {
+        if let Some(image) = path.strip_prefix("public/debian-cloud/") {
+            return ("debian-cloud", image);
+        }
+        (&self.project, path)
+    }
+
+    fn disposable_body(&self, body: &Value, now: u64) -> Option<()> {
+        let zone = &self.insert.as_ref()?.zone;
+        let zonal = format!("projects/{}/zones/{zone}", self.project);
+        if !only_fields(
+            body,
+            &[
+                "name",
+                "machineType",
+                "labels",
+                "metadata",
+                "disks",
+                "networkInterfaces",
+                "serviceAccounts",
+                "scheduling",
+            ],
+        ) || !resource_name(body["name"].as_str()?)
+            || body["machineType"] != format!("{zonal}/machineTypes/e2-micro")
+            || !body["serviceAccounts"].as_array()?.is_empty()
+        {
+            return None;
+        }
+        let [disk] = body["disks"].as_array()?.as_slice() else {
+            return None;
+        };
+        let params = &disk["initializeParams"];
+        let image = params["sourceImage"]
+            .as_str()?
+            .strip_prefix("projects/debian-cloud/global/images/")?;
+        if !only_fields(disk, &["autoDelete", "boot", "initializeParams"])
+            || disk["autoDelete"] != true
+            || disk["boot"] != true
+            || !only_fields(params, &["diskType", "diskSizeGb", "sourceImage"])
+            || params["diskType"] != format!("{zonal}/diskTypes/pd-standard")
+            || !(1..=10).contains(&params["diskSizeGb"].as_str()?.parse::<u32>().ok()?)
+            || !resource_name(image)
+            || !image.starts_with("debian-")
+        {
+            return None;
+        }
+        let [network] = body["networkInterfaces"].as_array()?.as_slice() else {
+            return None;
+        };
+        let (region, _) = zone.rsplit_once('-')?;
+        let subnet = format!("projects/{}/regions/{region}/subnetworks/", self.project);
+        if !only_fields(network, &["subnetwork", "stackType"])
+            || network["stackType"] != "IPV4_ONLY"
+            || !resource_name(network["subnetwork"].as_str()?.strip_prefix(&subnet)?)
+        {
+            return None;
+        }
+        if let Some(metadata) = body.get("metadata") {
+            if !only_fields(metadata, &["items"]) {
+                return None;
+            }
+            for item in metadata["items"].as_array()? {
+                if !only_fields(item, &["key", "value"])
+                    || !matches!(item["key"].as_str()?, "tix-create-token" | "tix-units")
+                    || item["value"].as_str().is_none()
+                {
+                    return None;
+                }
+            }
+        }
+        let schedule = &body["scheduling"];
+        let expires = canonical_utc_ms(schedule["terminationTime"].as_str()?)?;
+        (only_fields(schedule, &["terminationTime", "instanceTerminationAction"])
+            && schedule["instanceTerminationAction"] == "DELETE"
+            && now < expires
+            && expires - now <= 300_000)
+            .then_some(())
     }
 
     fn request(&self, path: &str, body: Option<&Value>, deadline: Instant) -> Option<Value> {
@@ -57,10 +169,17 @@ impl GcloudTransport {
         if let Some(scope) = &self.insert {
             auth.env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN")
                 .env_remove("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE");
-            auth.arg(format!(
-                "--impersonate-service-account={}",
-                scope.service_account
-            ));
+            match &scope.credentials {
+                InsertCredentials::Impersonated(service_account) => {
+                    auth.arg(format!("--impersonate-service-account={service_account}"));
+                }
+                InsertCredentials::Disposable { account, .. } => {
+                    auth.arg(format!("--account={account}"))
+                        .env("CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT", "")
+                        .env("CLOUDSDK_AUTH_ACCESS_TOKEN_FILE", "")
+                        .env("CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE", "");
+                }
+            }
         }
         let token = bounded_output(auth, &[], MAX_TOKEN, deadline)?;
         let token = std::str::from_utf8(&token).ok()?.trim_ascii();
@@ -83,6 +202,7 @@ impl GcloudTransport {
             config.push_str(&format!("data-binary = \"{escaped}\"\n"));
         }
 
+        let (project, path) = self.request_path(path);
         let mut curl = Command::new("curl");
         curl.args([
             "--disable",
@@ -102,10 +222,7 @@ impl GcloudTransport {
             "--config",
             "-",
             "--url",
-            &format!(
-                "https://compute.googleapis.com/compute/v1/projects/{}/{path}",
-                self.project
-            ),
+            &format!("https://compute.googleapis.com/compute/v1/projects/{project}/{path}"),
         ]);
         let response = bounded_output(curl, config.as_bytes(), MAX_RESPONSE, deadline)?;
         let (body, status) = response.split_at_checked(response.len().checked_sub(3)?)?;
@@ -135,8 +252,52 @@ impl ComputeTransport for GcloudTransport {
         if !uuid(id) || !body.is_object() {
             return None;
         }
+        if let InsertCredentials::Disposable { attempted, .. } = scope.credentials {
+            if attempted {
+                return None;
+            }
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .ok()?
+                .as_millis()
+                .try_into()
+                .ok()?;
+            self.disposable_body(body, now)?;
+            let InsertCredentials::Disposable { attempted, .. } =
+                &mut self.insert.as_mut()?.credentials
+            else {
+                return None;
+            };
+            // Consume the attempt before dispatch because a timeout can hide acceptance.
+            *attempted = true;
+        }
         self.request(path, Some(body), deadline)
     }
+}
+
+fn only_fields(value: &Value, allowed: &[&str]) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| allowed.contains(&key.as_str())))
+}
+
+fn canonical_utc_ms(value: &str) -> Option<u64> {
+    if value.len() != 24 || !value.is_ascii() {
+        return None;
+    }
+    // Zero initializes the optional tm fields before timegm computes UTC seconds.
+    let mut calendar: libc::tm = unsafe { std::mem::zeroed() };
+    calendar.tm_year = value.get(0..4)?.parse::<i32>().ok()?.checked_sub(1900)?;
+    calendar.tm_mon = value.get(5..7)?.parse::<i32>().ok()?.checked_sub(1)?;
+    calendar.tm_mday = value.get(8..10)?.parse().ok()?;
+    calendar.tm_hour = value.get(11..13)?.parse().ok()?;
+    calendar.tm_min = value.get(14..16)?.parse().ok()?;
+    calendar.tm_sec = value.get(17..19)?.parse().ok()?;
+    let seconds: u64 = unsafe { libc::timegm(&mut calendar) }.try_into().ok()?;
+    let millis = seconds
+        .checked_mul(1_000)?
+        .checked_add(value.get(20..23)?.parse().ok()?)?;
+    (super::timestamp(millis)?.as_str() == value).then_some(millis)
 }
 
 fn remaining(deadline: Instant) -> Option<Duration> {
@@ -291,6 +452,9 @@ fn allowed_get(value: &str, pinned_zone: Option<&str>) -> bool {
         .map_or((value, None), |(path, query)| (path, Some(query)));
     let segments: Vec<_> = path.split('/').collect();
     match segments.as_slice() {
+        ["public", "debian-cloud", "global", "images", name] => {
+            query.is_none() && resource_name(name)
+        }
         ["global", "images", id] => query.is_none() && (resource_name(id) || numeric_id(id)),
         ["aggregated", "instances"] if pinned_zone.is_none() => query.is_some_and(|query| {
             query == "returnPartialSuccess=true"
@@ -452,5 +616,67 @@ mod tests {
         let start = Instant::now();
         assert!(bounded_output(child, &[], 16, start + Duration::from_millis(50)).is_none());
         assert!(start.elapsed() < Duration::from_secs(2));
+    }
+}
+
+#[cfg(test)]
+mod disposable_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn enforces_short_lived_disposable_shape() {
+        let now = 1_800_000_000_000;
+        let scope = disposable_fixture();
+        let expiry = super::super::timestamp(now + 300_000).unwrap();
+        let body = json!({
+            "name": "tix-smoke",
+            "machineType": "projects/reviewed-project/zones/us-central1-a/machineTypes/e2-micro",
+            "disks": [{"autoDelete": true, "boot": true, "initializeParams": {
+                "sourceImage": "projects/debian-cloud/global/images/debian-12-v20260101",
+                "diskSizeGb": "10",
+                "diskType": "projects/reviewed-project/zones/us-central1-a/diskTypes/pd-standard"
+            }}],
+            "networkInterfaces": [{"subnetwork": "projects/reviewed-project/regions/us-central1/subnetworks/internal", "stackType": "IPV4_ONLY"}],
+            "serviceAccounts": [],
+            "scheduling": {"terminationTime": expiry, "instanceTerminationAction": "DELETE"}
+        });
+        assert!(scope.disposable_body(&body, now).is_some());
+        for (pointer, replacement) in [
+            (
+                "/machineType",
+                json!("zones/us-central1-a/machineTypes/e2-standard-2"),
+            ),
+            (
+                "/disks/0/initializeParams/sourceImage",
+                json!("projects/other/global/images/debian-12"),
+            ),
+            ("/disks/0/initializeParams/diskType", json!("pd-ssd")),
+            ("/disks/0/initializeParams/diskSizeGb", json!("11")),
+            ("/disks", json!([body["disks"][0], body["disks"][0]])),
+            (
+                "/networkInterfaces/0",
+                json!({"accessConfigs": [{"type": "ONE_TO_ONE_NAT"}]}),
+            ),
+            ("/serviceAccounts", json!([{"email": "default"}])),
+            ("/scheduling/instanceTerminationAction", json!("STOP")),
+            (
+                "/scheduling/terminationTime",
+                json!(super::super::timestamp(now + 300_001).unwrap()),
+            ),
+            (
+                "/scheduling/terminationTime",
+                json!(super::super::timestamp(now).unwrap()),
+            ),
+        ] {
+            let mut rejected = body.clone();
+            *rejected.pointer_mut(pointer).unwrap() = replacement;
+            assert!(scope.disposable_body(&rejected, now).is_none(), "{pointer}");
+        }
+    }
+
+    fn disposable_fixture() -> GcloudTransport {
+        GcloudTransport::disposable_test("reviewed-project", "us-central1-a", "owner@example.com")
+            .unwrap()
     }
 }
