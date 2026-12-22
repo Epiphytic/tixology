@@ -1101,6 +1101,7 @@ tx:managedPtySessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:runtime a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
     rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Ordinary server builds leave ticket documents in place. The isolated storage probe exercises reversible description projection and restoration of full-text search with local R2." ;
     rdfs:seeAlso tx:managedPtySessions ;
@@ -1206,6 +1207,9 @@ tx:ticketArchiveObjects a tx:Capability ;
 
 
 tx:ticketArchiveAccess a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveDetail ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> ;
     rdfs:label "Record signed foreground access and scoped archive holds" ;
     tx:partOf tx:ticketArchivePreview ;
     rdfs:comment "For terminal output or --record-access, tix read requests GET /nodes/{id}?access=foreground. Record a minute of coverage for a successfully read, completed ticket in policy scope only when Nostr or DPoP authenticates the exact query. Reuse unexpired coverage in the current generation. Reconfiguration and revocation invalidate old coverage. Ordinary reads, bearer and workload identity reads, dashboards and background scans do not extend coverage. Project administrators can set or release a scoped hold through PUT /archive/holds/{id}." ;
@@ -1220,12 +1224,13 @@ tx:ticketArchiveAccess a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs> .
 
 tx:ticketArchiveProjection a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveDetail ;
     rdfs:seeAlso tx:ticketArchiveEligibility ;
     rdfs:comment "The domain exposes compaction through compact_eligible_ticket. The underlying document swap is private to the crate." ;
     rdfs:label "Qualify reversible ticket description and legacy payload projections" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchivePreview, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md> ;
-    rdfs:comment "After object verification, project a completed, unchanged ticket without work revision history. Version 1 removes the reserved _archive_payload string and checks the legacy projection on restore. Version 2 removes the top-level description and verifies both original and hot document digests on recovery. Bind the reference to the source revision, completion and digest in the same statement. Preserve exact duplicate signals, execution requirements, permissions, dependencies and logical version. Fence edits, reopening and reference removal until validated restore. Restore exact original bytes, remove the reference and revoke policy approval atomically. The signed loopback storage probe qualifies recovery. Production eviction and hydration remain disabled pending consumer and replay checks." ;
+    rdfs:comment "After object verification, project a completed, unchanged ticket without work revision history. Version 1 removes the reserved _archive_payload string and checks the legacy projection on restore. Version 2 removes the top-level description and verifies both original and hot document digests on recovery. Bind the reference to the source revision, completion and digest in the same statement. Preserve exact duplicate signals, execution requirements, permissions, dependencies and logical version. Fence edits, reopening and reference removal until validated restore. Restore exact original bytes, remove the reference and revoke policy approval atomically. The signed loopback storage probe qualifies recovery. A configured Worker can recover the original for authorized detail reads without restoring the ticket in place. Scheduled eviction remains disabled." ;
     rdfs:comment "For version 2, retain a nonblank authored summary exactly. For absent, null or blank summaries generate a UTF-8 excerpt of at most 160 bytes including any truncation ellipsis. Require at least 512 bytes saved both in description text after excerpt cost and in serialized JSON. Reject duplicate keys, unsupported schemas, malformed summaries and empty or non-text descriptions. Summary terms remain searchable. Description-only terms outside the excerpt disappear from full-text search and matching until exact restore." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0140_ticket_archive_description.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0137_ticket_archive_documents.sql>,
@@ -1258,3 +1263,20 @@ tx:ticketArchiveKeyRecovery a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/envelope.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/examples/workerd_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/workerd.mjs> .
+
+tx:ticketArchiveDetail a tx:Capability ;
+    rdfs:label "Authorize archived ticket detail before and after object retrieval" ;
+    tx:partOf tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:ticketArchiveAccess, tx:ticketArchiveKeyRecovery,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md#authorized-ticket-detail-reads> ;
+    rdfs:comment "For GET /nodes/{id} and the exact ?access=foreground variant, authorize the cold reference before accessing R2. Release project ordering during the ten-second bounded fetch. Use the reference key version and trusted digest with a read-only key ring. Refresh deployment and local authority, check expiry and compare the reference in a new serialized transaction, even after retrieval failure." ;
+    rdfs:comment "Render the verified original with normal dependency visibility and private, no-store caching directives. Extend coverage only after a successful request-bound foreground read. Keep hidden tickets at 404. After authorization, return 409 for a changed reference and 503 for an unavailable binding, key or object, invalid ciphertext or timeout. Native and unsupported detail variants return 503 for authorized cold tickets. Hot reads retain their existing behavior." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/probe.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_access.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py> .

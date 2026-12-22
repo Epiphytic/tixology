@@ -1490,7 +1490,9 @@ tx:history tx:includes tx:ticketArchiveKeyRecoveryChange .
 
 tx:ticketArchiveKeyRecoveryChange a tx:PullRequest ;
     rdfs:label "feat(archive): recover ticket objects with versioned read-only keys" ;
-    tx:number 634 ; tx:state "open" ;
+    tx:number 634 ; tx:state "merged" ;
+    tx:mergeCommit commit:9fb9299d1979d1fca858f002fcbae2734ff13b75 ;
+    tx:mergedAt "2026-12-22T01:11:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/634> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveDescriptionChange ;
@@ -1508,3 +1510,26 @@ tx:separateArchiveRecoveryFromWriting a tx:Decision ;
     rdfs:comment "Bind reads to the trusted reference version so a backup reader can recover historical objects without trying alternate versions or enabling new writes." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/7aa0e7387c600a30daa19118ee06f595083c98ba/crates/ticket-archive/src/r2.rs> .
+
+tx:history tx:includes tx:ticketArchiveDetailChange .
+
+tx:ticketArchiveDetailChange a tx:PullRequest ;
+    rdfs:label "feat(archive): authorize and recheck ticket detail reads across R2 fetches" ;
+    tx:number 635 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/635> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveKeyRecoveryChange ;
+    tx:affects tx:runtime, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveDetail, tx:ticketArchiveKeyRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Enable authorized Worker detail reads using the trusted ticket digest and versioned key pair. Prevent unhydrated detail routes from returning projected documents. Reconcile PR 634. Leave live configuration and eviction unchanged." ;
+    tx:verification "Twelve domain tests passed in both modes. Signed native access and local workerd R2 checks covered foreground coverage, hidden outsiders, concurrent restore, missing keys and bucket binding, and corrupt objects. Three synthetic signed detail reads of a 6,524-byte fixture had a local median of 12.2 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/qa/ticket_archive_projection.py>,
+        <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/crates/domain/src/ticket_archive_document.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/docs/ticket-archive-projection.md#authorized-ticket-detail-reads> .
+
+tx:recheckAuthorityAfterArchiveFetch a tx:Decision ;
+    rdfs:label "Recheck authority and reference after releasing project order for R2" ;
+    tx:recordedIn tx:ticketArchiveDetailChange ;
+    tx:affects tx:ticketArchiveDetail, tx:ticketArchiveAccess ;
+    rdfs:comment "Allow concurrent project operations during object retrieval. A restore or revocation can invalidate the earlier read, so check again before reporting storage failures, rendering the document or extending coverage." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1cc0df1f4a1c12a617c5e8cc5d6623838f0cbf57/crates/worker/src/archive.rs> .
