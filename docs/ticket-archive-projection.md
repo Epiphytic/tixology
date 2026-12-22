@@ -168,3 +168,23 @@ request signing. This sample does not measure deployed R2 latency.
 Normal hosts still do not schedule eviction. Exact-document consumers,
 operator restore, key custody and deployment capability qualification
 remain separate prerequisites.
+
+
+## Signed operator restore
+
+A project administrator can submit a signed `POST /projects/<project>/archive/restore/<task>`
+with `operation_id`, the archived `node_version`, and `original_digest` from the
+archive record. Use a fresh operation ID for each restore. The Worker verifies
+the exact pointer and current authority before R2 and again after recovery.
+It commits the exact document, a metadata-only audit receipt, and archive
+approval invalidation together. The archive object remains available for
+recovery and the restored document can be edited through the usual node API.
+
+The same administrator can retry the exact operation for up to 30 days while
+the receipt remains among the latest 4,096 project restores. The response
+identifies the task, operation, archived version, digest and restore time.
+A changed request or stale pointer returns 409. Missing storage, missing keys
+or failed object authentication returns 503 and leaves the cold ticket intact.
+The Worker can restore with unattended compaction disabled when the archive
+binding and appropriate versioned keys are available. A native host without
+archive storage can replay an existing authorized receipt.

@@ -73,6 +73,7 @@ mod task_revisions;
 mod ticket_archive;
 pub mod ticket_archive_compaction;
 pub mod ticket_archive_document;
+pub mod ticket_archive_restore;
 pub use ticket_archive::{
     TICKET_ARCHIVE_SCHEMA_VERSION, maintain_ticket_archive, next_ticket_archive_deadline,
 };
@@ -324,6 +325,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0139_ticket_archive_replay.sql"),
     include_str!("../../../migrations/0140_ticket_archive_description.sql"),
     include_str!("../../../migrations/0141_ticket_archive_compaction.sql"),
+    include_str!("../../../migrations/0142_ticket_archive_restore_receipts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -394,6 +396,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "POST" && route.starts_with("archive/restore/") {
+        return ticket_archive_restore::MAX_BODY_BYTES;
+    }
     if route.starts_with("dashboard/") {
         return 2048;
     }
@@ -605,6 +610,15 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if ticket_archive_restore::is_route(&req.method, &req.route) {
+        return ticket_archive_restore::restore_without_storage(
+            operation.db,
+            req,
+            operation.project,
+            operation.evidence,
+            operation.credential_expires_at,
+        );
+    }
     if req.route == path {
         let compaction = match (req.method.as_str(), parts) {
             ("GET", ["archive", "compaction"]) => Some("read"),
