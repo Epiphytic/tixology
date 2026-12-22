@@ -161,8 +161,19 @@ def check(ticket, model, policy):
     if policy.get("revision") != current["revision"] or policy.get("capacity") != 1:
         raise ValueError("expected one slot and the approved revision")
     # The CLI holds the exclusive policy file lock across all calls.
-    admit(policy, dict(current, provider="codex", model=model, host="local"),
+    admit(policy, dict(current, provider=policy["provider"], model=model, host="local"),
           now=int(time.time()), active=0)
+
+
+def turn(model, prompt, policy):
+    if policy.get("mode", "native") != "native":
+        raise ValueError("unsupported_mode")
+    if policy.get("provider") == "claude":
+        from harness import claude_turn
+        return claude_turn(model, prompt)
+    if policy.get("provider", "codex") != "codex":
+        raise ValueError("unsupported_provider")
+    return infer(model, prompt)
 
 
 def propose(ticket, model, files, instruction, policy):
@@ -172,7 +183,7 @@ def propose(ticket, model, files, instruction, policy):
     parts = [b"Return proposed Python source only. No tools or Markdown.", instruction.encode()]
     for name in files:
         parts.extend([name.encode(), source(HERE, name)])
-    answer = infer(model, b"\n".join(parts))
+    answer = turn(model, b"\n".join(parts), policy)
     check(ticket, model, policy)
     if not answer or len(answer) > LIMIT:
         raise ValueError("unusable proposal or changed claim")
@@ -208,6 +219,8 @@ def public_reason(error):
 def allocate(ticket, model, policy):
     """Consume a fresh subscription check once, under the CLI's operator policy lock."""
     check(ticket, model, policy)
+    if policy.get("provider", "codex") != "codex" or policy.get("mode", "native") != "native":
+        raise ValueError("unsupported_mode")
     try:
         reply, diagnostic = probe(model)
     except subprocess.CalledProcessError as error:
@@ -278,7 +291,7 @@ def allocate(ticket, model, policy):
 
 def preflight(ticket, model, policy):
     check(ticket, model, policy)
-    if infer(model, b"Reply exactly READY. No tools.") != b"READY":
+    if turn(model, b"Reply exactly READY. No tools.", policy) != b"READY":
         raise ValueError("model unavailable")
     check(ticket, model, policy)
 

@@ -1,0 +1,45 @@
+"""Native model sessions. Credentials remain under the provider CLI's control."""
+
+import json
+import os
+import pwd
+import re
+import subprocess
+import tempfile
+
+
+def claude_turn(model, prompt):
+    if model != "opus" and not re.fullmatch(r"claude-opus-[0-9]+(?:-[0-9]+)*", model):
+        raise ValueError("missing_model")
+    with tempfile.TemporaryDirectory() as cwd:
+        env = dict(PATH=os.environ["PATH"], HOME=os.environ["HOME"],
+                   USER=pwd.getpwuid(os.getuid()).pw_name)
+
+        def invoke(args, data, reason):
+            try:
+                process = subprocess.run(["claude", *args], input=data, env=env, cwd=cwd,
+                                         capture_output=True, timeout=90)
+                if process.returncode == 0:
+                    payload = json.loads(process.stdout)
+                    if isinstance(payload, dict):
+                        return payload
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+            raise ValueError(reason)
+
+        status = invoke(["auth", "status", "--json"], b"", "login_required")
+        if (status.get("loggedIn") is not True or status.get("authMethod") != "claude.ai"
+                or status.get("apiProvider") != "firstParty"):
+            raise ValueError("login_required")
+        turn = invoke(["--safe-mode", "--restricted", "--no-session-persistence",
+                       "--strict-mcp-config", "--tools", "", "--model", model,
+                       "--output-format", "json", "-p"], prompt, "turn_failed")
+    usage = turn.get("modelUsage")
+    answer = turn.get("result")
+    if (turn.get("is_error") is not False or not isinstance(answer, str)
+            or not isinstance(usage, dict) or len(usage) != 1):
+        raise ValueError("unexpected_response")
+    actual = next(iter(usage))
+    if not re.fullmatch(r"claude-opus-[0-9]+(?:-[0-9]+)*", actual) or model not in ("opus", actual):
+        raise ValueError("unexpected_model")
+    return answer.strip().encode()
