@@ -228,3 +228,18 @@ for that version. The native HTTP host returns 503 for new receipts until
 a CI archive storage adapter is available. The shared SQLite transaction
 is exercised with an authenticated local fixture. Run the Worker qualification
 with `PYTHONDONTWRITEBYTECODE=1 uv run --no-project qa/ticket_ci_receipts.py`.
+
+## Completion and reruns
+
+Once a ticket has a profiled CI request, completion requires a passing request
+for its current acknowledged work revision. Ordinary completion and workflow
+closeout check the same condition before closing the ticket. Submitting a
+legacy plan after a profiled request leaves the requirement in place. Tickets
+that have never had a profiled request retain their existing completion rules.
+
+A project operator can authorize another attempt of a failed check with
+signed `POST /projects/{project}/tasks/{ticket}/ci/requests/{request}/reruns`
+and the failed `run_id`. The run must be the latest verified failure for
+that check on the current request. The listener receives a fresh run ID
+through the usual pull and claim flow. The three-attempt limit also applies
+to operator-authorized reruns.

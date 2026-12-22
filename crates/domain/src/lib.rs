@@ -332,6 +332,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0144_retained_review_disposition.sql"),
     include_str!("../../../migrations/0145_ticket_ci.sql"),
     include_str!("../../../migrations/0146_ticket_ci_dispatch.sql"),
+    include_str!("../../../migrations/0147_ticket_ci_completion.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -2165,7 +2166,13 @@ impl<'a> Operation<'a> {
     }
 
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
-        self.db.query(sql, args).map_err(|_| Failure::internal())
+        self.db.query(sql, args).map_err(|error| {
+            if error.contains("required CI checks have not passed") {
+                Failure::new(409, "required CI checks have not passed")
+            } else {
+                Failure::internal()
+            }
+        })
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, Failure> {

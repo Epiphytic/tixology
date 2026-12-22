@@ -250,13 +250,15 @@ impl Operation<'_> {
                     AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
                         WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)
                     AND coalesce(r.attempt,0)<?2
-                    AND (receipt.run_id IS NULL OR receipt.verified_outcome IN ('timeout','infrastructure_error'))
+                    AND (receipt.run_id IS NULL OR receipt.verified_outcome IN ('timeout','infrastructure_error')
+                         OR EXISTS (SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=receipt.run_id))
                     AND (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer') IS NULL
                          OR (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer')=?7
                              AND EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
                                  WHERE map.key=d.check_id)))
                     AND (r.run_id IS NULL OR s.state IN ('timeout','infrastructure_error')
                          OR receipt.verified_outcome IN ('timeout','infrastructure_error')
+                         OR EXISTS (SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=receipt.run_id)
                          OR (s.state IN ('leased','running') AND a.expires_at<=?3))
                     AND (SELECT count(*) FROM ticket_ci_assignments active WHERE active.expires_at>?3
                         AND active.cancellation_confirmed_at IS NULL
@@ -501,6 +503,45 @@ impl Operation<'_> {
         Ok(result)
     }
 
+    pub(super) fn authorize_ci_rerun(&self, task: &str, request: &str) -> Result<Value, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Rerun {
+            run_id: String,
+        }
+
+        let input: Rerun = self.parse()?;
+        if !hex(&input.run_id, 64) {
+            return Err(Failure::bad_request("invalid CI run ID"));
+        }
+        self.ci_request(task, request)?;
+        self.require_current_ci(task, request)?;
+        let row = self
+            .query(
+                "SELECT r.check_id,r.attempt,retry.run_id AS approved
+             FROM ticket_ci_runs r JOIN ticket_ci_assignments a USING(run_id)
+             JOIN ticket_ci_receipts c USING(run_id)
+             LEFT JOIN ticket_ci_reruns retry USING(run_id)
+             WHERE r.request_id=?1 AND r.run_id=?2 AND r.attempt<?3
+                 AND c.verified_outcome='failed'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM ticket_ci_runs newer WHERE newer.request_id=r.request_id
+                         AND newer.check_id=r.check_id AND newer.attempt>r.attempt
+                 )",
+                &[json!(request), json!(input.run_id), json!(MAX_ATTEMPTS)],
+            )?
+            .pop()
+            .ok_or_else(conflict)?;
+        if row["approved"].is_null() {
+            self.consume_event()?;
+            self.query(
+                "INSERT INTO ticket_ci_reruns(run_id,authorized_by,authorized_at) VALUES (?1,?2,?3)",
+                &[json!(input.run_id), json!(self.req.principal), json!(self.now_micros)],
+            )?;
+        }
+        Ok(json!({"run_id":input.run_id,"check_id":row["check_id"],"attempt":row["attempt"]}))
+    }
+
     pub(super) fn ci_dispatch_status(&self, task: &str, request: &str) -> Result<Value, Failure> {
         self.ci_request(task, request)?;
         let current = self.query(
@@ -537,16 +578,18 @@ impl Operation<'_> {
              ) LIMIT 1",
             &[json!(request), json!(self.now_micros / 1000 - LISTENER_FRESHNESS_MS)],
         )?.is_empty();
-        let mut required = checks
-            .iter()
-            .filter(|check| check["required"] == 1)
-            .peekable();
+        let passing = !self
+            .query(
+                "SELECT 1 FROM ticket_ci_passing_requests WHERE task_id=?1 AND request_id=?2",
+                &[json!(task), json!(request)],
+            )?
+            .is_empty();
         let (state, reason) = if !current {
             (
                 "superseded",
                 "request no longer matches the current open ticket",
             )
-        } else if required.peek().is_some() && required.all(|check| check["state"] == "passed") {
+        } else if passing {
             ("passed", "every required check has a verified pass")
         } else if !all_compatible {
             (

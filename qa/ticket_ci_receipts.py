@@ -33,6 +33,7 @@ def exercise(origin, signer, assignment_signer):
 
     send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
     send("POST", "/nodes", {"id": "ticket", "path": "/task/ticket/", "title": "Receipt test"}, expect=201)
+    lease = send("POST", "/tasks/ticket/claim", {"lease_seconds": 120})
     policy = "c" * 64
     devcontainer = {"repository": "example/image", "commit": "d" * 40, "platform": "fixture", "version": "1"}
     image = "sha256:" + "e" * 64
@@ -56,7 +57,7 @@ def exercise(origin, signer, assignment_signer):
                       "platform": "fixture", "image": image}],
     })
 
-    def receipt(complete, chunks):
+    def receipt(complete, chunks, failed=False):
         offer = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 1}, actor=2)
         assignment = offer["assignment"]
         run = assignment["run"]
@@ -72,13 +73,13 @@ def exercise(origin, signer, assignment_signer):
         def utc(seconds):
             return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        outcome = "passed" if complete else "infrastructure_error"
+        outcome = "failed" if failed else "passed" if complete else "infrastructure_error"
         predicate = {key: value for key, value in request.items() if key not in ("checks", "state", "version")}
         predicate.update(
             request_sha256=assignment["request_sha256"], check=check, run_id=run, attempt=offer["attempt"],
             listener=npub(listener), generation=1, container="fixture", image=image, devcontainer=devcontainer,
             started_at=utc(assignment["issued_at"] // 1000), stopped_at=utc(int(time())),
-            exit_code=0, signal=None, result_code=outcome, error_tail=["error fixture tail"],
+            exit_code=int(failed), signal=None, result_code=outcome, error_tail=["error fixture tail"],
             truncated=False, summary="Fixture check", review=None,
             archive={"manifest": name, "sha256": digest, "complete": complete},
         )
@@ -107,11 +108,26 @@ def exercise(origin, signer, assignment_signer):
         assert send("POST", "/ci/receipts", exact, actor=2) == expected
         send("POST", "/ci/receipts", submission({**predicate, "summary": "conflict"}), actor=2, expect=409)
         assert send("GET", detail + "/runs/" + run)["archive_sha256"] == digest
-        assert (send("GET", detail + "/dispatch")["state"] == "passed") == complete
+        assert (send("GET", detail + "/dispatch")["state"] == "passed") == (outcome == "passed")
         print(f"{outcome}: {chunks + 1} chunks, {chunks * 243 * len(b'ordinary test output' + bytes([10])) + 19} bytes, admission {ms:.1f} ms")
+        return run
 
     receipt(False, 1)
+    failed_run = receipt(True, 1, failed=True)
+    completion = {"token": lease["token"]}
+    send("POST", "/tasks/ticket/complete", completion, expect=409)
+    wait = {"listener": "fixture-listener", "generation": 1}
+    assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+    rerun = {"run_id": failed_run}
+    send("POST", detail + "/reruns", rerun, actor=2, expect=(403, 404))
+    approval = send("POST", detail + "/reruns", rerun)
+    assert send("POST", detail + "/reruns", rerun) == approval
     receipt(True, 64)
+    send("POST", detail + "/reruns", rerun, expect=409)
+    send("POST", "/tasks/ticket/complete", completion)
+    send("POST", "/nodes", {"id": "review-ticket", "path": "/task/review-ticket/", "title": "Review fixture"},
+         expect=201)
+    request_route = "/tasks/review-ticket/ci/requests"
 
     review = {
         "check_id": "review", "version": "1", "kind": "pr_review", "pr": 7, "base": "f" * 40,
