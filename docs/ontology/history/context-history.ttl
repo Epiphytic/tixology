@@ -1580,7 +1580,9 @@ tx:history tx:includes tx:memoryCheckpointScanChange .
 
 tx:memoryCheckpointScanChange a tx:PullRequest ;
     rdfs:label "fix(qa): check persisted memory across SQLite log removal" ;
-    tx:number 654 ; tx:state "open" ;
+    tx:number 654 ; tx:state "merged" ;
+    tx:mergeCommit commit:a3503da386309f723d41894654d8b1694a7b895f ;
+    tx:mergedAt "2026-12-22T05:31:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/654> ;
     tx:workItem "finding-1b56fa95281baa5c442088f7eaa40da503b34a5c46770920b4fcdb0751701092" ;
     tx:follows tx:scopedAgentMemoryChange, tx:phaseRelease1490AfterQualityFix ;
