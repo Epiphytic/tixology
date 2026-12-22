@@ -350,11 +350,29 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    pub(crate) fn load(root: &crate::files::Root) -> Result<Self> {
-        match root.ci_checkpoint()? {
-            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
-            None => Ok(Self::default()),
+    pub(crate) fn recover(
+        root: &crate::files::Root,
+        desired: &crate::files::Desired,
+        accepted: bool,
+    ) -> Result<Self> {
+        let requires_checkpoint = accepted
+            && (desired.ci_generation != 0
+                || desired.config.agents.iter().any(|agent| agent.ci.is_some()));
+        let registry: Self = match root.ci_checkpoint()? {
+            Some(bytes) => serde_json::from_slice(&bytes)?,
+            None if requires_checkpoint => return Err("CI listener checkpoint is missing".into()),
+            None => Self::default(),
+        };
+        if registry.generation < desired.ci_generation
+            || (requires_checkpoint && registry.generation == 0)
+        {
+            return Err("CI listener checkpoint generation is stale".into());
         }
+        registry.configured(&desired.config, true)
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub(crate) fn persist(&self, root: &crate::files::Root) -> Result<()> {

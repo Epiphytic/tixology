@@ -70,7 +70,13 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct Desired {
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub ci_generation: u64,
     pub config: Config,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl Config {
@@ -127,21 +133,6 @@ impl Root {
         let config: Config = serde_json::from_slice(&read_private(&self.0.join("config.json"))?)?;
         config.validate()?;
         Ok(config)
-    }
-
-    pub fn desired(&self) -> Result<Desired> {
-        let path = self.0.join("desired.json");
-        match existing(&path)? {
-            Some(_) => read_desired(&path).map_err(classify_config_error),
-            None => {
-                let desired = Desired {
-                    revision: 1,
-                    config: self.config().map_err(classify_config_error)?,
-                };
-                self.persist(&desired)?;
-                Ok(desired)
-            }
-        }
     }
 
     pub fn accepted_desired(&self) -> Result<Option<Desired>> {

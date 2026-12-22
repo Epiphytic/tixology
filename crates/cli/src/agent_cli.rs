@@ -320,7 +320,7 @@ impl Action {
             Self::CiListener { local, id, input } => {
                 path_arg(input)?;
                 let mut plan = Plan::local("ci-listener", DAEMON, local, "ci-listener")?;
-                plan.args.push(operation_arg(id)?);
+                plan.args.extend(["--".into(), id.clone()]);
                 plan.ci_input = Some(input.clone());
                 Ok(plan)
             }

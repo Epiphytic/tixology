@@ -260,3 +260,74 @@ fn scope_capacity_rotation_and_daemon_recovery() {
     assert!(after_revocation > before_revocation);
     assert!(ci(old_lease).unwrap_err().contains("stale"));
 }
+
+#[test]
+fn missing_ci_ledger_stops_managed_startup() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+    config(root, listener(LISTENER));
+    let mut running = Running::start(root);
+    running.kill();
+
+    let ledger = root.join("ci-listeners.json");
+    fs::remove_file(&ledger).unwrap();
+    assert_managed_invalid_config(root, "CI listener checkpoint is missing");
+    assert!(!ledger.exists());
+}
+
+#[test]
+fn removing_last_ci_listener_preserves_the_checkpoint_requirement() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+    config(root, listener(LISTENER));
+    let mut running = Running::start(root);
+    fs::write(root.join("config.json"), br#"{"agents":[]}"#).unwrap();
+    cli(root, &["reload"], None).unwrap();
+    running.kill();
+    fs::remove_file(root.join("ci-listeners.json")).unwrap();
+    assert_managed_invalid_config(root, "CI listener checkpoint is missing");
+}
+
+#[test]
+fn corrupt_ci_ledger_stops_managed_startup() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    fs::set_permissions(root, Permissions::from_mode(0o700)).unwrap();
+    config(root, listener(LISTENER));
+    let mut running = Running::start(root);
+    running.kill();
+
+    let ledger = root.join("ci-listeners.json");
+    fs::write(&ledger, b"{").unwrap();
+    fs::set_permissions(&ledger, Permissions::from_mode(0o600)).unwrap();
+    assert_managed_invalid_config(root, "EOF");
+}
+
+fn assert_managed_invalid_config(root: &Path, expected: &str) {
+    let mut running = Running(daemon(root, &["run", "--managed-launchd"]).spawn().unwrap());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = running.0.try_wait().unwrap() {
+            break status;
+        }
+        if cli(root, &["status"], None).is_ok() {
+            panic!("managed daemon accepted invalid CI state");
+        }
+        assert!(Instant::now() < deadline, "daemon did not exit");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    use std::io::Read;
+    let mut stderr = String::new();
+    running
+        .0
+        .stderr
+        .take()
+        .unwrap()
+        .read_to_string(&mut stderr)
+        .unwrap();
+    assert!(status.success(), "{status}: {stderr}");
+    assert!(stderr.contains("invalid startup configuration"), "{stderr}");
+    assert!(stderr.contains(expected), "{stderr}");
+}

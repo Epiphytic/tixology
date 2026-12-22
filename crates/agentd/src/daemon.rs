@@ -18,7 +18,7 @@ use tokio::{
 
 use crate::{
     Result,
-    files::{Config, Desired, Root, SocketPath, valid_id},
+    files::{Config, Desired, Root, SocketPath, classify_config_error, valid_id},
     lifecycle::Lifecycle,
     protocol::{self, AgentStatus, CONTROL_TIMEOUT, MAX_CLIENTS, Reply, Request, Status},
     recovery_guard,
@@ -204,16 +204,39 @@ impl Supervisor {
             .revision
             .checked_add(1)
             .ok_or("configuration revision exhausted")?;
-        Ok(Desired { revision, config })
+        Ok(Desired {
+            revision,
+            config,
+            ci_generation: self.ci.generation(),
+        })
     }
+}
+
+fn startup_config(root: &Root) -> Result<(Desired, crate::ci_listener::Registry, bool)> {
+    let (desired, accepted) = match root.accepted_desired()? {
+        Some(desired) => (desired, true),
+        None => (
+            Desired {
+                revision: 1,
+                config: root.config()?,
+                ci_generation: 0,
+            },
+            false,
+        ),
+    };
+    let registry = crate::ci_listener::Registry::recover(root, &desired, accepted)?;
+    Ok((desired, registry, accepted))
 }
 
 fn activate(root: &Root) -> Result<Supervisor> {
     root.remove_abandoned_snapshot()?;
-    let desired = root.desired()?;
+    let (mut desired, ci, accepted) = startup_config(root).map_err(classify_config_error)?;
     let lifecycle = Lifecycle::start(root, &desired.config)?;
-    let ci = crate::ci_listener::Registry::load(root)?.configured(&desired.config, true)?;
     ci.persist(root)?;
+    if !accepted || (desired.ci_generation == 0 && ci.generation() != 0) {
+        desired.ci_generation = ci.generation();
+        root.persist(&desired)?;
+    }
     let mut supervisor = Supervisor {
         lifecycle,
         ci,
@@ -227,12 +250,8 @@ fn recovery_health(root: &Root, supervisor: Option<&Supervisor>, paused: bool) -
     if !paused {
         return Err("daemon must be paused for a recovery health check".into());
     }
-    let config = match root.accepted_desired()? {
-        Some(desired) => desired.config,
-        None => root.config()?,
-    };
-    Lifecycle::validate_start(root, &config)?;
-    crate::ci_listener::Registry::load(root)?.configured(&config, true)?;
+    let (desired, _, _) = startup_config(root).map_err(classify_config_error)?;
+    Lifecycle::validate_start(root, &desired.config)?;
     let status = supervisor.map_or_else(
         || Supervisor::default().status(true),
         |state| state.status(true),
@@ -383,11 +402,12 @@ pub async fn run(root: &Root) -> Result<()> {
                         let next = supervisor.ci.configured(&desired.config, false)?;
                         Ok((desired, next))
                     }) {
-                        Ok((desired, next)) => {
+                        Ok((mut desired, next)) => {
+                            // Reserve the fence before accepting the new config.
                             // A storage error can include an uncertain rename.
-                            // Stop and let the next startup read durable state.
-                            root.persist(&desired)?;
                             next.persist(root)?;
+                            desired.ci_generation = next.generation();
+                            root.persist(&desired)?;
                             supervisor.ci = next;
                             supervisor.apply(desired);
                             Ok(Reply::Success(supervisor.status(paused)))

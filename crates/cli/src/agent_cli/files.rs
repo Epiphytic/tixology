@@ -80,6 +80,8 @@ pub(super) fn signed_input(path: &Path, expected: &str) -> Result<File> {
 #[serde(deny_unknown_fields)]
 struct Desired {
     revision: u64,
+    #[serde(default, rename = "ci_generation")]
+    _ci_generation: u64,
     config: ListenerConfig,
 }
 

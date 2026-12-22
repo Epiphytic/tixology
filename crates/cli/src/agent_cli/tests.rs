@@ -210,3 +210,19 @@ fn placement_status_dry_run_is_a_read_only_local_probe() {
     );
     assert_eq!(plan["signed_input"], false);
 }
+
+#[test]
+fn ci_listener_plan_passes_dotted_id_to_daemon() {
+    let action = super::Action::CiListener {
+        local: super::Local {
+            root: "/daemon".into(),
+        },
+        id: "linux.arm64".into(),
+        input: "/input.json".into(),
+    };
+    let plan = action.plan().unwrap();
+    assert_eq!(
+        plan.args,
+        ["--root", "/daemon", "ci-listener", "--", "linux.arm64"]
+    );
+}
