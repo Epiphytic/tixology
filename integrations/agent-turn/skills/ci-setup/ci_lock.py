@@ -99,7 +99,7 @@ def render(root, spec):
     lock = dict(plan=plan, policy=policy, plan_sha256=digest(encode(plan)),
                 policy_sha256=digest(encode(policy)))
     container = dict(image=plan["image"], remoteUser="ci", containerUser="ci",
-                     workspaceMount="type=volume,target=/workspace", workspaceFolder="/workspace",
+                     workspaceMount="type=volume,target=/workspace", workspaceFolder="/workspace", updateRemoteUserUID=False,
                      runArgs=["--platform="+plan["platform"], "--network=none", "--cap-drop=ALL",
                               "--security-opt=no-new-privileges", "--cpus=2", "--memory=4096m",
                               "--pids-limit=256"], containerEnv=policy["env"])

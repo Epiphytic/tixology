@@ -618,3 +618,14 @@ tx:ciProfileSetup a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/ci-setup/ci_lock.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/ci-setup/test_lock.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py> .
+
+tx:ciProfileSetup rdfs:seeAlso tx:ciImageQualification ;
+    rdfs:comment "Local image qualification can export a Podman profile for a specific approved image ID. Both the setup and local image profiles disable remote user UID rewriting. Approval of the full CI plan remains separate." .
+
+tx:ciImageQualification a tx:Capability ;
+    rdfs:label "Qualify a local offline CLI build image" ;
+    tx:partOf tx:ciProfileSetup ;
+    rdfs:comment "Prepare a platform-specific Podman image with a pinned base, checked Tix binary and vendored locked dependencies. Record staged hashes and image identity. Require a separately approved receipt digest, matching commit, platform, version and image digest for profile export or qualification. Compile tix from a Git archive as a non-root user with frozen dependencies, an isolated volume and no network." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/Containerfile>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/prebuild.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_prebuild.py> .
