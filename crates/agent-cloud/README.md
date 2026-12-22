@@ -45,11 +45,11 @@ gone can also settle to absence. A foreign instance, failed precondition,
 inventory miss, or timeout keeps the ledger pending and the charge held.
 Reconciliation performs lookups only and never dispatches a mutation.
 
-`CloudApi` is the provider-specific transport boundary. This crate ships
-the operation mapping and policy checks, with a simulated API for tests.
-No network client, credential discovery, background teardown, or vendor
-integration is included. Credentials live inside a future transport
-implementation and are never passed into ledger or instance metadata.
+`CloudApi` connects the ledger to a provider. Use the simulator for
+offline tests. See the [Google Compute Engine guide](../../docs/managed-services/gcp.md)
+for the GCP adapter and the read-only `tix-gcp` command. The simulator
+budget policy applies only to the simulator. Keep provider credentials
+out of ledger records, instance metadata and Tix comments.
 
 Run the offline release profile with:
 
