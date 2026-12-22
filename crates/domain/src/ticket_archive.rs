@@ -156,7 +156,7 @@ fn batch(db: &dyn Db, row: &Value, policy: &Policy, now: i64) -> Result<(Value, 
                 {
                     if now.saturating_sub(time.max(access)) <= policy.inactivity_seconds {
                         within_threshold += 1;
-                    } else if archive_retained(db, &row["id"])? {
+                    } else if archive_retained(db, &row["id"], &row["path"])? {
                         retained += 1;
                     } else {
                         candidates_pending_replay_check += 1;
@@ -263,10 +263,24 @@ const ARCHIVE_RETENTION_SQL: &str = "SELECT
         OR EXISTS (SELECT 1 FROM rdf_linked_claim_context WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM rdf_linked_claim_link_gaps WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM task_revision_context WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_claim_acquisitions WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_work_revisions WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM workflow_transition_receipts WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM workflow_attempt_receipts WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM workflow_attempts WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_progress_handoffs WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_revision_completions WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_completion_suggestions WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_resolution_events WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM task_turn_updates WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM import_tasks WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM human_condition_gates WHERE task_id = ?1)
+        OR EXISTS (SELECT 1 FROM ticket_archive_replay_references WHERE reference IN ('', ?1, ?2))
+        OR EXISTS (SELECT 1 FROM ticket_archive_documents WHERE task_id = ?1)
         AS retained";
 
-fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
-    let row = query(db, ARCHIVE_RETENTION_SQL, std::slice::from_ref(id))?
+fn archive_retained(db: &dyn Db, id: &Value, path: &Value) -> Result<bool, Failure> {
+    let row = query(db, ARCHIVE_RETENTION_SQL, &[id.clone(), path.clone()])?
         .pop()
         .ok_or_else(Failure::internal)?;
     match row["retained"].as_i64() {
@@ -274,6 +288,65 @@ fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
         Some(1) => Ok(true),
         _ => Err(Failure::internal()),
     }
+}
+
+/// Recheck an uploaded snapshot inside the host's serialized write transaction.
+/// The host must authenticate object readback before calling this primitive.
+/// Production callers must separately qualify exact-document readers and replay.
+pub fn compact_eligible_ticket(
+    db: &dyn Db,
+    cold: &crate::ticket_archive_document::ColdTicketDocument,
+    expected_policy_generation: i64,
+    now: i64,
+) -> Result<(), Failure> {
+    let changed = || Failure::new(409, "ticket no longer eligible for archiving");
+    let (policy_row, policy) = state(db)?.ok_or_else(changed)?;
+    if policy_row["generation"] != expected_policy_generation
+        || policy_row["paused"] != 0
+        || policy_row["configured_by"] == policy_row["approved_by"]
+        || !approved(db, &policy_row, now)?
+    {
+        return Err(changed());
+    }
+    // Preview accepts deployment operator authority without stored grants.
+    // Eviction requires independently revalidatable project root evidence.
+    for field in ["configured_grants", "approved_grants"] {
+        let grants = policy_row[field].as_str().ok_or_else(changed)?;
+        let roots = query(
+            db,
+            "SELECT count(DISTINCT branch) AS roots FROM grants
+             WHERE id IN (SELECT value FROM json_each(?1))
+             AND parent_id IS NULL AND delegable = 1 AND coalesce(deployment_depth, depth) = 1
+             AND ((branch = '/task/' AND actions & 7 = 7)
+                  OR (branch = '/spec/' AND actions & 3 = 3)
+                  OR (branch = '/history/' AND actions & 9 = 9))",
+            &[json!(grants)],
+        )?;
+        if roots.first().is_none_or(|row| row["roots"] != 3) {
+            return Err(changed());
+        }
+    }
+    let row = query(db,
+        "SELECT n.id,n.path,n.version,n.task_open,s.completed_at,a.policy_generation,a.covered_until
+         FROM nodes n JOIN task_state s ON s.task_id=n.id
+         JOIN ticket_archive_access a ON a.task_id=n.id WHERE n.id=?1",
+        &[json!(cold.task_id)],
+    )?.pop().ok_or_else(changed)?;
+    let path = row["path"].as_str().ok_or_else(changed)?;
+    let coverage = row["covered_until"].as_i64().ok_or_else(changed)?;
+    if !path.starts_with(&policy.scope)
+        || row["task_open"] != 0
+        || row["version"] != cold.node_version
+        || row["completed_at"] != cold.completed_at
+        || row["policy_generation"] != expected_policy_generation
+        || !(1..=now).contains(&cold.completed_at)
+        || !(1..=now).contains(&coverage)
+        || now.saturating_sub(coverage.max(cold.completed_at)) <= policy.inactivity_seconds
+        || archive_retained(db, &row["id"], &row["path"])?
+    {
+        return Err(changed());
+    }
+    crate::ticket_archive_document::compact_ticket_document(db, cold)
 }
 
 #[derive(Deserialize)]
@@ -626,7 +699,7 @@ mod tests {
         let plan = query(
             &db,
             &format!("EXPLAIN QUERY PLAN {ARCHIVE_RETENTION_SQL}"),
-            &[json!("keep")],
+            &[json!("keep"), json!("/task/keep/")],
         )
         .unwrap();
         assert_eq!(
@@ -635,7 +708,7 @@ mod tests {
                     .as_str()
                     .is_some_and(|step| step.starts_with("SEARCH ")))
                 .count(),
-            11,
+            25,
             "{plan:?}"
         );
         assert!(
@@ -644,6 +717,15 @@ mod tests {
                 .is_some_and(|step| step.starts_with("SCAN ") && step != "SCAN CONSTANT ROW")),
             "{plan:?}"
         );
+
+        db.0.execute(
+            "INSERT INTO task_work_revisions(task_id,revision,author,recorded_at,content)
+             VALUES ('keep',1,'fixture',100,'{}')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(check()["exclusions"]["retained"], 1);
+        db.0.execute("DELETE FROM task_work_revisions", []).unwrap();
 
         let hold = "/archive/holds/keep";
         call(&db, 262, "PUT", hold, json!({"held":true})).unwrap();
@@ -663,6 +745,137 @@ mod tests {
         )
         .unwrap();
         assert_eq!(check()["exclusions"]["retained"], 1);
+    }
+
+    #[test]
+    fn archive_replay_index_backfills_and_tracks_exact_receipt_references() {
+        let db = fixture(MIGRATIONS.len() - 1);
+        db.0.execute_batch(
+            "INSERT INTO task_handoffs(principal,idempotency_key,request_digest,response)
+             VALUES ('fixture','handoff','digest','{\"task\":{\"id\":\"old\"}}');
+             INSERT INTO phase_plan_receipts VALUES
+               ('fixture','phase','digest','{\"task_ids\":{\"build\":\"planned\"},\"relationships\":[{\"from_id\":\"planned\",\"to_id\":\"external\"}]}');",
+        )
+        .unwrap();
+        db.0.execute_batch(MIGRATIONS.last().unwrap()).unwrap();
+        let retained =
+            |id: &str| archive_retained(&db, &json!(id), &json!(format!("/task/{id}/"))).unwrap();
+        assert!(retained("old"));
+        db.0.execute_batch(
+            "INSERT INTO nodes(id,path,title) VALUES
+               ('root','/task/root/','Root'), ('source','/task/source/','Source');
+             INSERT INTO workflow_root_budgets VALUES ('root','{}',100);",
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO workflow_budget_finding_receipts VALUES
+             ('author','root','budget','source','fingerprint',?1)",
+            [json!({"child_id":"budget-child"}).to_string()],
+        )
+        .unwrap();
+        assert!(retained("budget-child"));
+        assert!(retained("planned"));
+        assert!(retained("external"));
+        assert!(!retained("untouched"));
+        db.0.execute_batch(
+            "UPDATE task_handoffs SET response = '{\"task\":{\"id\":\"new\"}}';
+             INSERT INTO finding_capture_receipts VALUES
+               ('fixture','capture','digest','parent','source','{\"id\":\"child\"}');",
+        )
+        .unwrap();
+        assert!(!retained("old"));
+        for id in ["new", "parent", "source", "child"] {
+            assert!(retained(id), "{id}");
+        }
+        db.0.execute_batch("UPDATE task_handoffs SET response = 'invalid';")
+            .unwrap();
+        assert!(retained("untouched"));
+        db.0.execute_batch("DELETE FROM task_handoffs;").unwrap();
+        db.0.execute(
+            "INSERT INTO task_handoffs(principal,idempotency_key,request_digest,response)
+             VALUES ('fixture','long','digest',?1)",
+            [json!({"task":{"id":"x".repeat(1025)}}).to_string()],
+        )
+        .unwrap();
+        assert!(retained("untouched"));
+        db.0.execute_batch("DELETE FROM task_handoffs;").unwrap();
+        assert!(!retained("untouched"));
+    }
+
+    #[test]
+    fn archive_compaction_rechecks_approval_coverage_replay_and_revision() {
+        use crate::ticket_archive_document::{
+            ColdTicketDocument, projection_fixture_document, ticket_document_digest,
+        };
+        let db = fixture(MIGRATIONS.len());
+        let original = projection_fixture_document();
+        db.0.execute(
+            "INSERT INTO nodes(id,path,title,document,version,task_open)
+             VALUES ('candidate','/task/candidate/','Archive fixture',?1,3,0)",
+            [&original],
+        )
+        .unwrap();
+        db.0.execute_batch(
+            "INSERT INTO task_state(task_id,completed_at) VALUES ('candidate',100);
+             INSERT INTO ticket_archive_access VALUES ('candidate',1,160);
+             INSERT INTO grants(id,issuer,recipient,tree,branch,actions,delegable,depth)
+               VALUES ('c-task','owner','conf','task','/task/',7,1,1),
+                      ('c-spec','owner','conf','spec','/spec/',3,1,1),
+                      ('c-history','owner','conf','history','/history/',9,1,1),
+                      ('a-task','owner','approver','task','/task/',7,1,1),
+                      ('a-spec','owner','approver','spec','/spec/',3,1,1),
+                      ('a-history','owner','approver','history','/history/',9,1,1);
+             INSERT INTO ticket_archive_policy(singleton,generation,settings,configured_by,
+                     configured_grants,approved_by,approved_grants,approved_until,paused)
+               VALUES (1,1,'{\"scope\":\"/task/\",\"inactivity_seconds\":30}','conf',
+                       '[\"c-task\",\"c-spec\",\"c-history\"]','approver',
+                       '[\"a-task\",\"a-spec\",\"a-history\"]',300,0);",
+        )
+        .unwrap();
+        let cold = ColdTicketDocument {
+            task_id: "candidate".into(),
+            node_version: 3,
+            completed_at: 100,
+            object_key: format!("v1/{}", "a".repeat(64)),
+            key_version: 1,
+            original_digest: ticket_document_digest(&original),
+        };
+        assert!(compact_eligible_ticket(&db, &cold, 2, 200).is_err());
+        assert!(compact_eligible_ticket(&db, &cold, 1, 190).is_err());
+        assert!(compact_eligible_ticket(&db, &cold, 1, 300).is_err());
+        for (change, revert) in [
+            (
+                "UPDATE grants SET revoked_at=199 WHERE id='a-task'",
+                "UPDATE grants SET revoked_at=NULL WHERE id='a-task'",
+            ),
+            (
+                "UPDATE ticket_archive_policy SET paused=1",
+                "UPDATE ticket_archive_policy SET paused=0",
+            ),
+            (
+                "UPDATE ticket_archive_access SET policy_generation=2",
+                "UPDATE ticket_archive_access SET policy_generation=1",
+            ),
+            (
+                "UPDATE nodes SET version=4 WHERE id='candidate'",
+                "UPDATE nodes SET version=3 WHERE id='candidate'",
+            ),
+            (
+                "INSERT INTO phase_plan_receipts VALUES ('a','k','d','{\"task_ids\":{\"one\":\"candidate\"}}')",
+                "DELETE FROM phase_plan_receipts",
+            ),
+        ] {
+            db.0.execute_batch(change).unwrap();
+            assert!(
+                compact_eligible_ticket(&db, &cold, 1, 200).is_err(),
+                "{change}"
+            );
+            db.0.execute_batch(revert).unwrap();
+        }
+        db.0.execute_batch("BEGIN IMMEDIATE;").unwrap();
+        compact_eligible_ticket(&db, &cold, 1, 200).unwrap();
+        db.0.execute_batch("COMMIT;").unwrap();
+        assert!(archive_retained(&db, &json!("candidate"), &json!("/task/candidate/")).unwrap());
     }
 
     #[test]

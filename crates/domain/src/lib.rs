@@ -72,7 +72,8 @@ mod task_revisions;
 mod ticket_archive;
 pub mod ticket_archive_document;
 pub use ticket_archive::{
-    TICKET_ARCHIVE_SCHEMA_VERSION, maintain_ticket_archive, next_ticket_archive_deadline,
+    TICKET_ARCHIVE_SCHEMA_VERSION, compact_eligible_ticket, maintain_ticket_archive,
+    next_ticket_archive_deadline,
 };
 mod ticket_duplicates;
 pub mod ticket_fields;
@@ -319,6 +320,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0136_ticket_archive_access.sql"),
     include_str!("../../../migrations/0137_ticket_archive_documents.sql"),
     include_str!("../../../migrations/0138_managed_claim_admission.sql"),
+    include_str!("../../../migrations/0139_ticket_archive_replay.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
