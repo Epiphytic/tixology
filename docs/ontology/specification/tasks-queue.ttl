@@ -527,6 +527,9 @@ tx:typedTicketFields a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
 
 tx:scopedTicketList a tx:Capability ;
+    rdfs:seeAlso tx:retainedReviewDisposition ;
+    rdfs:comment "For an unpinned consumer, list status and the --blocker filter both omit a retired prerequisite while the exact bound replacement completion remains authoritative. Loss of that completion makes the prerequisite blocking again. Workflow-pinned consumers still require direct completion." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/detached_review_disposition.py> ;
     rdfs:label "List scoped unfinished tix and opt in to completed work" ;
     rdfs:comment "The signed list returns readable matches in path order. It includes unfinished work with blockers, holds, reviews or live leases. Completed work requires an explicit completion selection. Branch, phase and ticket filters apply together. Owner follows the live lease, review or hold owner, then the assignee. Age uses acceptance time. File and discovery filters match exact document values.\n\nEach page uses one signed request and current grants. JSON returns the total and an optional cursor for the same filters. Unfinished listing uses the partial unfinished_ticket_paths index to seek readable task paths." ;
     tx:partOf tx:tasks ;
