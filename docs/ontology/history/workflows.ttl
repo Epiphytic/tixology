@@ -658,3 +658,16 @@ tx:observeRetainedPilotEvidenceAfterCloseout a tx:Decision ;
     tx:affects tx:scopedWorkerPilotQualification ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/scoped-worker-pilot.md#evidence-and-stop-conditions>,
         <https://github.com/Epiphytic/tixology/blob/b04fd551c60fa46b118455c2ea4f56c83af426b4/qa/workflow_pilot.py> .
+
+tx:history tx:includes tx:devContainerWorkerBuildChange .
+
+tx:devContainerWorkerBuildChange a tx:Change ;
+    rdfs:label "Build Tix in a disposable worker with scoped credential delivery" ;
+    tx:workItem "devcontainer-worker-build", "dc-build-connector-662" ;
+    tx:follows tx:googleComputeCapacityChange ;
+    tx:affects tx:agentWorkflows, tx:devContainerSetup, tx:devContainerWorkerBuild, tx:managedGoogleCompute, tx:repositoryOntologies ;
+    rdfs:comment "Replace the direct CI Dockerfile reference from PR 662 with a shared worker recipe based on the two pinned CI images. Check ticket requirements before acceptance. Separate credential consumption from execution of repository build scripts. Reconcile the merge of PR 662." ;
+    tx:verification "The ARM64 Podman trial exercised disposable credential delivery and a non-root locked Tix build without a model call. Local launch, profile, plugin guidance and assignment telemetry tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/devcontainer-setup/SKILL.md> .

@@ -1,6 +1,6 @@
 ---
 name: devcontainer-setup
-description: Use by default when asked to create, adapt or refresh a repository Dev Container or prepare a container image for a Tix worker. Skip ordinary ticket execution and deployment of an already approved image.
+description: Use by default when asked to create, adapt or refresh a repository Dev Container or prepare a container image for a Tix worker. Also use when authoring or editing tickets that run in containers to determine required secret references. Skip ordinary ticket execution and deployment of an already approved image.
 ---
 
 # Fit a development workspace to the repository
@@ -23,7 +23,39 @@ Keep setup separate from provisioning, publishing and worker enrollment.
 3. Preserve working profiles and user edits. Extend the selected profile
    in place. Reuse a suitable CI Dockerfile and its build context when
    available. Check that a non-root user can write caches. In Tixology,
-   retain the tix-worker profile and its .github/ci build paths.
+   retain the tix-worker profile and check its image digests against CI.
+
+## Determine what a clean worker needs
+
+Start with no host logins, credential helpers, signing keys or caches.
+Do this assessment for each task before acceptance and again after edits.
+For ticket planning, stop after this assessment unless setup was requested.
+
+1. Trace the actual commands for checkout, private submodules, image pulls,
+   locked dependency installs, model startup, build scripts, integration
+   tests, publishing and deployment. Review variable names in example files,
+   package registry settings, CI secret expressions and auth checks. Never
+   read live credentials or print values. Separate optional paths from the
+   commands this ticket will run.
+2. Record the operation, consumer, public purpose, minimum permission,
+   delivery stage and logical reference. Public dependencies and local builds
+   can require none. Host-side Git export needs no guest checkout credential.
+   A GCP CLI alone requires no cloud authority. For cloud calls check workload
+   identity first. Keep registry pull access on the host when possible.
+   Separate model access from build, deployment and signing permissions.
+3. Match public names to the authorized project catalog. Preview the proposed
+   document with `tix secrets authoring-preview` and its canonical path or
+   existing ticket ID. Include required extra names in
+   `document.secret_references.explicit`. Replacing this list drops omitted
+   entries. Preserve existing requirements unless deliberately removing them.
+   Re-read `secret_references.effective` after saving. If a purpose has no
+   approved reference or consumer, record the gap and hold that operation.
+4. Check `tix why` and supervisor `tix secrets task-readiness` for the
+   selected worker and revision. Check `tix secrets claim-readiness` for
+   the exact generation after claim. Fetch only at the point of use through
+   the approved local Tix connector. Verify refusal without the provider,
+   successful consumption and cleanup with disposable evidence first.
+   Keep values out of tickets, prompts, build arguments, layers and logs.
 
 ## Create or adapt the profile
 
@@ -42,7 +74,10 @@ No upstream checkout is required.
   Prefer existing setup scripts after review. Make dependency installation
   repeatable and lockfile-aware. Keep changing source out of image layers.
   Use writable project-specific caches keyed by architecture and toolchain.
-- For agent work, include only the selected runtime. Keep shared logins,
+- Keep Rustup and Tix in the base. Include the configured coding CLIs.
+  Set the AGENTS build argument to their space-separated names and CLOUD
+  to the hosting provider. Use gcp for gcloud. Verify each CLI as the
+  workspace user. Add support explicitly for an unknown provider. Keep shared logins,
   signer files, host sockets, privileged mode and ambient credentials out.
   Check Compose overrides, automatic credential forwarding and build context.
   Do not run untrusted features or lifecycle commands. Use a fresh writable

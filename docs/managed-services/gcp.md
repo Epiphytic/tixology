@@ -130,7 +130,7 @@ for the test above. A worker host also needs a container runtime, a
 trusted launcher and a way to enroll. The adapter does not install them.
 
 The [worker Dev Container](../../.devcontainer/tix-worker/devcontainer.json)
-uses the same Dockerfile as CI. It selects the Ubuntu user and private
+extends the pinned CI image for the host architecture. It selects the Ubuntu user and private
 Cargo and npm caches. Check the recipe from the repository root.
 
 ```sh
@@ -150,3 +150,55 @@ related tasks only within the same trust boundary. Use a fresh VM for
 stronger isolation. Keep host sockets and cloud credentials outside the
 workspace. Do not execute lifecycle hooks from an unreviewed checkout.
 See [warm capacity](warm-capacity.md).
+
+## Run a claimed Tix build
+
+Use a trusted, enrolled checkout with a current claim and an active
+rootless Podman connection. Keep the checkout, Git configuration, Podman
+connection and launcher under operator control. Refresh the official
+remote before dispatch. The target builds the fetched main revision.
+Run it once per assignment in the worker account.
+
+```sh
+git fetch origin main
+TIX_WORKER_TICKET="$TICKET" TIX_WORKER_CLOUD=gcp make devcontainer-worker
+```
+
+The target reads the claim and work revision. It checks readiness, builds
+the image from the bundled Dockerfile and launches the native Tix secret
+session. It does not claim or complete a ticket. Keep the lease valid for
+the run. The worker checks readiness at stage boundaries. The controller
+must stop the job if it loses the lease between checks.
+
+The default cloud is local. The gcp profile adds gcloud and does not
+provision a VM. The launcher detects Codex, Claude, OpenCode, Antigravity
+and Gemini on PATH. Set `TIX_WORKER_AGENTS=codex,agy` to select a subset.
+The standalone Dockerfile defaults to all five. Use BuildKit or supply
+TARGETARCH as arm64 or amd64. Keep the two CI digests, verified Tix
+release hashes and CLI versions current when updating the profile.
+The npm checks cover the downloaded top-level packages. Transitive npm
+dependencies still resolve at build time. Reuse a verified image ID with
+the launcher's `--image` option to keep the same dependencies.
+
+Build mode runs a locked Cargo build of the tix binary with two jobs.
+A public build needs no secret. For a connector test, use a ticket with
+only the explicit `worker-build-canary` reference. Supply a random 32-byte
+value encoded as lowercase hex through a supervised scalar recipe.
+The consumer checks the format in a separate network-disabled container.
+It does not persist the value. Use the
+[supervisor procedure](../supervisor-setup.md) to verify availability
+before dispatch. Retire the disposable designation after the test.
+
+Set `TIX_WORKER_MODE=codex` only for an approved model request with the
+single effective reference `codex-api`. The local connector supplies the
+scalar API key on stdin. Codex stores its login in private shared memory
+and runs a read-only build review. This step sends model context outside
+the host. The launcher removes that container before starting the build.
+Other references fail closed until a trusted consumer exists for them.
+
+Each container runs as ubuntu with three CPUs and 4 GiB of memory. The
+build receives a Git archive and uses network access for public packages.
+The launcher removes each container by ID on normal exit or failure.
+If the host crashes, inspect stopped containers after the 30-minute
+process limit. Reconcile their IDs before removal. The launcher does
+not expose a host socket, host checkout, signing key or cloud login.

@@ -734,7 +734,7 @@ tx:managedGoogleCompute a tx:Capability ;
     tx:partOf tx:managedCloudInstances ;
     rdfs:seeAlso tx:managedGuestBootstrap, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/gcp.md> ;
     rdfs:comment "Report project or zone inventory counts and reject incomplete listings. Bind creation to the approved project, zone, subnet, machine type and numeric image ID. Reconcile the original request against the operation and running VM. Require successful deletion evidence for the exact instance before settling expiry. Do not resize or delete by name." ;
-    rdfs:comment "The disposable example requires explicit confirmation and a private empty ledger directory. Request one private e2-micro with a five-minute deadline and no attached service account. The separate Dev Container recipe selects the CI build and an unprivileged user. Neither step enrolls a worker." ;
+    rdfs:comment "The disposable example requires explicit confirmation and a private empty ledger directory. Request one private e2-micro with a five-minute deadline and no attached service account. The separate Dev Container recipe selects a pinned CI image and an unprivileged user. Neither step enrolls a worker." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/gcp.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/gcp/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/bin/tix-gcp.rs>,

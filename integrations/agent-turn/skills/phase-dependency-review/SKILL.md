@@ -3,6 +3,10 @@ name: phase-dependency-review
 description: Initialize and start a build pool, launch a fresh worker or restart a slot. Use when reviewing phase dependencies, increasing concurrency, coordinating independent ontology review, or reviewing transient CLI recovery after phase execution.
 ---
 
+Before accepting container work, use [devcontainer-setup](../devcontainer-setup/SKILL.md)
+to check the commands against an empty credential store. Record required
+logical references on each ticket and verify provider readiness.
+
 ## Start a build pool
 
 Start in the enrolled operator checkout. Run `tix ready`. Check the assigned
