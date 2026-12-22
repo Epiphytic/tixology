@@ -732,6 +732,11 @@ fn dispatch_route(
         }
         ("GET", ["nodes", id]) => {
             let mut body = operation.get_node(id)?;
+            // Hosts without authenticated hydration must never return a
+            // projected document as though it were the original.
+            if body["tree"] == "task" {
+                ticket_archive_document::require_hot_detail(operation.db, id)?;
+            }
             // Only request-bound proofs authenticate the exact foreground
             // query. A bearer or SVID read still receives the ordinary detail.
             if tixology::is_foreground_node_detail(&req.method, &req.route)
