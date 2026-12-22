@@ -826,5 +826,5 @@ tx:ciProfileSetupChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/671>,
         <https://github.com/Epiphytic/tixology/blob/6d297b3c5e14c093abc653591d5acc3b0ad45c42/qa/plugin_discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/6d297b3c5e14c093abc653591d5acc3b0ad45c42/integrations/agent-turn/skills/ci-setup/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/2a19a00a2980e57fb1cc04152ceaf5251df1534f/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
-        <https://github.com/Epiphytic/tixology/blob/2a19a00a2980e57fb1cc04152ceaf5251df1534f/integrations/agent-turn/skills/ci-setup/test_lock.py> .
+        <https://github.com/Epiphytic/tixology/blob/b611c47de0231ecb2b6ee2fabe261e9f694c8c87/integrations/agent-turn/skills/ci-setup/ci_lock.py>,
+        <https://github.com/Epiphytic/tixology/blob/b611c47de0231ecb2b6ee2fabe261e9f694c8c87/integrations/agent-turn/skills/ci-setup/test_lock.py> .
