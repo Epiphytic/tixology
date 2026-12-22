@@ -20,8 +20,8 @@ class AdmissionRecoveryTests(unittest.TestCase):
         for outcome in ("unassigned", "assigned", "signer-failed", "taint", "retained", "second-failure",
                         "no-receipt", "wrong-run"):
             with self.subTest(outcome=outcome), tempfile.TemporaryDirectory() as tmp:
-                loop = Path(tmp).resolve() / "loop"
-                loop.mkdir(mode=0o700)
+                loop = Path(tmp).resolve() / "native-pool" / "slot-1" / "loop"
+                loop.mkdir(parents=True, mode=0o700)
                 operation = "100-" + "b" * 32
                 calls = []
                 def broker(binary, command, env):
@@ -50,7 +50,7 @@ class AdmissionRecoveryTests(unittest.TestCase):
                         return 0
                     return 0 if outcome in ("unassigned", "no-receipt") else 1
                 with patch.object(roll, "broker_run", broker):
-                    self.assertEqual(roll.run_session(loop, "tix", ["launch"]),
+                    self.assertEqual(roll.run_session(loop, sys.executable, ["launch"]),
                                      0 if outcome == "unassigned" else
                                      (1 if outcome in ("signer-failed", "second-failure") else roll.ADMISSION_INTERRUPTED))
                 expected = 3 if outcome in ("unassigned", "second-failure") else (2 if outcome in ("assigned", "no-receipt") else 1)
@@ -58,6 +58,30 @@ class AdmissionRecoveryTests(unittest.TestCase):
                 if expected == 3:
                     self.assertIn("recover-admission", calls[1])
                     self.assertEqual(calls[2], ["launch"])
+
+    def test_startup_waits_for_operator_and_respects_new_taints(self):
+        from unittest.mock import Mock, patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loop = Path(tmp).resolve() / "build-pool" / "slot-1" / "loop"
+            loop.mkdir(parents=True, mode=0o700)
+            broker = Mock()
+            with patch.object(roll, "broker_run", broker):
+                with patch.dict(os.environ, {"TIXOLOGY_SESSION_SOCKET": "/fixture"}):
+                    with self.assertRaisesRegex(ValueError, "outside any signing session"):
+                        roll.run_session(loop, sys.executable, ["launch"])
+                roll.write(loop, ".pool-claiming", ["g", 1])
+                with self.assertRaisesRegex(ValueError, "reconcile the retained"):
+                    roll.run_session(loop, sys.executable, ["launch"])
+                (loop / ".pool-claiming").unlink()
+                broker.assert_not_called()
+            roll.request(loop, "immediate")
+            launch = Mock()
+            with patch.dict(os.environ, {roll.SESSION_RESPAWN: "1"}):
+                self.assertEqual(roll.supervise(loop, sys.executable, launch, 1),
+                                 roll.ADMISSION_INTERRUPTED)
+            launch.assert_not_called()
+            self.assertEqual(roll.taint(loop), "immediate")
 
     def test_fresh_broker_subprocess_recovers_both_pool_layouts(self):
         import textwrap
@@ -154,6 +178,8 @@ class AdmissionRecoveryTests(unittest.TestCase):
                     roll.recover_admission(loop, "tix")
                 self.assertEqual(roll.read(loop, ".pool-admission-operation"), record)
                 cmd.return_value["outcome"] = "unassigned"
+                with self.assertRaisesRegex(ValueError, "own first attempt"):
+                    roll.recover_admission(loop, "tix", expected_run="missing")
                 with patch.object(roll, "public_scope", return_value={**scope, "signer": "c"*64}):
                     with self.assertRaisesRegex(ValueError, "original signer"):
                         roll.recover_admission(loop, "tix")

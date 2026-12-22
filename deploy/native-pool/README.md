@@ -248,7 +248,10 @@ with Python 3.11 or newer. To drain all running managed slots manually run
 
 Use `python3 "$PLUGIN/scripts/pool_rollout.py" run-session "$slot/loop" -- COMMAND`
 as the outer launcher for a managed one-ticket native slot. Run it from
-the slot worktree with the enrolled identity and project environment.
+the slot worktree. Set `TIXOLOGY_IDENTITY_FILE` to the enrolled pointer
+and supply the project origin and ID in `TIXOLOGY_ORIGIN` and
+`TIXOLOGY_PROJECT`. The wrapper opens unattended signer sessions and
+passes `--no-prompt` on macOS.
 A signing failure during the first claim admits one automatic relaunch
 only after the fresh session confirms that exact attempt was unassigned.
 A retained binding or taint stops automatic recovery.

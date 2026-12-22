@@ -187,6 +187,8 @@ def broker_run(binary, command, env):
 
 
 def run_session(loop, binary, command):
+    if not managed(loop):
+        raise ValueError("select a managed build-pool or native-pool slot")
     if not command or os.environ.get("TIXOLOGY_SESSION_SOCKET") or os.environ.get("TIXOLOGY_SESSION_CAPABILITY"):
         raise ValueError("start the managed slot from outside any signing session")
     binary = shutil.which(binary)
@@ -197,6 +199,8 @@ def run_session(loop, binary, command):
     env.pop(SESSION_RESPAWN, None)
     with lock(loop, "session-supervisor"):
         with lock(loop, "supervisor"), lock(loop):
+            # A sidecar without a fence precedes the POST or follows a settled
+            # attempt. Historical receipts and stale sidecars never prove recovery.
             if read(loop, ".pool-claiming") is not None or retained_binding(loop):
                 raise ValueError("reconcile the retained admission or binding before relaunch")
         result = broker_run(binary, command, env)
