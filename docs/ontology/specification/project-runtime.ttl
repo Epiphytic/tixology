@@ -18,6 +18,8 @@ tx:edges a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/tests/contract.rs> .
 
 tx:migrations a tx:Capability ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0139_ticket_archive_replay.sql> ;
+    rdfs:comment "Migration 0139 backfills replay references. Each of the four rewind fixtures removes the receipt triggers and reference table before replay." ;
     rdfs:comment "Migration 0138 records managed claim outcomes by owner and operation with expiry and capacity indexes. Disposable rewinds to schemas 25, 117, 118 and 120 drop this table before replay." ;
     rdfs:seeAlso tx:managedClaimAdmissionRecovery ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0138_managed_claim_admission.sql> ;
@@ -1097,7 +1099,7 @@ tx:managedPtySessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py> .
 
 tx:runtime a tx:Capability ;
-    rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:ticketArchivePreview, tx:ticketArchiveObjects, tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
     rdfs:comment "Both hosts record qualifying archive access in the authorized detail transaction. Ordinary server builds leave ticket documents in place. Only the isolated storage probe exercises the reversible projection with local R2." ;
     rdfs:seeAlso tx:managedPtySessions ;
     rdfs:seeAlso tx:managedHostStatus ;
@@ -1166,14 +1168,14 @@ tx:staticHostQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/static-hosts.md#recorded-dev-run> .
 
 tx:ticketArchivePreview a tx:Capability ;
-    rdfs:seeAlso tx:ticketArchiveAccess, tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:ticketArchiveAccess, tx:ticketArchiveProjection, tx:ticketArchiveEligibility ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_access.py> ;
     rdfs:label "Schedule bounded project archive previews on SQLite and Durable Objects" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:migrations, tx:scheduledArchiveQualification, tx:ticketArchiveObjects,
         <https://github.com/Epiphytic/tixology/blob/main/docs/automatic-ticket-archive.md#operator-interface> ;
     rdfs:comment "Project administrators can read and configure a task subtree policy, preview a batch without moving the cursor, pause, resume and revoke. Configuration starts paused and resets the cursor and approval. A different verified administrator must approve the exact generation for at most 30 days. Require explicit resume, check the recorded grants and revoked keys at wake time, and stop scheduling on expiry. Revocation pauses the policy and advances the generation. Audit policy changes without ticket contents." ;
-    rdfs:comment "Default to eight hours, a one-minute interval and 16 scanned paths. The native maintenance timer and Durable Object alarm process one due page in closed task path order with at most 64 rows plus one lookahead. Persist the report, cursor and next deadline. Exclude unknown completion or access, stale coverage generations, and elapsed time at or below the threshold since the later of completion and access coverage. Retain explicit holds, residual leases, unresolved detached work, detached receipts, workflow and lifecycle evidence, pending revisions and mapped RDF or revision context. Report remaining candidates as candidates_pending_replay_check. Preview reads no payloads, invokes no object storage and archives zero tickets." ;
+    rdfs:comment "Default to eight hours, a one-minute interval and 16 scanned paths. The native maintenance timer and Durable Object alarm process one due page in closed task path order with at most 64 rows plus one lookahead. Persist the report, cursor and next deadline. Exclude unknown completion or access, stale coverage generations, and elapsed time at or below the threshold since the later of completion and access coverage. Retain indexed replay references, work revisions, claim acquisitions, imports, human gates, existing cold documents, explicit holds, residual leases, unresolved detached work, detached receipts, workflow and lifecycle evidence, pending revisions and mapped RDF or revision context. Report remaining candidates as candidates_pending_replay_check. Preview reads no payloads, invokes no object storage and archives zero tickets." ;
     rdfs:comment "After a failed due preview write, preserve the report and cursor. If policy still permits a wake in 30 seconds, schedule the retry and attempt to persist its deadline so intervening requests respect the delay. If that write also fails, the host receives the retry deadline in memory. Other maintenance retains its own deadlines." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
@@ -1214,6 +1216,8 @@ tx:ticketArchiveAccess a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs> .
 
 tx:ticketArchiveProjection a tx:Capability ;
+    rdfs:seeAlso tx:ticketArchiveEligibility ;
+    rdfs:comment "The domain exposes compaction through compact_eligible_ticket. The underlying document swap is private to the crate." ;
     rdfs:label "Qualify reversible projection of a reserved ticket payload" ;
     tx:partOf tx:runtime ;
     rdfs:seeAlso tx:ticketArchiveObjects, tx:ticketArchivePreview, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md> ;
@@ -1224,3 +1228,15 @@ tx:ticketArchiveProjection a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_projection.py>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:ticketArchiveEligibility a tx:Capability ;
+    rdfs:label "Recheck ticket eligibility inside the compaction transaction" ;
+    tx:partOf tx:ticketArchiveProjection ;
+    rdfs:seeAlso tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveAccess, <https://github.com/Epiphytic/tixology/blob/main/docs/ticket-archive-projection.md#eligibility-before-storage-changes> ;
+    rdfs:comment "Preview and compaction check task IDs and paths against indexed references from handoff, finding capture, phase plan and budget finding receipts. Track receipt inserts, updates and deletions. An empty reference marks an unreadable envelope or oversized extracted value and retains all candidates. Unrelated valid references leave other tickets eligible." ;
+    rdfs:comment "After authenticated object readback the host must serialize the write. Check the expected unpaused generation, distinct administrators, current approval and stored project root grants for both parties. Require a closed ticket in scope with matching revision and completion, current generation access coverage, inactivity strictly beyond the threshold and no retention witnesses. Reject changed eligibility with 409 before swapping the digest-checked document. Scheduled maintenance remains preview only." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0139_ticket_archive_replay.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive_document.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .

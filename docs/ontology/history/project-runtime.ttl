@@ -1433,3 +1433,24 @@ tx:protectTicketArchiveReference a tx:Decision ;
     rdfs:comment "Splitting a projection or restore across independent writes could strand the ticket without its payload or reference. Use single-statement swaps and protect the reference from ordinary deletion, replacement and update." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/migrations/0137_ticket_archive_documents.sql>,
         <https://github.com/Epiphytic/tixology/blob/8bde0cc5012aecf64f8c28f8f5e811b97f80bad0/crates/domain/src/ticket_archive_document.rs> .
+
+tx:ticketArchiveEligibilityChange a tx:PullRequest ;
+    rdfs:label "feat(archive): index replay references and recheck eligibility before compaction" ;
+    tx:number 632 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/632> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveProjectionChange ;
+    tx:affects tx:runtime, tx:migrations, tx:ticketArchivePreview, tx:ticketArchiveProjection, tx:ticketArchiveEligibility, tx:repositoryOntologies ;
+    rdfs:comment "Backfill replay references and maintain them with triggers in migration 0139. Extend four schema rewind fixtures. Share indexed retention checks with preview and restrict the public compaction entry point to a final eligibility check. Keep live eviction disabled." ;
+    tx:verification "Eight archive domain tests including the 25 indexed searches, 16 schema tests and Clippy passed. Signed access passed on native SQLite and local workerd. Local R2 projection reduced the fixture from 6,336 to 170 bytes and restored the original exactly." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c8ff9198576ef567b2b8fd11205711af18823e7f/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c8ff9198576ef567b2b8fd11205711af18823e7f/migrations/0139_ticket_archive_replay.sql>,
+        <https://github.com/Epiphytic/tixology/blob/c8ff9198576ef567b2b8fd11205711af18823e7f/qa/ticket_archive_access.py>,
+        <https://github.com/Epiphytic/tixology/blob/c8ff9198576ef567b2b8fd11205711af18823e7f/qa/ticket_archive_projection.py> .
+
+tx:retainSearchableTicketDescriptions a tx:Decision ;
+    rdfs:label "Preserve descriptions in the hot ticket document" ;
+    tx:recordedIn tx:ticketArchiveEligibilityChange ;
+    tx:affects tx:ticketArchiveProjection ;
+    rdfs:comment "Knowledge search builds its indexed body from the description. Limit projection to the reserved payload until search parity and reader behavior are verified." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c8ff9198576ef567b2b8fd11205711af18823e7f/docs/ticket-archive-projection.md#eligibility-before-storage-changes> .
