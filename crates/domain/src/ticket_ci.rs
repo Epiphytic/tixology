@@ -1,3 +1,5 @@
+mod dispatch;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,44 @@ struct Plan {
     tree: String,
     policy_sha256: String,
     execution_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    execution: Option<Execution>,
     checks: Vec<Check>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    optional_checks: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Execution {
+    devcontainer: Devcontainer,
+    image: String,
+    error_tail_limit: u8,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Devcontainer {
+    repository: String,
+    commit: String,
+    version: String,
+    platform: String,
+}
+
+impl Execution {
+    fn valid(&self, expected: &str) -> Result<bool, Failure> {
+        let value = serde_json::to_value(self).map_err(|_| Failure::internal())?;
+        Ok(identifier(&self.devcontainer.repository)
+            && hex(&self.devcontainer.commit, 40)
+            && identifier(&self.devcontainer.version)
+            && identifier(&self.devcontainer.platform)
+            && self
+                .image
+                .strip_prefix("sha256:")
+                .is_some_and(|h| hex(h, 64))
+            && self.error_tail_limit <= 20
+            && digest(&canonical_json(&value)?) == expected)
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -176,8 +215,21 @@ impl Operation<'_> {
             || !hex(&plan.execution_sha256, 64)
             || !unique_ids(plan.checks.iter().map(Check::id))
             || !plan.checks.iter().all(Check::valid)
+            || (!plan.optional_checks.is_empty()
+                && (!unique_ids(plan.optional_checks.iter().map(String::as_str))
+                    || !plan
+                        .optional_checks
+                        .iter()
+                        .all(|id| plan.checks.iter().any(|check| check.id() == id))))
         {
             return Err(Failure::bad_request("invalid CI plan"));
+        }
+        if let Some(execution) = &plan.execution
+            && !execution.valid(&plan.execution_sha256)?
+        {
+            return Err(Failure::bad_request(
+                "execution profile does not match the CI plan",
+            ));
         }
         let plan = serde_json::to_value(plan).map_err(|_| Failure::internal())?;
         let plan = canonical_json(&plan)?;
@@ -211,6 +263,9 @@ impl Operation<'_> {
                 let request = document(&self.ci_request(task, request)?)?;
                 self.ci_plan(&request["plan_sha256"])?
                     .ok_or_else(Failure::internal)?
+            }
+            ("GET", ["requests", request, "dispatch"]) if exact => {
+                self.ci_dispatch_status(task, request)?
             }
             ("GET", ["requests", request, "attempts"]) => {
                 self.ci_request(task, request)?;
@@ -294,6 +349,18 @@ impl Operation<'_> {
             .ci_plan(&json!(input.plan_sha256))?
             .ok_or_else(|| Failure::bad_request("unknown CI plan"))?;
         let definitions = plan["checks"].as_array().ok_or_else(Failure::internal)?;
+        let optional = plan["optional_checks"].as_array();
+        if !plan["execution"].is_null()
+            && definitions.iter().any(|check| {
+                !optional.is_some_and(|ids| ids.contains(&check["check_id"]))
+                    && !input
+                        .check_ids
+                        .iter()
+                        .any(|id| check["check_id"] == id.as_str())
+            })
+        {
+            return Err(Failure::bad_request("selection omits a required CI check"));
+        }
         let checks = input
             .check_ids
             .iter()
@@ -339,6 +406,8 @@ impl Operation<'_> {
         )?;
         if rows.is_empty() {
             self.require_current_ci(task, &id)?;
+        } else {
+            self.enqueue_ci_checks(&id, &plan)?;
         }
         self.query(
             "INSERT INTO ticket_ci_request_keys(actor,operation_key,request_id) VALUES (?1,?2,?3)",
@@ -500,6 +569,16 @@ impl Operation<'_> {
             };
         }
         self.require_current_ci(task, request)?;
+        if !self
+            .query(
+                "SELECT 1 FROM ticket_ci_assignments a JOIN ticket_ci_runs r USING(run_id)
+             WHERE r.request_id=?1 AND r.check_id=?2 LIMIT 1",
+                &[json!(request), json!(input.check_id)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict());
+        }
         let previous = self.query(
             "SELECT r.attempt,s.state FROM ticket_ci_runs r JOIN ticket_ci_run_transitions s USING(run_id)
              WHERE r.request_id=?1 AND r.check_id=?2 ORDER BY r.attempt DESC,s.step DESC LIMIT 1",
@@ -534,6 +613,29 @@ impl Operation<'_> {
         run: &str,
     ) -> Result<Value, Failure> {
         let input: Transition = self.parse()?;
+        if !(0..=i64::from(i32::MAX)).contains(&input.generation) {
+            return Err(Failure::bad_request("invalid CI generation"));
+        }
+        if !matches!(input.state, RunState::Cancelled)
+            && !self
+                .query(
+                    "SELECT 1 FROM ticket_ci_assignments WHERE run_id=?1",
+                    &[json!(run)],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        self.record_ci_transition(task, request, run, input)
+    }
+
+    fn record_ci_transition(
+        &self,
+        task: &str,
+        request: &str,
+        run: &str,
+        input: Transition,
+    ) -> Result<Value, Failure> {
         let state = input.state.as_str();
         self.ci_request(task, request)?;
         if let Some(old) = self.ci_attempt(request, run, Some(state))? {
@@ -545,6 +647,15 @@ impl Operation<'_> {
         }
         if matches!(input.state, RunState::Leased | RunState::Running) {
             self.require_current_ci(task, request)?;
+        }
+        if !self
+            .query(
+                "SELECT 1 FROM ticket_ci_receipts WHERE run_id=?1",
+                &[json!(run)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict());
         }
         let current = self.ci_attempt(request, run, None)?.ok_or_else(not_found)?;
         let allowed = match (current["state"].as_str(), input.state) {

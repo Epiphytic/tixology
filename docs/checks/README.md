@@ -131,3 +131,40 @@ apply `{"action":"reconcile","run":"RUN_ID"}` for that run. Resume after
 all pending operations are reconciled. The daemon records admission and
 recovery state. The host controls the guest and the issuer controls the
 project lease.
+
+## Project dispatch
+
+The project operator approves plans with signed `POST /projects/{project}/ci/plans`.
+Include an `execution` object with `devcontainer` (repository, version, commit
+and platform), `image` and `error_tail_limit`. Use the canonical JSON digest
+of that object as `execution_sha256`. A plan may list `optional_checks`.
+A request for a profiled plan includes every required check and can select any
+subset of its optional checks. Selection order fixes dispatch order within the
+request. Existing plans without execution profiles remain readable.
+
+Enroll a listener with signed operator `POST /projects/{project}/ci/listeners`.
+Use its daemon ID as `id`, its `npub` and lowercase hex `principal`, the
+issuer's `issuer_npub` and `issuer_principal`, and the daemon's `audience`,
+`generation`, `capacity` and `bindings`. Set `lease_seconds` from 1 to 900
+and `archive_retention_seconds` from 1 to 31,536,000. Increase the generation
+when changing enrollment or recovering the daemon. Previously leased work
+retains its capacity through expiry unless the listener reports termination
+or the project admits a verified receipt.
+
+The enrolled listener signs `POST /projects/{project}/ci/ready` with its
+`listener` ID and `generation` to pull one offer. The offer includes the
+frozen request, execution profile and operation ID. This poll records listener
+availability for one minute. The issuer and listener sign the proposed
+assignment using the local listener's assignment format. Submit the signed
+assignment to `POST /projects/{project}/ci/claim` as the listener. A claim
+can lose a race or expire before acceptance. Only start work after project
+claim and daemon admission both succeed.
+
+Use signed listener `POST /projects/{project}/ci/update` with `run_id`,
+`generation` and `state` to record running, timeout, cancellation or
+infrastructure failure. Stop the guest before reporting termination. An
+expired lease or retryable failure can produce a fresh run for the same
+operation, up to three attempts. The ticket's signed
+`GET /tasks/{ticket}/ci/requests/{request}/dispatch` shows current eligibility
+and per-check state. Passing status requires verified passes for the current
+request's required checks.

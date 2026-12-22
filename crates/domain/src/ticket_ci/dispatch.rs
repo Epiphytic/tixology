@@ -1,0 +1,525 @@
+use bech32::{Bech32, primitives::decode::CheckedHrpstring};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tixology_identity::managed_authority::{Permission, Request, SignedRequest};
+
+use super::{RunState, Transition, canonical_json, conflict, digest, document, hex, identifier};
+use crate::{Failure, Operation, Value, json};
+
+const MAX_ATTEMPTS: i64 = 3;
+const PROJECT_CAPACITY: i64 = 32;
+const LEASE_MS: i64 = 15 * 60 * 1000;
+const LISTENER_FRESHNESS_MS: i64 = 60_000;
+const MAX_RETENTION: i64 = 365 * 24 * 60 * 60;
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Enrollment {
+    id: String,
+    npub: String,
+    principal: String,
+    issuer_npub: String,
+    issuer_principal: String,
+    audience: String,
+    generation: i64,
+    capacity: i64,
+    lease_seconds: i64,
+    archive_retention_seconds: i64,
+    bindings: Vec<Binding>,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    project: String,
+    policy_sha256: String,
+    check: String,
+    platform: String,
+    image: String,
+}
+
+// Field order is part of the CI-06 signing format.
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Assignment {
+    listener: String,
+    actor: String,
+    audience: String,
+    generation: i64,
+    sequence: i64,
+    run: String,
+    binding: Binding,
+    request_sha256: String,
+    issued_at: i64,
+    expires_at: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ready {
+    listener: String,
+    generation: i64,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Claim {
+    assignment: Assignment,
+    issuer: SignedRequest,
+    listener: SignedRequest,
+}
+
+fn token(id: &str) -> bool {
+    id.len() <= 64 && identifier(id) && !id.contains('/')
+}
+
+fn npub_principal(value: &str) -> Option<String> {
+    if value.len() != 63
+        || !value.starts_with("npub1")
+        || value.bytes().any(|b| b.is_ascii_uppercase())
+    {
+        return None;
+    }
+    let decoded = CheckedHrpstring::new::<Bech32>(value).ok()?;
+    Some(
+        decoded
+            .byte_iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Update {
+    run_id: String,
+    state: RunState,
+    generation: i64,
+}
+
+impl Assignment {
+    fn verify(&self, signed: &SignedRequest, principal: &str) -> Result<(), Failure> {
+        let mut hash = Sha256::new();
+        hash.update(b"tixology/agentd/ci-assignment/v1\0");
+        hash.update(serde_json::to_vec(self).map_err(|_| Failure::internal())?);
+        let request = Request {
+            actor: principal.to_owned(),
+            permission: Permission::Execute,
+            grant_digest: Sha256::digest(self.binding.project.as_bytes()).into(),
+            envelope_digest: hash.finalize().into(),
+        };
+        if signed.request != request || signed.verify().is_err() {
+            return Err(Failure::forbidden());
+        }
+        Ok(())
+    }
+}
+
+const LATEST_RUN: &str = "
+LEFT JOIN ticket_ci_runs r ON r.sequence=(
+    SELECT sequence FROM ticket_ci_runs WHERE request_id=d.request_id AND check_id=d.check_id
+    ORDER BY attempt DESC LIMIT 1
+)
+LEFT JOIN ticket_ci_run_transitions s ON s.run_id=r.run_id
+    AND s.step=(SELECT max(step) FROM ticket_ci_run_transitions WHERE run_id=r.run_id)
+LEFT JOIN ticket_ci_assignments a ON a.run_id=r.run_id
+LEFT JOIN ticket_ci_receipts receipt ON receipt.run_id=a.run_id AND receipt.verified_outcome IS NOT NULL";
+
+impl Operation<'_> {
+    pub(super) fn enqueue_ci_checks(&self, request: &str, plan: &Value) -> Result<(), Failure> {
+        self.query(
+            "INSERT INTO ticket_ci_dispatch(request_id,ordinal,check_id,operation_id,required)
+             SELECT r.request_id,c.key,json_extract(c.value,'$.check_id'),r.request_id || '.' || c.key,
+                 NOT EXISTS (SELECT 1 FROM json_each(?2,'$.optional_checks') o
+                     WHERE o.value=json_extract(c.value,'$.check_id'))
+             FROM ticket_ci_requests r, json_each(r.document,'$.checks') c WHERE r.request_id=?1",
+            &[json!(request), json!(plan.to_string())],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn ci_dispatch_action(&self, action: &str) -> Result<Value, Failure> {
+        match action {
+            "listeners" => self.enroll_ci_listener(),
+            "ready" => self.ready_ci_listener(),
+            "claim" => self.claim_ci_listener(),
+            "update" => self.update_ci_listener(),
+            _ => Err(Failure::internal()),
+        }
+    }
+
+    fn enroll_ci_listener(&self) -> Result<Value, Failure> {
+        self.require_ci_supervisor()?;
+        let input: Enrollment = self.parse()?;
+        if !token(&input.id)
+            || !token(&input.audience)
+            || npub_principal(&input.npub).as_deref() != Some(input.principal.as_str())
+            || npub_principal(&input.issuer_npub).as_deref()
+                != Some(input.issuer_principal.as_str())
+            || input.npub == input.issuer_npub
+            || !hex(&input.principal, 64)
+            || !hex(&input.issuer_principal, 64)
+            || input.principal == input.issuer_principal
+            || !(1..=i64::from(i32::MAX)).contains(&input.generation)
+            || !(1..=PROJECT_CAPACITY).contains(&input.capacity)
+            || !(1..=LEASE_MS / 1000).contains(&input.lease_seconds)
+            || !(1..=MAX_RETENTION).contains(&input.archive_retention_seconds)
+            || !(1..=64).contains(&input.bindings.len())
+            || !input.bindings.iter().all(|binding| {
+                binding.project == self.project
+                    && hex(&binding.policy_sha256, 64)
+                    && identifier(&binding.check)
+                    && identifier(&binding.platform)
+                    && binding
+                        .image
+                        .strip_prefix("sha256:")
+                        .is_some_and(|h| hex(h, 64))
+            })
+        {
+            return Err(Failure::bad_request("invalid CI listener enrollment"));
+        }
+        let value = serde_json::to_value(&input).map_err(|_| Failure::internal())?;
+        let encoded = canonical_json(&value)?;
+        if let Some(previous) = self
+            .query(
+                "SELECT principal,generation,document FROM ticket_ci_listeners WHERE id=?1",
+                &[json!(input.id)],
+            )?
+            .pop()
+        {
+            if previous["document"] == encoded {
+                return Ok(value);
+            }
+            if previous["principal"] != input.principal
+                || previous["generation"]
+                    .as_i64()
+                    .ok_or_else(Failure::internal)?
+                    >= input.generation
+            {
+                return Err(conflict());
+            }
+        }
+        self.consume_event()?;
+        if self.query(
+            "INSERT INTO ticket_ci_listeners(id,principal,generation,document) VALUES (?1,?2,?3,?4)
+             ON CONFLICT DO UPDATE SET generation=excluded.generation,document=excluded.document,last_poll_at=NULL
+             WHERE id=excluded.id AND principal=excluded.principal RETURNING id",
+            &[json!(input.id), json!(input.principal), json!(input.generation), json!(encoded)],
+        )?.is_empty() {
+            return Err(conflict());
+        }
+        Ok(value)
+    }
+
+    fn ci_listener(&self, id: &str, generation: i64) -> Result<Enrollment, Failure> {
+        let row = self
+            .query(
+                "SELECT document,generation FROM ticket_ci_listeners WHERE id=?1 AND principal=?2",
+                &[json!(id), json!(self.req.principal)],
+            )?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        if row["generation"] != generation {
+            return Err(conflict());
+        }
+        serde_json::from_value(document(&row)?).map_err(|_| Failure::internal())
+    }
+
+    fn next_ci_assignment(
+        &self,
+        listener: &Enrollment,
+        issued_at: i64,
+    ) -> Result<Option<(Value, Assignment)>, Failure> {
+        let candidate = self.query(
+            &format!("SELECT q.request_id,q.task_id,q.document,d.operation_id,d.check_id,
+                    coalesce(r.attempt,0)+1 AS attempt,a.run_id AS previous_run,s.generation AS previous_generation,
+                    b.value AS binding,json_extract(p.document,'$.execution') AS execution
+                FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)
+                JOIN ticket_ci_plans p ON p.digest=q.plan_digest
+                JOIN nodes n ON n.id=q.task_id AND n.task_open=1
+                LEFT JOIN task_work_state w ON w.task_id=n.id
+                JOIN json_each(?1) b ON json_extract(b.value,'$.check')=d.check_id
+                    AND json_extract(b.value,'$.policy_sha256')=json_extract(q.document,'$.policy_sha256')
+                    AND json_extract(b.value,'$.image')=json_extract(p.document,'$.execution.image')
+                    AND json_extract(b.value,'$.platform')=json_extract(p.document,'$.execution.devcontainer.platform')
+                {LATEST_RUN}
+                WHERE q.revision=coalesce(w.effective_revision,n.version)
+                    AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
+                        WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)
+                    AND coalesce(r.attempt,0)<?2
+                    AND (receipt.run_id IS NULL OR receipt.verified_outcome IN ('timeout','infrastructure_error'))
+                    AND coalesce(json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer'),?7)=?7
+                    AND (r.run_id IS NULL OR s.state IN ('timeout','infrastructure_error')
+                         OR receipt.verified_outcome IN ('timeout','infrastructure_error')
+                         OR (s.state IN ('leased','running') AND a.expires_at<=?3))
+                    AND (SELECT count(*) FROM ticket_ci_assignments active WHERE active.expires_at>?3
+                        AND active.listener_id=?4
+                        AND NOT EXISTS (SELECT 1 FROM ticket_ci_run_transitions t
+                            WHERE t.run_id=active.run_id AND t.state IN ('timeout','infrastructure_error'))
+                        AND NOT EXISTS (SELECT 1 FROM ticket_ci_receipts c WHERE c.run_id=active.run_id))<?5
+                    AND (SELECT count(*) FROM ticket_ci_assignments active WHERE active.expires_at>?3
+                        AND NOT EXISTS (SELECT 1 FROM ticket_ci_run_transitions t
+                            WHERE t.run_id=active.run_id AND t.state IN ('timeout','infrastructure_error'))
+                        AND NOT EXISTS (SELECT 1 FROM ticket_ci_receipts c WHERE c.run_id=active.run_id))<?6
+                ORDER BY q.sequence,d.ordinal,b.key LIMIT 1"),
+            &[json!(serde_json::to_string(&listener.bindings).map_err(|_| Failure::internal())?),
+                json!(MAX_ATTEMPTS), json!(self.now_micros / 1000), json!(listener.id),
+                json!(listener.capacity), json!(PROJECT_CAPACITY), json!(listener.npub)],
+        )?.pop();
+
+        let Some(candidate) = candidate else {
+            return Ok(None);
+        };
+        let sequence = self.query(
+            "SELECT coalesce(max(sequence),0)+1 AS next FROM ticket_ci_assignments WHERE listener_id=?1 AND generation=?2",
+            &[json!(listener.id), json!(listener.generation)],
+        )?.pop().and_then(|row| row["next"].as_i64()).ok_or_else(Failure::internal)?;
+        let assignment = Assignment {
+            listener: listener.id.clone(),
+            actor: listener.npub.clone(),
+            audience: listener.audience.clone(),
+            generation: listener.generation,
+            sequence,
+            run: digest(&format!(
+                "ci-run:{}:{}",
+                candidate["operation_id"], candidate["attempt"]
+            )),
+            binding: serde_json::from_str(
+                candidate["binding"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?,
+            )
+            .map_err(|_| Failure::internal())?,
+            request_sha256: digest(
+                candidate["document"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?,
+            ),
+            issued_at,
+            expires_at: issued_at + listener.lease_seconds * 1000,
+        };
+        Ok(Some((candidate, assignment)))
+    }
+
+    fn ready_ci_listener(&self) -> Result<Value, Failure> {
+        let input: Ready = self.parse()?;
+        let listener = self.ci_listener(&input.listener, input.generation)?;
+        self.consume_event()?;
+        self.query(
+            "UPDATE ticket_ci_listeners SET last_poll_at=?2 WHERE id=?1",
+            &[json!(listener.id), json!(self.now_micros / 1000)],
+        )?;
+        let Some((candidate, assignment)) =
+            self.next_ci_assignment(&listener, self.now_micros / 1000)?
+        else {
+            return Ok(
+                json!({"assignment": null, "reason": "no compatible ready work or capacity"}),
+            );
+        };
+        Ok(
+            json!({"assignment": assignment, "request": document(&candidate)?,
+            "operation_id": candidate["operation_id"], "attempt": candidate["attempt"],
+            "execution": serde_json::from_str::<Value>(candidate["execution"].as_str().ok_or_else(Failure::internal)?)
+                .map_err(|_| Failure::internal())?}),
+        )
+    }
+
+    fn claim_ci_listener(&self) -> Result<Value, Failure> {
+        let input: Claim = self.parse()?;
+        let assignment = &input.assignment;
+        let listener = self.ci_listener(&assignment.listener, assignment.generation)?;
+        let now = self.now_micros / 1000;
+        if assignment.issued_at < now - LEASE_MS
+            || assignment.issued_at > now
+            || assignment.expires_at != assignment.issued_at + listener.lease_seconds * 1000
+            || assignment.expires_at <= now
+        {
+            return Err(conflict());
+        }
+        assignment.verify(&input.issuer, &listener.issuer_principal)?;
+        assignment.verify(&input.listener, &listener.principal)?;
+        let signed_record = json!({"signed": input,
+            "issuer_npub": listener.issuer_npub, "listener_npub": listener.npub,
+            "issuer_principal": listener.issuer_principal, "listener_principal": listener.principal});
+        if let Some(row) = self
+            .query(
+                "SELECT a.document,q.task_id,q.request_id,
+                    EXISTS (SELECT 1 FROM ticket_ci_receipts WHERE run_id=a.run_id) AS has_receipt
+                FROM ticket_ci_assignments a
+             JOIN ticket_ci_runs r USING(run_id) JOIN ticket_ci_requests q USING(request_id)
+             WHERE a.run_id=?1",
+                &[json!(assignment.run)],
+            )?
+            .pop()
+        {
+            self.require_current_ci(
+                row["task_id"].as_str().ok_or_else(Failure::internal)?,
+                row["request_id"].as_str().ok_or_else(Failure::internal)?,
+            )?;
+            let run = self.ci_attempt(
+                row["request_id"].as_str().ok_or_else(Failure::internal)?,
+                &assignment.run,
+                None,
+            )?;
+            let stored = document(&row)?;
+            if !signed_record
+                .as_object()
+                .ok_or_else(Failure::internal)?
+                .iter()
+                .all(|(key, value)| stored[key] == *value)
+                || row["has_receipt"] == 1
+                || run.is_none_or(|run| super::terminal(&run["state"]))
+            {
+                return Err(conflict());
+            }
+            return Ok(json!({"assignment": assignment}));
+        }
+        let (candidate, expected) = self
+            .next_ci_assignment(&listener, assignment.issued_at)?
+            .ok_or_else(conflict)?;
+        if expected != *assignment {
+            return Err(conflict());
+        }
+        let execution: Value = serde_json::from_str(
+            candidate["execution"]
+                .as_str()
+                .ok_or_else(Failure::internal)?,
+        )
+        .map_err(|_| Failure::internal())?;
+        let mut record = signed_record;
+        record["devcontainer"] = execution["devcontainer"].clone();
+        record["error_tail_limit"] = execution["error_tail_limit"].clone();
+        let record = canonical_json(&record)?;
+        self.consume_event()?;
+        if let Some(run) = candidate["previous_run"].as_str() {
+            let generation = candidate["previous_generation"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?;
+            // Explicit failures have already terminated the old attempt.
+            self.query(
+                "INSERT INTO ticket_ci_run_transitions(run_id,step,state,generation,recorded_at)
+                 SELECT run_id,step+1,'timeout',?2,?3 FROM ticket_ci_run_transitions
+                 WHERE run_id=?1 AND step=(SELECT max(step) FROM ticket_ci_run_transitions WHERE run_id=?1)
+                     AND state IN ('leased','running')
+                     AND NOT EXISTS (SELECT 1 FROM ticket_ci_receipts WHERE run_id=?1)",
+                &[json!(run), json!(generation), json!(self.now_micros)],
+            )?;
+        }
+        self.query(
+            "INSERT INTO ticket_ci_runs(run_id,request_id,check_id,attempt) VALUES (?1,?2,?3,?4)",
+            &[
+                json!(assignment.run),
+                candidate["request_id"].clone(),
+                candidate["check_id"].clone(),
+                candidate["attempt"].clone(),
+            ],
+        )?;
+        self.append_ci_transition(&assignment.run, "queued", 0)?;
+        self.append_ci_transition(&assignment.run, "leased", assignment.generation)?;
+        self.query(
+            "INSERT INTO ticket_ci_assignments(run_id,listener_id,generation,sequence,expires_at,archive_retention_seconds,document)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)",
+            &[json!(assignment.run), json!(assignment.listener), json!(assignment.generation), json!(assignment.sequence),
+                json!(assignment.expires_at), json!(listener.archive_retention_seconds), json!(record)],
+        )?;
+        Ok(json!({"assignment": assignment}))
+    }
+
+    fn update_ci_listener(&self) -> Result<Value, Failure> {
+        let update: Update = self.parse()?;
+        if !hex(&update.run_id, 64)
+            || !(1..=i64::from(i32::MAX)).contains(&update.generation)
+            || matches!(update.state, RunState::Leased)
+        {
+            return Err(Failure::bad_request("invalid CI listener update"));
+        }
+        let assignment = self.query(
+            "SELECT a.generation,a.expires_at,l.generation AS current_generation,q.task_id,q.request_id
+             FROM ticket_ci_assignments a JOIN ticket_ci_listeners l ON l.id=a.listener_id
+             JOIN ticket_ci_runs r USING(run_id) JOIN ticket_ci_requests q USING(request_id)
+             WHERE a.run_id=?1 AND l.principal=?2",
+            &[json!(update.run_id), json!(self.req.principal)],
+        )?.pop().ok_or_else(Failure::forbidden)?;
+        if assignment["generation"] != update.generation
+            || assignment["current_generation"] != update.generation
+            || assignment["expires_at"]
+                .as_i64()
+                .ok_or_else(Failure::internal)?
+                <= self.now_micros / 1000
+        {
+            return Err(conflict());
+        }
+        let task = assignment["task_id"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let request = assignment["request_id"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        self.require_current_ci(task, request)?;
+        self.record_ci_transition(
+            task,
+            request,
+            &update.run_id,
+            Transition {
+                generation: update.generation,
+                state: update.state,
+            },
+        )
+    }
+
+    pub(super) fn ci_dispatch_status(&self, task: &str, request: &str) -> Result<Value, Failure> {
+        self.ci_request(task, request)?;
+        let current = self.query(
+            "SELECT 1 FROM ticket_ci_requests q JOIN nodes n ON n.id=q.task_id
+             LEFT JOIN task_work_state w ON w.task_id=n.id
+             WHERE q.request_id=?1 AND n.task_open=1 AND q.revision=coalesce(w.effective_revision,n.version)
+                AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
+                    WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)",
+            &[json!(request)],
+        )?.len() == 1;
+        let checks = self.query(
+            &format!(
+                "SELECT d.check_id,d.operation_id,d.required,r.run_id,r.attempt,
+                CASE WHEN receipt.verified_outcome IS NOT NULL THEN receipt.verified_outcome
+                    WHEN a.expires_at<=?2 AND s.state IN ('leased','running') THEN 'expired'
+                    ELSE coalesce(s.state,'queued') END AS state
+                FROM ticket_ci_dispatch d {LATEST_RUN} WHERE d.request_id=?1 ORDER BY d.ordinal"
+            ),
+            &[json!(request), json!(self.now_micros / 1000)],
+        )?;
+        let all_compatible = self.query(
+            "SELECT 1 FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)
+             JOIN ticket_ci_plans p ON p.digest=q.plan_digest
+             WHERE d.request_id=?1 AND d.required=1 AND NOT EXISTS (
+                 SELECT 1 FROM ticket_ci_listeners l, json_each(l.document,'$.bindings') b
+                 WHERE l.last_poll_at>?2 AND json_extract(b.value,'$.check')=d.check_id
+                   AND json_extract(b.value,'$.policy_sha256')=json_extract(q.document,'$.policy_sha256')
+                   AND json_extract(b.value,'$.image')=json_extract(p.document,'$.execution.image')
+                   AND json_extract(b.value,'$.platform')=json_extract(p.document,'$.execution.devcontainer.platform')
+                   AND coalesce(json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer'),
+                       json_extract(l.document,'$.npub'))=json_extract(l.document,'$.npub')
+             ) LIMIT 1",
+            &[json!(request), json!(self.now_micros / 1000 - LISTENER_FRESHNESS_MS)],
+        )?.is_empty();
+        let (state, reason) = if !current {
+            (
+                "superseded",
+                "request no longer matches the current open ticket",
+            )
+        } else if checks
+            .iter()
+            .filter(|check| check["required"] == 1)
+            .all(|check| check["state"] == "passed")
+        {
+            ("passed", "every required check has a verified pass")
+        } else if !all_compatible {
+            (
+                "waiting_for_listener",
+                "check that an enrolled listener is polling for the required check, policy and execution profile",
+            )
+        } else {
+            ("blocked", "current required checks need verified results")
+        };
+        Ok(json!({"state":state,"reason":reason,"checks": checks}))
+    }
+}
