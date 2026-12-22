@@ -1465,7 +1465,9 @@ tx:history tx:includes tx:ticketArchiveDescriptionChange .
 
 tx:ticketArchiveDescriptionChange a tx:PullRequest ;
     rdfs:label "feat(archive): preserve searchable summaries when archiving ticket descriptions" ;
-    tx:number 633 ; tx:state "open" ;
+    tx:number 633 ; tx:state "merged" ;
+    tx:mergeCommit commit:a155331ba510f28817d072cf297ac85c17f44367 ;
+    tx:mergedAt "2026-12-22T01:09:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/633> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveEligibilityChange ;
