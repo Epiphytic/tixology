@@ -150,6 +150,61 @@ synthetic socket-pair fixture on SQLite and local workerd.
 
 For tasks with mandatory eligibility, the server also checks the trusted claim session before listing the claim's catalog, authorizing a prefetch or delivery, and releasing a cached bundle. Configure any model or host replacement as a new trusted session and revoke the prior session when it stops meeting the task's requirements. Policy changes can also invalidate existing evidence. The worker may see `WORKER_INELIGIBLE` with a generic message. Claim-selection flags such as `--ignore-worker-requirements` only skip optional preferences. Recovery requires a currently eligible session and a current claim. Credentials already passed to a running consumer remain subject to provider revocation and expiry.
 
+## Delegate a short-lived credential
+
+Use a delegated recipe only when the provider permits delegated credentials.
+Keep the retained credential in the operating-system credential store under
+the helper's account. Use a separate private recipe outside the workspace.
+Set `r:scopedRecipient "true"`. Set `r:command` to the complete helper
+argument list. Do not enable prefetch or use a separate revoke command.
+
+Add an `r:delegation` JSON literal with these fields.
+
+| Field | Value |
+| --- | --- |
+| `consent` | Set to `true` after the operator approves this provider and account. |
+| `provider`, `account` | Local identifiers for the provider and account. |
+| `allowlist`, `allowlist_sha256` | Canonical path and SHA-256 of the private allowlist. Use `{"version":1,"providers":["example"]}` for the synthetic provider `example`. |
+| `state_directory` | Canonical path of an owner-only directory outside the workspace. Use the same directory for all supervisors of this provider and account. |
+| `argv_sha256` | SHA-256 of the full argument array as compact UTF-8 JSON. |
+| `sha256` | SHA-256 of the root-owned helper executable. |
+
+Use the native supervisor and private recipient protocol. The supervisor
+starts the pinned helper with a clean environment. It sets
+`TIX_SECRET_ACTION`, `TIX_SECRET_OPERATION_ID`, `TIX_SECRET_PROVIDER` and
+`TIX_SECRET_ACCOUNT`. For `issue`, it also sets `TIX_SECRET_EXPIRES_BY` to
+a Unix timestamp. The helper uses the operation ID to identify the release
+during revocation.
+
+For `issue`, the helper must complete any replacement of the retained
+credential in the operating-system credential store before it returns.
+Return one JSON object with `value` and `expires_at`. Return only the
+short-lived credential. Its expiry must be no later than
+`TIX_SECRET_EXPIRES_BY`. The supervisor checks that more than two seconds
+remain on the credential. The private recipient releases the value once to
+the pinned consumer. For `revoke`, the helper must revoke that operation's
+credential before it exits successfully.
+
+The supervisor records operation metadata in the state directory before it
+calls the helper for issuance or revocation. It keeps the operation ID in a private `.revoke` record
+until the helper confirms revocation or the supervisor verifies that issuance did not start. If a revocation cannot start, the
+running supervisor retains it for the next sweep. If the helper starts and
+the result is uncertain, the operation stays pending.
+
+On a normal stop, the supervisor attempts to revoke each issued credential.
+It retries revocations that could not start for up to 40 seconds during
+shutdown. The last helper can run for another 30 seconds. The supervisor
+keeps records for unresolved revocations.
+An active supervisor holds an owner lock for its records. A stopped
+supervisor's unresolved records prevent another supervisor from starting.
+
+Stop the supervisors for the account before reconciliation. Revoke every
+operation ID in the account's `.revoke` records. Resolve any pending
+operation in the provider and in the credential store. Remove the
+`.revoke` records and any pending account record after the custodian
+verifies the account state. Keep the account lock file in the state
+directory. The first line of each `.revoke` record contains the operation ID.
+
 ## Supervise a provider
 
 Use a separate manager identity for the provider. Designate that manager

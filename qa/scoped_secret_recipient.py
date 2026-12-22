@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+import fcntl
 import hashlib
 import json
 import os
@@ -39,7 +40,7 @@ def finish(child):
         return child.communicate(timeout=5)
 
 
-def exercise(origin, signer, cli, broker, root):
+def exercise(origin, signer, cli, broker, root, *, delegated=False):
     project = "scoped-recipient"
     worker = public(signer, 3)
     manager = public(signer, 2)
@@ -114,17 +115,42 @@ def exercise(origin, signer, cli, broker, root):
     checkout = []
     fixture_inputs = set()
     for name in names:
-        source = private(settings / f"{name}.json", json.dumps({"bundle": {"value": values[name]}}))
-        fixture_inputs.add(source)
-        recipe_text.append(f'<urn:fixture:{name}> r:reference "{name}" ; r:version "v1" ; '
+        version = "delegated-v1" if delegated and name == "publish" else "v1"
+        if delegated and name == "publish":
+            allowlist = private(settings / "delegated-providers.json",
+                                json.dumps({"version": 1, "providers": ["synthetic"]}))
+            state_directory = settings / "delegated-state"
+            state_directory.mkdir(mode=0o700)
+            helper = Path("/usr/bin/printf").resolve(strict=True)
+            access = json.dumps({"value": values[name], "expires_at": int(time.time()) + 40},
+                                separators=(",", ":"))
+            command = json.dumps([str(helper), "%s", access], separators=(",", ":"))
+            delegation = json.dumps({
+                "consent": True, "provider": "synthetic", "account": "fixture",
+                "allowlist": str(allowlist),
+                "allowlist_sha256": hashlib.sha256(allowlist.read_bytes()).hexdigest(),
+                "state_directory": str(state_directory),
+                "argv_sha256": hashlib.sha256(command.encode()).hexdigest(),
+                "sha256": hashlib.sha256(helper.read_bytes()).hexdigest(),
+            }, separators=(",", ":"))
+            # Turtle decodes its own escape layer before the recipe parses JSON.
+            quoted = command.replace("\\", "\\\\")
+            provider = f"r:command '{quoted}' ; r:delegation '{delegation}'"
+        else:
+            source = private(settings / f"{name}.json", json.dumps({"bundle": {"value": values[name]}}))
+            fixture_inputs.add(source)
+            provider = f'r:file "{source}"'
+        recipe_text.append(f'<urn:fixture:{name}> r:reference "{name}" ; r:version "{version}" ; '
                            f'r:recipient "{worker}" ; r:recipient "{trusted}" ; r:scopedRecipient "true" ; '
-                           f'r:preemptive "{str(name == "build").lower()}" ; r:file "{source}" .')
+                           f'r:preemptive "{str(name == "build").lower()}" ; {provider} .')
         scope = {"scope_kind": "project", "scope_path": "", "reference": name}
         send("POST", "/secrets/designate", scope | {"manager": manager, "max_ttl": 60,
                                                    "purpose": name, "recipients": [worker, trusted]})
         checkout.append(scope | {"ttl": 60})
     recipes = private(settings / "recipes.ttl", "\n".join(recipe_text))
     checkouts = private(settings / "checkout.json", json.dumps(checkout))
+    if delegated:
+        fixture_inputs.add(recipes)
     env = {"HOME": str(workspace), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(root / "manager-state"),
            "XDG_CONFIG_HOME": str(root / "worker-config"), "PYTHONDONTWRITEBYTECODE": "1",
            "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_PROJECT": project, "TIXOLOGY_PROFILE": "fixture", "TIX_TEST_LEASE_STORE": str(root / "lease-store"),
@@ -182,17 +208,29 @@ def exercise(origin, signer, cli, broker, root):
         logs.append(check.stdout + check.stderr)
         return json.loads(check.stdout)["status"]
 
+    def wait_ready(provider):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline and provider.poll() is None:
+            if gate() == "ready":
+                return
+            time.sleep(0.1)
+        raise AssertionError(("scoped provider never acquired checkout", provider.poll()))
+
     assert gate() != "ready"
     with ExitStack() as stack:
         provider = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
         stack.callback(lambda: logs.extend(finish(provider)))
-        deadline = time.monotonic() + 12
-        while time.monotonic() < deadline and provider.poll() is None:
-            if gate() == "ready":
-                break
-            time.sleep(0.1)
-        else:
-            raise AssertionError(("scoped provider never acquired checkout", provider.poll()))
+        wait_ready(provider)
+        if delegated:
+            account = hashlib.sha256(b"synthetic\nfixture").hexdigest()
+            marker = private(state_directory / f"{account}-fixture.revoke", "synthetic-operation")
+            try:
+                duplicate = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
+                out, err = duplicate.communicate(timeout=5)
+                assert duplicate.returncode == 0, err
+                assert json.loads(out)["status"] == "reused"
+            finally:
+                marker.unlink()
         left, right = socket.socketpair()
         stack.enter_context(left)
         with right:
@@ -212,6 +250,22 @@ def exercise(origin, signer, cli, broker, root):
                                         "document": {"execution_requirements": constrained}}, expect=201)
                 transcript = run("consume", probe, left)
                 assert "Codex sandbox confirmed" in transcript
+            elif delegated and name == "publish":
+                def stop_provider():
+                    assert list(state_directory.glob("*.revoke")), "no outstanding issued credential"
+                    with (state_directory / f"{account}.lock").open("r+") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        provider.terminate()
+                        deadline = time.monotonic() + 3
+                        while gate() == "ready" and time.monotonic() < deadline:
+                            time.sleep(0.05)
+                        assert gate() != "ready", "draining supervisor still reports readiness"
+                        assert provider.poll() is None, "draining supervisor exited before lock release"
+                    logs.extend(finish(provider))
+                    assert not list(state_directory.glob("*.revoke")), "stopped supervisor left issued credentials"
+                run("delegated", name, left, on_ready=stop_provider)
+                provider = child("secrets", "supervise", "--checkouts", checkouts, "--recipes", recipes)
+                wait_ready(provider)
             else:
                 run("consume", name, left)
             assert paths[name].read_text() == values[name]
@@ -254,6 +308,12 @@ def exercise(origin, signer, cli, broker, root):
         assert gate() != "ready"
         run("denied", "publish", left)
         assert time.monotonic() - claim_start < 115, "provider denial test approached lease expiry"
+    if delegated and not env.get("TIX_QA_CODEX"):
+        outcomes = {entry["request_id"] for item in logs for line in item.splitlines()
+                    if line.startswith("{") and '"outcome":"encrypted"' in line
+                    and '"recipe_version":"delegated-v1"' in line
+                    for entry in [json.loads(line)]}
+        assert len(outcomes) == 2, "two delegated consumes did not issue distinct credentials"
     for value in values.values():
         assert all(value not in item for item in logs), "canary appeared in output"
         for path in root.rglob("*"):
@@ -280,7 +340,7 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
             if phase == "plain":
                 assert session.receipt is None
                 return
-            assert phase in {"consume", "death", "expiry", "takeover", "revoke"}, "unauthorized worker acquired a recipient"
+            assert phase in {"consume", "delegated", "death", "expiry", "takeover", "revoke"}, "unauthorized worker acquired a recipient"
             assert session.receipt is not None
             path = session.receipt["path"]
             env = {**os.environ, managed_secrets.SOCKET: path,
@@ -309,7 +369,17 @@ def driver(phase, cli, ticket, generation, revision, policy, fd):
             else:
                 invoke("consume", "publish" if reference == "build" else "build", code=1)
                 invoke("exec", reference, "--", "/usr/bin/false", code=2)
+                if phase == "delegated":
+                    account = hashlib.sha256(b"synthetic\nfixture").hexdigest()
+                    lock_path = Path(policy).parent / "delegated-state" / f"{account}.lock"
+                    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+                    with os.fdopen(descriptor, "r+") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        invoke("consume", reference, code=1)
                 invoke("consume", reference)
+                if phase == "delegated":
+                    invoke("consume", reference)
+                    print("custody-ready", flush=True)
         assert not Path(path).exists()
     except ValueError:
         if phase != "denied":
@@ -323,6 +393,7 @@ def main():
     parser.add_argument("--host", choices=("native", "workerd"), required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--broker-test", type=Path, required=True)
+    parser.add_argument("--delegated", action="store_true", help="use one synthetic delegated provider")
     args = parser.parse_args()
     cli = args.cli.resolve(strict=True)
     broker = args.broker_test.resolve(strict=True)
@@ -330,7 +401,7 @@ def main():
         root = Path(state).resolve()
         host = native if args.host == "native" else suite_worker()
         with host(root / "host") as origin:
-            exercise(origin, build_signer(), cli, broker, root)
+            exercise(origin, build_signer(), cli, broker, root, delegated=args.delegated)
 
 
 if __name__ == "__main__":

@@ -22,8 +22,8 @@ const MAX_ARGS: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Consumer {
-    argv: Vec<String>,
+pub(in crate::secrets_runtime) struct Consumer {
+    pub(in crate::secrets_runtime) argv: Vec<String>,
     sha256: String,
     timeout_seconds: u32,
     #[serde(default)]
@@ -57,7 +57,7 @@ impl Policy {
 }
 
 impl Consumer {
-    pub(super) fn verify(&self) -> Output<()> {
+    pub(in crate::secrets_runtime) fn verify(&self) -> Output<()> {
         let invalid = || failure("unsupported scoped secret consumer");
         if !(1..=MAX_ARGS).contains(&self.argv.len())
             || !hex_digest(&self.sha256)
@@ -140,7 +140,7 @@ impl Consumer {
     }
 }
 
-fn exited(pid: libc::pid_t) -> io::Result<bool> {
+pub(in crate::secrets_runtime) fn exited(pid: libc::pid_t) -> io::Result<bool> {
     loop {
         // SAFETY: WNOWAIT leaves the owned child unreaped and fills this live output.
         let mut status: libc::siginfo_t = unsafe { std::mem::zeroed() };
@@ -163,7 +163,7 @@ fn exited(pid: libc::pid_t) -> io::Result<bool> {
     }
 }
 
-fn terminate(child: &Child) {
+pub(in crate::secrets_runtime) fn terminate(child: &Child) {
     let pid = child.id() as libc::pid_t;
     if exited(pid).is_ok() {
         // SAFETY: The pinned, still waitable original child owns the group it created.
@@ -171,13 +171,13 @@ fn terminate(child: &Child) {
     }
 }
 
-fn secure_artifact(path: &Path, executable: bool) -> Output<File> {
+pub(in crate::secrets_runtime) fn secure_artifact(path: &Path, executable: bool) -> Output<File> {
     let invalid = || failure("secret consumer policy or executable has an unsafe path");
     if !path.is_absolute() || path.canonicalize().map_err(|_| invalid())? != path {
         return Err(invalid());
     }
     let cwd = env::current_dir().map_err(|_| invalid())?;
-    if path.starts_with(&cwd) {
+    if cwd != Path::new("/") && path.starts_with(&cwd) {
         return Err(invalid());
     }
     // SAFETY: geteuid has no preconditions or side effects.
@@ -228,6 +228,25 @@ mod tests {
             timeout_seconds: 1,
             prefetch: false,
         }
+    }
+
+    #[test]
+    fn manager_can_pin_an_executable_from_filesystem_root() {
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        if env::var_os("TIX_TEST_CONSUMER_ROOT_CHILD").is_some() {
+            assert_eq!(env::current_dir().unwrap(), Path::new("/"));
+            consumer(Path::new("/usr/bin/true"), &[]).verify().unwrap();
+            return;
+        }
+        let status = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "secrets_runtime::managed::consumer::tests::manager_can_pin_an_executable_from_filesystem_root"])
+            .env("TIX_TEST_CONSUMER_ROOT_CHILD", "1")
+            .current_dir("/")
+            .status().unwrap();
+        assert!(status.success());
     }
 
     #[test]

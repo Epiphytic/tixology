@@ -4715,3 +4715,21 @@ tx:phaseRelease1492 a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51044979081>,
         <https://github.com/Epiphytic/tixology/blob/6ef20b347e2db67f7f0fcd187cee309518dfe40e/releases/v1.49.2.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.1...9cf6a52996024b5c88b25a5b3e16551dbdda2267> .
+
+tx:history tx:includes tx:delegatedCredentialHelperChange .
+
+tx:delegatedCredentialHelperChange a tx:PullRequest ;
+    tx:number 676 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/676> ;
+    rdfs:label "feat(secrets): supervise claim-scoped delegated helpers" ;
+    tx:workItem "AUTH-03" ;
+    tx:affects tx:secretDelivery, tx:managedSecretRecipients, tx:delegatedCredentialHelper, tx:repositoryOntologies ;
+    rdfs:comment "Keep retained credentials under helper control. Journal operation metadata before invocation and require reconciliation after interrupted rotation. Limit delivery to short-lived values through the private recipient protocol. Persist revocation markers before issuance. Use owner locks to distinguish active peers from abandoned operations. Report prelaunch contention as unavailable so a new request can retry. Withdraw readiness before shutdown cleanup. Allow 40 seconds to start revocations and give each launched helper its full 30-second timeout. Require reconciliation of abandoned records before restarting. Record the merge of PR 675. Consolidate comments to free 80 specification statements while preserving every paragraph and link." ;
+    tx:verification "Sixteen manager tests passed. Signed synthetic SQLite and local workerd exercises passed with the account lock held across SIGTERM. The subsequent fixture also checks a failed consume under contention followed by retry. Before the owner lock changes, 31 secrets_runtime tests passed and two consumes took 1.706 seconds on SQLite and 0.665 seconds on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/676>,
+        <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/crates/cli/src/secrets_runtime/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/docs/scoped-secrets.md>,
+        <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/crates/cli/src/secrets_runtime/delegated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/crates/cli/src/secrets_runtime/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/crates/cli/src/secrets_runtime/worker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6f71f23d86ae31597b642126dc12c735782ea0d3/qa/scoped_secret_recipient.py> .

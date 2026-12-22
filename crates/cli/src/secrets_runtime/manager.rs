@@ -1,5 +1,6 @@
 use super::{
     bundle::{Bundle, Envelope, MAX_SECRET, seal},
+    managed::consumer::{exited, secure_artifact, terminate},
     supervision::{self, Supervision},
     *,
 };
@@ -20,9 +21,14 @@ use std::{
     time::Instant,
 };
 
+#[path = "delegated.rs"]
+mod delegated;
+use delegated::Revocation;
+
 const NS: &str = "urn:tixology:secret-recipe:";
 const MAX_ISSUANCES: usize = 1024;
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(30);
+const SHUTDOWN_REVOCATION_TIMEOUT: Duration = Duration::from_secs(40);
 
 struct Recipe {
     version: String,
@@ -38,6 +44,7 @@ enum Provider {
     Command(Vec<String>),
     File(PathBuf),
     Ciphertext(String),
+    Delegated(delegated::Helper),
 }
 
 #[derive(Deserialize)]
@@ -115,7 +122,7 @@ fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
         let command = one(&mut fields, "command")?;
         let file = one(&mut fields, "file")?;
         let literal = one(&mut fields, "encryptedLiteral")?;
-        let provider = match (command, file, literal) {
+        let mut provider = match (command, file, literal) {
             (Some(command), None, None) => Provider::Command(invocation(&command)?),
             (None, Some(file), None) if Path::new(&file).is_absolute() => {
                 Provider::File(file.into())
@@ -131,6 +138,15 @@ fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
         let idempotent = flag(&mut fields, "idempotent")?;
         let preemptive = flag(&mut fields, "preemptive")?;
         let scoped_recipient = flag(&mut fields, "scopedRecipient")?;
+        if let Some(config) = one(&mut fields, "delegation")? {
+            let Provider::Command(args) = provider else {
+                return Err(invalid_recipe());
+            };
+            if !scoped_recipient || preemptive || idempotent || revoke.is_some() {
+                return Err(invalid_recipe());
+            }
+            provider = Provider::Delegated(delegated::Helper::configured(args, &config)?);
+        }
         if !fields.is_empty()
             || recipients.is_empty()
             || recipes
@@ -150,6 +166,12 @@ fn recipes(path: &Path) -> Output<(BTreeMap<String, Recipe>, [u8; 32])> {
         {
             return Err(invalid_recipe());
         }
+    }
+    if recipes
+        .values()
+        .any(|recipe| matches!(recipe.provider, Provider::Delegated(_)))
+    {
+        secure_artifact(path, false).map_err(|_| invalid_recipe())?;
     }
     Ok((recipes, Sha256::digest(bytes.as_slice()).into()))
 }
@@ -208,37 +230,74 @@ fn command(invocation: &[String], operation: &str) -> Command {
     command
 }
 
-fn wait(mut child: std::process::Child) -> io::Result<()> {
-    let deadline = Instant::now() + PROVIDER_TIMEOUT;
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return if status.success() {
-                Ok(())
-            } else {
-                Err(io::Error::other("secret provider failed"))
-            };
-        }
+fn provider_deadline(expires_at: Option<i64>) -> Instant {
+    let limit = expires_at.map_or(PROVIDER_TIMEOUT, |expiry| {
+        Duration::from_secs(expiry.saturating_sub(now().unwrap_or(i64::MAX)).max(0) as u64)
+    });
+    Instant::now() + PROVIDER_TIMEOUT.min(limit)
+}
+
+fn stop(child: &mut std::process::Child, isolated: bool) {
+    if isolated {
+        terminate(child);
+    } else {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+}
+
+fn wait_until(mut child: std::process::Child, deadline: Instant, isolated: bool) -> io::Result<()> {
+    let result = loop {
         if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::other("secret provider timed out"));
+            break Err(io::Error::other("secret provider timed out"));
+        }
+        if isolated {
+            match exited(child.id() as libc::pid_t) {
+                Ok(false) => (),
+                Ok(true) => {
+                    terminate(&child);
+                    break child.wait();
+                }
+                Err(error) => break Err(error),
+            }
+        } else {
+            match child.try_wait() {
+                Ok(None) => (),
+                Ok(Some(status)) => break Ok(status),
+                Err(error) => break Err(error),
+            }
         }
         thread::sleep(Duration::from_millis(10));
+    };
+    if result.is_err() {
+        stop(&mut child, isolated);
+    }
+    if result?.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("secret provider failed"))
     }
 }
 
-fn provider_output(invocation: &[String], operation: &str) -> io::Result<Zeroizing<Vec<u8>>> {
-    let mut child = command(invocation, operation).spawn()?;
+fn wait(child: std::process::Child) -> io::Result<()> {
+    wait_until(child, provider_deadline(None), false)
+}
+
+fn provider_output(
+    mut child: std::process::Child,
+    expires_at: Option<i64>,
+) -> io::Result<Zeroizing<Vec<u8>>> {
+    let isolated = expires_at.is_some();
+    let deadline = provider_deadline(expires_at);
     let mut stdout = child.stdout.take().expect("piped provider output");
     // SAFETY: stdout is an owned live pipe; changing its status flags requires no pointer.
     if unsafe { libc::fcntl(stdout.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(io::Error::last_os_error());
+        let error = io::Error::last_os_error();
+        stop(&mut child, isolated);
+        return Err(error);
     }
     let mut bytes = Zeroizing::new(Vec::with_capacity(MAX_SECRET));
     let mut block = Zeroizing::new([0_u8; 4096]);
-    let deadline = Instant::now() + PROVIDER_TIMEOUT;
     let result = loop {
         match stdout.read(block.as_mut()) {
             Ok(0) => break Ok(()),
@@ -261,11 +320,10 @@ fn provider_output(invocation: &[String], operation: &str) -> io::Result<Zeroizi
         }
     };
     if let Err(error) = result {
-        let _ = child.kill();
-        let _ = child.wait();
+        stop(&mut child, isolated);
         return Err(error);
     }
-    wait(child)?;
+    wait_until(child, deadline, isolated)?;
     Ok(bytes)
 }
 
@@ -294,8 +352,12 @@ impl Recipe {
                 )
             }
             Provider::Command(invocation) => {
-                provider_output(invocation, operation).map_err(|_| unavailable())?
+                let child = command(invocation, operation)
+                    .spawn()
+                    .map_err(|_| unavailable())?;
+                provider_output(child, None).map_err(|_| unavailable())?
             }
+            Provider::Delegated(_) => return Err(unavailable()),
         };
         let output: ProviderResult = serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
         if !output.bundle.valid()
@@ -309,9 +371,18 @@ impl Recipe {
         Ok(output)
     }
 
-    fn revoke(&self, handle: Option<&str>, operation: &str) {
+    fn revoke(&self, handle: Option<&str>, operation: &str) -> Revocation {
+        if let Provider::Delegated(helper) = &self.provider {
+            let result = handle.map_or(Revocation::Complete, |_| {
+                helper.revoke(operation, &self.version)
+            });
+            if result == Revocation::Uncertain {
+                audit("revoke_failed", operation, &self.version);
+            }
+            return result;
+        }
         let (Some(invocation), Some(handle)) = (&self.revoke, handle) else {
-            return;
+            return Revocation::Complete;
         };
         let result = (|| -> io::Result<()> {
             let mut child = command(invocation, operation)
@@ -329,6 +400,7 @@ impl Recipe {
         if result.is_err() {
             audit("revoke_failed", operation, &self.version);
         }
+        Revocation::Complete
     }
 }
 
@@ -403,8 +475,12 @@ fn issue(
         outcome(target, binding, &recipe.version, "denied");
         return Ok(None);
     }
-    target.check_manager(binding)?;
+    let deadline = target.check_manager(binding)?.min(binding.expires_at);
+    let delegated = matches!(recipe.provider, Provider::Delegated(_));
     if let Some(cached) = issued.get(&binding.request_id) {
+        if delegated {
+            return Ok(None);
+        }
         if cached.frame.binding() == binding && cached.expires_at > now()? {
             return Ok(Some(cached.frame.clone()));
         }
@@ -436,14 +512,28 @@ fn issue(
     let operation = hex::encode(Sha256::digest(
         serde_json::to_vec(&(binding, &recipe.version)).map_err(failure)?,
     ));
-    let Ok(mut result) = recipe.issue(target, &operation) else {
-        let status = if matches!(recipe.provider, Provider::Command(_)) {
-            "uncertain"
-        } else {
-            "unavailable"
-        };
-        outcome(target, binding, &recipe.version, status);
-        return Ok(None);
+    let result = match &recipe.provider {
+        Provider::Delegated(helper) => helper.issue(&operation, deadline).map_err(|error| {
+            if error == delegated::RunFailure::Uncertain {
+                "uncertain"
+            } else {
+                "unavailable"
+            }
+        }),
+        provider => recipe.issue(target, &operation).map_err(|_| {
+            if matches!(provider, Provider::Command(_)) {
+                "uncertain"
+            } else {
+                "unavailable"
+            }
+        }),
+    };
+    let mut result = match result {
+        Ok(result) => result,
+        Err(status) => {
+            outcome(target, binding, &recipe.version, status);
+            return Ok(None);
+        }
     };
     let encrypted = (|| -> Output<(SecretFrame, i64)> {
         if recipe.scoped_recipient && !matches!(result.bundle, Bundle::Value { .. }) {
@@ -457,6 +547,7 @@ fn issue(
             binding: binding.clone(),
             recipe_version: recipe.version.clone(),
             expires_at,
+            one_time: delegated,
             bundle: std::mem::replace(
                 &mut result.bundle,
                 Bundle::Value {
@@ -496,8 +587,17 @@ fn issue(
                     current.expires_at > time
                         && current.revoke_handle.as_deref().map(String::as_str) == Some(handle)
                 });
-                if !shared_live {
-                    recipe.revoke(Some(handle), &operation);
+                if !shared_live && recipe.revoke(Some(handle), &operation) == Revocation::Deferred {
+                    audit("revoke_deferred", &operation, &recipe.version);
+                    issued.insert(
+                        binding.request_id.clone(),
+                        Issued {
+                            frame: frame.clone(),
+                            expires_at: i64::MIN,
+                            revoke_handle: result.revoke_handle.take().map(Zeroizing::new),
+                            operation,
+                        },
+                    );
                 }
             }
             outcome(target, binding, &recipe.version, "unavailable");
@@ -549,12 +649,25 @@ fn prune(
             retired.insert(id.clone());
         }
     }
+    let mut deferred = Vec::new();
     for current in revocations(issued, &retired, time) {
-        if let Some(recipe) = recipes.get(&current.frame.binding().reference) {
-            recipe.revoke(
+        let binding = current.frame.binding();
+        if let Some(recipe) = recipes.get(&binding.reference)
+            && recipe.revoke(
                 current.revoke_handle.as_ref().map(|handle| handle.as_str()),
                 &current.operation,
-            );
+            ) == Revocation::Deferred
+        {
+            if current.expires_at != i64::MIN {
+                audit("revoke_deferred", &current.operation, &recipe.version);
+            }
+            deferred.push(binding.request_id.clone());
+        }
+    }
+    for id in deferred {
+        retired.remove(&id);
+        if let Some(current) = issued.get_mut(&id) {
+            current.expires_at = i64::MIN;
         }
     }
     for id in retired {
@@ -588,6 +701,14 @@ fn revocations<'a>(
 
 pub(super) fn serve(target: &Target<'_>, path: &Path) -> Output<()> {
     let (recipes, _) = recipes(path)?;
+    if recipes
+        .values()
+        .any(|recipe| matches!(recipe.provider, Provider::Delegated(_)))
+    {
+        return Err(input_error(
+            "delegated credentials require supervised scoped delivery",
+        ));
+    }
     let _guard = supervision::lock_legacy(target)?;
     serve_relay(target, &recipes, None)
 }
@@ -598,7 +719,7 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
         return supervision::print_status("not_required");
     }
     let path = path.ok_or_else(|| input_error("supply --recipes to serve configured checkouts"))?;
-    let (recipes, recipe_digest) = recipes(path)?;
+    let (mut recipes, recipe_digest) = recipes(path)?;
     let mut recipients = BTreeMap::new();
     let mut scoped = BTreeMap::new();
     for checkout in &checkouts {
@@ -611,8 +732,26 @@ pub(super) fn supervise(target: &Target<'_>, checkouts: &Path, path: Option<&Pat
         }
     }
     let _signals = crate::session::SignalHandler::install()?;
-    let Some(mut managed) =
-        Supervision::start(target, checkouts, recipe_digest, recipients, scoped)?
+    let check_reconciled = |recipients: &BTreeMap<String, BTreeSet<String>>| {
+        for reference in recipients.keys() {
+            if let Some(Recipe {
+                provider: Provider::Delegated(helper),
+                ..
+            }) = recipes.get_mut(reference)
+            {
+                helper.start_owner()?;
+            }
+        }
+        Ok(())
+    };
+    let Some(mut managed) = Supervision::start(
+        target,
+        checkouts,
+        recipe_digest,
+        recipients,
+        scoped,
+        check_reconciled,
+    )?
     else {
         return Ok(());
     };
@@ -627,6 +766,74 @@ fn serve_relay(
     mut managed: Option<&mut Supervision>,
 ) -> Output<()> {
     let mut issued = HashMap::new();
+    let result = relay_loop(target, recipes, managed.as_deref_mut(), &mut issued);
+    let disconnected = managed.map_or(Ok(()), Supervision::disconnected);
+    revoke_on_shutdown(
+        recipes,
+        &issued,
+        Instant::now() + SHUTDOWN_REVOCATION_TIMEOUT,
+    );
+    result.and(disconnected)
+}
+
+fn revoke_on_shutdown(
+    recipes: &BTreeMap<String, Recipe>,
+    issued: &HashMap<String, Issued>,
+    deadline: Instant,
+) {
+    let mut pending: Vec<_> = issued
+        .values()
+        .filter_map(|current| {
+            let recipe = recipes.get(&current.frame.binding().reference)?;
+            let Provider::Delegated(helper) = &recipe.provider else {
+                return None;
+            };
+            current.revoke_handle.as_ref()?;
+            Some((
+                helper,
+                &recipe.version,
+                &current.operation,
+                current.expires_at == i64::MIN,
+            ))
+        })
+        .collect();
+    while !pending.is_empty() && Instant::now() < deadline {
+        pending.retain_mut(|(helper, version, operation, logged)| {
+            if Instant::now() >= deadline {
+                return true;
+            }
+            match helper.revoke_until(operation, version, deadline) {
+                Revocation::Complete => false,
+                Revocation::Deferred => {
+                    if !*logged {
+                        audit("revoke_deferred", operation, version);
+                        *logged = true;
+                    }
+                    true
+                }
+                Revocation::Uncertain => {
+                    audit("revoke_failed", operation, version);
+                    false
+                }
+            }
+        });
+        if !pending.is_empty() {
+            thread::sleep(
+                Duration::from_millis(100).min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+    for (_, version, operation, _) in pending {
+        audit("revoke_shutdown_unresolved", operation, version);
+    }
+}
+
+fn relay_loop(
+    target: &Target<'_>,
+    recipes: &BTreeMap<String, Recipe>,
+    mut managed: Option<&mut Supervision>,
+    issued: &mut HashMap<String, Issued>,
+) -> Output<()> {
     let mut last_sweep = now()?;
     let mut retry_until = Instant::now() + Duration::from_secs(10);
     let mut announced = false;
@@ -670,7 +877,7 @@ fn serve_relay(
                 };
                 let current = now()?;
                 if current - last_sweep >= 5 {
-                    prune(target, recipes, &mut issued, current);
+                    prune(target, recipes, issued, current);
                     last_sweep = current;
                 }
                 match message {
@@ -691,7 +898,7 @@ fn serve_relay(
                         {
                             continue;
                         }
-                        if let Ok(Some(delivery)) = issue(target, *frame, recipes, &mut issued)
+                        if let Ok(Some(delivery)) = issue(target, *frame, recipes, issued)
                             && transmit(&mut socket, &delivery).is_err()
                         {
                             break;
@@ -712,7 +919,7 @@ fn serve_relay(
         }
         let current = now()?;
         if current - last_sweep >= 5 {
-            prune(target, recipes, &mut issued, current);
+            prune(target, recipes, issued, current);
             last_sweep = current;
         }
         thread::sleep(Duration::from_secs(1));
@@ -722,6 +929,59 @@ fn serve_relay(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delegated_recipe_requires_consent_pin_and_explicit_provider_allowlist() {
+        let private = tempfile::Builder::new()
+            .permissions(
+                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
+            )
+            .tempdir_in("/tmp")
+            .unwrap();
+        let root = private.path().canonicalize().unwrap();
+        let allowlist = root.join("allowed.json");
+        let providers = br#"{"version":1,"providers":["fixture"]}"#;
+        let write_private = |path: &Path, bytes: &[u8]| {
+            let mut file = OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .mode(0o600)
+                .open(path)
+                .unwrap();
+            file.write_all(bytes).unwrap();
+        };
+        write_private(&allowlist, providers);
+        let path = root.join("recipes.ttl");
+        let recipient = tixology_identity::public_key(&"02".repeat(32)).unwrap();
+        let program = "/usr/bin/true";
+        let argv = json!([program]);
+        let config = json!({
+            "consent":true, "provider":"fixture", "account":"sample",
+            "allowlist":allowlist, "allowlist_sha256":hex::encode(Sha256::digest(providers)),
+            "state_directory":root, "argv_sha256":hex::encode(Sha256::digest(argv.to_string())),
+            "sha256":hex::encode(Sha256::digest(std::fs::read(program).unwrap()))
+        });
+        let create = |value: &Value, scoped| {
+            let graph = format!(
+                "@prefix r: <urn:tixology:secret-recipe:> . <urn:fixture> r:reference \"fixture\" ; r:version \"v1\" ; r:recipient \"{recipient}\" ; r:command '{argv}' ; r:scopedRecipient \"{scoped}\" ; r:delegation '{value}' ."
+            );
+            write_private(&path, graph.as_bytes());
+            recipes(&path)
+        };
+        let _ = create(&config, true).unwrap();
+        assert!(create(&config, false).is_err());
+        for (key, value) in [
+            ("consent", json!(false)),
+            ("provider", json!("not-allowed")),
+            ("argv_sha256", json!("0".repeat(64))),
+            ("allowlist_sha256", json!("0".repeat(64))),
+        ] {
+            let mut invalid = config.clone();
+            invalid[key] = value;
+            assert!(create(&invalid, true).is_err());
+        }
+    }
 
     #[test]
     fn failed_issuance_revokes_only_an_unshared_provider_handle() {

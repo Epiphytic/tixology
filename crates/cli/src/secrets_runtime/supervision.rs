@@ -285,6 +285,7 @@ impl Supervision {
         recipe_digest: [u8; 32],
         recipients: BTreeMap<String, BTreeSet<String>>,
         scoped: BTreeMap<String, bool>,
+        check_reconciled: impl FnOnce(&BTreeMap<String, BTreeSet<String>>) -> Output<()>,
     ) -> Output<Option<Self>> {
         let config = serde_json::to_vec(&(recipe_digest, &checkouts)).map_err(failure)?;
         let configuration = hex::encode(Sha256::digest(config));
@@ -302,6 +303,7 @@ impl Supervision {
             ));
         };
 
+        check_reconciled(&recipients)?;
         let mut state = slot.read().map_err(failure)?;
         let current = now()?;
         state
