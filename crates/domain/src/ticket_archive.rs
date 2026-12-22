@@ -224,7 +224,7 @@ pub fn run_ticket_archive_preview(db: &dyn Db, now: i64) -> Result<(), Failure> 
 // Keep even an expired residual lease. Normal completion removes it, so a
 // lease on a closed node is ambiguous until maintenance clears the row.
 fn archive_retained(db: &dyn Db, id: &Value) -> Result<bool, Failure> {
-    let row = query(db, 
+    let row = query(db,
         "SELECT
         EXISTS (SELECT 1 FROM ticket_archive_holds WHERE task_id = ?1)
         OR EXISTS (SELECT 1 FROM task_leases WHERE task_id = ?1)
