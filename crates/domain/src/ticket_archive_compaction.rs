@@ -37,7 +37,7 @@ impl Settings {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Eq, PartialEq, Serialize, Deserialize)]
 struct Locator {
     task_id: String,
     node_version: i64,
@@ -52,6 +52,42 @@ pub struct CompactionCandidate {
     pub completed_at: i64,
     pub original_digest: String,
     pub original: String,
+}
+
+pub struct CompactionAttempt(Locator);
+
+impl CompactionCandidate {
+    pub fn attempt(&self, key_version: u32) -> CompactionAttempt {
+        CompactionAttempt(Locator {
+            task_id: self.task_id.clone(),
+            node_version: self.node_version,
+            completed_at: self.completed_at,
+            original_digest: self.original_digest.clone(),
+            key_version,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UploadFailure {
+    Integrity,
+    Missing,
+    Storage,
+    Timeout,
+    Local,
+    Changed,
+}
+
+impl UploadFailure {
+    fn reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Integrity => Some("integrity"),
+            Self::Missing => Some("missing"),
+            Self::Storage => Some("storage"),
+            Self::Timeout => Some("timeout"),
+            Self::Local | Self::Changed => None,
+        }
+    }
 }
 
 pub struct CompactionBatch {
@@ -167,7 +203,10 @@ pub fn next_deadline(db: &dyn Db, now: i64) -> Result<Option<i64>, Failure> {
         return Ok(None);
     };
     let (day, items, bytes) = usage(db, now)?;
-    let next = row["next_run"].as_i64().ok_or_else(changed)?;
+    let next = row["next_run"]
+        .as_i64()
+        .ok_or_else(changed)?
+        .max(row["breaker_until"].as_i64().ok_or_else(changed)?);
     let deadline = if items >= settings.max_daily_items
         || settings.max_daily_bytes.saturating_sub(bytes) < 512
     {
@@ -248,10 +287,12 @@ pub fn reserve_batch(
     let lower = cursor.max(&policy.scope);
     let comparison = if cursor.is_empty() { ">=" } else { ">" };
     let rows = query(db,
-        &format!("SELECT {CANDIDATE_COLUMNS} {CANDIDATE_FROM}
+        &format!("SELECT {CANDIDATE_COLUMNS},f.quarantined,f.not_before {CANDIDATE_FROM}
+           LEFT JOIN ticket_archive_compaction_failures f
+             ON f.task_id=n.id AND f.node_version=n.version AND f.key_version=?4
            WHERE n.task_open=0 AND substr(n.path,1,6)='/task/' AND n.path {comparison} ?1 AND n.path < ?2
            ORDER BY n.path LIMIT ?3"),
-        &[json!(lower), json!(upper), json!(policy.batch_size.saturating_add(1))],
+        &[json!(lower), json!(upper), json!(policy.batch_size.saturating_add(1)), json!(key_version)],
     )?;
     let scan_limit = policy.batch_size as usize;
     let mut candidates = Vec::new();
@@ -265,7 +306,9 @@ pub fn reserve_batch(
         }
         let path = row["path"].as_str().ok_or_else(changed)?;
         let size = row["document_bytes"].as_i64().ok_or_else(changed)?;
-        if (512..=MAX_DOCUMENT_BYTES).contains(&size)
+        if row["quarantined"] != 1
+            && row["not_before"].as_i64().is_none_or(|retry| retry <= now)
+            && (512..=MAX_DOCUMENT_BYTES).contains(&size)
             && size <= settings.max_batch_bytes
             && eligibility(db, row, &policy, &config, &settings, now)?
         {
@@ -348,7 +391,10 @@ pub fn reserve_batch(
         .as_i64()
         .and_then(|id| id.checked_add(1))
         .ok_or_else(changed)?;
-    let report = json!({"scanned":scanned,"reserved":pending.len(),"reserved_bytes":batch_bytes,"archived":0});
+    let report = json!({
+        "scanned": scanned, "reserved": pending.len(), "reserved_bytes": batch_bytes,
+        "archived": 0, "upload_failed": 0, "quarantined": 0, "skipped": 0, "local_errors": 0,
+    });
     query(
         db,
         "UPDATE ticket_archive_compaction SET cursor=?1,next_run=?2,batch_id=?3,batch_until=?4,pending=?5,last_report=?6 WHERE singleton=1",
@@ -364,6 +410,125 @@ pub fn reserve_batch(
     Ok(Some(CompactionBatch { id, candidates }))
 }
 
+fn batch_journal(config: &Value, now: i64, batch_id: i64) -> Result<Vec<Locator>, Failure> {
+    if config["batch_id"] != batch_id
+        || config["batch_until"]
+            .as_i64()
+            .is_none_or(|expiry| expiry <= now)
+    {
+        return Err(changed());
+    }
+    serde_json::from_str(config["pending"].as_str().ok_or_else(changed)?)
+        .map_err(|_| Failure::internal())
+}
+
+/// Acknowledges an attempted upload once without changing the hot document.
+/// The host must roll back this transaction on any error.
+pub fn record_upload_failure(
+    db: &dyn Db,
+    now: i64,
+    batch_id: i64,
+    attempt: &CompactionAttempt,
+    failure: UploadFailure,
+) -> Result<(), Failure> {
+    let config = configuration(db)?.ok_or_else(changed)?;
+    active(db, &config, now, true)?.ok_or_else(changed)?;
+    let mut pending = batch_journal(&config, now, batch_id)?;
+    let locator = &attempt.0;
+    let slot = pending
+        .iter()
+        .position(|entry| entry == locator)
+        .ok_or_else(changed)?;
+    let mut report: Value =
+        serde_json::from_str(config["last_report"].as_str().ok_or_else(changed)?)
+            .map_err(|_| Failure::internal())?;
+    let current = !query(
+        db,
+        "SELECT 1 FROM nodes n JOIN task_state s ON s.task_id=n.id
+         WHERE n.id=?1 AND n.version=?2 AND n.task_open=0 AND s.completed_at=?3",
+        &[
+            json!(locator.task_id),
+            json!(locator.node_version),
+            json!(locator.completed_at),
+        ],
+    )?
+    .is_empty();
+    let increment = |report: &mut Value, field: &str| {
+        report[field] = json!(report[field].as_u64().unwrap_or(0).saturating_add(1));
+    };
+    if !current || matches!(failure, UploadFailure::Changed) {
+        increment(&mut report, "skipped");
+    } else if let Some(reason) = failure.reason() {
+        let previous = query(
+            db,
+            "SELECT attempts FROM ticket_archive_compaction_failures
+             WHERE task_id=?1 AND node_version=?2 AND key_version=?3 AND digest=?4",
+            &[
+                json!(locator.task_id),
+                json!(locator.node_version),
+                json!(locator.key_version),
+                json!(locator.original_digest),
+            ],
+        )?;
+        let attempts = previous
+            .first()
+            .and_then(|row| row["attempts"].as_i64())
+            .unwrap_or(0)
+            .saturating_add(1)
+            .min(3);
+        let quarantined = matches!(failure, UploadFailure::Integrity) || attempts == 3;
+        let retry = if quarantined {
+            0
+        } else {
+            now.saturating_add(60 << attempts)
+        };
+        query(
+            db,
+            "INSERT INTO ticket_archive_compaction_failures VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+             ON CONFLICT(task_id) DO UPDATE SET node_version=excluded.node_version,
+               key_version=excluded.key_version,digest=excluded.digest,attempts=excluded.attempts,
+               not_before=excluded.not_before,quarantined=excluded.quarantined,reason=excluded.reason",
+            &[
+                json!(locator.task_id),json!(locator.node_version),json!(locator.key_version),
+                json!(locator.original_digest),json!(attempts),json!(retry),
+                json!(i64::from(quarantined)),json!(reason),
+            ],
+        )?;
+        increment(&mut report, "upload_failed");
+        if quarantined {
+            increment(&mut report, "quarantined");
+        }
+    } else {
+        increment(&mut report, "local_errors");
+    }
+    pending.remove(slot);
+    let infrastructure_failures = report["upload_failed"]
+        .as_u64()
+        .unwrap_or(0)
+        .saturating_add(report["local_errors"].as_u64().unwrap_or(0));
+    let (streak, breaker) = if pending.is_empty() && report["reserved"] == infrastructure_failures {
+        let streak = config["failure_streak"]
+            .as_i64()
+            .ok_or_else(changed)?
+            .saturating_add(1)
+            .min(6);
+        (streak, now.saturating_add((60 << streak).min(3600)))
+    } else {
+        (
+            config["failure_streak"].as_i64().ok_or_else(changed)?,
+            config["breaker_until"].as_i64().ok_or_else(changed)?,
+        )
+    };
+    query(
+        db,
+        "UPDATE ticket_archive_compaction SET pending=?1,last_report=?2,failure_streak=?3,breaker_until=?4
+         WHERE singleton=1",
+        &[json!(serde_json::to_string(&pending).map_err(|_| Failure::internal())?),
+          json!(report.to_string()),json!(streak),json!(breaker)],
+    )?;
+    Ok(())
+}
+
 /// Complete one verified upload under fresh authority in a serialized write
 /// transaction. Only locators from the current reservation can be committed.
 pub fn commit_candidate(
@@ -374,16 +539,7 @@ pub fn commit_candidate(
 ) -> Result<(), Failure> {
     let config = configuration(db)?.ok_or_else(changed)?;
     let (policy, settings) = active(db, &config, now, true)?.ok_or_else(changed)?;
-    if config["batch_id"] != batch_id
-        || config["batch_until"]
-            .as_i64()
-            .is_none_or(|expiry| expiry <= now)
-    {
-        return Err(changed());
-    }
-    let mut pending: Vec<Locator> =
-        serde_json::from_str(config["pending"].as_str().ok_or_else(changed)?)
-            .map_err(|_| Failure::internal())?;
+    let mut pending = batch_journal(&config, now, batch_id)?;
     let slot = pending
         .iter()
         .position(|entry| {
@@ -408,10 +564,15 @@ pub fn commit_candidate(
         return Err(changed());
     }
     compact_ticket_document(db, cold)?;
+    query(
+        db,
+        "DELETE FROM ticket_archive_compaction_failures WHERE task_id=?1",
+        &[json!(cold.task_id)],
+    )?;
     pending.remove(slot);
     query(
         db,
-        "UPDATE ticket_archive_compaction SET pending=?1,
+        "UPDATE ticket_archive_compaction SET pending=?1,failure_streak=0,breaker_until=0,
              last_report=json_set(last_report,'$.archived',json_extract(last_report,'$.archived')+1)
          WHERE singleton=1",
         &[json!(

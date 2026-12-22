@@ -887,6 +887,107 @@ mod tests {
     }
 
     #[test]
+    fn compaction_quarantines_integrity_and_bounds_transient_attempts() {
+        use crate::ticket_archive_compaction::{
+            UploadFailure, record_upload_failure, reserve_batch,
+        };
+        use crate::ticket_archive_document::projection_fixture_document;
+        let db = fixture(MIGRATIONS.len());
+        let document = projection_fixture_document();
+        db.0.execute(
+            "INSERT INTO nodes(id,path,title,document,version,task_open) VALUES
+             ('first','/task/first/','First',?1,1,0), ('second','/task/second/','Second',?1,1,0)",
+            [&document],
+        )
+        .unwrap();
+        db.0.execute_batch(
+            "INSERT INTO task_state(task_id,completed_at) VALUES ('first',100),('second',100);
+             INSERT INTO grants(id,issuer,recipient,tree,branch,actions,delegable,depth)
+               VALUES ('c-task','owner','conf','task','/task/',7,1,1),
+                      ('c-spec','owner','conf','spec','/spec/',3,1,1),
+                      ('c-history','owner','conf','history','/history/',9,1,1),
+                      ('a-task','owner','approver','task','/task/',7,1,1),
+                      ('a-spec','owner','approver','spec','/spec/',3,1,1),
+                      ('a-history','owner','approver','history','/history/',9,1,1);
+             INSERT INTO ticket_archive_policy(singleton,generation,settings,configured_by,
+                     configured_grants,approved_by,approved_grants,approved_until,paused)
+               VALUES (1,1,'{\"scope\":\"/task/\",\"inactivity_seconds\":10}','conf',
+                       '[\"c-task\",\"c-spec\",\"c-history\"]','approver',
+                       '[\"a-task\",\"a-spec\",\"a-history\"]',100000,0);",
+        )
+        .unwrap();
+        assert!(reserve_batch(&db, 301, 1).unwrap().is_none());
+        db.0.execute_batch(
+            "INSERT INTO ticket_archive_compaction(singleton,revision,preview_generation,settings,
+                configured_by,configured_grants,approved_by,approved_grants,approved_at,approved_until,paused)
+             VALUES (1,1,1,'{\"max_batch_items\":2,\"max_batch_bytes\":7000,
+                 \"max_daily_items\":8,\"max_daily_bytes\":64000,\"baseline_unread\":true}','conf',
+                 '[\"c-task\",\"c-spec\",\"c-history\"]','approver','[\"a-task\",\"a-spec\",\"a-history\"]',230,100000,1);",
+        ).unwrap();
+        db.0.execute_batch("UPDATE ticket_archive_compaction SET paused=0;")
+            .unwrap();
+        let first = reserve_batch(&db, 360, 1).unwrap().unwrap();
+        assert_eq!(first.candidates[0].task_id, "first");
+        let receipt = first.candidates[0].attempt(1);
+        assert!(
+            record_upload_failure(
+                &db,
+                361,
+                first.id,
+                &first.candidates[0].attempt(2),
+                UploadFailure::Integrity
+            )
+            .is_err()
+        );
+        record_upload_failure(&db, 361, first.id, &receipt, UploadFailure::Integrity).unwrap();
+        assert!(
+            record_upload_failure(&db, 362, first.id, &receipt, UploadFailure::Integrity).is_err()
+        );
+
+        for (at, key) in [(481, 1), (723, 1), (1205, 1)] {
+            let batch = reserve_batch(&db, at, key).unwrap().unwrap();
+            assert_eq!(batch.candidates.len(), 1);
+            assert_eq!(batch.candidates[0].task_id, "second");
+            record_upload_failure(
+                &db,
+                at + 1,
+                batch.id,
+                &batch.candidates[0].attempt(key),
+                UploadFailure::Storage,
+            )
+            .unwrap();
+        }
+        let later = reserve_batch(&db, 5000, 1).unwrap().unwrap();
+        assert!(later.candidates.is_empty());
+        let rotated = reserve_batch(&db, 5060, 2).unwrap().unwrap();
+        assert_eq!(rotated.candidates[0].task_id, "first");
+        assert_eq!(rotated.candidates.len(), 1);
+        record_upload_failure(
+            &db,
+            5061,
+            rotated.id,
+            &rotated.candidates[0].attempt(2),
+            UploadFailure::Local,
+        )
+        .unwrap();
+        assert!(reserve_batch(&db, 5700, 2).unwrap().is_none());
+        assert!(
+            crate::ticket_archive_compaction::next_deadline(&db, 5700)
+                .unwrap()
+                .unwrap()
+                > 5700
+        );
+        let failed: i64 =
+            db.0.query_row(
+                "SELECT count(*) FROM ticket_archive_compaction_failures WHERE quarantined=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(failed, 2);
+    }
+
+    #[test]
     fn compaction_reservation_bounds_uploads_and_rechecks_before_atomic_swap() {
         use crate::ticket_archive_compaction::{commit_candidate, next_deadline, reserve_batch};
         use crate::ticket_archive_document::{ColdTicketDocument, projection_fixture_document};

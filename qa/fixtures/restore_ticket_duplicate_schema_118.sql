@@ -1,5 +1,6 @@
--- Undo migrations 128 through 142 before replaying the older schema.
+-- Undo migrations 128 through 143 before replaying the older schema.
 DROP TABLE IF EXISTS ticket_archive_restore_receipts;
+DROP TABLE IF EXISTS ticket_archive_compaction_failures;
 DROP TABLE IF EXISTS ticket_archive_compaction_usage;
 DROP TABLE IF EXISTS ticket_archive_compaction;
 DROP VIEW IF EXISTS ticket_archive_description_swap;

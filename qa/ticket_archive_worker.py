@@ -17,6 +17,7 @@ PROJECT = "/projects/worker-archive"
 ROUTE = "/archive/compaction"
 TICKET_COUNT = 4
 KEY_VERSION = 7
+SCENARIOS = ("success", "faults", "revoke", "breaker")
 
 
 def public_key(signer, scalar):
@@ -92,9 +93,10 @@ def qualify(state, signer, path, set_config, *, scenario, profile=None):
         profile.snapshot(database)
     active_config = 'TIXOLOGY_ARCHIVE_COMPACTION = "1"\n'
     if scenario != "success":
-        active_config += 'TIXOLOGY_ARCHIVE_COMPACTION_FIXTURE_FAULTS = "1"\n'
+        fault_mode = "all-corrupt" if scenario == "breaker" else "mixed"
+        active_config += f'TIXOLOGY_ARCHIVE_COMPACTION_FIXTURE_FAULTS = "{fault_mode}"\n'
     set_config(active_config)
-    expected_archived = {"success": TICKET_COUNT, "faults": 1, "revoke": 0}[scenario]
+    expected_archived = {"success": TICKET_COUNT, "faults": 1, "revoke": 0, "breaker": 0}[scenario]
     with worker(state, cold_root=cold_root, config=path) as origin:
         if profile:
             call("GET", ROUTE)
@@ -105,7 +107,8 @@ def qualify(state, signer, path, set_config, *, scenario, profile=None):
         foreground_ms = None
         revoked_at = None
         while monotonic() < deadline:
-            report = call("GET", ROUTE)["last_report"]
+            status = call("GET", ROUTE)
+            report = status["last_report"]
             if scenario == "faults" and report and report["reserved"] == TICKET_COUNT and foreground_ms is None:
                 before = monotonic()
                 detail = call("GET", "/nodes/archive-0?access=foreground")
@@ -119,7 +122,13 @@ def qualify(state, signer, path, set_config, *, scenario, profile=None):
                 if monotonic() < revoked_at + 13:
                     sleep(0.2)
                     continue
-            if report and report["archived"] == expected_archived:
+            if scenario == "breaker":
+                if report and report["upload_failed"] == TICKET_COUNT:
+                    assert report["quarantined"] == TICKET_COUNT
+                    assert status["breaker_until"] > int(time())
+                    assert report["archived"] == 0
+                    break
+            elif report and report["archived"] == expected_archived:
                 break
             sleep(0.15)
         else:
@@ -140,6 +149,15 @@ def qualify(state, signer, path, set_config, *, scenario, profile=None):
         if scenario == "faults":
             assert db.execute("SELECT task_id FROM ticket_archive_documents").fetchall() == [("archive-1",)]
             assert foreground_ms is not None
+            assert (report["upload_failed"], report["quarantined"], report["skipped"]) == (2, 1, 1)
+            assert not status["breaker_until"]
+            failures = db.execute("""
+                SELECT task_id,reason,attempts,quarantined
+                FROM ticket_archive_compaction_failures ORDER BY task_id
+            """).fetchall()
+            assert failures == [("archive-2", "integrity", 1, 1), ("archive-3", "timeout", 1, 0)]
+        if scenario == "breaker":
+            assert db.execute("SELECT COUNT(*) FROM ticket_archive_compaction_failures WHERE quarantined=1").fetchone() == (TICKET_COUNT,)
         if scenario == "revoke":
             assert revoked_at is not None
             assert db.execute("SELECT 1 FROM revoked_keys WHERE principal=?", (BUILDER,)).fetchone()
@@ -151,7 +169,7 @@ def qualify(state, signer, path, set_config, *, scenario, profile=None):
     })
 
 
-def exercise(signer, *, reuse_build=False, scenarios=("success", "faults", "revoke"), profile=None):
+def exercise(signer, *, reuse_build=False, scenarios=SCENARIOS, profile=None):
     directory = ROOT / "crates/worker"
     if not reuse_build:
         subprocess.run(
@@ -189,9 +207,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--signer", type=Path)
     parser.add_argument("--reuse-build", action="store_true")
-    parser.add_argument("--scenario", action="append", choices=("success", "faults", "revoke"))
+    parser.add_argument("--scenario", action="append", choices=SCENARIOS)
     args = parser.parse_args()
     exercise(
         args.signer or build_signer(), reuse_build=args.reuse_build,
-        scenarios=args.scenario or ("success", "faults", "revoke"),
+        scenarios=args.scenario or SCENARIOS,
     )

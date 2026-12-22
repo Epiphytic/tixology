@@ -38,7 +38,7 @@ impl Operation<'_> {
         if action == "read" {
             return Ok(Reply {
                 status: 200,
-                body: compaction_status(row.as_ref())?,
+                body: compaction_status(self.db, now, row.as_ref())?,
             });
         }
         let revision = row
@@ -67,7 +67,7 @@ impl Operation<'_> {
                  VALUES (1,1,?1,?2,?3,?4,?5)
                  ON CONFLICT(singleton) DO UPDATE SET revision=revision+1,preview_generation=?1,settings=?2,
                   configured_by=?3,configured_grants=?4,configured_until=?5,approved_by=NULL,approved_grants=NULL,
-                  approved_at=NULL,approved_until=NULL,paused=1,cursor='',pending='[]',batch_until=0,last_report=NULL",
+                  approved_at=NULL,approved_until=NULL,paused=1,cursor='',pending='[]',batch_until=0,last_report=NULL,failure_streak=0,breaker_until=0",
                 &[json!(input.preview_generation),json!(settings),principal.clone(),grant_ids,json!(self.credential_expires_at)],
             )?;
         } else {
@@ -130,7 +130,7 @@ impl Operation<'_> {
                     }
                     "pause" => "UPDATE ticket_archive_compaction SET paused=1,pending='[]',batch_until=0 WHERE singleton=1",
                     "revoke" => "UPDATE ticket_archive_compaction SET revision=revision+1,paused=1,approved_by=NULL,
-                        approved_grants=NULL,approved_at=NULL,approved_until=NULL,pending='[]',batch_until=0 WHERE singleton=1",
+                        approved_grants=NULL,approved_at=NULL,approved_until=NULL,pending='[]',batch_until=0,failure_streak=0,breaker_until=0 WHERE singleton=1",
                     _ => return Err(Failure::internal()),
                 };
                 query(self.db, statement, &[])?;
@@ -150,12 +150,12 @@ impl Operation<'_> {
         )?;
         Ok(Reply {
             status: 200,
-            body: compaction_status(Some(&current))?,
+            body: compaction_status(self.db, now, Some(&current))?,
         })
     }
 }
 
-fn compaction_status(row: Option<&Value>) -> Result<Value, Failure> {
+fn compaction_status(db: &dyn crate::Db, now: i64, row: Option<&Value>) -> Result<Value, Failure> {
     let Some(row) = row else {
         return Ok(json!({"configured":false}));
     };
@@ -164,6 +164,7 @@ fn compaction_status(row: Option<&Value>) -> Result<Value, Failure> {
     Ok(json!({
         "configured":true,"revision":row["revision"],"preview_generation":row["preview_generation"],
         "settings": settings,"paused":row["paused"] != 0,"approved_until":row["approved_until"],
-        "next_run":row["next_run"],"last_report":row["last_report"].as_str().and_then(|value| serde_json::from_str::<Value>(value).ok()),
+        "authorized": active(db, row, now, true).is_ok_and(|state| state.is_some()),
+        "next_run":row["next_run"],"breaker_until":row["breaker_until"],"last_report":row["last_report"].as_str().and_then(|value| serde_json::from_str::<Value>(value).ok()),
     }))
 }

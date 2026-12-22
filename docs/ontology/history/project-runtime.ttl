@@ -1640,7 +1640,9 @@ tx:history tx:includes tx:ticketArchiveCostProfileChange .
 
 tx:ticketArchiveCostProfileChange a tx:PullRequest ;
     rdfs:label "test(archive): measure Worker writes and storage across compaction" ;
-    tx:number 641 ; tx:state "open" ;
+    tx:number 641 ; tx:state "merged" ;
+    tx:mergeCommit commit:50be44029673e13ea203b09cb7d15a9b907cd698 ;
+    tx:mergedAt "2026-12-22T01:45:26Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/641> ;
     tx:workItem "cf-cost-auto-archive" ;
     tx:follows tx:ticketArchiveRestoreChange ;
@@ -1658,3 +1660,26 @@ tx:isolateArchiveCostCounters a tx:Decision ;
     rdfs:comment "Inspect completed cursor counts without consuming application rows or adding a deployed diagnostics endpoint." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/archive_cost.mjs>,
         <https://github.com/Epiphytic/tixology/blob/6e96f73e4d5833d369d29742cc33cafb37c11ca2/qa/ticket_archive_cost.py> .
+
+tx:history tx:includes tx:ticketArchiveQuarantineChange .
+
+tx:ticketArchiveQuarantineChange a tx:PullRequest ;
+    rdfs:label "feat(archive): quarantine failed uploads and back off project retries" ;
+    tx:number 642 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/642> ;
+    tx:workItem "cf-cost-auto-archive" ;
+    tx:follows tx:ticketArchiveCostProfileChange ;
+    tx:affects tx:ticketArchiveWorkerAlarm, tx:ticketArchiveCompaction, tx:ticketArchiveQuarantine, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Persist ticket failure outcomes and project retry deadlines in migration 0143. Extend the status report, alarm scheduling, four rewind fixtures and signed Worker fault scenarios. Reconcile PR 641." ;
+    tx:verification "Sixteen archive domain tests, 16 schema replay checks, native policy and retry checks, WebAssembly Clippy and the local cost profile passed. Signed workerd R2 scenarios archived four tickets normally, one with mixed failures and zero after revocation or universal corruption. All four corrupt tickets were quarantined and the project deferred retries. Each scenario retained its 34,084-byte reservation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/qa/ticket_archive_worker.py>,
+        <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/crates/domain/src/ticket_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/migrations/0143_ticket_archive_quarantine.sql> .
+
+tx:separateTicketAndProjectBackoff a tx:Decision ;
+    rdfs:label "Distinguish ticket quarantine from project-wide upload failure" ;
+    tx:recordedIn tx:ticketArchiveQuarantineChange ;
+    tx:affects tx:ticketArchiveQuarantine ;
+    rdfs:comment "A corrupt object warrants immediate quarantine for its revision and key. Keep unrelated tickets eligible while deferring an entire project when every reserved upload reports an infrastructure error." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/crates/domain/src/ticket_archive_compaction.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dc797a9414ec545f4a7c1285b1d36966fe691580/crates/worker/src/lib.rs> .

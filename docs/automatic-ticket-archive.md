@@ -298,6 +298,30 @@ after confirmed R2 readback, corrupted pre-existing objects, simulated
 upload timeouts, and access and authority changes during the upload
 window.
 
+### Failure handling
+
+A failed upload consumes its reservation's original quota. The last
+batch report counts provider failures, quarantines, skipped candidates
+and local errors. `authorized` reflects the current signed policy. The
+Worker deployment gate, key and bucket also have to qualify.
+`breaker_until` reports the UTC second before which the project will
+defer further reservations following infrastructure failures. A renewed
+approval or changed deployment may still be needed.
+
+An authenticated readback that detects an integrity failure quarantines
+that ticket revision and write-key version immediately. Missing objects,
+storage errors and timeouts back off after the first two failures and
+quarantine after the third. The failed ticket remains hot. A new ticket
+revision or active write-key version can receive a fresh attempt. A
+later successful swap removes the ticket's previous failure record. An
+entire batch of provider or local upload errors backs off from two
+minutes up to one hour. A successful verified swap clears the project backoff.
+
+An interrupted Worker can leave unacknowledged reservations. These
+remain charged against that day's quota and cannot be mistaken for a
+provider failure or an approved swap. The scheduler resumes after the
+reservation expires.
+
 ## Measuring local archive costs
 
 Run from the checkout root with a Python SQLite build that includes
