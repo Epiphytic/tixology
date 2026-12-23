@@ -1406,7 +1406,7 @@ tx:artifactRetentionAudit a tx:Capability ;
     tx:partOf tx:workspaceRetentionPreview ;
     rdfs:seeAlso tx:conversationAttachments, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md#administrative-audit-and-notice> ;
     rdfs:comment "Require a project administrator with catalog read access. For a signed POST to /artifact-retention/{id}/audit, recheck the source family, match active holds to confirmed finished ticket links and query chat protection independently. Block incomplete inventory, active graph or chat references, pending preparations, build evidence and unmatched holds. Require explicit detachment to release a remaining source hold after graph revision retirement. Block derivative audits with a null projected deadline because policy belongs to the source family. Limit checks to 128 family members, 128 holds and 16 projects including the source. Reject a changed source snapshot or replayed signing event with HTTP 409." ;
-    rdfs:comment "Record the decision against the signing event. Report coarse blockers, a UTC day-rounded projected deadline and notice times. Begin seven days of notice only after the deadline with no blockers. Require matching protection revisions and deadline to report elapsed grace. Policy edits invalidate project notices. Pin, use and reference changes invalidate affected families. Preserve notices across unrelated uploads. No audit state authorizes deletion." ;
+    rdfs:comment "Record the decision against the signing event. Report coarse blockers, a UTC day-rounded projected deadline and notice times. Begin seven days of notice only after the deadline with no blockers. Require matching protection revisions and deadline to report elapsed grace. Policy edits invalidate project notices. Pin, use and reference changes invalidate affected families. Preserve notices across unrelated uploads. Block queued, retrying or running transcription jobs. No audit state alone authorizes deletion." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_retention_audit.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs>,
@@ -1420,10 +1420,10 @@ tx:artifactRetentionAudit a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py> .
 
 tx:workspaceRetentionPreview tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement.py> ;
-    rdfs:comment "Keep source retirement separate from preview and audit. Neither operation starts retirement or published object cleanup." .
+    rdfs:comment "Keep source retirement separate from preview and audit. Neither operation starts retirement or published object cleanup. Require a signed collection request after the seven-day notice." .
 
 tx:workspaceRetirement a tx:Capability ;
-    rdfs:label "Guard source families during staged retirement" ;
+    rdfs:label "Collect eligible source families and reconcile outstanding storage keys" ;
     tx:partOf tx:workspaceRetentionPreview ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md#verify-source-retirement-across-restarts> ;
     rdfs:comment "Only the source can initiate an internal family lock. Return HTTP 409 on direct access during a live provisional lock and 404 after retirement. Omit affected catalog entries and ticket attachments while preserving unrelated links. Keep the bytes charged across restarts until storage acknowledges every recorded archive key, including earlier write attempts." ;
@@ -1441,3 +1441,21 @@ tx:workspaceRetirement a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0160_workspace_retirement.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retirement.rs> .
+
+tx:workspaceRetirement
+    rdfs:seeAlso tx:artifactRetentionAudit, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md#collection> ;
+    rdfs:comment "For signed administrator POST /artifact-retention/{id}/collect require a 32-character lowercase hexadecimal operation ID. Lock the source family, fence destination changes and seal chat publication including read-only attachments. Compare two complete observations. Recheck administrator rights, family membership, eligibility and the elapsed notice fingerprint at commit. Keep the chat seal after retirement. Allow a current administrator to reconcile an expired attempt. Retry uncertain results with a fresh signature and the same operation ID to recover the retirement receipt. Use a new ID after confirmed cancellation or expiry." ;
+    rdfs:comment "Return retired on logical retirement. Schedule storage cleanup independently of subsequent writes. Claim at most eight keys per batch and defer failures so other due families can progress. Never fetch an external URL during cleanup." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0161_workspace_collection.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_collection_cleanup.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement_reaper.py> .
