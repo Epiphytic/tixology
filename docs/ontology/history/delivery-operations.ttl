@@ -4897,10 +4897,14 @@ tx:codexHookProtectionChange a tx:PullRequest ;
     rdfs:label "feat(cli): detect unprotected Codex hooks and simplify enrollment" ;
     tx:workItem "UX-05" ;
     tx:follows tx:codexHookMarketplaceChange ;
-    tx:affects tx:cliCompatibilityDoctor, tx:cliInstaller, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks, tx:repositoryOntologies ;
-    rdfs:comment "Add a read-only offline warning for the enabled default Git marketplace. Expose local enrollment through setup without changing native trust. Accept private umask restrictions only for native cache files and keep signed staging modes exact. Document missing-hook recovery and advance both agent-turn manifests to 0.35.5. Record the merge of PR 730 and remove seven redundant parent links with equivalent inverse partOf paths." ;
-    tx:verification "Strict CLI Clippy and all seven locked doctor tests passed again after rebase. The 57 focused Python tests passed. Under umask 077, the disposable Codex 0.179.0 fixture verified concurrent native hook paths, exact resume and fresh review after replacement in 6.761 s. No user configuration changed. The documented SPARQL query retained all 3,092 navigation pairs during link removal." ;
+    tx:affects tx:cliCompatibilityDoctor, tx:cliInstaller, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks, tx:codexPluginReleaseSelectionQualification, tx:codexRetainedUpgradeQualification, tx:repositoryOntologies ;
+    rdfs:comment "Add a read-only offline warning for the enabled default Git marketplace. Expose local enrollment through setup without changing native trust. Preserve a verified selection on retry without a native configuration call. Add the native marketplace fixture to the Codex 0.179.0 release check with hash-pinned terminal dependencies. Accept private umask restrictions only for native cache files and keep signed staging modes exact. Document missing-hook recovery and advance both agent-turn manifests to 0.35.5. Record the merge of PR 730 and remove seven redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Strict CLI Clippy and all seven locked doctor tests passed again after rebase. All 58 focused Python tests including enrollment retry and 33 workflow tests passed. The native CI command passed locally on Codex 0.179.0. Under umask 077, the disposable Codex 0.179.0 fixture verified concurrent native hook paths, exact resume and fresh review after replacement in 6.761 s. No user configuration changed. The documented SPARQL query retained all 3,092 navigation pairs during link removal." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/731>,
+        <https://github.com/Epiphytic/tixology/blob/29ab8933ea84b685115126776456820c85af0a21/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/29ab8933ea84b685115126776456820c85af0a21/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/29ab8933ea84b685115126776456820c85af0a21/qa/test_hook_marketplace.py>,
+        <https://github.com/Epiphytic/tixology/blob/29ab8933ea84b685115126776456820c85af0a21/integrations/agent-turn/scripts/codex_hook_marketplace.py>,
         <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/Cargo.lock>,
         <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/src/doctor.rs>,
