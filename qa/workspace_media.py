@@ -75,6 +75,16 @@ def exercise(origin, signer):
         }, **options)
 
     send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    for index, length in enumerate((0, 0xffffffff)):
+        payload = b"RIFF" + struct.pack("<I", length) + b"AVI " + b"legacy GPS metadata"
+        target = "/artifact-uploads/" + ("ac" if index == 0 else "ad") * 16
+        send("POST", target, {"size": len(payload), "sha256": sha256(payload).hexdigest(),
+                              "media_type": "application/octet-stream", "provenance": "fixture",
+                              "retention_policy": "fixture"})
+        raw(origin, signer, "PUT", PROJECT + target + "/chunks/0", payload)
+        send("POST", target + "/finalize", {}, expect=400)
+        send("DELETE", target)
+
     for identifier, notes in TEXT_NOTES.items():
         send("PUT", "/artifacts/" + identifier, {"data": b64encode(notes).decode(), "media_type": "text/plain", "provenance":"notes", "retention_policy":"fixture"})
         assert b64decode(send("GET", "/artifacts/" + identifier + "/bytes")["data"]) == notes
@@ -206,7 +216,9 @@ def start_legacy(origin, signer):
 
 
 TEXT_NOTES = {"e"*32: b"MMORPG design notes", "f"*32: b"IIRS filter notes",
-              "0"*32: b"ID3 notes", "f0"*16: b"RIFF notes"}
+              "0"*32: b"ID3 notes", "f0"*16: b"RIFF notes",
+              "a0"*16: b"MMOR\nmeeting notes", "a1"*16: b"IIRS ab\nnext line",
+              "a2"*16: b"RIFF ab\nnext line"}
 
 def forget_classification(state):
     changed = 0

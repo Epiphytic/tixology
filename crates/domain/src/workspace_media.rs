@@ -103,10 +103,21 @@ const UNSUPPORTED_MEDIA: &[&[u8]] = &[
     b"\x1a\x45\xdf\xa3",
 ];
 
+// Whitespace inside a four-byte field is insufficient to identify binary data.
+fn binary_field(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes).map_or(true, |text| {
+        text.chars()
+            .any(|character| character.is_control() && !character.is_whitespace())
+    })
+}
+
 fn olympus_raw(bytes: &[u8]) -> bool {
     let Some(offset) = bytes.get(4..8) else {
         return false;
     };
+    if !binary_field(offset) {
+        return false;
+    }
     let offset = match bytes.get(..4) {
         Some(b"IIRO" | b"IIRS") => little(offset),
         Some(b"MMOR") => big(offset),
@@ -125,14 +136,21 @@ fn id3_header(bytes: &[u8]) -> bool {
 }
 
 fn riff_header(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"RIFF")
-        && bytes
-            .get(4..8)
-            .is_some_and(|size| (4..=268_435_456).contains(&little(size)))
-        && bytes.get(8..12).is_some_and(|form| {
-            form.iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b' ')
-        })
+    let Some(header) = bytes.get(..12).filter(|header| header.starts_with(b"RIFF")) else {
+        return false;
+    };
+    let form = &header[8..12];
+    // AVI and OpenDML have distinctive form types even if their length is
+    // malformed, unknown, or deliberately replaced with a sentinel.
+    if matches!(form, b"AVI " | b"AVIX") {
+        return true;
+    }
+    let size = &header[4..8];
+    binary_field(size)
+        && (4..=268_435_456).contains(&little(size))
+        && form
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b' ')
 }
 
 fn kind(bytes: &[u8]) -> Option<&'static str> {
