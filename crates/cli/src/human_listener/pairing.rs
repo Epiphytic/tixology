@@ -102,9 +102,17 @@ pub(super) fn pair(
             if state == Some("waiting") && (following || now()? >= claim_expiry) {
                 break;
             }
+            if !following
+                && state != Some("waiting")
+                && !print_url
+                && let (Some(human), Some(device)) =
+                    (poll["human"].as_str(), poll["device"].as_str())
+            {
+                eprintln!("Claimed by {human} on device {device}");
+            }
             following |= state != Some("waiting");
             match state {
-                Some("stopped") => break,
+                Some("stopped" | "expired") => break,
                 Some("pending") if worker.is_none() => {
                     let intent = &poll["intent"];
                     let allowed = match intent["mode"].as_str() {

@@ -511,28 +511,8 @@ pub(crate) fn control(
     let mut body = json!({"state":state,"placement":"local","expires_at":row["expires_at"]});
     if let Some(review) = row["review"].as_str() {
         body["review"] = json!(review);
-        if let Some(session) = query(
-            db,
-            "SELECT id,expires_at FROM deployment_agent_sessions s
-          WHERE id=?1 AND expires_at>?2 AND NOT EXISTS (
-             SELECT 1 FROM deployment_agent_session_cancellations c WHERE c.session=s.id)",
-            &[json!(review), json!(req.now)],
-        )?
-        .pop()
-        {
-            body["session"] = session["id"].clone();
-            body["session_expires_at"] = session["expires_at"].clone();
-        } else if local {
-            if let Some(reviewed) = query(
-                db,
-                "SELECT manifest FROM deployment_agent_session_reviews
-                WHERE id=?1 AND expires_at>?2",
-                &[json!(review), json!(req.now)],
-            )?
-            .pop()
-            {
-                body["canonical_manifest"] = reviewed["manifest"].clone();
-            }
+        if !apply_review_status(db, review, req.now, local, &mut body)? {
+            return reply(json!({"state":"expired","placement":"local"}));
         }
     }
     if !local {
@@ -554,4 +534,59 @@ pub(crate) fn control(
         body["worker_proof"] = row["worker_proof"].clone();
     }
     reply(body)
+}
+
+/// Project the reviewed manifest or admitted session. Once a review is
+/// consumed or expires, only a still-live admitted session can keep it ready.
+fn apply_review_status(
+    db: &dyn Db,
+    review: &str,
+    now: i64,
+    local: bool,
+    body: &mut Value,
+) -> Result<bool, Failure> {
+    if let Some(session) = query(
+        db,
+        "SELECT id,expires_at FROM deployment_agent_sessions s
+        WHERE id=?1 AND expires_at>?2 AND NOT EXISTS (
+            SELECT 1 FROM deployment_agent_session_cancellations c WHERE c.session=s.id)",
+        &[json!(review), json!(now)],
+    )?
+    .pop()
+    {
+        body["session"] = session["id"].clone();
+        body["session_expires_at"] = session["expires_at"].clone();
+    } else if let Some(reviewed) = query(
+        db,
+        "SELECT manifest FROM deployment_agent_session_reviews
+        WHERE id=?1 AND expires_at>?2",
+        &[json!(review), json!(now)],
+    )?
+    .pop()
+    {
+        if local {
+            body["canonical_manifest"] = reviewed["manifest"].clone();
+        }
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authority::rdf_validation_tests::Sqlite;
+
+    #[test]
+    fn expired_review_never_reports_ready() {
+        let db = Sqlite(rusqlite::Connection::open_in_memory().unwrap());
+        db.0.execute_batch(crate::DEPLOYMENT_MIGRATION).unwrap();
+        db.0.execute("INSERT INTO deployment_agent_session_reviews VALUES ('review','login','device','{}',100)", []).unwrap();
+        let mut state = json!({"state":"ready"});
+        assert!(apply_review_status(&db, "review", 99, false, &mut state).unwrap());
+        assert!(!apply_review_status(&db, "review", 100, false, &mut state).unwrap());
+        assert!(!apply_review_status(&db, "review", 100, true, &mut state).unwrap());
+        assert!(state["canonical_manifest"].is_null());
+    }
 }
