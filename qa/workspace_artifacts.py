@@ -140,7 +140,7 @@ def restart_check(origin, signer, expected):
 
 
 @contextmanager
-def workerd_config():
+def workerd_config(extra_vars=None):
     directory = ROOT / "crates/worker"
     subprocess.run(["worker-build", "--release", "--locked"], cwd=directory, check=True)
     config = (directory / "wrangler.toml").read_text().replace(
@@ -150,6 +150,8 @@ def workerd_config():
     config += '\n[vars]\nTIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION = "1"\n'
     config += f'TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_1 = "{bytes([31] * 32).hex()}"\n'
     config += f'TIXOLOGY_ARCHIVE_NAMING_KEY_1 = "{bytes([51] * 32).hex()}"\n'
+    for key, value in (extra_vars or {}).items():
+        config += f'{key} = "{value}"\n'
     with NamedTemporaryFile(mode="w", suffix=".toml", dir=directory) as settings:
         settings.write(config)
         settings.flush()

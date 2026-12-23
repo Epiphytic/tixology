@@ -1,0 +1,219 @@
+use futures_util::{
+    StreamExt,
+    future::{Either, select},
+    stream,
+};
+use std::{future::Future, time::Duration};
+use tixology_domain::{Failure, workspace_uploads as uploads};
+use tixology_ticket_archive::{ArchiveError, objects::ObjectStore, r2::UploadBucket};
+use worker::{Delay, Response, Result, SqlStorage, js_sys};
+
+use crate::{
+    AuthenticatedRequest, AuthoritySnapshot, Project, Sqlite, archive, database_error,
+    error_response, failure_response, project_deadline, rearm, unix_seconds,
+};
+
+async fn deadline<T>(
+    operation: impl Future<Output = std::result::Result<T, Failure>>,
+) -> std::result::Result<T, Failure> {
+    match select(
+        std::pin::pin!(operation),
+        Delay::from(Duration::from_secs(10)),
+    )
+    .await
+    {
+        Either::Left((value, _)) => value,
+        Either::Right(_) => Err(uploads::unavailable()),
+    }
+}
+
+struct TimedUploadBucket<'a>(UploadBucket<'a>);
+
+async fn storage_deadline<T>(
+    operation: impl Future<Output = std::result::Result<T, ArchiveError>>,
+) -> std::result::Result<T, ArchiveError> {
+    match select(
+        std::pin::pin!(operation),
+        Delay::from(Duration::from_secs(10)),
+    )
+    .await
+    {
+        Either::Left((value, _)) => value,
+        Either::Right(_) => Err(ArchiveError::Storage),
+    }
+}
+
+impl ObjectStore for TimedUploadBucket<'_> {
+    async fn put_if_absent(
+        &self,
+        key: &str,
+        bytes: Vec<u8>,
+    ) -> std::result::Result<(), ArchiveError> {
+        storage_deadline(self.0.put_if_absent(key, bytes)).await
+    }
+
+    async fn get(&self, key: &str, limit: usize) -> std::result::Result<Vec<u8>, ArchiveError> {
+        storage_deadline(self.0.get(key, limit)).await
+    }
+
+    async fn delete(&self, key: &str) -> std::result::Result<(), ArchiveError> {
+        storage_deadline(self.0.delete(key)).await
+    }
+}
+
+fn response(output: uploads::Output) -> Result<Response> {
+    let mut response = match output {
+        uploads::Output::Metadata(value) => Response::from_json(&value)?,
+        uploads::Output::Bytes(bytes) => {
+            let mut response = Response::from_bytes(bytes)?;
+            response
+                .headers_mut()
+                .set("content-type", "application/octet-stream")?;
+            response
+                .headers_mut()
+                .set("x-content-type-options", "nosniff")?;
+            response
+        }
+    };
+    response
+        .headers_mut()
+        .set("cache-control", "private, no-store")?;
+    Ok(response)
+}
+
+pub(super) async fn dispatch(
+    project: &Project,
+    input: &AuthenticatedRequest,
+    sql: &SqlStorage,
+    snapshot: &AuthoritySnapshot,
+    events: Vec<tixology_domain::WatchEvent>,
+    order: futures_util::lock::MutexGuard<'_, ()>,
+    route: uploads::Route<'_>,
+) -> Result<Response> {
+    let Some(limits) =
+        uploads::Limits::configured(|name| project.env.var(name).ok().map(|v| v.to_string()))
+    else {
+        return failure_response(uploads::unavailable());
+    };
+    let db = Sqlite(sql);
+    let preparation = (|| {
+        let now = js_sys::Date::now() as i64 * 1000;
+        snapshot.reconcile(&db, now / 1_000_000)?;
+        let request = input.to_domain(now / 1_000_000);
+        let context = uploads::Context::new(
+            &db,
+            &request,
+            &input.project,
+            &input.project_url,
+            now,
+            input.credential_expires_at,
+        )?;
+        uploads::prepare(
+            &context,
+            &route,
+            limits,
+            || {
+                let version =
+                    archive::ci_upload_version(&project.env).ok_or_else(uploads::unavailable)?;
+                archive::artifact_upload_keys(&project.env, version)
+                    .ok_or_else(uploads::unavailable)?;
+                project
+                    .env
+                    .bucket(archive::BUCKET)
+                    .map_err(|_| uploads::unavailable())?;
+                Ok(version)
+            },
+            |session, chunk| {
+                let keys = archive::artifact_upload_keys(&project.env, session.key_version)
+                    .ok_or_else(uploads::unavailable)?;
+                keys.reference(&chunk.record(session)?)
+                    .map_err(|_| uploads::unavailable())
+            },
+        )
+    })();
+    project.publish(&events).await;
+    let prepared = match preparation {
+        Ok(prepared) => prepared,
+        Err(error) => return failure_response(error),
+    };
+    let next = project_deadline(&db, project.compaction_wake_floor())?;
+    rearm(
+        &project.storage,
+        next,
+        project.next_watch_deadline(),
+        project.mirror_interval(),
+    )
+    .await?;
+    if let uploads::Prepared::Immediate(value) = prepared {
+        return response(uploads::Output::Metadata(value));
+    }
+    drop(order);
+    let session = prepared
+        .session()
+        .ok_or_else(|| database_error(uploads::unavailable()))?;
+    let Some(keys) = archive::artifact_upload_keys(&project.env, session.key_version) else {
+        return failure_response(uploads::unavailable());
+    };
+    let Ok(bucket) = project.env.bucket(archive::BUCKET) else {
+        return failure_response(uploads::unavailable());
+    };
+    let adapter = TimedUploadBucket(UploadBucket(&bucket));
+    let output = uploads::archive(&adapter, &keys, prepared, &input.body).await;
+    let _order = project.transaction_order.lock().await;
+    let fresh = match project.current_deployment(sql, &input.project).await {
+        Ok(snapshot) => snapshot,
+        Err(error) => return error.response(),
+    };
+    let (fresh, events) = project.persist_authority(fresh).await?;
+    if matches!(fresh, AuthoritySnapshot::Pending) {
+        return error_response("deployment authority synchronization pending", 503);
+    }
+    let result = (|| {
+        let now = js_sys::Date::now() as i64 * 1000;
+        fresh.reconcile(&db, now / 1_000_000)?;
+        let request = input.to_domain(now / 1_000_000);
+        let context = uploads::Context::new(
+            &db,
+            &request,
+            &input.project,
+            &input.project_url,
+            now,
+            input.credential_expires_at,
+        )?;
+        // Never expose a storage outcome to a caller whose permission ended.
+        context.authorize(&route)?;
+        uploads::finish(&context, output?)
+    })();
+    project.publish(&events).await;
+    match result {
+        Ok(output) => response(output),
+        Err(error) => failure_response(error),
+    }
+}
+
+pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) {
+    let bucket = project.env.bucket(archive::BUCKET).ok();
+    for (generation, keys) in due {
+        let complete = if let Some(bucket) = &bucket {
+            let store = UploadBucket(bucket);
+            deadline(async {
+                let results = stream::iter(keys.iter().map(|key| store.delete(key)))
+                    .buffer_unordered(8)
+                    .collect::<Vec<_>>()
+                    .await;
+                Ok(results.into_iter().all(|result| result.is_ok()))
+            })
+            .await
+            .unwrap_or(false)
+        } else {
+            false
+        };
+        let _order = project.transaction_order.lock().await;
+        let sql = project.storage.sql();
+        if uploads::cleanup_checked(&Sqlite(&sql), &generation, unix_seconds(), complete).is_err() {
+            worker::console_error!("artifact upload cleanup progress unavailable");
+        }
+    }
+    let _order = project.transaction_order.lock().await;
+    project.refresh_archive_alarm().await;
+}

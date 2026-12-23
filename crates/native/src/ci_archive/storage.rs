@@ -124,6 +124,13 @@ impl Directory {
         }
     }
 
+    pub(super) fn uploads(&self) -> LocalLog<'_> {
+        LocalLog {
+            directory: self,
+            partition: "workspace-uploads".into(),
+        }
+    }
+
     pub(super) fn artifacts(&self) -> LocalLog<'_> {
         LocalLog {
             directory: self,

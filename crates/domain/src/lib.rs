@@ -40,6 +40,7 @@ mod imports;
 mod knowledge_memory;
 mod ticket_ci;
 pub mod workspace_artifacts;
+pub mod workspace_uploads;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 pub use ticket_ci::read as ticket_ci_read;
 pub use ticket_ci::receipt as ticket_ci_receipt;
@@ -341,6 +342,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0147_ticket_ci_completion.sql"),
     include_str!("../../../migrations/0148_task_lease_release.sql"),
     include_str!("../../../migrations/0149_workspace_artifacts.sql"),
+    include_str!("../../../migrations/0150_workspace_uploads.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -411,6 +413,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "PUT" && route.starts_with("artifact-uploads/") && route.contains("/chunks/") {
+        return workspace_uploads::CHUNK;
+    }
     if method == "PUT" && route.starts_with("artifacts/") {
         return workspace_artifacts::MAX_BODY;
     }
