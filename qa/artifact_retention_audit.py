@@ -142,9 +142,41 @@ def exercise(launch, options, signer):
             collect = REPORT+"/collect"
             token = authorize(signer,origin,"POST",collect,recovered_body,second_secret)
             request(origin,signer,"POST",collect,recovered_body,status=409,token=token)
+            recover = REPORT + "/recover"
+            assert request(origin,signer,"POST",recover,{}) == {"reconciled":0,"failed":0,"more":False}
             request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT,status=409)
         update_disk(state,"UPDATE workspace_retirements SET expires_at=? WHERE operation=?",
                     (int(time())-1,interrupted))
+        for index in range(16):
+            abandoned = f"{index + 32:032x}"
+            update_disk(state, "INSERT INTO workspace_retirement_closed_leases "
+                        "SELECT ? WHERE EXISTS(SELECT 1 FROM workspace_artifacts WHERE id=?)",
+                        (abandoned,ARTIFACT))
+            update_disk(state, "INSERT INTO workspace_collection_receipts (operation,root,actor,family) "
+                        "SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workspace_artifacts WHERE id=?)",
+                        (abandoned,ARTIFACT,OPERATOR,json.dumps([ARTIFACT]),ARTIFACT))
+        with launch(Path(state), **options) as origin:
+            recover = REPORT + "/recover"
+            override = {"finished_days":None,"unused_months":None,"pinned":True}
+            request(origin,signer,"PUT",REPORT,override)
+            request(origin,signer,"POST",REPORT+"/use",{})
+            wrong = PROJECT+"/artifact-retention/"+("9"*32)+"/recover"
+            assert request(origin,signer,"POST",wrong,{}) == {"reconciled":0,"failed":0,"more":False}
+            token = authorize(signer,origin,"POST",recover,b"{}",second_secret)
+            assert request(origin,signer,"POST",recover,{},token=token) == {"reconciled":16,"failed":0,"more":True}
+            request(origin,signer,"POST",recover,{},status=409,token=token)
+            assert request(origin,signer,"POST",recover,b"{ }") == {"reconciled":1,"failed":0,"more":False}
+            request(origin,signer,"POST",recover,{"operation":interrupted},status=400)
+            protected = request(origin,signer,"POST",AUDIT,b"{  }")
+            assert protected["status"] == "blocked" and "pinned" in protected["blockers"]
+            request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT)
+            request(origin,signer,"PUT",REPORT,{**override,"pinned":False})
+        update_disk(state, "UPDATE artifact_retention_usage SET last_used_at=? WHERE artifact=?",
+                    (int(time()) - 170*86400,ARTIFACT))
+        with launch(Path(state), **options) as origin:
+            assert request(origin,signer,"POST",AUDIT,b"{   }")["status"] == "notice"
+        update_disk(state, "UPDATE artifact_retention_notices SET noticed_at=? WHERE artifact=?",
+                    (int(time()) - 7*86400 - 20,ARTIFACT))
         with launch(Path(state), **options) as origin:
             collect = REPORT + "/collect"
             request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT)
@@ -154,6 +186,9 @@ def exercise(launch, options, signer):
             assert retired == {"status":"retired","operation":action["operation"]},retired
             print(f"Signed fenced collection {(perf_counter()-started)*1000:.1f} ms",flush=True)
             assert request(origin,signer,"POST",collect,action) == retired
+            assert request(origin,signer,"POST",REPORT+"/recover",b"{    }") == {
+                "reconciled":0,"failed":0,"more":False,
+            }
             request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT,status=404)
             request(origin,signer,"GET",REPORT,status=404)
             request(origin,signer,"PUT",PROJECT+"/artifacts/"+ARTIFACT,LINK,status=404)

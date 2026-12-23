@@ -119,7 +119,8 @@ pub fn route<'a>(method: &str, route: &'a str) -> Option<&'a str> {
     let (id, action) = route
         .strip_prefix("/artifact-retention/")?
         .split_once('/')?;
-    (matches!(action, "audit" | "collect") && workspace_artifacts::id_valid(id)).then_some(id)
+    (matches!(action, "audit" | "collect" | "recover") && workspace_artifacts::id_valid(id))
+        .then_some(id)
 }
 
 fn project(project: &str, path: String, body: Vec<u8>) -> AuditStep {
@@ -143,6 +144,9 @@ where
     let id = route(&req.method, &req.route).ok_or_else(unavailable)?;
     if req.route.ends_with("/collect") {
         return collect(req, source, id, &mut dispatch).await;
+    }
+    if req.route.ends_with("/recover") {
+        return recover(source, id, &req.body, &mut dispatch).await;
     }
     let baseline: Snapshot = parse(
         dispatch(project(
@@ -832,13 +836,25 @@ pub(super) fn begin_collection(op: &Operation<'_>, id: &str) -> Result<Reply, Fa
         )?
         .pop()
         .ok_or_else(Failure::internal)?;
-    // begin() has removed expired source locks. A missing retirement row
-    // cannot be recreated with the old operation ID after that cancellation.
+    let (seals, more) = expired_seals(op, id, Some(&req.operation))?;
+    Ok(Reply {
+        status: 200,
+        body: json!({"snapshot":facts,"expires_at":expiry["expires_at"],
+            "expired_seals":seals,"more_expired_seals":more}),
+    })
+}
+
+fn expired_seals(
+    op: &Operation<'_>,
+    id: &str,
+    exclude: Option<&str>,
+) -> Result<(Vec<ExpiredSeal>, bool), Failure> {
     let rows=op.query("SELECT c.operation,c.family,c.destinations FROM workspace_collection_receipts c
-        WHERE c.root=?1 AND c.operation<>?2 AND c.committed_at IS NULL AND c.seal_released_at IS NULL
+        WHERE c.root=?1 AND (?2 IS NULL OR c.operation<>?2) AND c.committed_at IS NULL AND c.seal_released_at IS NULL
+          AND EXISTS (SELECT 1 FROM workspace_retirement_closed_leases l WHERE l.operation=c.operation)
           AND NOT EXISTS (SELECT 1 FROM workspace_retirements r WHERE r.operation=c.operation)
         ORDER BY c.operation LIMIT 17",
-        &[json!(id),json!(req.operation)])?;
+        &[json!(id),json!(exclude)])?;
     let more = rows.len() > 16;
     let seals = rows
         .into_iter()
@@ -858,10 +874,122 @@ pub(super) fn begin_collection(op: &Operation<'_>, id: &str) -> Result<Reply, Fa
             })
         })
         .collect::<Result<Vec<_>, Failure>>()?;
+    Ok((seals, more))
+}
+
+async fn recover<F, Fut>(
+    source: &str,
+    id: &str,
+    body: &[u8],
+    dispatch: &mut F,
+) -> Result<Reply, Failure>
+where
+    F: FnMut(AuditStep) -> Fut,
+    Fut: Future<Output = Result<Reply, Failure>>,
+{
+    let batch = dispatch(project(
+        source,
+        format!("/_artifact-links/recovery-begin/{id}"),
+        body.to_vec(),
+    ))
+    .await?
+    .body;
+    let seals: Vec<ExpiredSeal> = parse(batch["expired_seals"].clone())?;
+    let mut reconciled = 0;
+    let mut failed = 0;
+    for seal in seals {
+        if dispatch(AuditStep::ChatFence {
+            project: source.into(),
+            artifacts: seal.family.clone(),
+            operation: seal.operation.clone(),
+            action: "release".into(),
+        })
+        .await
+        .is_err()
+        {
+            failed += 1;
+            continue;
+        }
+        release_project_fences(
+            source,
+            &seal.family,
+            &seal.operation,
+            seal.destinations.iter().map(String::as_str),
+            dispatch,
+        )
+        .await;
+        let mark = dispatch(project(
+            source,
+            format!("/_artifact-links/recovery-mark/{id}"),
+            encode(&Collection {
+                operation: seal.operation,
+            })?,
+        ))
+        .await;
+        if mark.is_ok() {
+            reconciled += 1;
+        } else {
+            failed += 1;
+        }
+    }
     Ok(Reply {
         status: 200,
-        body: json!({"snapshot":facts,"expires_at":expiry["expires_at"],
-            "expired_seals":seals,"more_expired_seals":more}),
+        body: json!({"reconciled":reconciled,"failed":failed,"more":batch["more"]}),
+    })
+}
+
+pub(super) fn begin_recovery(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Empty {}
+    op.parse::<Empty>()?;
+    op.require_project_administrator()?;
+    op.consume_event()?;
+    op.query(
+        "DELETE FROM workspace_retirements WHERE root=?1 AND retired_at IS NULL AND expires_at<=?2",
+        &[json!(id), json!(op.req.now)],
+    )?;
+    let (seals, more) = expired_seals(op, id, None)?;
+    op.query(
+        "INSERT INTO artifact_retention_audits VALUES (?1,?2,?3,?4,?5)",
+        &[
+            json!(op.req.event_id),
+            json!(id),
+            json!(op.req.now),
+            json!(op.req.principal),
+            json!(json!({"status":"recovery_requested","count":seals.len()}).to_string()),
+        ],
+    )?;
+    Ok(Reply {
+        status: 200,
+        body: json!({"expired_seals":seals,"more":more}),
+    })
+}
+
+pub(super) fn mark_recovery(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
+    let repair: Collection = op.parse()?;
+    op.require_project_administrator()?;
+    // The original signed recovery event must have admitted this exact root.
+    if op
+        .query(
+            "SELECT 1 FROM artifact_retention_audits WHERE event=?1 AND artifact=?2
+        AND actor=?3 AND json_extract(decision,'$.status')='recovery_requested'",
+            &[json!(op.req.event_id), json!(id), json!(op.req.principal)],
+        )?
+        .is_empty()
+    {
+        return Err(collection_blocked());
+    }
+    if op.query("UPDATE workspace_collection_receipts SET seal_released_at=coalesce(seal_released_at,?3)
+        WHERE operation=?1 AND root=?2 AND committed_at IS NULL
+          AND EXISTS (SELECT 1 FROM workspace_retirement_closed_leases WHERE operation=?1)
+          AND NOT EXISTS (SELECT 1 FROM workspace_retirements WHERE operation=?1) RETURNING operation",
+        &[json!(repair.operation),json!(id),json!(op.req.now)])?.is_empty() {
+        return Err(collection_blocked());
+    }
+    Ok(Reply {
+        status: 200,
+        body: json!({}),
     })
 }
 

@@ -1086,6 +1086,12 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
         return Err(Failure::new(401, "authentication event expired"));
     }
     match (op.req.method.as_str(), parts) {
+        ("POST", ["_artifact-links", "recovery-begin", id]) => {
+            crate::artifact_retention_audit::begin_recovery(op, id)
+        }
+        ("POST", ["_artifact-links", "recovery-mark", id]) => {
+            crate::artifact_retention_audit::mark_recovery(op, id)
+        }
         ("POST", ["_artifact-links", "collect-begin", id]) => {
             crate::artifact_retention_audit::begin_collection(op, id)
         }

@@ -203,3 +203,11 @@ uv run --script qa/workspace_retirement.py --workerd
 Two concurrent identical 1 MiB uploads returned the same catalog entry on
 each host. For a separate 24-byte chunk, the two restarts and 11 requests
 per state took 1.51 seconds on SQLite and 5.33 seconds on local workerd.
+
+
+A project administrator can sign `POST /projects/{project}/artifact-retention/{id}/recover`
+with `{}` to clear expired collection seals for that source when the old
+operation ID is unavailable. This works while a pin or recent use protects the
+source. Each request examines up to 16 abandoned operations. Sign another
+request if `more` is true or retry any failures. The response reports counts
+only. Active collection locks and committed retirements are left in place.
