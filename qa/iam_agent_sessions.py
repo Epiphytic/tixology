@@ -58,7 +58,13 @@ def exercise_conversation_listener(send, origin, human, cli):
         adapter = root / "adapter.sh"
         adapter.write_text(r"""#!/bin/sh
 IFS= read -r prompt || test -n "$prompt" || exit 1
-test "$prompt" = "Only the signed delivery can read this" || exit 1
+case "$prompt" in
+  interrupted-*)
+    printf 'started' > "$HOME/in-flight"
+    while :; do :; done ;;
+  "Only the signed delivery can read this") ;;
+  *) exit 1 ;;
+esac
 printf '%s\n' '{"text":"Private fixture reply"}'
 """)
         adapter.chmod(0o700)
@@ -73,7 +79,7 @@ printf '%s\n' '{"text":"Private fixture reply"}'
             assert process.returncode == 0, (args[0], process.stderr)
             return process.stdout.strip()
 
-        command("init", "--engine", adapter, "--enable-autostart")
+        command("init", "--engine", adapter)
         manifest = json.loads(command("prepare", "--human", human, "--agent", "assistant",
                                       "--scope", "second", "/task/allowed/"))
         reviewed = send("POST", SESSION + "/review", manifest)
@@ -89,6 +95,24 @@ printf '%s\n' '{"text":"Private fixture reply"}'
         send("POST", conversation + "/cli/messages", {"id":"prompt","text":preface})
         run = ["run","--worker",manifest["worker"],"--session",session,"--project","second",
                "--request","conversation-cli","--conversation","cli","--message","prompt"]
+        def wait_until(predicate):
+            deadline = perf_counter() + 12
+            while not predicate() and perf_counter() < deadline:
+                sleep(0.025)
+            assert predicate()
+
+        def start_listener():
+            process = subprocess.Popen([*base, "serve"], env=env, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL)
+            wait_until(lambda: json.loads(command("status"))["ready"])
+            return process
+
+        expires = send("POST", conversation + "/open", {
+            "id":"interrupted-expiry","agent":"assistant","project":"second",
+            "scope":"/task/allowed/","retention_seconds":60,
+        })["expires_at"]
+        send("POST", conversation + "/interrupted-expiry/messages", {"id":"prompt","text":"interrupted-expiry"})
+        listener_process = start_listener()
         try:
             result = json.loads(command(*run))
             assert result["outcome"] == "succeeded", result
@@ -101,6 +125,41 @@ printf '%s\n' '{"text":"Private fixture reply"}'
             files = data / "runs" / manifest["worker"] / "second" / "conversation-cli"
             assert not (files / "engine-in").exists()
             assert "Private fixture reply" not in (files / "result.json").read_text()
+            for removal, payload in (("delete", {}), ("cancel", {}), ("prune", {"through":1}), ("expiry", None)):
+                thread = f"interrupted-{removal}"
+                route = conversation + "/" + thread
+                if removal == "expiry":
+                    sleep(max(0, expires - time() - 8))
+                else:
+                    send("POST", conversation + "/open", {
+                        "id":thread,"agent":"assistant","project":"second","scope":"/task/allowed/","retention_seconds":3600,
+                    })
+                    send("POST", route + "/messages", {"id":"prompt","text":thread})
+                args = [*run[:-6],"--request",thread,"--conversation",thread,"--message","prompt"]
+                abandoned = files.parent / thread
+                with subprocess.Popen([*base, *args], env=env, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL) as interrupted:
+                    try:
+                        wait_until(lambda: (abandoned / "home" / "in-flight").exists())
+                        assert not any((abandoned / name).exists() for name in ("engine-in", "engine-out"))
+                    finally:
+                        listener_process.kill()
+                        listener_process.wait(timeout=5)
+                        if interrupted.poll() is None:
+                            interrupted.kill()
+                if removal == "expiry":
+                    sleep(max(0, expires - time() + 1))
+                    send("POST", route + "/info", {}, status=410)
+                else:
+                    send("POST", route + "/" + removal, payload)
+                listener_process = start_listener()
+                wait_until(lambda: not (abandoned / "home").exists())
+                assert not (abandoned / "engine-in").exists()
+                replay = subprocess.run([*base, *args], env=env, capture_output=True, timeout=5)
+                assert replay.returncode != 0 and not (abandoned / "home").exists()
+                next_run = [*run[:-6],"--request",thread + "-next","--conversation","cli","--message",thread]
+                send("POST", conversation + "/cli/messages", {"id":thread,"text":preface})
+                assert json.loads(command(*next_run))["outcome"] == "succeeded"
         finally:
             if (data / "control.sock").exists():
                 command("drain")
@@ -108,6 +167,9 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                 while (data / "control.sock").exists() and perf_counter() < limit:
                     sleep(0.025)
                 assert not (data / "control.sock").exists()
+            if listener_process.poll() is None:
+                listener_process.kill()
+            listener_process.wait(timeout=5)
 
 
 def exercise(browser, origin, listener, signer, profile=False, run_fixture=None, conversation_cli=None):

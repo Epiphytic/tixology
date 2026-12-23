@@ -590,7 +590,9 @@ fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> cr
             let request = private_dir(&request?.path(), false)?;
             let control = request.join("control.json");
             let marked = request.join("cleanup-needed");
-            if !control.exists() || (!expired && !marked.exists()) {
+            let legacy_payload =
+                request.join("engine-in").exists() || request.join("engine-out").exists();
+            if !control.exists() || (!expired && !marked.exists() && !legacy_payload) {
                 continue;
             }
             let reconciled = (|| -> crate::Result<()> {
@@ -600,8 +602,9 @@ fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> cr
                     return Err(why("sandbox still holds the run"));
                 }
                 let control = serde_json::from_slice(&read_private(&control)?)?;
-                authority(origin, secret, "retire", &control)?;
+                mark_cleanup(&request)?;
                 retire_workspace(&request)?;
+                authority(origin, secret, "retire", &control)?;
                 if marked.exists() {
                     fs::remove_file(marked)?;
                 }
@@ -882,13 +885,16 @@ fn run(
         fs::remove_file(obsolete_stop)?;
         File::open(&path)?.sync_all()?;
     }
+    let conversation = matches!(&input, RunInput::Conversation(_));
+    if conversation {
+        mark_cleanup(&path)?;
+    }
     if let Err(error) = authority(origin, &secret, "dispatch", &control) {
         // No local supervisor has been launched. Retire any remote reservation
         // that accepted dispatch before the connection was interrupted.
         let _ = authority(origin, &secret, "retire", &control);
         return Err(error);
     }
-    let conversation = matches!(&input, RunInput::Conversation(_));
     let outcome = (|| -> crate::Result<Value> {
         let execute = |text| {
             engine::execute(local, &path, text, writable, || {
@@ -956,6 +962,9 @@ fn run(
     };
     if label == "uncertain" && stopped && receipt["state"] == "held" {
         return authority(origin, &secret, "retire", &control);
+    }
+    if conversation && label == "succeeded" {
+        fs::remove_file(path.join("cleanup-needed"))?;
     }
     confirmed_reply(&receipt, pending)
 }

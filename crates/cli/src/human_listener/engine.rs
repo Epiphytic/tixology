@@ -1,4 +1,5 @@
 use super::*;
+use std::io::{Seek, SeekFrom};
 
 const TURN_LIMIT: Duration = Duration::from_secs(25);
 
@@ -32,14 +33,7 @@ pub(super) fn execute(
 ) -> crate::Result<String> {
     private_dir(&path.join("workspace"), true)?;
     private_dir(&path.join("home"), true)?;
-    let source = path.join("engine-in");
-    let receipt = path.join("engine-out");
-    write_private(&source, input.as_bytes())?;
-    let stdout = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&receipt)?;
+    let mut output = tempfile::tempfile_in(path)?;
     let mut command = Command::new(std::env::current_exe()?);
     command
         .args(["human-listener", "--root"])
@@ -47,7 +41,7 @@ pub(super) fn execute(
         .arg("supervise")
         .arg(path)
         .stdin(Stdio::piped())
-        .stdout(stdout)
+        .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::null())
         .env_clear();
     if writable {
@@ -55,8 +49,6 @@ pub(super) fn execute(
     }
     if local.draining.load(Ordering::Acquire) || !authorized() {
         write_private(&path.join("supervisor-stopped"), b"not started")?;
-        fs::remove_file(source)?;
-        fs::remove_file(receipt)?;
         return Err(why("launch authority ended"));
     }
     write_private(&path.join("supervisor-intent"), b"supervisor launch")?;
@@ -67,17 +59,26 @@ pub(super) fn execute(
             return Err(error.into());
         }
     });
+    let transfer = child
+        .0
+        .stdin
+        .as_mut()
+        .ok_or_else(|| why("missing supervisor pipe"))?;
+    let input_length = u32::try_from(input.len())?;
+    transfer.write_all(&input_length.to_be_bytes())?;
+    transfer.write_all(input.as_bytes())?;
     let deadline = Instant::now() + TURN_LIMIT + Duration::from_secs(1);
     let mut recheck = Instant::now() + Duration::from_millis(400);
     let result = loop {
         if let Some(exit) = child.0.try_wait()? {
             if exit.success() && authorized() {
-                break read_private(&receipt).and_then(|bytes| {
-                    if bytes.len() as u64 > MAX_INPUT {
-                        return Err(why("coding adapter output exceeds the limit"));
-                    }
-                    String::from_utf8(bytes).map_err(Into::into)
-                });
+                output.seek(SeekFrom::Start(0))?;
+                let mut bytes = Vec::new();
+                (&mut output).take(MAX_INPUT + 1).read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > MAX_INPUT {
+                    break Err(why("coding adapter output exceeds the limit"));
+                }
+                break String::from_utf8(bytes).map_err(Into::into);
             }
             break Err(why("isolated operation did not complete"));
         }
@@ -99,17 +100,24 @@ pub(super) fn execute(
     if !verified_stopped(path)? {
         return Err(why("sandbox exit could not be verified"));
     }
-    fs::remove_file(source)?;
-    fs::remove_file(receipt)?;
     result
 }
 
 pub(super) fn supervise(engine: &Path, directory: &Path, writable: bool) -> crate::Result<()> {
+    let mut stdin = std::io::stdin();
+    let mut length = [0; 4];
+    stdin.read_exact(&mut length)?;
+    let length = u32::from_be_bytes(length);
+    if u64::from(length) > MAX_INPUT {
+        return Err(why("coding adapter input exceeds the limit"));
+    }
+    let mut input = vec![0; length as usize];
+    stdin.read_exact(&mut input)?;
     let workspace = private_dir(&directory.join("workspace"), false)?;
     let home = private_dir(&directory.join("home"), false)?;
     let mut process = sandbox(engine, &workspace, &home, writable)?;
     process
-        .stdin(File::open(directory.join("engine-in"))?)
+        .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
         .stderr(Stdio::null())
         .process_group(0);
@@ -138,6 +146,14 @@ pub(super) fn supervise(engine: &Path, directory: &Path, writable: bool) -> crat
             write_private(&directory.join("supervisor-stopped"), b"not started")?;
             return Err(error.into());
         }
+    });
+    let mut adapter_input = child
+        .0
+        .stdin
+        .take()
+        .ok_or_else(|| why("missing adapter pipe"))?;
+    thread::spawn(move || {
+        let _ = adapter_input.write_all(&input);
     });
     let identity = tixology_agent_transport::ProcessIdentity::capture_child(&child.0)?;
     write_private(
