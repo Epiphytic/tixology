@@ -172,7 +172,9 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         .strip_prefix("/projects/")
         .and_then(|suffix| suffix.split_once('/'))
         .is_some_and(|(project, route)| {
-            tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
+            tixology_domain::is_human_home_project(project)
+                || route.starts_with("workspace/mount/")
+                || route.starts_with("agent-session/")
         });
     if private_project
         || path
@@ -319,6 +321,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             origin: server.origin.clone(),
             now,
             signed_account: None,
+            session_authorization: None,
             session: None,
             client: parts
                 .extensions
@@ -497,7 +500,9 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         }
     }
 
-    if !deployment && tixology_domain::is_human_home_project(project) {
+    let agent_session =
+        !deployment && tixology_domain::agent_session_route(&relative_route).is_some();
+    if !deployment && !agent_session && tixology_domain::is_human_home_project(project) {
         let store = server.store.clone();
         let project = project.to_owned();
         let actor = principal.clone();
@@ -520,6 +525,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         }
     }
 
+    let session_signature = agent_session.then(|| header.unwrap_or_default().to_owned());
     let project_db = project.to_owned();
     let request = tixology_domain::Request {
         method: parts.method.as_str().to_owned(),
@@ -651,6 +657,19 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             server
                 .store
                 .deployment_request(request, &server.origin, source)
+        } else if agent_session {
+            if mechanism != CredentialMechanism::Nostr {
+                return Ok(Err(tixology_domain::Failure {
+                    status: 403,
+                    body: serde_json::json!({"error":"permission denied"}),
+                }));
+            }
+            server.store.agent_session_request(
+                &server.origin,
+                &project_db,
+                request,
+                session_signature.as_deref().unwrap_or_default(),
+            )
         } else {
             server.store.bound_request(
                 &project_db,

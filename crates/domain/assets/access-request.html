@@ -31,6 +31,37 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
   <p id="session"></p>
   <p id="home" hidden>Home project <output id="home-project"></output></p>
 </section>
+<details id="agent-session-controls">
+  <summary>Delegate an agent session</summary>
+  <form id="agent-session-review">
+    <label>Agent ID<input name="agent" required maxlength="128"></label>
+    <label>Worker public key<input name="worker" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+    <label>Mode<select name="mode">
+      <option value="read-only">Read only</option>
+      <option value="read-write">Read and write</option>
+      <option value="admin">Admin</option>
+    </select></label>
+    <label>Projects<select name="selection">
+      <option value="one">One accessible project</option>
+      <option value="all">All discovered projects</option>
+      <option value="custom">Enter exact branches</option>
+    </select></label>
+    <button id="agent-session-projects" type="button">Find accessible projects</button>
+    <label>Discovered project<select name="project"></select></label>
+    <label>Project and branch per line<textarea name="projects" maxlength="12288" placeholder="project-id /task/"></textarea></label>
+    <button type="submit">Review exact access</button>
+  </form>
+  <form id="agent-session-open" hidden>
+    <label>Reviewed manifest<textarea id="agent-session-manifest" readonly></textarea></label>
+    <p>Have the worker sign the exact manifest at <code>/v1/passkeys/agent-sessions/proof</code> with POST.</p>
+    <label>Worker proof<textarea name="proof" required maxlength="8192" autocomplete="off" spellcheck="false"></textarea></label>
+    <button type="submit">Confirm and open session</button>
+  </form>
+  <div id="agent-session-active" hidden>
+    <label>Session ID<input id="agent-session-id" readonly></label>
+    <button id="agent-session-cancel" type="button">Cancel session</button>
+  </div>
+</details>
 <nav aria-label="Project access">
   <button id="show-create" type="button" aria-controls="create">Request access</button>
   <button id="show-review" type="button" aria-controls="review">Review a request</button>

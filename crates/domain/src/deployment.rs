@@ -1,5 +1,7 @@
 #[path = "iam_agents.rs"]
 mod iam_agents;
+#[path = "iam_sessions.rs"]
+pub(super) mod iam_sessions;
 pub use iam_agents::require_agent_conversation;
 #[path = "iam_decisions.rs"]
 pub(super) mod iam_decisions;
@@ -838,6 +840,23 @@ fn revoke_key(
     operation.parse_empty()?;
     require_key_revocation(operation, generation, cold, key)?;
     operation.consume_event()?;
+    if !operation
+        .query(
+            "SELECT 1 FROM deployment_agent_sessions WHERE worker=?1",
+            &[json!(key)],
+        )?
+        .is_empty()
+    {
+        if req.principal != cold {
+            return Err(Failure::forbidden());
+        }
+        operation.query(
+            "INSERT INTO deployment_agent_session_cancellations
+             SELECT id,?1,'',?2 FROM deployment_agent_sessions WHERE worker=?3
+             ON CONFLICT DO NOTHING",
+            &[json!(req.event_id), json!(req.now), json!(key)],
+        )?;
+    }
     if !revoked(operation.db, key)? {
         revoke(operation.db, generation, cold, key, req.now)?;
         // The configured cold root can intentionally shut down its whole generation.

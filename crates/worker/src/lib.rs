@@ -48,6 +48,8 @@ struct AuthenticatedRequest {
     principal: String,
     event_id: String,
     valid_until: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_signature: Option<String>,
     #[serde(default)]
     mechanism: Option<CredentialMechanism>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -118,7 +120,9 @@ async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
         .strip_prefix("/projects/")
         .and_then(|suffix| suffix.split_once('/'))
         .is_some_and(|(project, route)| {
-            tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
+            tixology_domain::is_human_home_project(project)
+                || route.starts_with("workspace/mount/")
+                || route.starts_with("agent-session/")
         });
     if private_project
         || path
@@ -249,6 +253,7 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             origin,
             now: unix_seconds(),
             signed_account: None,
+            session_authorization: None,
             session: None,
             client: request
                 .cf()
@@ -394,7 +399,10 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         }
     }
 
-    if !deployment && tixology_domain::is_human_home_project(project) {
+    if !deployment
+        && tixology_domain::agent_session_route(&relative_route).is_none()
+        && tixology_domain::is_human_home_project(project)
+    {
         if root.is_none() {
             return error_response("route not found", 404);
         }
@@ -443,7 +451,13 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
     } else {
         (body, None)
     };
+    let session_signature = if tixology_domain::agent_session_route(&relative_route).is_some() {
+        request.headers().get("authorization")?
+    } else {
+        None
+    };
     let payload = AuthenticatedRequest {
+        session_signature,
         iam_source,
         project: project.to_owned(),
         project_url: format!("{origin}/projects/{project}"),
@@ -695,13 +709,14 @@ impl DurableObject for Project {
             if self.state.id() != namespace.id_from_name(object)? {
                 return error_response("route not found", 404);
             }
-            let command: tixology_domain::PasskeyRequest = request.json().await?;
+            let mut command: tixology_domain::PasskeyRequest = request.json().await?;
             let operator = self
                 .env
                 .var("TIXOLOGY_OPERATOR")
                 .ok()
                 .map(|value| value.to_string());
             let _order = self.transaction_order.lock().await;
+            command.now = unix_seconds();
             let sql = self.storage.sql();
             let outcome = std::cell::RefCell::new(None);
             let commit = transaction_sync(&self.storage, || {
@@ -714,18 +729,28 @@ impl DurableObject for Project {
                 }
                 sql.exec(tixology_domain::PASSKEY_MIGRATION, None)?;
                 let db = Sqlite(&sql);
-                match tixology_domain::dispatch_passkey(&db, &command, |account| {
-                    if let Some(root) = root.as_deref() {
-                        tixology_domain::require_passkey_signer(&db, root, account, unix_seconds())
-                    } else if operator.as_deref() == Some(account) {
-                        Ok(())
-                    } else {
-                        Err(tixology_domain::Failure {
-                            status: 403,
-                            body: serde_json::json!({"error": "permission denied"}),
-                        })
-                    }
-                }) {
+                match tixology_domain::dispatch_passkey_with_deployment(
+                    &db,
+                    &command,
+                    root.as_deref(),
+                    |account| {
+                        if let Some(root) = root.as_deref() {
+                            tixology_domain::require_passkey_signer(
+                                &db,
+                                root,
+                                account,
+                                unix_seconds(),
+                            )
+                        } else if operator.as_deref() == Some(account) {
+                            Ok(())
+                        } else {
+                            Err(tixology_domain::Failure {
+                                status: 403,
+                                body: serde_json::json!({"error": "permission denied"}),
+                            })
+                        }
+                    },
+                ) {
                     Ok(reply) => {
                         outcome.replace(Some(Ok(reply)));
                         Ok(())
@@ -855,6 +880,83 @@ impl DurableObject for Project {
             return error_response("authentication event expired", 401);
         }
         self.initialize(&sql)?;
+        if tixology_domain::agent_session_route(&input.route).is_some() {
+            let (authority, projection_events) = self.persist_authority(snapshot).await?;
+            self.publish(&projection_events).await;
+            if !matches!(authority, AuthoritySnapshot::Current) {
+                return error_response("deployment authority unavailable", 503);
+            }
+            let check = Request::new_with_init(
+                "https://project.internal/agent-session-access",
+                RequestInit::new()
+                    .with_method(Method::Post)
+                    .with_body(Some(serde_json::to_string(&input)?.into())),
+            )?;
+            let mut response = deployment_fetch(&self.env, check).await?;
+            if response.status_code() != 200 {
+                return Ok(response);
+            }
+            let access = response
+                .json::<tixology_domain::AgentSessionAccess>()
+                .await?;
+            // The deployment decision above is the live authorization point.
+            // Revocation prevents later admissions; an already admitted local
+            // transaction can finish within the authorization deadline.
+            let req = input.to_domain(unix_seconds());
+            let project = input.project;
+            let write = req.method != "GET";
+            let result = Rc::new(RefCell::new(None));
+            let outcome = Rc::clone(&result);
+            let storage = Rc::clone(&self.storage);
+            let watch_deadline = self.next_watch_deadline();
+            let mirror_interval = self.mirror_interval();
+            let compaction = self.compaction_wake_floor();
+            let transaction = self
+                .storage
+                .transaction(move |_| async move {
+                    let sql = storage.sql();
+                    let db = Sqlite(&sql);
+                    match tixology_domain::dispatch_agent_session_project(
+                        &db,
+                        &req,
+                        &project,
+                        js_sys::Date::now() as i64 * 1000,
+                        &access,
+                    ) {
+                        Ok(reply) => {
+                            let events = if write {
+                                let events = drain_watch_events(&db).map_err(database_error)?;
+                                rearm(
+                                    &storage,
+                                    project_deadline(&db, compaction)?,
+                                    watch_deadline,
+                                    mirror_interval,
+                                )
+                                .await?;
+                                events
+                            } else {
+                                Vec::new()
+                            };
+                            outcome.replace(Some(Ok((reply, events))));
+                            Ok(())
+                        }
+                        Err(failure) => {
+                            outcome.replace(Some(Err(failure)));
+                            Err(Error::from("Agent session operation denied"))
+                        }
+                    }
+                })
+                .await;
+            return match (transaction, result.take()) {
+                (Ok(()), Some(Ok((reply, events)))) => {
+                    self.publish(&events).await;
+                    Ok(Response::from_json(&reply.body)?.with_status(reply.status))
+                }
+                (Err(_), Some(Err(failure))) => failure_response(failure),
+                (Err(error), _) => Err(error),
+                _ => error_response("session storage unavailable", 503),
+            };
+        }
         #[cfg(feature = "workflow-role-preview")]
         self.arm_builder_wakes_on_activation().await?;
         #[cfg(feature = "storage-probe")]

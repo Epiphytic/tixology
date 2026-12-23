@@ -254,15 +254,23 @@ impl Store {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(tixology_domain::PASSKEY_MIGRATION)?;
         let db = Sqlite(&transaction);
-        let result = tixology_domain::dispatch_passkey(&db, request, |account| {
-            if let Some(cold) = cold {
-                tixology_domain::require_passkey_signer(&db, cold, account, crate::unix_seconds())
-            } else if account == operator {
-                Ok(())
-            } else {
-                Err(project_failure(403, "permission denied"))
-            }
-        });
+        let mut request = request.clone();
+        request.now = crate::unix_seconds();
+        let result =
+            tixology_domain::dispatch_passkey_with_deployment(&db, &request, cold, |account| {
+                if let Some(cold) = cold {
+                    tixology_domain::require_passkey_signer(
+                        &db,
+                        cold,
+                        account,
+                        crate::unix_seconds(),
+                    )
+                } else if account == operator {
+                    Ok(())
+                } else {
+                    Err(project_failure(403, "permission denied"))
+                }
+            });
         if result.is_ok() {
             transaction.commit()?;
         }
@@ -398,6 +406,61 @@ impl Store {
             None,
             CredentialMechanism::Nostr,
         )
+    }
+
+    pub fn agent_session_request(
+        &self,
+        origin: &str,
+        project: &str,
+        mut request: Request,
+        signature: &str,
+    ) -> StoreResult<Reply> {
+        let Some(cold) = self.cold_root.as_deref() else {
+            return Ok(Err(project_failure(403, "permission denied")));
+        };
+        let Some((session, _)) = tixology_domain::agent_session_route(&request.route) else {
+            return Ok(Err(project_failure(403, "permission denied")));
+        };
+        let session = session.to_owned();
+        let path = self.path(project);
+        if !path.try_exists()? {
+            return Ok(Err(missing_project(&request.method)));
+        }
+        let mut connection = open_project(&path, OPEN_PROJECT)?;
+        self.migrate_project(&mut connection, &path)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let projection = match self.reconcile_project(&Sqlite(&transaction), project) {
+            Ok(Projection::Pending) => {
+                transaction.commit()?;
+                return Ok(Err(synchronization_pending()));
+            }
+            Err(failure) => return Ok(Err(failure)),
+            Ok(projection) => projection,
+        };
+        let result = self.authority_transaction(|ledger| {
+            request.now = crate::unix_seconds();
+            let access = tixology_domain::authorize_agent_session(
+                ledger, cold, origin, project, &request, &session, signature,
+            )?;
+            Ok(tixology_domain::dispatch_agent_session_project(
+                &Sqlite(&transaction),
+                &request,
+                project,
+                unix_micros(),
+                &access,
+            ))
+        });
+        match result {
+            Ok(Ok(reply)) => {
+                if request.method != "GET" || projection == Projection::Changed {
+                    self.commit_changes(transaction, &path)?;
+                } else {
+                    transaction.commit()?;
+                }
+                Ok(Ok(reply))
+            }
+            Ok(Err(failure)) | Err(failure) => Ok(Err(failure)),
+        }
     }
 
     pub fn bound_request(

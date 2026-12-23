@@ -15,7 +15,7 @@ const COOKIE: &str = "tix_passkey";
 const CEREMONY_SECONDS: i64 = 180;
 const SESSION_SECONDS: i64 = 3600;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct PasskeyRequest {
     pub method: String,
     pub route: String,
@@ -23,6 +23,8 @@ pub struct PasskeyRequest {
     pub origin: String,
     pub now: i64,
     pub signed_account: Option<String>,
+    #[serde(default)]
+    pub session_authorization: Option<String>,
     pub session: Option<String>,
     pub client: Option<String>,
 }
@@ -34,6 +36,10 @@ pub struct PasskeyResponse {
 
 impl PasskeyRequest {
     pub fn verified_account(&mut self, authorization: Option<&str>) {
+        if self.route.starts_with("/agent-sessions/") {
+            self.session_authorization = authorization.map(str::to_owned);
+            return;
+        }
         if matches!(
             self.route.as_str(),
             "/register/finish" | "/revoke" | "/inventory"
@@ -330,7 +336,7 @@ fn finish(
     })
 }
 
-fn digest(token: &str) -> String {
+pub(super) fn digest(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
@@ -428,10 +434,26 @@ pub fn dispatch_passkey(
     req: &PasskeyRequest,
     admit: impl Fn(&str) -> Result<(), Failure>,
 ) -> Result<PasskeyResponse, Failure> {
+    dispatch_passkey_with_deployment(db, req, None, admit)
+}
+
+pub fn dispatch_passkey_with_deployment(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    cold: Option<&str>,
+    admit: impl Fn(&str) -> Result<(), Failure>,
+) -> Result<PasskeyResponse, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
     let rp = rp(&req.origin)?;
+    if req.route.starts_with("/agent-sessions/") {
+        return crate::deployment::iam_sessions::control(
+            db,
+            req,
+            cold.ok_or_else(Failure::forbidden)?,
+        );
+    }
     match (req.method.as_str(), req.route.as_str()) {
         ("POST", "/register/begin") => begin(db, req, &rp, "register"),
         ("POST", "/login/begin") => begin(db, req, &rp, "login"),
@@ -460,5 +482,36 @@ pub fn dispatch_passkey(
             Ok(PasskeyResponse { body, cookie: None })
         }
         _ => Err(Failure::new(404, "route not found")),
+    }
+}
+
+#[cfg(test)]
+mod agent_session_tests {
+    use super::*;
+    use crate::authority::rdf_validation_tests::Sqlite;
+
+    #[test]
+    fn agent_session_review_requires_live_login() {
+        let db = Sqlite(rusqlite::Connection::open_in_memory().unwrap());
+        db.0.execute_batch(crate::DEPLOYMENT_MIGRATION).unwrap();
+        db.0.execute_batch(PASSKEY_MIGRATION).unwrap();
+        let request = PasskeyRequest {
+            method: "POST".into(),
+            route: "/agent-sessions/review".into(),
+            body: b"{}".to_vec(),
+            origin: "http://localhost".into(),
+            now: 100,
+            signed_account: None,
+            session_authorization: None,
+            session: None,
+            client: None,
+        };
+        assert_eq!(
+            dispatch_passkey(&db, &request, |_| Ok(()))
+                .err()
+                .unwrap()
+                .status,
+            403
+        );
     }
 }

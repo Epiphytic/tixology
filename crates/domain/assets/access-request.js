@@ -23,6 +23,9 @@ let decisionAttempt;
 let proposalRevision = 0;
 let busy = false;
 let homeAccountVersion = 0;
+let agentSessionReview;
+let activeAgentSession;
+let agentSessionProjects;
 
 function select(mode) {
   for (const name of ["create", "review"]) {
@@ -52,6 +55,8 @@ window.addEventListener("pagehide", () => {
   resetReview();
   clearRequest();
   clearHome();
+  clearAgentSession();
+  agentSessionProjects = undefined;
   proof = undefined;
   byId("code").value = "";
   byId("link-ready").hidden = true;
@@ -195,6 +200,8 @@ button("passkey", async () => {
 
 button("logout", async () => {
   clearHome();
+  clearAgentSession();
+  agentSessionProjects = undefined;
   await passkeyApi("logout", "POST");
   connected = undefined;
   accountField.value = "";
@@ -206,6 +213,8 @@ button("logout", async () => {
 
 accountField.addEventListener("input", () => {
   clearHome();
+  clearAgentSession();
+  agentSessionProjects = undefined;
   connected = undefined;
   resetReview();
   clearRequest();
@@ -274,7 +283,7 @@ async function signedHeader(method, url, raw, account) {
   return "Nostr " + btoa(String.fromCharCode(...encoder.encode(JSON.stringify(event))));
 }
 
-async function authorized(method, path, data, account) {
+async function authorized(method, path, data, account, credentials = "omit") {
   await initialSession;
   if (selectedAccount() !== account) throw new Error("Select the original account and try again.");
   const raw = data === undefined ? undefined : JSON.stringify(data);
@@ -295,10 +304,107 @@ async function authorized(method, path, data, account) {
     throw new Error("The signature does not match the selected account.");
   }
   return jsonResponse(path, {
-    method, credentials: "omit", body: raw,
+    method, credentials, body: raw,
     headers: {Authorization: header, ...(raw === undefined ? {} : {"Content-Type": "application/json"})},
   });
 }
+
+function clearAgentReview() {
+  agentSessionReview = undefined;
+  byId("agent-session-open").reset();
+  byId("agent-session-manifest").value = "";
+  byId("agent-session-open").hidden = true;
+}
+
+function clearAgentSession() {
+  clearAgentReview();
+  activeAgentSession = undefined;
+  byId("agent-session-id").value = "";
+  byId("agent-session-active").hidden = true;
+}
+
+button("agent-session-projects", async () => {
+  await initialSession;
+  const account = selectedAccount();
+  if (sessionAccount !== account) throw new Error("Sign in with a passkey first.");
+  const form = byId("agent-session-review");
+  const fields = new FormData(form);
+  const agent = fields.get("agent").trim();
+  const mode = fields.get("mode");
+  const version = homeAccountVersion;
+  const found = await authorized("POST", "/v1/passkeys/agent-sessions/projects", {agent, mode}, account, "same-origin");
+  if (version !== homeAccountVersion) return;
+  agentSessionProjects = {agent, mode, ...found};
+  form.elements.project.replaceChildren(...Object.keys(found.projects).map(project => new Option(project, project)));
+  message.textContent = Object.keys(found.projects).length
+    ? "Choose one project or review all discovered projects."
+    : "Enter exact branches for projects outside the deployment list.";
+});
+
+form("agent-session-review", async data => {
+  await initialSession;
+  const account = selectedAccount();
+  if (!sessionAccount || sessionAccount !== account) throw new Error("Sign in with a passkey first.");
+  const worker = data.get("worker").trim();
+  if (!hexKey.test(worker) || worker === account) throw new Error("Enter a distinct worker public key.");
+  let projects = Object.create(null);
+  const agent = data.get("agent").trim();
+  const mode = data.get("mode");
+  const selection = data.get("selection");
+  if (selection === "custom") {
+    for (const line of data.get("projects").trim().split("\n")) {
+      const [project, scope, extra] = line.trim().split(/\s+/);
+      if (!project || !scope || extra) throw new Error("Enter one project ID and branch per line.");
+      (projects[project] ||= []).push(scope);
+    }
+  } else {
+    const found = agentSessionProjects;
+    if (!found || found.agent !== agent || found.mode !== mode) throw new Error("Find accessible projects for this agent and mode first.");
+    if (selection === "all") {
+      if (!found.fits_session) throw new Error("Choose one project or enter a smaller set of exact branches.");
+      projects = found.projects;
+    } else {
+      const project = data.get("project");
+      if (!Object.hasOwn(found.projects, project)) throw new Error("Select an accessible project.");
+      projects[project] = found.projects[project];
+    }
+  }
+  if (Object.keys(projects).length === 0) throw new Error("Select at least one project.");
+  clearAgentReview();
+  const version = homeAccountVersion;
+  const reviewed = await authorized("POST", "/v1/passkeys/agent-sessions/review", {
+    origin: location.origin, human: account, device: account, worker,
+    agent, mode, projects,
+    nonce: bytesToHex(crypto.getRandomValues(new Uint8Array(16))),
+    expires_at: Math.floor(Date.now() / 1000) + 480,
+  }, account, "same-origin");
+  if (version !== homeAccountVersion) return;
+  agentSessionReview = reviewed.review;
+  byId("agent-session-manifest").value = reviewed.manifest;
+  byId("agent-session-open").hidden = false;
+});
+
+form("agent-session-open", async data => {
+  if (activeAgentSession) throw new Error("Cancel the active session before opening another.");
+  if (!agentSessionReview) throw new Error("Review the session access first.");
+  const version = homeAccountVersion;
+  const opened = await authorized("POST", "/v1/passkeys/agent-sessions/open", {
+    review: agentSessionReview, worker_proof: data.get("proof").trim(),
+  }, selectedAccount(), "same-origin");
+  if (version !== homeAccountVersion) return;
+  clearAgentSession();
+  activeAgentSession = opened.session;
+  byId("agent-session-id").value = opened.session;
+  byId("agent-session-active").hidden = false;
+});
+
+button("agent-session-cancel", async () => {
+  if (!activeAgentSession) return;
+  await authorized("POST", "/v1/passkeys/agent-sessions/cancel", {
+    session: activeAgentSession,
+  }, selectedAccount(), "same-origin");
+  clearAgentSession();
+});
 
 function permissions(text) {
   return text.split(",").map(permission => permission.trim()).filter(Boolean);

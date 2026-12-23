@@ -134,6 +134,7 @@ pub(super) fn not_found() -> Failure {
 
 enum NewTaskAcceptance {
     Standalone,
+    Session,
     #[cfg(feature = "workflow-role-preview")]
     Explicit,
     Plan,
@@ -200,6 +201,19 @@ impl Operation<'_> {
         )
     }
 
+    pub(super) fn insert_session_node(&self, node: Node) -> Result<Value, Failure> {
+        validated(&node)?;
+        self.require_mutation(&node.path)?;
+        self.insert_validated_node_with_acceptance(
+            json!({}),
+            node,
+            DEFAULT_TASK_PRIORITY,
+            None,
+            None,
+            NewTaskAcceptance::Session,
+        )
+    }
+
     #[cfg(feature = "workflow-role-preview")]
     pub(super) fn insert_unaccepted_follow_up(
         &self,
@@ -250,10 +264,21 @@ impl Operation<'_> {
         }
         self.author_secret_references(&node.path, &mut document, None)?;
         let attribution = self.check_attribution(task_id.as_deref(), lease_token.as_deref())?;
-        let duplicates = if tree(&node.path) == "task" {
-            self.check_proposed_duplicates(&node, &document, false)?
-        } else {
+        let duplicates = if tree(&node.path) != "task" {
             None
+        } else if matches!(acceptance, NewTaskAcceptance::Session) {
+            // The general duplicate scan reads all the human's branches.
+            // Preserve signed duplicate policy without exposing any candidates
+            // or basing a worker-visible outcome on an inaccessible match.
+            if self.duplicate_submission_blocked_by_policy(&node, &document)? {
+                return Err(Failure::new(
+                    409,
+                    "project policy requires human review before submission",
+                ));
+            }
+            None
+        } else {
+            self.check_proposed_duplicates(&node, &document, false)?
         };
 
         let rows = self.query(

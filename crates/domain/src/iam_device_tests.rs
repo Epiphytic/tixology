@@ -156,6 +156,7 @@ fn legacy_passkey_sessions_invalidate_only_within_the_revoked_account_and_origin
         origin: origin.into(),
         now: 100,
         signed_account: Some(account.clone()),
+        session_authorization: None,
         session: None,
         client: None,
     };

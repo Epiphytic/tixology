@@ -3726,6 +3726,7 @@ fn passkey_challenges_are_bound_to_exact_account_origin_and_ceremony() {
         origin: "https://tix.test".into(),
         now: 100,
         signed_account: None,
+        session_authorization: None,
         session: None,
         client: None,
     };
@@ -3787,6 +3788,7 @@ fn passkey_nostr_proof_binds_the_exact_registration_body_and_route() {
         origin: "https://tix.test".into(),
         now: 100,
         signed_account: None,
+        session_authorization: None,
         session: None,
         client: None,
     };
@@ -3823,6 +3825,7 @@ fn passkey_ceremony_capacity_reserves_login_and_limits_single_clients() {
         origin: "https://tix.test".into(),
         now: 100,
         signed_account: None,
+        session_authorization: None,
         session: None,
         client: None,
     };
@@ -3885,6 +3888,7 @@ fn passkey_credential_limits_reject_growth_for_one_account_and_globally() {
             origin: origin.into(),
             now: 100,
             signed_account: Some(account.clone()),
+            session_authorization: None,
             session: None,
             client: None,
         };
@@ -3938,6 +3942,7 @@ fn passkey_revocation_removes_only_the_owned_credential_and_its_account_sessions
         origin: origin.into(),
         now: 100,
         signed_account: Some(CHILD.into()),
+        session_authorization: None,
         session: None,
         client: None,
     };
