@@ -212,6 +212,7 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                             visitor.get_by_role("textbox",name="Message",exact=True).fill("Only the second human can read this.")
                             visitor.get_by_role("button",name="Send message").click()
                             expect(visitor.get_by_role("log")).to_contain_text("Signed adapter response")
+                            expect(visitor.get_by_role("log")).not_to_contain_text("Fixture prompt")
                             assert process.poll() is None and second_worker.poll() is None
                             expect(page.get_by_role("log")).to_contain_text("Signed adapter response")
                             expect(page.get_by_role("log")).not_to_contain_text("Only the second human can read this.")

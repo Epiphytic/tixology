@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from time import monotonic, sleep
+from uuid import uuid4
 
 from host_resources import snapshot
 
@@ -64,15 +65,51 @@ def fixture_environment(directory):
     return env
 
 
+def marked_processes(pids, marker):
+    """Read only candidate process environments, and return only matching PIDs."""
+    if not pids:
+        return set()
+    field = f"TIX_HAC17_PROCESS_MARKER={marker}"
+    if sys.platform == "linux":
+        found = set()
+        for pid in pids:
+            try:
+                fields = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if field.encode() in fields:
+                found.add(pid)
+        return found
+    if sys.platform == "darwin":
+        output = subprocess.run(
+            ["ps", "eww", "-p", ",".join(map(str, sorted(pids))), "-o", "pid=,command="],
+            capture_output=True, text=True, errors="replace", timeout=5,
+        ).stdout
+        pattern = re.compile(r"(?<!\S)" + re.escape(field) + r"(?!\S)")
+        return {int(line.split(None, 1)[0]) for line in output.splitlines() if pattern.search(line)}
+    raise RuntimeError("qualification process tracking requires Linux or macOS")
+
+
+def same_birth(pid, birth):
+    try:
+        value = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], text=True,
+                               capture_output=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return " ".join(value.stdout.split()) == birth
+
+
 def bounded(command, env, directory, timeout, *, cwd=ROOT):
     seen = {}
     peak_rss = peak_storage = 0
     started = monotonic()
-    marker = str(directory).removeprefix("/private")
+    existing = set(snapshot())
+    marker = uuid4().hex
+    env = {**env, "TIX_HAC17_PROCESS_MARKER":marker}
     with tempfile.TemporaryFile(dir=directory) as log:
         child = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        def sample():
+        def sample(*, inspect_orphans=False):
             nonlocal peak_rss
             table = snapshot()
             live = {pid for pid, birth in seen.items() if pid in table and table[pid].birth == birth}
@@ -80,16 +117,9 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                 pid = child.pid
                 seen.setdefault(pid, table[pid].birth)
                 live.add(pid)
-            candidates = subprocess.check_output(
-                ["ps", "-axww", "-o", "pid=,pgid=,args="],
-                text=True, errors="replace", timeout=5,
-            )
-            for line in candidates.splitlines():
-                parts = line.split(None, 2)
-                if len(parts) == 3:
-                    pid, group = map(int, parts[:2])
-                    if pid in table and (group == child.pid or marker + "/" in parts[2]):
-                        live.add(pid)
+            if inspect_orphans:
+                candidates = {pid for pid, row in table.items() if pid not in existing and row.rss > 0}
+                live |= marked_processes(candidates - live, marker)
             while True:
                 descendants = {pid for pid, row in table.items() if row.parent in live}
                 if descendants <= live:
@@ -127,10 +157,28 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
             interrupted = True
             raise
         finally:
-            found = sample()
+            sample_failed = False
+
+            def remaining():
+                nonlocal sample_failed
+                child.poll()
+                try:
+                    return sample(inspect_orphans=True)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    sample_failed = True
+                    return {pid for pid, birth in seen.items() if same_birth(pid, birth)}
+
+            found = remaining()
             leaked = bool(found) and not interrupted and child.returncode == 0
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
-                if not found:
+                # The fixture owns a new process group. Keep that cleanup
+                # available when the process information sampler fails.
+                if child.poll() is None or sample_failed:
+                    try:
+                        os.killpg(child.pid, sig)
+                    except ProcessLookupError:
+                        pass
+                if not found and child.poll() is not None:
                     break
                 for pid in found:
                     try:
@@ -138,18 +186,20 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                     except ProcessLookupError:
                         pass
                 deadline = monotonic() + (5 if sig == signal.SIGINT else 2)
-                while found and monotonic() < deadline:
+                while (found or child.poll() is None) and monotonic() < deadline:
                     sleep(.05)
-                    found = sample()
-            if found:
+                    found = remaining()
+            if found or child.poll() is None:
                 raise RuntimeError("fixture processes remain after cleanup")
             child.wait(timeout=2)
-            if interrupted or child.returncode or leaked:
+            if interrupted or child.returncode or leaked or sample_failed:
                 log.seek(max(0, log.seek(0, os.SEEK_END) - 8192))
                 tail = log.read().decode(errors="replace")
                 tail = re.sub(r"(?i)\b(?:nsec1[0-9a-z]+|[0-9a-f]{64}|nostr [a-z0-9+/=]+)\b",
                               "[redacted]", tail)
                 sys.stderr.write(tail)
+            if sample_failed:
+                raise RuntimeError("could not verify fixture process inventory")
             if leaked:
                 raise RuntimeError("fixture exited successfully with live descendant processes")
             if not interrupted and child.returncode:

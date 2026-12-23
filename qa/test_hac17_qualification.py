@@ -2,6 +2,8 @@
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from subprocess import TimeoutExpired
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -33,19 +35,62 @@ class QualificationTests(unittest.TestCase):
             record = root / "children"
             child = """
 from pathlib import Path
+from subprocess import TimeoutExpired
+from unittest.mock import patch
 import subprocess
 import sys
 processes = [
-    subprocess.Popen([sys.executable, "-c", "from time import sleep; sleep(60)", sys.argv[1]],
+    subprocess.Popen([sys.executable, "-c", "from time import sleep; sleep(60)"],
                      start_new_session=True)
     for _ in range(4)
 ]
 Path(sys.argv[1]).write_text(" ".join(str(process.pid) for process in processes))
 """
-            with self.assertRaisesRegex(RuntimeError, "live descendant"):
-                bounded([sys.executable, "-c", child, str(record)], fixture_environment(root), root, 10)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "live descendant"):
+                    bounded([sys.executable, "-c", child, str(record)], fixture_environment(root), root, 10)
+            finally:
+                import os
+                import signal
+                for pid in map(int, record.read_text().split()):
+                    if pid in snapshot():
+                        os.kill(pid, signal.SIGKILL)
             for pid in map(int, record.read_text().split()):
                 self.assertNotIn(pid, snapshot())
+
+    def test_snapshot_timeout_does_not_skip_cleanup(self):
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            record = root / "child"
+            child = """
+from pathlib import Path
+import os
+import subprocess
+import sys
+from time import sleep
+process = subprocess.Popen([sys.executable, "-c", "from time import sleep; sleep(60)"],
+                           start_new_session=True)
+sleep(.25)
+Path(sys.argv[1]).write_text(f"{os.getpid()} {process.pid}")
+sleep(60)
+"""
+            command = [sys.executable, "-c", child, str(record)]
+            def failing_snapshot():
+                if record.exists():
+                    raise TimeoutExpired("ps", 5)
+                return snapshot()
+            with patch("hac17_qualification.snapshot", side_effect=failing_snapshot):
+                with self.assertRaises((RuntimeError, TimeoutExpired)):
+                    bounded(command, fixture_environment(root), root, 5)
+            processes = set(map(int, record.read_text().split()))
+            leftovers = processes.intersection(snapshot())
+            if leftovers:
+                # Keep the red test safe even against a broken supervisor.
+                import os
+                import signal
+                for pid in leftovers:
+                    os.kill(pid, signal.SIGKILL)
+                self.fail("snapshot failure left fixture processes alive")
 
     def test_timeout_reaps_detached_descendant(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -53,6 +98,8 @@ Path(sys.argv[1]).write_text(" ".join(str(process.pid) for process in processes)
             record = root / "process"
             child = """
 from pathlib import Path
+from subprocess import TimeoutExpired
+from unittest.mock import patch
 import os
 import subprocess
 import sys
