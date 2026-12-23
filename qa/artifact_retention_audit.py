@@ -162,10 +162,13 @@ def exercise(launch, options, signer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"], required=True)
+    parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
     args = parser.parse_args()
     launch = native if args.host == "sqlite" else (worker if args.worker_config else suite_worker())
     options = {"cold_root":COLD}
+    if args.native and args.host == "sqlite":
+        options["executable"] = args.native
     if args.worker_config:
         options["config"] = args.worker_config
     exercise(launch, options, build_signer())

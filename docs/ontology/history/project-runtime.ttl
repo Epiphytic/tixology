@@ -2112,7 +2112,9 @@ tx:workspaceRetirementChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceCollectionChange .
 
 tx:workspaceCollectionChange a tx:PullRequest ;
-    tx:number 729 ; tx:state "open" ;
+    tx:number 729 ; tx:state "merged" ;
+    tx:mergeCommit commit:c6ebb72a8be57ad6cd39ffe85dbe58477ce03b12 ;
+    tx:mergedAt "2026-12-23T11:16:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/729> ;
     rdfs:label "feat(retention): collect eligible archive families after signed notice" ;
     tx:workItem "HAC-16" ;
@@ -2142,3 +2144,30 @@ tx:workspaceCollectionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/artifact_retention_audit.py>,
         <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/workspace_collection_cleanup.py>,
         <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/workspace_retirement_reaper.py> .
+
+tx:history tx:includes tx:localWorkspaceQualificationChange .
+
+tx:localWorkspaceQualificationChange a tx:PullRequest ;
+    tx:number 730 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/730> ;
+    rdfs:label "test(workspace): qualify local chat and artifact lifecycle across hosts" ;
+    tx:workItem "HAC-17" ;
+    tx:follows tx:workspaceCollectionChange ;
+    tx:affects tx:localWorkspaceQualification, tx:verification, tx:pairedAgentChat, tx:conversationAttachments, tx:workspaceRetirement, tx:buildEvidence, tx:repositoryOntologies ;
+    rdfs:comment "Require explicit scenario output to detect skipped worker and archive checks. Isolate fixture credentials and storage, bound execution and report process and scratch samples. Document pairing, rollback and sampling limits. Treat process inspection failures as qualification failures while retrying cleanup of verified processes. Simplify CLI borrowing and cleanup branches without changing commands. Record the merge of PR 729 and remove 17 redundant workflow links with equivalent inverse partOf paths." ;
+    tx:verification "All 16 stages passed with supervisor 326f1d0d. Fixture times excluding builds were 366.133 s on SQLite and 372.369 s on local workerd. The 1,048,580-byte collection released quota in 0.645 s and 0.995 s respectively. Signed build evidence survived deadline and restart checks in 26.47 s and 26.39 s respectively, using the storage-probe Worker for the last workerd stage. Strict CLI Clippy passed. Fourteen harness tests passed in 29.989 s covering subsequent cleanup changes. The documented SPARQL query retained all 3,086 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/730>,
+        <https://github.com/Epiphytic/tixology/blob/326f1d0db67ff16554a8e0d084989aea8e8ec4fe/qa/hac17_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/artifact_links/transfer.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/human_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/human_listener/pairing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/45c1b12de9918a0dafa4f1ecae7d50fd73e4391e/docs/local-workspace-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/hac17_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/iam_chat_attachments.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/iam_chat_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/test_hac17_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/workspace_collection_cleanup.py> .

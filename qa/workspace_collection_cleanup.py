@@ -33,17 +33,24 @@ def age(database, sql, seconds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workerd", action="store_true")
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
     args = parser.parse_args()
+    if args.worker_config:
+        args.workerd = True
+    if args.workerd and args.native:
+        parser.error("choose either native or workerd")
     signer = build_signer()
     size = len(DATA) + len(TAIL)
     with TemporaryDirectory() as location, TemporaryDirectory() as archive:
         state = Path(location)
-        config = workerd_config() if args.workerd else nullcontext(None)
+        config = (workerd_config() if args.workerd and not args.worker_config
+                  else nullcontext(args.worker_config))
         with config as settings:
             def host():
                 if args.workerd:
                     return worker(state, config=settings, cold_root=COLD)
-                return native(state, cold_root=COLD,
+                return native(state, cold_root=COLD, executable=args.native,
                               environment={"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR": archive})
 
             with host() as origin:
