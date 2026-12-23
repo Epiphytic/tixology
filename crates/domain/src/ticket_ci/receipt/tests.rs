@@ -120,8 +120,11 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
     )
     .unwrap();
     db.0.execute(
-        "INSERT INTO ticket_ci_plans(digest,document) VALUES (?1,'{}')",
-        [&check_request.plan_sha256],
+        "INSERT INTO ticket_ci_plans(digest,document) VALUES (?1,?2)",
+        params![
+            check_request.plan_sha256,
+            json!({"execution": {"image": image, "devcontainer": dev}}).to_string(),
+        ],
     )
     .unwrap();
     db.0.execute(
