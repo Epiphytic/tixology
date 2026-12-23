@@ -156,11 +156,11 @@ the exact dispatched message and live session before and after source I/O.
 The source must belong to the run project. The listener checks the digest of
 the returned bytes again before execution. Read authorization does not modify
 the source project. At most four attachments can be approved for a turn.
-Each must be finalized UTF-8 `text/plain` of at most 4 KiB, and the combined
-adapter input must fit its 16 KiB boundary. URLs remain inert references.
+Each must be finalized UTF-8 `text/plain` of at most 4 KiB. The versioned
+JSON adapter envelope has its own bounded input size to account for escaping. URLs remain inert references.
 Image, audio, video, and opaque binary objects are excluded from model delivery.
 
 With approved attachments, the adapter receives a JSON envelope containing
-`prompt` and `untrusted_attachments` records of `attachment`, `digest`, and
+`version: 1`, `prompt`, and `untrusted_attachments` records of `attachment`, `digest`, and
 `text`. Attachment text is data and carries no execution authority. A turn
 without approved attachments retains the existing plain-text input format.

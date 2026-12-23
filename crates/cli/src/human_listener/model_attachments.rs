@@ -2,6 +2,10 @@ use super::*;
 
 const MAX_ATTACHMENT_BYTES: usize = 4096;
 const MAX_ATTACHMENTS: usize = 4;
+// JSON escapes ASCII controls as six bytes. Bound the final envelope independently
+// from caller-supplied plain input and preserve the existing stdout limit.
+const MAX_MODEL_ENVELOPE: usize =
+    6 * (MAX_INPUT as usize + MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES) + 4096;
 
 #[derive(Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -61,10 +65,11 @@ pub(super) fn deliver(
         return Err(why("attachment permissions changed during delivery"));
     }
     let envelope = serde_json::to_string(&json!({
+        "version":1,
         "prompt":prompt,
         "untrusted_attachments":data,
     }))?;
-    if envelope.len() as u64 > MAX_INPUT {
+    if envelope.len() > MAX_MODEL_ENVELOPE {
         return Err(why("attachment envelope exceeds the coding input limit"));
     }
     Ok(envelope)
