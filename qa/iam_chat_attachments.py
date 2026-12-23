@@ -238,6 +238,7 @@ esac
                     page.get_by_role("button", name="Stop chat").click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
                     page.evaluate("window.resumeChatResponse()")
+                    page.evaluate("() => new Promise(requestAnimationFrame)")
                     lists = page.locator("#chat-attachments ul")
                     for listing in lists.all():
                         expect(listing).not_to_contain_text("stale-private-fixture")
