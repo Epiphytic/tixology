@@ -73,8 +73,12 @@ fn pin_engine(path: &Path) -> crate::Result<String> {
 }
 
 fn save(path: &Path, value: &impl Serialize) -> crate::Result<()> {
-    write_private(path, &serde_json::to_vec(value)?)?;
-    File::open(path.parent().ok_or_else(|| why("invalid simulator path"))?)?.sync_all()?;
+    let parent = path.parent().ok_or_else(|| why("invalid simulator path"))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer(&mut temporary, value)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist_noclobber(path)?;
+    File::open(parent)?.sync_all()?;
     Ok(())
 }
 
