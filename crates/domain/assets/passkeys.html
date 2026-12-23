@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tix passkeys</title>
+</head>
+<body>
+<main>
+<h1>Tix passkeys</h1>
+<p>A passkey signs you into this site. Your Nostr signing key stays in the CLI.</p>
+<label for="account">Nostr account public key (64 lowercase hexadecimal characters)</label>
+<input id="account" type="text" maxlength="64" size="64" spellcheck="false" autocomplete="off">
+<p>
+<button id="register" type="button">Add a passkey</button>
+<button id="login" type="button">Sign in with a passkey</button>
+<button id="logout" type="button">Sign out</button>
+</p>
+<p id="status" role="status"></p>
+<section id="handoff-panel" hidden>
+<h2>Confirm registration in Tix</h2>
+<p>Download the public handoff and pass it to <code>tix passkey register-finish</code> with your explicit profile and this site's origin.</p>
+<label for="handoff">Registration handoff</label>
+<textarea id="handoff" rows="7" cols="60" readonly></textarea>
+<button id="download" type="button">Download handoff</button>
+</section>
+</main>
+<script>
+"use strict";
+const element = id => document.getElementById(id);
+const accountField = element("account");
+const handoff = element("handoff");
+const panel = element("handoff-panel");
+const status = element("status");
+const controls = ["register", "login", "logout"].map(element);
+
+async function api(path, body) {
+  const options = body === undefined
+    ? {method: "GET"}
+    : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const response = await fetch("/v1/passkeys/" + path, {
+    ...options, credentials: "same-origin", redirect: "error", cache: "no-store"
+  });
+  if (!response.ok) {
+    throw new Error("Request failed (" + response.status + ").");
+  }
+  return response;
+}
+
+function account() {
+  const value = accountField.value.trim();
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    throw new Error("Enter a 64-character lowercase hexadecimal account key.");
+  }
+  return value;
+}
+
+async function ceremony(mode) {
+  const selected = account();
+  const options = await (await api(mode + "/begin", {account: selected})).json();
+  const credential = mode === "register"
+    ? await navigator.credentials.create({publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options.public_key)})
+    : await navigator.credentials.get({publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options.public_key)});
+  if (!credential) {
+    throw new Error("The passkey operation was canceled.");
+  }
+  return {account: selected, challenge: options.challenge, credential: credential.toJSON()};
+}
+
+function action(button, run) {
+  element(button).addEventListener("click", async () => {
+    for (const control of controls) control.disabled = true;
+    accountField.disabled = true;
+    status.textContent = "";
+    try {
+      await run();
+    } catch (error) {
+      status.textContent = error instanceof Error ? error.message : "The passkey operation failed.";
+    } finally {
+      accountField.disabled = false;
+      for (const control of controls) control.disabled = false;
+    }
+  });
+}
+
+action("register", async () => {
+  handoff.value = "";
+  panel.hidden = true;
+  handoff.value = JSON.stringify(await ceremony("register"));
+  panel.hidden = false;
+  status.textContent = "Passkey created. Confirm registration in Tix.";
+});
+
+element("download").addEventListener("click", () => {
+  if (!handoff.value) return;
+  const url = URL.createObjectURL(new Blob([handoff.value], {type: "application/json"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "tix-passkey-registration.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+action("login", async () => {
+  const session = await (await api("login/finish", await ceremony("login"))).json();
+  status.textContent = "Signed in as " + session.account + ".";
+});
+
+action("logout", async () => {
+  await api("logout", {});
+  handoff.value = "";
+  panel.hidden = true;
+  status.textContent = "Signed out.";
+});
+
+api("session").then(response => response.json()).then(session => {
+  if (session.account && !status.textContent) status.textContent = "Signed in as " + session.account + ".";
+}).catch(() => {});
+</script>
+</body>
+</html>
