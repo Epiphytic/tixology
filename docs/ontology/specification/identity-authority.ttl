@@ -413,3 +413,15 @@ tx:accessRequestDecision a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_decisions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_requests.py> .
+
+tx:deploymentAccessRequests rdfs:seeAlso tx:browserAccessRequests ;
+    rdfs:comment "Include qr_modules when the approval link can be encoded. Render the resulting matrix locally." .
+
+tx:browserAccessRequests a tx:Capability ;
+    rdfs:label "Request and review deployment access in the browser" ;
+    tx:partOf tx:deploymentAccessRequests ;
+    rdfs:comment "At /v1/deployment/request identify an account by public key or passkey. Require a NIP-07 signer or manually supplied NIP-98 authorization for signed operations. Show the request handoff link, code and QR and allow status checks. Clear link fragments on arrival and keep proof temporarily in memory. Preview requester fingerprint, current access and proposed scope under a live delegating grant. Require full coverage for denial." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_browser.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/access-request.js> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py> .

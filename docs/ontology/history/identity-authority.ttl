@@ -868,7 +868,9 @@ tx:deploymentAccessRequestsChange a tx:PullRequest ;
 tx:history tx:includes tx:accessRequestDecisionChange .
 
 tx:accessRequestDecisionChange a tx:PullRequest ;
-    tx:number 696 ; tx:state "open" ;
+    tx:number 696 ; tx:state "merged" ;
+    tx:mergeCommit commit:48544d8026a1a43163b45c02e856567facaf66fb ;
+    tx:mergedAt "2026-12-23T01:58:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/696> ;
     rdfs:label "feat(iam): review and decide signed access requests" ;
     tx:workItem "IAM-05" ;
@@ -884,3 +886,17 @@ tx:accessRequestDecisionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/docs/iam-requests.md>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/qa/iam_requests.py> .
+
+tx:history tx:includes tx:browserAccessRequestsChange .
+
+tx:browserAccessRequestsChange a tx:Change ;
+    rdfs:label "Request and review access in the browser" ;
+    tx:workItem "IAM-08" ;
+    tx:follows tx:accessRequestDecisionChange, tx:browserPasskeyIdentityChange ;
+    tx:affects tx:deploymentAccessRequests, tx:browserAccessRequests, tx:accessRequestDecision, tx:repositoryOntologies ;
+    rdfs:comment "Use the same signed request and decision endpoints in the browser. Keep account identification separate from Nostr signing authority and avoid sending approval links to a QR service. Record the merge of PR 696 and consolidate adjacent specification comments to recover 29 statements while preserving paragraphs and links." ;
+    tx:verification "Chrome signed request and review checks and the read-only invitation regression passed in 3.070 seconds on SQLite and 3.046 seconds on workerd. Three IAM action tests and eight split QA tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/docs/iam-requests.md#use-the-browser-request-page>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/qa/iam_browser.py> .
