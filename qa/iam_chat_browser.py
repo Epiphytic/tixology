@@ -1,6 +1,7 @@
 """Exercise the accessible workspace chat entry point in Chrome."""
 import argparse
-from base64 import b64encode
+from base64 import b64decode, b64encode
+import json
 import re
 import subprocess
 from time import perf_counter
@@ -43,6 +44,7 @@ def exercise_signed_chat(browser, origin, cli, fixture_root, profile, qualificat
         owner = principal(signer, origin, 3)
         deployment = "/v1/deployment"
         leaked = []
+        signed_messages = set()
         private_encodings = {
             encoded for actor in (2, 4)
             for encoded in (f"{actor:064x}", b64encode(actor.to_bytes(32, "big")).decode())
@@ -51,6 +53,11 @@ def exercise_signed_chat(browser, origin, cli, fixture_root, profile, qualificat
             material = request.url + (request.post_data or "") + str(request.headers)
             if any(key in material for key in private_encodings):
                 leaked.append(request.method)
+            if request.method == "POST" and request.url.endswith("/messages"):
+                header = request.headers.get("authorization", "")
+                if header.startswith("Nostr "):
+                    event = json.loads(b64decode(header.removeprefix("Nostr ")))
+                    signed_messages.add(event["pubkey"])
         if qualification:
             page.on("request", check_wire)
 
@@ -174,30 +181,45 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                         "id":"concurrent-viewer","parent_id":"directory","recipient":other,
                         "role":"viewer","project":"work",
                     }, 3, 201)
-                    first = page.evaluate("JSON.parse(sessionStorage.getItem('tix-agent-chat')).thread")
-                    assert first
-                    with browser.new_context() as second:
-                        visitor = second.new_page()
-                        visitor.on("request", check_wire)
-                        register_passkey(visitor, second, signer, origin, other, actor=4)
-                        assert visitor.goto(origin + "/v1/deployment/request").ok
-                        visitor.locator("#account").fill(other)
-                        visitor.get_by_role("button",name="Sign in with a passkey").click()
-                        expect(visitor.locator("#session")).to_contain_text(other)
-                        base = "/v1/passkeys/conversations"
-                        opened = fetch(second, signer, origin, "POST", base + "/open", {
-                            "id":first,"agent":"assistant","retention_seconds":3600,
-                        }, actor=4)
-                        assert opened["id"] == first
-                        events = fetch(second, signer, origin, "POST", f"{base}/{first}/events", {"after":0}, actor=4)
-                        assert not events["events"]
-                        fetch(second, signer, origin, "POST", f"{base}/{first}/messages", {
-                            "id":"concurrent-message","text":"Only the second human can read this.",
-                        }, actor=4)
-                        events = fetch(second, signer, origin, "POST", f"{base}/{first}/events", {"after":0}, actor=4)
-                        assert events["events"][0]["body"]["text"] == "Only the second human can read this."
-                        expect(page.get_by_role("log")).to_contain_text("Signed adapter response")
-                        expect(page.get_by_role("log")).not_to_contain_text("Only the second human can read this.")
+                    other_root = fixture_root / "concurrent-listener"
+                    other_command = [str(cli.resolve()),"--origin",origin,"human-listener","--root",str(other_root)]
+                    subprocess.run([*other_command,"init","--engine",str(adapter)],env=env,check=True,timeout=10)
+                    second_worker = subprocess.Popen([*other_command,"pair","--print-url"],env=env,
+                                                     stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                    try:
+                        second_url = second_worker.stdout.readline().strip()
+                        second_code = second_worker.stderr.readline().strip().removeprefix("Listener comparison code: ")
+                        assert second_url.startswith(origin + deployment + "/request#listener=")
+                        assert re.fullmatch(r"[0-9a-f]{32}",second_code)
+                        with browser.new_context() as second:
+                            visitor = second.new_page()
+                            visitor.on("request", check_wire)
+                            register_passkey(visitor, second, signer, origin, other, actor=4)
+                            install_browser_signer(visitor, signer, origin, other, 4, "/")
+                            assert visitor.goto(second_url).ok
+                            visitor.locator("#account").fill(other)
+                            visitor.get_by_role("button",name="Sign in with a passkey").click()
+                            expect(visitor.locator("#session")).to_contain_text(other)
+                            visitor.get_by_role("button",name="Connect browser signer").click()
+                            visitor.get_by_label("Listener code").fill(second_code)
+                            visitor.get_by_role("button",name="Confirm matching code").click()
+                            expect(visitor.locator("#chat-agent")).to_have_value("assistant")
+                            visitor.locator("#chat-scope").select_option("personal")
+                            visitor.get_by_role("button",name="Review chat access").click()
+                            visitor.get_by_role("button",name="Approve and start chat").click()
+                            visitor.get_by_role("textbox",name="Message",exact=True).fill("Only the second human can read this.")
+                            visitor.get_by_role("button",name="Send message").click()
+                            expect(visitor.get_by_role("log")).to_contain_text("Signed adapter response")
+                            assert process.poll() is None and second_worker.poll() is None
+                            expect(page.get_by_role("log")).to_contain_text("Signed adapter response")
+                            expect(page.get_by_role("log")).not_to_contain_text("Only the second human can read this.")
+                            visitor.get_by_role("button",name="Stop chat").click()
+                            expect(visitor.locator("#chat-status")).to_contain_text("Chat stopped")
+                    finally:
+                        if second_worker.poll() is None:
+                            second_worker.terminate()
+                        second_worker.communicate(timeout=10)
+                    assert {human, other} <= signed_messages, "missing signed outgoing message"
                     assert not leaked, "private fixture key left the browser signer"
                     print("HAC17: concurrent humans and signer wire isolation", flush=True)
                 if scope == "simulated-warm":

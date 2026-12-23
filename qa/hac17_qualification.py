@@ -14,6 +14,7 @@ from time import monotonic, sleep
 from host_resources import snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
+TEMP_BASE = "/tmp"
 CONVERSATIONS = {
     "TIX_CONVERSATIONS": "1",
     "TIX_CONVERSATION_ATTACHMENTS": "1",
@@ -58,6 +59,7 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
     seen = {}
     peak_rss = peak_storage = 0
     started = monotonic()
+    marker = str(directory).removeprefix("/private")
     with tempfile.TemporaryFile() as log:
         child = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -69,6 +71,16 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                 pid = child.pid
                 seen.setdefault(pid, table[pid].birth)
                 live.add(pid)
+            candidates = subprocess.check_output(
+                ["ps", "-axww", "-o", "pid=,pgid=,args="],
+                text=True, errors="replace", timeout=5,
+            )
+            for line in candidates.splitlines():
+                parts = line.split(None, 2)
+                if len(parts) == 3:
+                    pid, group = map(int, parts[:2])
+                    if pid in table and (group == child.pid or marker + "/" in parts[2]):
+                        live.add(pid)
             while True:
                 descendants = {pid for pid, row in table.items() if row.parent in live}
                 if descendants <= live:
@@ -90,12 +102,15 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                     raise TimeoutError(f"fixture exceeded {timeout} seconds")
                 if now >= next_storage:
                     size = 0
-                    for path in directory.rglob("*"):
-                        try:
-                            if not path.is_symlink() and path.is_file():
-                                size += path.stat().st_size
-                        except FileNotFoundError:
-                            pass
+                    try:
+                        for path in directory.rglob("*"):
+                            try:
+                                if not path.is_symlink() and path.is_file():
+                                    size += path.stat().st_size
+                            except OSError:
+                                pass
+                    except OSError:
+                        pass
                     peak_storage = max(peak_storage, size)
                     next_storage = now + 1
                 sleep(.05)
@@ -104,6 +119,7 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
             raise
         finally:
             found = sample()
+            leaked = bool(found) and not interrupted and child.returncode == 0
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
                 if not found:
                     break
@@ -119,9 +135,15 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
             if found:
                 raise RuntimeError("fixture processes remain after cleanup")
             child.wait(timeout=2)
+            if interrupted or child.returncode or leaked:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - 8192))
+                tail = log.read().decode(errors="replace")
+                tail = re.sub(r"(?i)\b(?:nsec1[0-9a-z]+|[0-9a-f]{64}|nostr [a-z0-9+/=]+)\b",
+                              "[redacted]", tail)
+                sys.stderr.write(tail)
+            if leaked:
+                raise RuntimeError("fixture exited successfully with live descendant processes")
             if not interrupted and child.returncode:
-                log.seek(0)
-                sys.stderr.write(log.read(32_768).decode(errors="replace"))
                 raise RuntimeError(f"fixture exited with status {child.returncode}")
         log.seek(0)
         return log.read().decode(errors="replace"), {
@@ -162,13 +184,14 @@ def fixtures(host, args):
         r"^HAC17: conversation attachment timer$", r"^HAC17: signed conversation attachment delegation$",
     ]
     yield "iam_browser_recording", common + config, {}, [r"^audio: \d+ bytes", r"^video\+audio: \d+ bytes"]
-    yield "ticket_ci_receipts", ["--sqlite"] if host == "sqlite" else [], EVIDENCE, [
+    yield "ticket_ci_receipts", ["--sqlite", "--native", args.native] if host == "sqlite" else [], EVIDENCE, [
         r"^Evidence: retained across deadline and restart", r"^HAC17: evidence source holds$",
+        *([r"^HAC17: storage-probe Worker variant$"] if host == "workerd" else []),
     ]
 
 
 def build_inputs(args, stack):
-    directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hac17-build-"))).resolve()
+    directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="h17-b-", dir=TEMP_BASE)))
     env = fixture_environment(directory)
 
     def compile_command(*command):
@@ -229,8 +252,8 @@ def main():
             build_inputs(args, stack)
         for host in ("sqlite", "workerd"):
             for script, flags, toggles, markers in fixtures(host, args):
-                with tempfile.TemporaryDirectory(prefix=f"hac17-{host}-") as path:
-                    directory = Path(path).resolve()
+                with tempfile.TemporaryDirectory(prefix="h17-", dir=TEMP_BASE) as path:
+                    directory = Path(path)
                     env = fixture_environment(directory)
                     env.update(toggles)
                     output, profile = bounded([sys.executable, "-B", str(ROOT / "qa" / (script + ".py")), *flags],

@@ -15,6 +15,26 @@ class QualificationTests(unittest.TestCase):
             require_markers("generic success\n", [r"^HAC17: paired chat$"])
         require_markers("HAC17: paired chat\n", [r"^HAC17: paired chat$"])
 
+    def test_fast_clean_exit_with_detached_children_fails(self):
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            record = root / "children"
+            child = """
+from pathlib import Path
+import subprocess
+import sys
+processes = [
+    subprocess.Popen([sys.executable, "-c", "from time import sleep; sleep(60)", sys.argv[1]],
+                     start_new_session=True)
+    for _ in range(4)
+]
+Path(sys.argv[1]).write_text(" ".join(str(process.pid) for process in processes))
+"""
+            with self.assertRaisesRegex(RuntimeError, "live descendant"):
+                bounded([sys.executable, "-c", child, str(record)], fixture_environment(root), root, 10)
+            for pid in map(int, record.read_text().split()):
+                self.assertNotIn(pid, snapshot())
+
     def test_timeout_reaps_detached_descendant(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

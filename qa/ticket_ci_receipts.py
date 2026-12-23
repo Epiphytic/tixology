@@ -451,7 +451,7 @@ def driver_check(origin, signer, assignment_signer):
     ci_driver_fixture.exercise(send,assignment_signer)
 
 
-def sqlite_check(signer, assignment_signer):
+def sqlite_check(signer, assignment_signer, executable=None):
     from run import native
     with TemporaryDirectory() as state, TemporaryDirectory() as archive:
         config = {"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR":str(Path(archive).resolve())}
@@ -460,15 +460,15 @@ def sqlite_check(signer, assignment_signer):
                 stack.close()
                 if artifact is not None:
                     backdate_artifact_fixture(Path(state), artifact)
-                return stack.enter_context(native(Path(state),environment=config))
+                return stack.enter_context(native(Path(state),executable=executable,environment=config))
             project, log = exercise(restart(), signer, assignment_signer, restart,
                 archive_count=lambda: len(list(Path(archive).glob("ci-log-*"))), state_root=Path(state))
         route = f"/projects/{project}{log}"
-        with native(Path(state),environment={}) as origin:
+        with native(Path(state),executable=executable,environment={}) as origin:
             signed(origin,signer,"GET",route,expect=503)
             signed(origin,signer,"GET",route,actor=3,expect=404)
             signed(origin,signer,"GET",route.removesuffix("/logs"))
-        with native(Path(state),environment=config) as origin:
+        with native(Path(state),executable=executable,environment=config) as origin:
             assert signed(origin,signer,"GET",route)["complete"]
         total = 0
         for folder in (state,archive):
@@ -488,13 +488,13 @@ def sqlite_check(signer, assignment_signer):
             path.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
             corrupted += 1
         assert corrupted
-        with native(Path(state),environment=config) as origin:
+        with native(Path(state),executable=executable,environment=config) as origin:
             signed(origin,signer,"GET",route,expect=503)
             signed(origin,signer,"GET",route,actor=3,expect=404)
             signed(origin,signer,"GET",route.removesuffix("/logs"))
         print(f"SQLite archive files: {total} bytes",flush=True)
         if os.environ.get("TIX_CI_TEST_RECEIPT"):
-            with TemporaryDirectory() as fresh, native(Path(fresh),environment=config) as origin:
+            with TemporaryDirectory() as fresh, native(Path(fresh),executable=executable,environment=config) as origin:
                 driver_check(origin,signer,assignment_signer)
 
 
@@ -504,14 +504,20 @@ def main():
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", manifest, "--example",
                     "ci_assignment_sign"], check=True)
     assignment_signer = cargo_target(manifest) / "debug/examples/ci_assignment_sign"
-    if sys.argv[1:] == ["--sqlite"]:
-        sqlite_check(signer,assignment_signer)
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sqlite", action="store_true")
+    parser.add_argument("--native", type=Path)
+    args = parser.parse_args()
+    if args.sqlite:
+        sqlite_check(signer, assignment_signer, args.native)
         return
-    if sys.argv[1:]:
-        raise SystemExit("expected --sqlite or no arguments")
+    if args.native:
+        parser.error("--native requires --sqlite")
     directory = ROOT / "crates/worker"
     subprocess.run(["worker-build", "--release", "--locked", "--out-dir", "build/ci-receipts",
                     "--features", "storage-probe"], cwd=directory, check=True)
+    print("HAC17: storage-probe Worker variant", flush=True)
     config = (directory / "wrangler.toml").read_text().replace(
         '[build]\ncommand = "worker-build --release --locked"\n', "",
     ).replace('main = "build/worker/shim.mjs"', 'main = "build/ci-receipts/worker/shim.mjs"')
