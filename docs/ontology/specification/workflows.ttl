@@ -292,9 +292,8 @@ tx:agentOperatorGuidance a tx:Capability ;
 
 tx:agentWorkflows a tx:Capability ;
     rdfs:seeAlso tx:devContainerSetup ;
-    rdfs:comment "Use the bundled setup skill by default for Dev Container authoring, worker image preparation and review of credential requirements for container tickets. Ordinary ticket execution and deployment of approved images stay separate." ;
+    rdfs:comment "Use the bundled setup skill by default for Dev Container authoring, worker image preparation and review of credential requirements for container tickets. Ordinary ticket execution and deployment of approved images stay separate.\n\nStart unbound interactive work in an enrolled checkout with tix codex. Use the bound launcher for assigned turns and supervised loops. Each worker keeps its own signing session.\n\nStart from the signed brief, check the effective revision and rules and verify reported progress. A new lease generation alone leaves evidence for the same revision usable. Resolve pending revisions, conflicting handoffs and uncertain receipts before editing. Preserve unrelated changes. Reread the assignment only if missing, incomplete or stale.\n\nWorkers use tix-knowledge on demand for unresolved questions and record reusable facts with an explicit scope, supporting evidence and a finite lifetime.\n\nA lead can create tix dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track epics, phases and tasks only in Tix on dev. They resume active claims and use the native ID from ready or the claim for subsequent commands. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker. Coordinators can use read-only snapshots and a local phase ledger to check worker progress and review coverage. At dispatch the supervising agent assigns a shared recovery run ID and records the start time in epoch milliseconds. After execution, including successful runs, the supervisor reviews the run-filtered report for each participating checkout and project and checks the local journal for failures before target selection. A start-time filter covers workers that did not receive the run ID. For bound workers, the supervisor also reviews the private outbox lock counts as lower bounds because a busy SQLite database can prevent recording a counter event. The supervisor checks authoritative evidence before deciding whether a write can be safely repeated and records recurring or unresolved issues on the supervising tix, with the outcome and coverage gaps in the handoff.\n\nOperators can use the assignment inventory to distinguish direct host startup from an explicit launcher, supervised loop or recovery command. The unit suite checks ordinary and supervised events, stale assignments and successor isolation. Role standby and claim-bound hosts use separate authority.\n\nThe hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time.\n\nThe local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer.\n\nThe offline checks contract specifies signed command and review evidence for one ticket revision." ;
     rdfs:seeAlso tx:agentOperatorGuidance ;
-    rdfs:comment "Start unbound interactive work in an enrolled checkout with tix codex. Use the bound launcher for assigned turns and supervised loops. Each worker keeps its own signing session.\n\nStart from the signed brief, check the effective revision and rules and verify reported progress. A new lease generation alone leaves evidence for the same revision usable. Resolve pending revisions, conflicting handoffs and uncertain receipts before editing. Preserve unrelated changes. Reread the assignment only if missing, incomplete or stale.\n\nWorkers use tix-knowledge on demand for unresolved questions and record reusable facts with an explicit scope, supporting evidence and a finite lifetime.\n\nA lead can create tix dependencies before starting assigned workers or provision separate claim, suggest and approve roles for a dynamic queue. Both use signer-scoped claims and dependency readiness. Repository agents track epics, phases and tasks only in Tix on dev. They resume active claims and use the native ID from ready or the claim for subsequent commands. Manual sessions request 900-second leases and renew by heartbeat. Codex uses a bound session for turn updates. An approved follow-up becomes unassigned work and can be explicitly assigned or claimed by one eligible worker. Coordinators can use read-only snapshots and a local phase ledger to check worker progress and review coverage. At dispatch the supervising agent assigns a shared recovery run ID and records the start time in epoch milliseconds. After execution, including successful runs, the supervisor reviews the run-filtered report for each participating checkout and project and checks the local journal for failures before target selection. A start-time filter covers workers that did not receive the run ID. For bound workers, the supervisor also reviews the private outbox lock counts as lower bounds because a busy SQLite database can prevent recording a counter event. The supervisor checks authoritative evidence before deciding whether a write can be safely repeated and records recurring or unresolved issues on the supervising tix, with the outcome and coverage gaps in the handoff.\n\nOperators can use the assignment inventory to distinguish direct host startup from an explicit launcher, supervised loop or recovery command. The unit suite checks ordinary and supervised events, stale assignments and successor isolation. Role standby and claim-bound hosts use separate authority.\n\nThe hourly build check uses signed tix evidence to verify recovery in the native worker pool. It permits one recovery operator at a time.\n\nThe local agent activity dashboard shows readable phase and tix status and accepted activity. It uses a separate read-scoped viewer." ;
     rdfs:seeAlso tx:signingSession, tx:workflowScopedRoleStandby ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/worktree-setup/SKILL.md#start-the-coding-session> ;
@@ -498,14 +497,13 @@ tx:scopedWorkerPilotQualification a tx:Capability ;
 
 tx:devContainerSetup a tx:Capability ;
     rdfs:seeAlso tx:devContainerWorkerBuild ;
-    rdfs:comment "Agent-turn 0.35.1 checks each container ticket against a clean worker before acceptance and after edits. Preserve required logical references and check readiness for the claimed generation and revision. Select the CI image digest by architecture. Include Rustup, Tix, selected agent tools and the cloud CLI when requested." ;
+    rdfs:comment "Agent-turn 0.35.1 checks each container ticket against a clean worker before acceptance and after edits. Preserve required logical references and check readiness for the claimed generation and revision. Select the CI image digest by architecture. Include Rustup, Tix, selected agent tools and the cloud CLI when requested.\n\nAgent-turn 0.35.0 adds devcontainer-setup. Preserve existing profiles. Match tools to CI, manifests and lockfiles. Reuse a suitable CI build or adapt the bundled Compose starter with a pinned base, a non-root user and only the checkout mounted. Keep publishing and enrollment separate." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/devcontainer.json> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_config.py> ;
     rdfs:label "Prepare a development container from repository requirements" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:seeAlso tx:managedGoogleCompute, <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md> ;
-    rdfs:comment "Agent-turn 0.35.0 adds devcontainer-setup. Preserve existing profiles. Match tools to CI, manifests and lockfiles. Reuse a suitable CI build or adapt the bundled Compose starter with a pinned base, a non-root user and only the checkout mounted. Keep publishing and enrollment separate." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/devcontainer-setup/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/devcontainer-setup/assets/devcontainer.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/devcontainer-setup/assets/compose.yaml>,
@@ -517,45 +515,37 @@ tx:devContainerWorkerBuild a tx:Capability ;
     rdfs:label "Build a reviewed Tix revision in a disposable Podman container" ;
     tx:partOf tx:devContainerSetup ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/gcp.md#run-a-claimed-tix-build> ;
-    rdfs:comment "Run make devcontainer-worker on the fetched origin/main revision for an existing claim. The caller retains lease and completion duties. The GCP profile adds the cloud CLI without provisioning a VM." ;
+    rdfs:comment "Run make devcontainer-worker on the fetched origin/main revision for an existing claim. The caller retains lease and completion duties. The GCP profile adds the cloud CLI without provisioning a VM.\n\nCheck claim readiness and export a full commit reachable from the official checkout's origin/main. Require a local image ID at launch. Drop capabilities and run as a non-root user. Build the CLI with its lockfile in a fresh container without the model credential. Remove each container on exit.\n\nDefault to a build with no required credential or a ready disposable canary. Require explicit Codex mode and its matching ready reference for review. Send the selected value through the Tix connector to the consumer over standard input and evict it after use.\n\nThe subscription pilot separates local inference from remote unit tests for a claim that requires no secret references.\n\nThe subscription pilot can also send one standalone Rust module to the offline worker.\n\nThe unit-tests target uses Python unittest discovery for all worker test modules, including the remote canary and subscription pilot.\n\nUse canary mode for a synthetic task on an existing remote worker. This mode skips the repository build." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
-    rdfs:comment "Check claim readiness and export a full commit reachable from the official checkout's origin/main. Require a local image ID at launch. Drop capabilities and run as a non-root user. Build the CLI with its lockfile in a fresh container without the model credential. Remove each container on exit.\n\nDefault to a build with no required credential or a ready disposable canary. Require explicit Codex mode and its matching ready reference for review. Send the selected value through the Tix connector to the consumer over standard input and evict it after use." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_launch.py> .
 
-tx:devContainerWorkerBuild rdfs:seeAlso tx:localSubscriptionTestPilot ;
-    rdfs:comment "The subscription pilot separates local inference from remote unit tests for a claim that requires no secret references." .
+tx:devContainerWorkerBuild rdfs:seeAlso tx:localSubscriptionTestPilot .
 
 tx:localSubscriptionTestPilot a tx:Capability ;
     rdfs:label "Check local subscription access and run selected remote tests" ;
     tx:partOf tx:devContainerWorkerBuild ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md> ;
-    rdfs:comment "Lock the private policy file for a single operation. Check the claimant against the workspace signer. Compare the user, project, ticket, revision, generation, model, provider, host and expiration with the placement policy. Reject expired claims and requests at capacity.\n\nUse a local model to propose source from up to eight selected modules. Return the proposal for review. Check the claim before and after inference.\n\nRequire a native subscription login and a successful local model turn before test dispatch. Check the claim again before and after remote tests. Send only selected Python modules through SSH. Run the tests in an offline container with a read-only root and a fixed image ID. Reject an empty test suite. Return the digest of the test archive on success." ;
+    rdfs:comment "Lock the private policy file for a single operation. Check the claimant against the workspace signer. Compare the user, project, ticket, revision, generation, model, provider, host and expiration with the placement policy. Reject expired claims and requests at capacity.\n\nUse a local model to propose source from up to eight selected modules. Return the proposal for review. Check the claim before and after inference.\n\nRequire a native subscription login and a successful local model turn before test dispatch. Check the claim again before and after remote tests. Send only selected Python modules through SSH. Run the tests in an offline container with a read-only root and a fixed image ID. Reject an empty test suite. Return the digest of the test archive on success.\n\nSelect one regular Rust file of at most 64 KiB under crates. Open each path component relative to its parent directory descriptor. Reject symbolic links and check the open file type before reading. Reject mixed Python and Rust input. Compile the module with rustc in test mode. Require a successful test process and a result with at least one passed test and zero failures. Keep the executable in a temporary file system.\n\nUse the allocation operation to check the local subscription before a private operator helper can request capacity.\n\nSelect local Codex or Claude Code for preflight, source proposals and tests on an existing worker. Reject a missing provider or provider substitution." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/placement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_placement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_subscription.py> .
 
-tx:devContainerWorkerBuild rdfs:comment "The subscription pilot can also send one standalone Rust module to the offline worker." .
+tx:localSubscriptionTestPilot rdfs:seeAlso tx:modelAccessGrants .
 
-tx:localSubscriptionTestPilot rdfs:seeAlso tx:modelAccessGrants ;
-    rdfs:comment "Select one regular Rust file of at most 64 KiB under crates. Open each path component relative to its parent directory descriptor. Reject symbolic links and check the open file type before reading. Reject mixed Python and Rust input. Compile the module with rustc in test mode. Require a successful test process and a result with at least one passed test and zero failures. Keep the executable in a temporary file system." .
-
-tx:localSubscriptionTestPilot rdfs:seeAlso tx:subscriptionAllocationGate ;
-    rdfs:comment "Use the allocation operation to check the local subscription before a private operator helper can request capacity." .
+tx:localSubscriptionTestPilot rdfs:seeAlso tx:subscriptionAllocationGate .
 
 tx:subscriptionAllocationGate a tx:Capability ;
     rdfs:label "Check Codex access before dispatch to an operator provisioner" ;
     tx:partOf tx:localSubscriptionTestPilot ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md#gate-an-operator-provisioner> ;
-    rdfs:comment "Check the claim and private policy. Require a fresh local Codex turn with the exact READY response and one matching CLI model report. Recheck the claim before starting the helper. Reject a result that is at least 15 seconds old. Do not cache the result for another allocation.\n\nHandle SIGTERM, SIGHUP and SIGINT during helper execution. Attempt to stop the process group on exit, timeout or interruption. If the group is absent or permission is denied, stop the child if it is still running. Restore the previous signal handlers. Report helper_interrupted for an interrupted wait.\n\nRequire a private operator shell program with the expected SHA-256 digest. Pass the verified script to the shell through a separate file descriptor. Connect standard input to /dev/null. Enforce a 180-second timeout. Report usage_limit_reached as rate_limit. The operator helper controls resource limits and cleanup. Discard helper output and report only a public failure category or helper completion. Helper completion does not prove that a worker is ready." ;
+    rdfs:comment "Check the claim and private policy. Require a fresh local Codex turn with the exact READY response and one matching CLI model report. Recheck the claim before starting the helper. Reject a result that is at least 15 seconds old. Do not cache the result for another allocation.\n\nHandle SIGTERM, SIGHUP and SIGINT during helper execution. Attempt to stop the process group on exit, timeout or interruption. If the group is absent or permission is denied, stop the child if it is still running. Restore the previous signal handlers. Report helper_interrupted for an interrupted wait.\n\nRequire a private operator shell program with the expected SHA-256 digest. Pass the verified script to the shell through a separate file descriptor. Connect standard input to /dev/null. Enforce a 180-second timeout. Report usage_limit_reached as rate_limit. The operator helper controls resource limits and cleanup. Discard helper output and report only a public failure category or helper completion. Helper completion does not prove that a worker is ready.\n\nReject Claude Code policies before the Codex allocation probe. Report unsupported_mode through the bounded set of public failure reasons." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_preflight.py> .
 
 tx:devContainerWorkerBuild rdfs:seeAlso tx:devContainerGcpCanary ;
-    rdfs:comment "The unit-tests target uses Python unittest discovery for all worker test modules, including the remote canary and subscription pilot." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
-    rdfs:comment "Use canary mode for a synthetic task on an existing remote worker. This mode skips the repository build." .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
 
 tx:devContainerGcpCanary a tx:Capability ;
     rdfs:label "Test a synthetic Codex addition expression on a GCP worker" ;
@@ -565,10 +555,7 @@ tx:devContainerGcpCanary a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/launch.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_canary.py> .
 
-tx:localSubscriptionTestPilot rdfs:seeAlso tx:nativeClaudeTurn ;
-    rdfs:comment "Select local Codex or Claude Code for preflight, source proposals and tests on an existing worker. Reject a missing provider or provider substitution." .
-
-tx:subscriptionAllocationGate rdfs:comment "Reject Claude Code policies before the Codex allocation probe. Report unsupported_mode through the bounded set of public failure reasons." .
+tx:localSubscriptionTestPilot rdfs:seeAlso tx:nativeClaudeTurn .
 
 tx:nativeClaudeTurn a tx:Capability ;
     rdfs:label "Verify local Claude Code subscription turns" ;
@@ -580,13 +567,12 @@ tx:nativeClaudeTurn a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_harness.py> .
 
-tx:agentWorkflows rdfs:seeAlso tx:ticketCheckContract ;
-    rdfs:comment "The offline checks contract specifies signed command and review evidence for one ticket revision." .
+tx:agentWorkflows rdfs:seeAlso tx:ticketCheckContract .
 
 tx:ticketCheckContract a tx:Capability ;
     rdfs:label "Define and test signed ticket checks offline" ;
     tx:partOf tx:agentWorkflows ;
-    rdfs:comment "Version 1 specifies an ordered request, immutable run attempts and a signed DSSE envelope. Bind the listener, source, plan, check, execution environment, outcome and archive manifest. Keep a bounded error tail in the result. Require complete evidence for success and an explicit approval with no blocking findings for a passing review.\n\nThe synthetic vectors test the wire format and grant no admission or merge authority. The verifier checks integer encoding, UTC dates, unique check IDs and outcome consistency. It rejects success for an unstarted container. A passing review must report the assigned harness, harness version and model in the separate observed fields. A reported mismatch requires execution_failure and infrastructure_error. It checks author and reviewer npubs and rejects self-review, a mismatched reviewer or approval with blocking findings." ;
+    rdfs:comment "Version 1 specifies an ordered request, immutable run attempts and a signed DSSE envelope. Bind the listener, source, plan, check, execution environment, outcome and archive manifest. Keep a bounded error tail in the result. Require complete evidence for success and an explicit approval with no blocking findings for a passing review.\n\nThe synthetic vectors test the wire format and grant no admission or merge authority. The verifier checks integer encoding, UTC dates, unique check IDs and outcome consistency. It rejects success for an unstarted container. A passing review must report the assigned harness, harness version and model in the separate observed fields. A reported mismatch requires execution_failure and infrastructure_error. It checks author and reviewer npubs and rejects self-review, a mismatched reviewer or approval with blocking findings.\n\nCI setup prepares the ordered checks and separate plan and policy digests for command requests.\n\nThe domain stores Ready for CI requests and their attempts separately from the ticket document. The Worker accepts verified receipts at the project endpoint. Native HTTP defaults to 503 for new receipts unless the local CI archive is enabled. The legacy task endpoint still returns 503.\n\nKeep up to the configured number of error lines per stream, ten by default. Apply the limit again across the run in archive order and fit the JSON array including escapes into the remaining signed payload budget.\n\nA host can execute a frozen command check after independent assignment verification and image qualification.\n\nAfter a profiled request, successful completion and workflow closeout require the current profiled request for the acknowledged revision and a verified pass on the latest attempt of every required check. A later legacy request cannot bypass this rule. Unsuccessful resolution remains available." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/v1.schema.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/vectors.py> ;
@@ -607,20 +593,18 @@ tx:nativeNeonReadiness a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_harness.py> .
 
-tx:ticketCheckContract rdfs:seeAlso tx:ciProfileSetup ;
-    rdfs:comment "CI setup prepares the ordered checks and separate plan and policy digests for command requests." .
+tx:ticketCheckContract rdfs:seeAlso tx:ciProfileSetup .
 
 tx:ciProfileSetup a tx:Capability ;
     rdfs:label "Prepare and verify a locked CI profile" ;
     tx:partOf tx:ticketCheckContract ;
-    rdfs:comment "Generate normalized source, a lock and a CI Dev Container profile in a fresh directory without executing repository commands. Bind the selected image digest, platform, tools, inputs, fixtures and ordered checks. Separate fetch references from tests. Verify all three files against regenerated bytes and an externally approved digest. Image verification and execution remain separate." ;
+    rdfs:comment "Generate normalized source, a lock and a CI Dev Container profile in a fresh directory without executing repository commands. Bind the selected image digest, platform, tools, inputs, fixtures and ordered checks. Separate fetch references from tests. Verify all three files against regenerated bytes and an externally approved digest. Image verification and execution remain separate.\n\nLocal image qualification can export a Podman profile for a specific approved image ID. Both the setup and local image profiles disable remote user UID rewriting. Approval of the full CI plan remains separate." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/ci-setup/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/ci-setup/ci_lock.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/ci-setup/test_lock.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py> .
 
-tx:ciProfileSetup rdfs:seeAlso tx:ciImageQualification ;
-    rdfs:comment "Local image qualification can export a Podman profile for a specific approved image ID. Both the setup and local image profiles disable remote user UID rewriting. Approval of the full CI plan remains separate." .
+tx:ciProfileSetup rdfs:seeAlso tx:ciImageQualification .
 
 tx:ciImageQualification a tx:Capability ;
     rdfs:label "Qualify a local offline CLI build image" ;
@@ -630,13 +614,12 @@ tx:ciImageQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/prebuild.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_prebuild.py> .
 
-tx:ticketCheckContract rdfs:seeAlso tx:ticketCiState ;
-    rdfs:comment "The domain stores Ready for CI requests and their attempts separately from the ticket document. The Worker accepts verified receipts at the project endpoint. Native HTTP defaults to 503 for new receipts unless the local CI archive is enabled. The legacy task endpoint still returns 503." .
+tx:ticketCheckContract rdfs:seeAlso tx:ticketCiState .
 
 tx:ticketCiState a tx:Capability ;
     rdfs:label "Store scoped CI requests and attempt history" ;
     tx:partOf tx:ticketCheckContract ;
-    rdfs:comment "The operator approves a plan bound to repository, head, tree, execution and policy digests. A task writer with read access can request ordered checks for an open revision. Replay matching operation keys and reject conflicts. The operator controls manual attempts. Enrolled listeners claim automatically queued operations and report assigned transitions. Require the current request and revision to lease or start work. Allow superseded attempts to end with the matching generation. Preserve scoped historical reads and protect stored receipts from update or deletion." ;
+    rdfs:comment "The operator approves a plan bound to repository, head, tree, execution and policy digests. A task writer with read access can request ordered checks for an open revision. Replay matching operation keys and reject conflicts. The operator controls manual attempts. Enrolled listeners claim automatically queued operations and report assigned transitions. Require the current request and revision to lease or start work. Allow superseded attempts to end with the matching generation. Preserve scoped historical reads and protect stored receipts from update or deletion.\n\nAn operator can authorize a fresh run for the current request's latest verified failure within the three-attempt limit." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0145_ticket_ci.sql> ;
@@ -645,8 +628,6 @@ tx:ticketCiState a tx:Capability ;
 
 tx:ticketArchiveObjects rdfs:seeAlso tx:ciLogArchive ;
     rdfs:comment "CI archives store encrypted log chunks and an ordered manifest outside the task document." .
-
-tx:ticketCheckContract rdfs:comment "Keep up to the configured number of error lines per stream, ten by default. Apply the limit again across the run in archive order and fit the JSON array including escapes into the remaining signed payload budget." .
 
 tx:ciLogArchive a tx:Capability ;
     rdfs:label "Archive and verify scoped CI logs" ;
@@ -675,8 +656,7 @@ tx:ciListenerAdmission a tx:Capability ;
 tx:localAgentRecovery rdfs:seeAlso tx:ciListenerAdmission ;
     rdfs:comment "The daemon reports recovery format 2. Install, supervised upgrade and rollback require at least format 2 when the accepted configuration has a CI listener or retains a nonzero CI generation. Preserve any higher requested minimum." .
 
-tx:ticketCheckContract rdfs:seeAlso tx:lockedCiRunner ;
-    rdfs:comment "A host can execute a frozen command check after independent assignment verification and image qualification." .
+tx:ticketCheckContract rdfs:seeAlso tx:lockedCiRunner .
 
 tx:lockedCiRunner a tx:Capability ;
     rdfs:label "Execute a locked command in a fresh offline container" ;
@@ -687,10 +667,7 @@ tx:lockedCiRunner a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_runner.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml> .
 
-tx:ticketCheckContract rdfs:seeAlso tx:ciCommandDriver ;
-    rdfs:comment "After a profiled request, successful completion and workflow closeout require the current profiled request for the acknowledged revision and a verified pass on the latest attempt of every required check. A later legacy request cannot bypass this rule. Unsuccessful resolution remains available." .
-
-tx:ticketCiState rdfs:comment "An operator can authorize a fresh run for the current request's latest verified failure within the three-attempt limit." .
+tx:ticketCheckContract rdfs:seeAlso tx:ciCommandDriver .
 
 tx:ciCommandDriver a tx:Capability ;
     rdfs:label "Run a reserved command check and publish its signed receipt" ;

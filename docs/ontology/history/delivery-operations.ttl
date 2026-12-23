@@ -4803,7 +4803,9 @@ tx:isolatedCargoBuildChange a tx:PullRequest ;
 tx:history tx:includes tx:localHumanSignupChange .
 
 tx:localHumanSignupChange a tx:PullRequest ;
-    tx:number 692 ; tx:state "open" ;
+    tx:number 692 ; tx:state "merged" ;
+    tx:mergeCommit commit:3b7fd628ae3c0abf3488a421f6914643189c14b7 ;
+    tx:mergedAt "2026-12-23T01:12:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/692> ;
     rdfs:label "feat(cli): create or reuse local signing profiles and inspect public identity" ;
     tx:workItem "IAM-01" ;
