@@ -700,9 +700,12 @@ tx:browserPasskeyIdentityChange a tx:Change ;
     tx:workItem "IAM-04" ;
     tx:follows tx:localHumanSignupChange ;
     tx:affects tx:authority, tx:browserPasskeyIdentity, tx:signingProfiles, tx:repositoryOntologies ;
-    rdfs:comment "Keep signing keys in the CLI and verify the registration against the chosen account. Limit the browser session to identity checks and remember public accounts only by request. Record merges 692 and 693 and reuse the lossless workflow comment consolidation from PR 694." ;
-    tx:verification "Chrome with a virtual authenticator exercised two registrations, wrong signer rejection, login, logout, replay and project write refusal at 6e15023f in 0.570 seconds on SQLite and 0.598 seconds on workerd. At e901759b the suite included remembering, selecting and forgetting an account and passed in 0.666 seconds on SQLite and 0.659 seconds on workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e15023f54ce35c8a6e4771f001b201bc9a77bed/qa/iam_passkeys.py>,
+    rdfs:comment "Keep signing keys in the CLI and verify the registration against the chosen account. Limit the browser session to identity checks and remember public accounts only by request. Separate registration and login capacity and bound credential and session growth. Group native IPv6 peers by prefix and normalize mapped IPv4 addresses. Record merges 692 and 693 and reuse the lossless workflow comment consolidation from PR 694." ;
+    tx:verification "Chrome with a virtual authenticator exercised two registrations, wrong signer rejection, login, logout, replay and project write refusal at 6e15023f in 0.570 seconds on SQLite and 0.598 seconds on workerd. At e901759b the suite included remembering, selecting and forgetting an account and passed in 0.666 seconds on SQLite and 0.659 seconds on workerd. Four domain checks and the native IPv6 and mapped IPv4 regression passed. With quotas enabled the browser suite took 0.667 seconds on workerd at 789e0870 and 0.702 seconds on SQLite at 304446ee." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/789e0870340ad203e2f7f59ea84886496e5ac1ca/crates/domain/src/passkeys.rs>,
+        <https://github.com/Epiphytic/tixology/blob/304446eeb6112c6a0b35bc5a3919389bc8c1d125/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/304446eeb6112c6a0b35bc5a3919389bc8c1d125/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6e15023f54ce35c8a6e4771f001b201bc9a77bed/qa/iam_passkeys.py>,
         <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/crates/cli/README.md#browser-passkeys>,
         <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/crates/domain/src/passkeys.rs>,
         <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/crates/domain/assets/passkeys.html>,
