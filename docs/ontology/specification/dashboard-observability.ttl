@@ -360,7 +360,7 @@ tx:authority rdfs:seeAlso tx:browserPasskeyIdentity ;
 tx:browserPasskeyIdentity a tx:Capability ;
     rdfs:label "Bind browser passkeys to a local signing identity" ;
     tx:partOf tx:authority ;
-    rdfs:seeAlso tx:signingProfiles ;
+    rdfs:seeAlso tx:signingProfiles, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#browser-passkeys> ;
     rdfs:comment "Use /passkeys on an HTTPS origin or localhost HTTP. Require user verification and bind a three-minute challenge to origin, account and purpose. Limit registration and login separately to 2048 live challenges each. Per three-minute window allow 32 challenges per native IPv4 address or IPv6 /64, grouping mapped addresses with IPv4. Allow 128 per Worker ASN and edge location pair. Missing metadata shares a limit of 32. Cap passkeys at 16 per account and 16384 overall, and active sessions at 32 per account and 32768 overall. Confirm the registration fingerprint in the CLI and sign the exact downloaded bytes with the account's local Nostr profile. Permit multiple passkeys and reject replay. Login creates a one-hour identity session with an HttpOnly SameSite=Strict cookie scoped to /v1/passkeys. Logout invalidates the session. Remember up to twelve public account identifiers locally by explicit choice. Reload with no account selected and allow removal." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/passkeys.rs>,
