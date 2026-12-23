@@ -163,6 +163,16 @@ retry the same operation to reconcile it safely. The collection response
 reports logical retirement, while storage cleanup and quota release follow
 durable proof processing. URL records never cause requests to external hosts.
 
+A project administrator can sign `POST /projects/{project}/artifact-retention/{id}/recover`
+with `{}` to clear expired collection seals for that source when the old
+operation ID is unavailable. This works while a pin or recent use protects the
+source. Each request examines up to 16 abandoned operations. Sign another
+request if `more` is true or retry any failures. The response reports counts
+only. Active collection locks and committed retirements are left in place.
+Repeated failures can prevent later operations from being selected. If the
+same batch keeps failing, investigate the underlying storage or chat error
+before retrying.
+
 To verify cleanup, use a disposable two-chunk upload. The first fixture
 advances the notice clock offline and checks that collection alone starts
 cleanup. The second injects a bad storage key and simulates a lost
@@ -203,11 +213,3 @@ uv run --script qa/workspace_retirement.py --workerd
 Two concurrent identical 1 MiB uploads returned the same catalog entry on
 each host. For a separate 24-byte chunk, the two restarts and 11 requests
 per state took 1.51 seconds on SQLite and 5.33 seconds on local workerd.
-
-
-A project administrator can sign `POST /projects/{project}/artifact-retention/{id}/recover`
-with `{}` to clear expired collection seals for that source when the old
-operation ID is unavailable. This works while a pin or recent use protects the
-source. Each request examines up to 16 abandoned operations. Sign another
-request if `more` is true or retry any failures. The response reports counts
-only. Active collection locks and committed retirements are left in place.
