@@ -665,6 +665,7 @@ tx:ciReceiptAdmission rdfs:seeAlso tx:localCiQualification ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs> .
 
 tx:localCiQualification a tx:Capability ;
+    rdfs:comment "Include agent-cloud and agent-provider in the isolated CLI build snapshot so offline path dependencies resolve." ;
     rdfs:label "Qualify signed CI with local archives and frozen offline builds" ;
     tx:partOf tx:ciReceiptAdmission ;
     rdfs:comment "For local testing set TIXOLOGY_LOCAL_CI_ARCHIVE_DIR to an absolute private 0700 directory separate from SQLite and use HTTP on localhost or 127.0.0.1. Require loopback bind addresses for HTTP and any X.509 listener. Reject damaged sealed logs before returning bytes. Keep generated keys with the encrypted objects. Access to the entire directory exposes both. Disabling the adapter preserves admitted metadata and blocks new receipts and log retrieval. Include agent path dependencies from the pinned revision in the build snapshot. Phase checks verify offline Cargo metadata and transitive path manifests. Verify the approved image, source revision and lock before building the CLI with frozen Cargo in a fresh offline guest." ;

@@ -272,6 +272,7 @@ tx:standaloneMacSigning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:cliReleasePublication a tx:Capability ;
+    rdfs:comment "Include the agent-cloud and agent-provider manifests and source trees when determining whether CLI release inputs changed." ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51045765525> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.49.2> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51015332363> ;

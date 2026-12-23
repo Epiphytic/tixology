@@ -498,7 +498,15 @@ tx:boundedAgentSessions a tx:Capability ;
 
 tx:boundedAgentSessions tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_human_runs.py> .
 
+tx:boundedAgentSessions rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/agent-sessions.md#offline-placement-simulator> .
+
 tx:humanCodingRuns a tx:Capability ;
+    rdfs:comment "Publish complete simulator receipts atomically without replacing an existing receipt. Recover a missing create receipt by checking the exact owner’s budget holds before releasing capacity." ;
+    rdfs:seeAlso tx:managedInstanceSimulator, <https://github.com/Epiphytic/tixology/blob/main/docs/agent-sessions.md#offline-placement-simulator> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/placement/simulated.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py>, <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/placement/simulated.rs> ;
+    rdfs:comment "Default to local execution. For an initialized project, allow explicit simulated cold or warm placement of a file or conversation turn under the same signed authority. Report the simulator provider and mode. Run the pinned adapter locally in a fresh sandbox without remote provisioning. Admit one simulated turn at a time and retain at most one verified idle instance for up to two minutes. Stop fresh provisioning one hour after initialization. Reconcile uncertain operations before releasing capacity, including after revocation." ;
     rdfs:label "Authorize local coding runs under a human session" ;
     tx:partOf tx:boundedAgentSessions ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-listener.md> ;

@@ -27,6 +27,8 @@ RELEASE_INPUTS = (
     "crates/agentd/Cargo.toml", "crates/agentd/src",
     "crates/agent-host/Cargo.toml", "crates/agent-host/src",
     "crates/agent-journal/Cargo.toml", "crates/agent-journal/src",
+    "crates/agent-cloud/Cargo.toml", "crates/agent-cloud/src",
+    "crates/agent-provider/Cargo.toml", "crates/agent-provider/src",
     "crates/agent-upgrade/Cargo.toml", "crates/agent-upgrade/src",
     "crates/workflow/packages",  # included by crates/workflow/src/lib.rs
     "Cargo.toml", "crates/cli/Cargo.toml", "crates/identity/Cargo.toml", "crates/workflow/Cargo.toml",

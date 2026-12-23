@@ -224,6 +224,9 @@ impl Simulator {
         if marker != MARKER || stored != pin.as_slice() {
             return Err(Error::Authority);
         }
+        connection.execute_batch(
+            "CREATE TABLE IF NOT EXISTS warm_loans(token TEXT PRIMARY KEY, borrower BLOB NOT NULL) STRICT;",
+        ).map_err(|_| Error::Storage)?;
         Ok(Self {
             connection,
             provider,

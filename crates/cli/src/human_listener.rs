@@ -43,6 +43,9 @@ enum Control {
         engine: PathBuf,
         #[arg(long)]
         enable_autostart: bool,
+        /// Enable the offline simulator for this exact deployment and project
+        #[arg(long)]
+        simulator_project: Option<String>,
     },
     /// Generate a new isolated worker and print a session manifest for human review
     Prepare {
@@ -85,6 +88,9 @@ enum Control {
         conversation: Option<String>,
         #[arg(long, requires = "conversation")]
         message: Option<String>,
+        /// Select an explicit offline simulated route
+        #[arg(long, value_enum)]
+        simulated: Option<placement::Mode>,
     },
     /// Cancel the local run for this worker and request
     Cancel {
@@ -100,10 +106,13 @@ enum Control {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Config {
     listener: String,
     engine: PathBuf,
     auto: bool,
+    #[serde(default)]
+    placement: placement::Placement,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -137,6 +146,8 @@ enum Message {
         input: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         conversation: Option<ConversationMessage>,
+        #[serde(default)]
+        simulated: Option<placement::Mode>,
     },
     Cancel {
         worker: String,
@@ -289,6 +300,7 @@ impl Args {
         if let Control::Init {
             engine,
             enable_autostart,
+            simulator_project,
         } = &self.command
         {
             let engine = engine.canonicalize()?;
@@ -298,12 +310,18 @@ impl Args {
             let root = private_dir(&self.root, true)?;
             private_dir(&root.join("keys"), true)?;
             private_dir(&root.join("runs"), true)?;
+            if let Some(project) = simulator_project {
+                let origin =
+                    origin.ok_or_else(|| why("simulator init requires a deployment origin"))?;
+                placement::Profile::init(&root, &engine, origin, project)?;
+            }
             return write_private(
                 &root.join("listener.json"),
                 &serde_json::to_vec(&Config {
                     listener: random()?,
                     engine,
                     auto: *enable_autostart,
+                    placement: placement::Placement::Local,
                 })?,
             );
         }
@@ -379,7 +397,9 @@ impl Args {
                 if !directory.starts_with(root.join("runs")) {
                     return Err(why("invalid supervisor workspace"));
                 }
-                engine::supervise(&config.engine, &directory, *write)
+                let executable =
+                    placement::Run::engine(&root, &directory)?.unwrap_or(config.engine);
+                engine::supervise(&executable, &directory, *write)
             }
             Control::Status => {
                 let status = send(&root, &Message::Status)
@@ -408,6 +428,7 @@ impl Args {
                 input,
                 conversation,
                 message,
+                simulated,
             } => {
                 let input = input
                     .as_ref()
@@ -430,6 +451,7 @@ impl Args {
                     request: request.clone(),
                     input,
                     conversation,
+                    simulated: *simulated,
                 };
                 if config.auto && UnixStream::connect(root.join(CONTROL)).is_err() {
                     Command::new(std::env::current_exe()?)
@@ -510,6 +532,7 @@ fn serve(root: PathBuf, config: Config) -> crate::Result<()> {
     let exit = loop {
         if Instant::now() >= next_cleanup && local.clients.load(Ordering::Acquire) == 0 {
             let _ = reap_expired(&local.root);
+            let _ = placement::Run::sweep(&local.root);
             next_cleanup = Instant::now() + Duration::from_secs(5);
         }
         if local.draining.load(Ordering::Acquire) && local.clients.load(Ordering::Acquire) == 0 {
@@ -569,7 +592,7 @@ fn reap_expired(root: &Path) -> crate::Result<()> {
             let origin = manifest["origin"]
                 .as_str()
                 .ok_or_else(|| why("invalid worker origin"))?;
-            if !retire_requests(&runs, origin, &secret, expired)? {
+            if !retire_requests(root, &runs, origin, &secret, expired)? {
                 continue;
             }
             if expired {
@@ -583,7 +606,13 @@ fn reap_expired(root: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> crate::Result<bool> {
+fn retire_requests(
+    root: &Path,
+    runs: &Path,
+    origin: &str,
+    secret: &str,
+    expired: bool,
+) -> crate::Result<bool> {
     let mut all_retired = true;
     for project in fs::read_dir(runs)? {
         for request in fs::read_dir(private_dir(&project?.path(), false)?)? {
@@ -596,14 +625,9 @@ fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> cr
                 continue;
             }
             let reconciled = (|| -> crate::Result<()> {
-                if request.join("supervisor-intent").exists()
-                    && !engine::verified_stopped(&request)?
-                {
-                    return Err(why("sandbox still holds the run"));
-                }
-                let control = serde_json::from_slice(&read_private(&control)?)?;
                 mark_cleanup(&request)?;
-                retire_workspace(&request)?;
+                release_execution(root, &request, None, false)?;
+                let control = serde_json::from_slice(&read_private(&control)?)?;
                 authority(origin, secret, "retire", &control)?;
                 if marked.exists() {
                     fs::remove_file(marked)?;
@@ -650,6 +674,7 @@ fn handle(local: &Local, mut socket: UnixStream) {
                 request,
                 input,
                 conversation,
+                simulated,
             } => {
                 if local.draining.load(Ordering::Acquire) {
                     return Err(why("listener is draining"));
@@ -659,7 +684,17 @@ fn handle(local: &Local, mut socket: UnixStream) {
                     (None, Some(message)) => RunInput::Conversation(message),
                     _ => return Err(why("select one local file or conversation message")),
                 };
-                run(local, &worker, &session, &project, &request, input)
+                let simulated = simulated.or(match local.config.placement {
+                    placement::Placement::Local => None,
+                    placement::Placement::Simulated { mode } => Some(mode),
+                });
+                let mut reply = run(
+                    local, &worker, &session, &project, &request, input, simulated,
+                )?;
+                if let Some(mode) = simulated {
+                    reply["placement"] = json!({"provider":"simulator","mode":mode});
+                }
+                Ok(reply)
             }
             Message::Cancel {
                 worker,
@@ -743,6 +778,25 @@ fn retire_workspace(path: &Path) -> crate::Result<()> {
     Ok(())
 }
 
+fn release_execution(
+    root: &Path,
+    path: &Path,
+    simulator: Option<placement::Run>,
+    warm_ready: bool,
+) -> crate::Result<()> {
+    if path.join("supervisor-intent").exists() && !engine::verified_stopped(path)? {
+        return Err(why("sandbox still holds the run"));
+    }
+    retire_workspace(path)?;
+    match simulator {
+        Some(run) => run.settle(path, warm_ready)?,
+        None => {
+            placement::Run::released(root, path)?;
+        }
+    }
+    Ok(())
+}
+
 fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::Result<Value> {
     let (manifest, secret) = prepared(&local.root, worker)?;
     let origin = manifest["origin"]
@@ -750,13 +804,26 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
         .ok_or_else(|| why("invalid local worker"))?;
     let path = request_dir(local, worker, project, request)?;
     let control: Value = serde_json::from_slice(&read_private(&path.join("control.json"))?)?;
+    let release = || -> crate::Result<()> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path.join("request.lock"))?;
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(why("run still owns its resources"));
+        }
+        release_execution(&local.root, &path, None, false)
+    };
     let reply = match authority(origin, &secret, "cancel", &control) {
         Ok(reply) => reply,
         Err(error) => {
             let reply = match authority(origin, &secret, "status", &control) {
                 Ok(reply) => reply,
-                Err(_) if engine::verified_stopped(&path)? => {
-                    retire_workspace(&path)?;
+                Err(_) if release().is_ok() => {
                     return authority(origin, &secret, "retire", &control);
                 }
                 Err(_) => return Err(error),
@@ -769,8 +836,7 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
     };
     if reply["state"] == "held" {
         mark_cleanup(&path)?;
-        if engine::verified_stopped(&path)? {
-            retire_workspace(&path)?;
+        if release().is_ok() {
             return authority(origin, &secret, "retire", &control);
         }
     }
@@ -779,7 +845,10 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
 
 #[path = "human_listener/engine.rs"]
 mod engine;
+#[path = "human_listener/placement.rs"]
+mod placement;
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     local: &Local,
     worker: &str,
@@ -787,7 +856,11 @@ fn run(
     project: &str,
     request: &str,
     input: RunInput<'_>,
+    simulated: Option<placement::Mode>,
 ) -> crate::Result<Value> {
+    if simulated.is_some() && !local.root.join("simulator/profile.json").is_file() {
+        return Err(why("simulator is not enabled for this listener"));
+    }
     for value in [session, project, request] {
         identifier(value)?;
     }
@@ -825,6 +898,15 @@ fn run(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path.join("request.lock"))?;
+    let input_digest = if let Some(mode) = simulated {
+        let mut digest = sha2::Sha256::new();
+        digest.update(b"tixology/simulated-placement/v1\0");
+        digest.update(serde_json::to_vec(&mode)?);
+        digest.update(input_digest.as_bytes());
+        hex::encode(digest.finalize())
+    } else {
+        input_digest
+    };
     let digest_path = path.join("input-digest");
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         if read_private(&digest_path)? != input_digest.as_bytes() {
@@ -848,8 +930,7 @@ fn run(
     },"listener":local.config.listener,"request":request});
     if reserve["state"] == "running" {
         authority(origin, &secret, "recover", &control)?;
-        if !path.join("supervisor-intent").exists() || engine::verified_stopped(&path)? {
-            retire_workspace(&path)?;
+        if release_execution(&local.root, &path, None, false).is_ok() {
             return authority(origin, &secret, "retire", &control);
         }
         return Ok(
@@ -886,20 +967,42 @@ fn run(
         File::open(&path)?.sync_all()?;
     }
     let conversation = matches!(&input, RunInput::Conversation(_));
-    if conversation {
-        mark_cleanup(&path)?;
-    }
+    mark_cleanup(&path)?;
     if let Err(error) = authority(origin, &secret, "dispatch", &control) {
         // No local supervisor has been launched. Retire any remote reservation
         // that accepted dispatch before the connection was interrupted.
-        let _ = authority(origin, &secret, "retire", &control);
+        if release_execution(&local.root, &path, None, false).is_ok() {
+            let _ = authority(origin, &secret, "retire", &control);
+        }
         return Err(error);
     }
+    let mut simulator = None;
+    let mut live = || {
+        (simulated.is_none() || !local.draining.load(Ordering::Acquire))
+            && authority(origin, &secret, "guard", &control).is_ok()
+    };
     let outcome = (|| -> crate::Result<Value> {
-        let execute = |text| {
-            engine::execute(local, &path, text, writable, || {
-                authority(origin, &secret, "guard", &control).is_ok()
-            })
+        if let Some(mode) = simulated {
+            simulator = Some(placement::Run::start(
+                local, &path, origin, project, &control, mode, &mut live,
+            )?);
+        }
+        let mut execute = |text| {
+            let output = engine::execute(local, &path, text, writable, || {
+                live()
+                    && simulator
+                        .as_mut()
+                        .is_none_or(placement::Run::authorizes_use)
+            })?;
+            if simulated.is_some()
+                && (!live()
+                    || !simulator
+                        .as_mut()
+                        .is_some_and(placement::Run::authorizes_use))
+            {
+                return Err(why("simulated publication authority ended"));
+            }
+            Ok(output)
         };
         match input {
             RunInput::Local(text) => Ok(json!(execute(text)?)),
@@ -944,9 +1047,9 @@ fn run(
     write_private(&path.join("result.json"), &serde_json::to_vec(&pending)?)?;
     let mut finished = control.clone();
     finished["outcome"] = json!(label);
-    let stopped = !path.join("supervisor-intent").exists() || engine::verified_stopped(&path)?;
-    if stopped {
-        retire_workspace(&path)?;
+    let stopped = release_execution(&local.root, &path, simulator, label == "succeeded").is_ok();
+    if !stopped && label == "succeeded" {
+        return Err(why("execution still needs cleanup reconciliation"));
     }
     let receipt = match authority(origin, &secret, "result", &finished) {
         Ok(receipt) => receipt,
@@ -963,7 +1066,7 @@ fn run(
     if label == "uncertain" && stopped && receipt["state"] == "held" {
         return authority(origin, &secret, "retire", &control);
     }
-    if conversation && label == "succeeded" {
+    if label == "succeeded" {
         fs::remove_file(path.join("cleanup-needed"))?;
     }
     confirmed_reply(&receipt, pending)
@@ -982,3 +1085,29 @@ fn confirmed_reply(receipt: &Value, pending: Value) -> crate::Result<Value> {
 }
 
 use sha2::Digest;
+
+#[cfg(test)]
+mod placement_contract {
+    use super::*;
+
+    #[test]
+    fn listener_placement_is_explicit_and_fails_closed() {
+        let legacy = r#"{"listener":"listener","engine":"/bin/false","auto":false}"#;
+        let config: Config = serde_json::from_str(legacy).unwrap();
+        assert_eq!(serde_json::to_value(config).unwrap()["placement"], "local");
+        let mut selected: Value = serde_json::from_str(legacy).unwrap();
+        selected["placement"] = json!({"simulated":{"mode":"cold"}});
+        assert!(serde_json::from_value::<Config>(selected.clone()).is_ok());
+        for mode in ["any", "warm-or-cold", "real"] {
+            selected["placement"]["simulated"]["mode"] = json!(mode);
+            assert!(serde_json::from_value::<Config>(selected.clone()).is_err());
+        }
+        selected["placement"] = json!({"simulated":{"mode":"cold","fallback":"local"}});
+        assert!(serde_json::from_value::<Config>(selected).is_err());
+        for route in ["gcp", "remote-podman", "cloud", "simulated"] {
+            let mut value: Value = serde_json::from_str(legacy).unwrap();
+            value["placement"] = json!(route);
+            assert!(serde_json::from_value::<Config>(value).is_err(), "{route}");
+        }
+    }
+}
