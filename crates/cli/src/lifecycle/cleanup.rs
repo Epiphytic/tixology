@@ -76,6 +76,9 @@ impl Reason {
 
     fn next_action(self, stage: Stage) -> &'static str {
         match self {
+            Self::LockedOrDenied if cfg!(target_os = "macos") => {
+                "Unlock Keychain from the desktop session, then retry with tix credentials gc --interactive."
+            }
             Self::LockedOrDenied => {
                 "Unlock the credential store or allow access in the operator shell, then retry cleanup."
             }
@@ -96,7 +99,30 @@ impl Reason {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn interactive_error_reason(error: &CliError) -> &'static str {
+    let message = error.1.to_string();
+    let reason = message
+        .rsplit_once(": ")
+        .map_or(message.as_str(), |(_, reason)| reason);
+    match Reason::classify(reason) {
+        Reason::LockedOrDenied => "locked_or_denied",
+        Reason::ReplacedIdentity => "replaced_identity",
+        Reason::NotDeleted => "not_deleted",
+        Reason::StoreUnavailable => "store_unavailable",
+        Reason::Other => "other",
+    }
+}
+
 impl Pending {
+    #[cfg(any(target_os = "macos", test))]
+    pub(super) fn denied_worker(&self) -> Option<&str> {
+        (self.kind == Kind::Worker
+            && self.stage == Stage::WorkerRemoval
+            && self.reason == Reason::LockedOrDenied)
+            .then_some(self.reference.as_str())
+    }
+
     pub(super) fn lease(reference: &str) -> Self {
         Self {
             kind: Kind::Lease,
@@ -460,6 +486,11 @@ pub(super) fn worker_reason(
     } else {
         PlanReason::AbandonedWorker
     })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn short_worker_reference(name: &str) -> String {
+    plan_reference(Kind::Worker, name)[..12].to_owned()
 }
 
 fn plan_reference(kind: Kind, name: &str) -> String {

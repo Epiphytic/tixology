@@ -375,6 +375,21 @@ pub(crate) fn delete_worker(profile: &str, pinned: &str) -> Result<(), CliError>
     delete_pinned(profile, pinned)
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn inspect_worker<'a>(
+    profile: &'a str,
+    pinned: &'a str,
+) -> Result<impl FnOnce() -> Result<(), CliError> + use<'a>, CliError> {
+    require_native()?;
+    let profile = profile_name(profile)?;
+    let item =
+        native::inspect_pinned(profile, pinned).map_err(|error| profile_error(profile, error))?;
+    Ok(move || {
+        item.remove(profile, pinned)
+            .map_err(|error| profile_error(profile, error))
+    })
+}
+
 pub(crate) fn delete_hid(profile: &str, pinned: &str) -> Result<(), CliError> {
     if !tixology_cli::human_custody::hid_profile(profile) {
         return Err(input_error("invalid HID signing profile"));
