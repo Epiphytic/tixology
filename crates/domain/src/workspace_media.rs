@@ -135,17 +135,19 @@ fn id3_header(bytes: &[u8]) -> bool {
             .is_some_and(|size| size.iter().all(|byte| *byte < 128))
 }
 
-fn riff_header(bytes: &[u8]) -> bool {
+fn riff_header(bytes: &[u8], total: Option<usize>) -> bool {
     let Some(header) = bytes.get(..12).filter(|header| header.starts_with(b"RIFF")) else {
         return false;
     };
     let form = &header[8..12];
-    // AVI and OpenDML have distinctive form types even if their length is
-    // malformed, unknown, or deliberately replaced with a sentinel.
-    if matches!(form, b"AVI " | b"AVIX") {
-        return true;
-    }
     let size = &header[4..8];
+    if matches!(form, b"AVI " | b"AVIX") {
+        // An AVI form type plus binary size bytes identifies the media even
+        // when the size is malformed. A textual size needs corroboration
+        // from the complete byte count to distinguish it from prose.
+        return binary_field(size)
+            || total.is_some_and(|count| u64::from(little(size)) + 8 == count as u64);
+    }
     binary_field(size)
         && (4..=268_435_456).contains(&little(size))
         && form
@@ -167,7 +169,7 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
         .any(|prefix| bytes.starts_with(prefix))
         || olympus_raw(bytes)
         || id3_header(bytes)
-        || riff_header(bytes)
+        || riff_header(bytes, None)
         || (bytes.first().is_some_and(|first| *first < 32)
             && matches!(
                 bytes.get(4..8),
@@ -249,7 +251,10 @@ impl Inspector {
         } else {
             self.declared.as_str()
         };
-        let detected = self.kind.or_else(|| kind(&self.data));
+        let detected = self
+            .kind
+            .or_else(|| kind(&self.data))
+            .or_else(|| riff_header(&self.data, Some(self.total)).then_some("unsupported"));
         let Some(detected) = detected else {
             if declared.starts_with("image/")
                 || declared.starts_with("audio/")
@@ -1064,6 +1069,24 @@ mod tests {
         );
         chunk(&mut buffer, b"IEND", &[]);
         buffer
+    }
+
+    #[test]
+    fn text_like_avi_size_requires_the_actual_length_to_match() {
+        for form in [b"AVI ", b"AVIX"] {
+            let mut header = b"RIFF ab\n".to_vec();
+            header.extend_from_slice(form);
+            let matching = little(&header[4..8]) as usize + 8;
+            assert!(matching < 268_435_456);
+            for (total, rejected) in [(matching - 1, false), (matching, true)] {
+                let mut inspector = Inspector::new("application/octet-stream");
+                inspector.push(&header[..7]).unwrap();
+                inspector.push(&header[7..]).unwrap();
+                // Only the prefix and running byte count are used at finish.
+                inspector.total = total;
+                assert_eq!(inspector.finish().is_err(), rejected);
+            }
+        }
     }
 
     #[test]
