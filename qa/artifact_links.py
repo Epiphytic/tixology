@@ -134,7 +134,10 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         assert send("POST", dest + f"/proposals/{next_proposal}/approve", {}, actor=4)["outcome"] == "approved"
         send("GET", graph_path, status=404)
         send("PUT", graph_path, graph_intent, status=404, actor=3)
+        send("DELETE", graph_path, actor=3, status=404)
         assert send("PUT", graph_path, graph_intent)["graph_version"] == 1
+        assert send("DELETE", graph_path)["detached"] == 1
+    else:
         assert send("DELETE", graph_path, actor=3)["detached"] == 1
     send("DELETE", graph_path)
     send("GET", graph_path, status=404)

@@ -338,6 +338,7 @@ pub(super) fn link_metadata(
     if linking {
         authorize(operation, WRITE)?;
     }
+    crate::build_evidence::require_linkable_file(operation, id)?;
     let stored = lookup(operation, id)?.ok_or_else(missing)?;
     authorize_transcript(operation, &stored.metadata)?;
     Ok(metadata_reply(&stored.metadata))
