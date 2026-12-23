@@ -258,7 +258,7 @@ def sqlite_check(signer, assignment_signer):
         for path in Path(archive).glob("ci-log-*"):
             raw = path.read_bytes()
             assert raw
-            path.write_bytes(bytes([raw[0]^1])+raw[1:])
+            path.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
         with native(Path(state),environment=config) as origin:
             signed(origin,signer,"GET",route,expect=503)
             signed(origin,signer,"GET",route,actor=3,expect=404)
