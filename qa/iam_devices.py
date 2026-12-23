@@ -59,6 +59,14 @@ def exercise(listener, signer):
         "project": "device-test", "branch": "/task/", "actions": ["read"],
     }, actor=5, expect=403)
     send("GET", DEVICES, actor=2, expect=403)
+    send("POST", "/v1/deployment/grants", {
+        "id": "second-independent", "parent_id": "human", "recipient": second,
+        "project": "device-test", "branch": "/task/", "actions": ["read"],
+    }, actor=1, expect=201)
+    send("POST", "/v1/deployment/grants/second/revoke", {}, actor=1)
+    inventory = send("GET", DEVICES, actor=1)["devices"]
+    regranted = next(row for row in inventory if row["device"] == second)
+    assert regranted["live"] and not regranted["revoked"], regranted
     send("POST", f"{DEVICES}/{second}/revoke", {}, actor=1)
     send("POST", DEVICES + "/prove", {"owner": owner}, actor=4, expect=403)
     recovered = enroll(restored, 6, "replacement")

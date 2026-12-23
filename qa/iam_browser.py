@@ -59,7 +59,10 @@ def enter_npub(key):
 
 
 def install_browser_signer(page, signer, origin, key, actor):
+    signed = []
+
     def sign_event(method, url, body):
+        signed.append(method)
         assert url.startswith(origin + REQUESTS)
         header = signature(signer, origin, method, url.removeprefix(origin),
                            body.encode() if body is not None else None, actor)
@@ -85,6 +88,7 @@ def install_browser_signer(page, signer, origin, key, actor):
       };
     })();
     """.replace("ACCOUNT", json.dumps(key)))
+    return signed
 
 
 def register_passkey(page, context, signer, origin, key):
@@ -149,7 +153,7 @@ def exercise(browser, origin, signer):
         reviewer_page.add_init_script("Date.now = (() => { const real = Date.now; return () => real() + 30_000; })();")
         register_passkey(reviewer_page, operator, signer, origin, reviewer)
         page = applicant.new_page()
-        install_browser_signer(page, signer, origin, requester, 3)
+        signatures = install_browser_signer(page, signer, origin, requester, 3)
         assert page.goto(origin + PAGE).ok
         page.locator("#account").fill(enter_npub(requester))
         page.get_by_role("button", name="Connect browser signer").click()
@@ -161,6 +165,13 @@ def exercise(browser, origin, signer):
             "ticket": "example", "agent": "runner-a",
         }.items():
             request_form.locator(f"[name={field}]").fill(value)
+        reason = request_form.locator("[name=reason]")
+        original_reason = reason.input_value()
+        reason.fill("界" * 683)
+        page.get_by_role("button", name="Send request").click()
+        expect(page.locator("#message")).to_contain_text("2048 UTF-8 bytes")
+        assert signatures == []
+        reason.fill(original_reason)
         with page.expect_response(lambda r: r.url == origin + REQUESTS and r.request.method == "POST") as response:
             page.get_by_role("button", name="Send request").click()
         result = response.value.json()
@@ -254,9 +265,28 @@ def exercise(browser, origin, signer):
         with reviewer_page.expect_response(origin + REQUESTS + "/preview") as capped:
             sign_manually(reviewer_page, signer, origin, 2)
         assert capped.value.json()["proposed_grant"]["expires_at"] <= parent_expiry
-        reviewer_page.get_by_role("button", name="Grant access").click()
+        fresh = fetch(operator, signer, origin, "POST", REQUESTS, {
+            **result["request"], "operation_id": "fresh-during-decision",
+            "reason": "A newly opened review must survive an earlier decision",
+        }, actor=3, status=201)
+
+        def deliver_decision_after_opening_link(route):
+            reply = route.fetch()
+            fragment = fresh["handoff"]["link"].split("#")[1]
+            reviewer_page.evaluate("(fragment) => { location.hash = fragment; }", fragment)
+            expect(reviewer_page.locator("#review-detail")).to_be_hidden()
+            route.fulfill(response=reply)
+
+        decision_url = origin + REQUESTS + "/decisions"
+        reviewer_page.route(decision_url, deliver_decision_after_opening_link, times=1)
+        with reviewer_page.expect_response(decision_url) as approval:
+            reviewer_page.get_by_role("button", name="Grant access").click()
+            sign_manually(reviewer_page, signer, origin, 2)
+        assert approval.value.ok
+        expect(reviewer_page.locator("#link-ready")).to_be_visible()
+        reviewer_page.get_by_role("button", name="Load request").click()
         sign_manually(reviewer_page, signer, origin, 2)
-        expect(reviewer_page.locator("#message")).to_have_text("Access granted.")
+        expect(reviewer_page.locator("#request-info")).to_contain_text(fresh["request"]["reason"])
         assert fetch(operator, signer, origin, "GET", request_path + "/effective", actor=3)["grant"]["permissions"] == ["read"]
         page.get_by_role("button", name="Check status").click()
         expect(page.locator("#request-state")).to_contain_text("Approved")

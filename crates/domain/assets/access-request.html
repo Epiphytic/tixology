@@ -45,7 +45,7 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
     <label>Permissions<input name="permissions" required placeholder="read, claim"></label>
     <label>Grant duration in seconds<input name="duration" type="number" required min="1" max="604800" value="3600"></label>
     <label class="check"><input name="delegable" type="checkbox">Allow this grant to be delegated</label>
-    <label>Reason<textarea name="reason" required maxlength="1024" rows="3"></textarea></label>
+    <label>Reason<textarea name="reason" required maxlength="2048" rows="3"></textarea></label>
     <div class="pair">
       <label>Ticket (optional)<input name="ticket" maxlength="128"></label>
       <label>Agent name (optional)<input name="agent" maxlength="128"></label>
