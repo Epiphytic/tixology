@@ -41,6 +41,10 @@ another attempt after a verified failure.
 
 ## Merge a profiled ticket
 
+Deploy the server with the merge-policy route before updating the CLI.
+The CLI checks that route for every new merge, including unprofiled tickets.
+If the server lacks the route, the CLI refuses to merge.
+
 The workflow integration merge command checks the latest ticket request
 again before it journals a new attempt. Once a ticket has a profiled request,
 a later request without an execution profile cannot remove the requirement.
