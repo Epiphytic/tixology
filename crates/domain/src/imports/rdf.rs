@@ -293,7 +293,7 @@ impl Operation<'_> {
         )
     }
 
-    pub(super) fn visible_rdf_part(&self, document: &str) -> Result<String, Failure> {
+    pub(crate) fn visible_rdf_part(&self, document: &str) -> Result<String, Failure> {
         let mut terms = HashMap::new();
         let mut visible = String::new();
         let parsed = document
@@ -554,6 +554,11 @@ impl Operation<'_> {
 }
 
 pub(super) fn check_external_reference_owner(triple: TripleRef<'_>) -> Result<(), Failure> {
+    if iris(triple).any(|(iri, _)| iri.starts_with("urn:tixology:artifact:")) {
+        return Err(Failure::bad_request(
+            "attach catalog artifacts through the artifact links API",
+        ));
+    }
     if triple
         .predicate
         .as_str()

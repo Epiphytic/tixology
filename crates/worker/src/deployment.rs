@@ -207,15 +207,7 @@ impl Project {
                 } else {
                     dispatch_deployment(&db, command, &root)
                 };
-                result.map(|reply| {
-                    let response = Response::from_json(&reply.body)?.with_status(reply.status);
-                    if tixology_domain::iam_requests::is_private_route(&command.route) {
-                        response
-                            .headers()
-                            .set("Cache-Control", "private, no-store")?;
-                    }
-                    Ok(response)
-                })
+                result.map(|reply| Ok(Response::from_json(&reply.body)?.with_status(reply.status)))
             } else {
                 return Err(Error::from("Missing deployment operation"));
             };
@@ -230,7 +222,7 @@ impl Project {
                 }
             }
         });
-        match outcome.into_inner() {
+        let response = match outcome.into_inner() {
             Some(Err(failure)) => failure_response(failure),
             response => {
                 commit?;
@@ -238,7 +230,15 @@ impl Project {
                     .ok_or_else(|| Error::from("Missing authority result"))?
                     .map_err(database_error)
             }
+        }?;
+        if command.as_ref().is_some_and(|(request, _, _)| {
+            tixology_domain::iam_requests::is_private_route(&request.route)
+        }) {
+            response
+                .headers()
+                .set("Cache-Control", "private, no-store")?;
         }
+        Ok(response)
     }
 
     pub(super) async fn current_deployment(

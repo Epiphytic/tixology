@@ -270,7 +270,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
     };
     let now = unix_seconds();
-    if server.cold_mode
+    if (server.cold_mode || tixology_domain::iam_browser::artifact_target(target.as_str()))
         && parts.method == axum::http::Method::GET
         && let Some((content_type, asset)) = tixology_domain::iam_browser::asset(target.as_str())
     {
@@ -544,6 +544,53 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             evidence,
         )
         .await;
+    }
+    use tixology_domain::artifact_links;
+    if !deployment && artifact_links::private_route(&request.route) {
+        return error(StatusCode::NOT_FOUND, "route not found");
+    }
+    if !deployment && artifact_links::route(&request.route) {
+        if mechanism != CredentialMechanism::Nostr {
+            return error(StatusCode::FORBIDDEN, "permission denied");
+        }
+        let result = artifact_links::coordinate(&request, project, |step| {
+            let store = server.store.clone();
+            let target = step.project.clone();
+            let internal = step.request(&request);
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    store.bound_request(
+                        &target,
+                        internal,
+                        None,
+                        None,
+                        None,
+                        CredentialMechanism::Nostr,
+                    )
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_else(|| {
+                    Err(tixology_domain::Failure {
+                        status: 503,
+                        body: serde_json::json!({"error": "artifact link project unavailable"}),
+                    })
+                })
+            }
+        });
+        // Each project store independently reconciles current deployment authority.
+        let result = result.await;
+        let (status, body) = match result {
+            Ok(reply) => (reply.status, reply.body),
+            Err(failure) => (failure.status, failure.body),
+        };
+        return (
+            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            [(axum::http::header::CACHE_CONTROL, "private, no-store")],
+            Json(body),
+        )
+            .into_response();
     }
     let project_url = format!("{}/projects/{project}", server.origin);
     if !deployment && request.method == "GET" && request.route == "/secrets/relay" {

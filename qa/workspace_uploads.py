@@ -113,6 +113,14 @@ def exercise(origin, signer, *, early_length=False):
     meta = signed(origin, signer, "POST", upload + "/finalize", {})
     finalize_ms = (perf_counter() - start) * 1000
     assert meta["sha256"] == plan["sha256"] and meta["size"] == plan["size"]
+    catalog = signed(origin, signer, "GET", PROJECT + "/artifacts")
+    assert any(item["id"] == ID and item["sha256"] == plan["sha256"] for item in catalog["artifacts"])
+    link = PROJECT + "/nodes/upload-check/artifact-links/streamed"
+    intent = {"source_project": PROJECT.rsplit("/", 1)[1], "artifact": ID, "relation": "cites"}
+    signed(origin, signer, "PUT", link, intent, expect=201)
+    assert signed(origin, signer, "GET", link)["artifact"] == meta
+    signed(origin, signer, "DELETE", link)
+    signed(origin, signer, "GET", link, expect=404)
     assert signed(origin, signer, "GET", artifact) == meta
     assert signed(origin, signer, "POST", upload + "/finalize", {}) == meta
     raw(origin, signer, "GET", artifact + "/chunks/0", actor=2, status=404)

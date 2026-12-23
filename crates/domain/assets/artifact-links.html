@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Artifact links</title>
+  <link rel="stylesheet" href="/v1/artifact-links.css">
+  <script defer src="/v1/artifact-links.js"></script>
+</head>
+<body>
+<main>
+  <h1>Artifact links</h1>
+  <form id="artifacts">
+    <fieldset>
+      <legend>Artifact</legend>
+      <label>Source project <input name="source"></label>
+      <label>Artifact ID <input name="artifact"></label>
+      <label>HTTPS URL <input name="url"></label>
+      <label>Provenance <input name="provenance"></label>
+      <button type="submit" value="list">List artifacts</button>
+      <button type="submit" value="list-next" disabled>Next catalog page</button>
+      <button type="submit" value="create">Create artifact</button>
+      <button type="submit" value="inspect">Inspect artifact</button>
+      <button type="submit" value="reverse">Find destination links</button>
+      <button type="submit" value="reverse-next" disabled>Next links page</button>
+    </fieldset>
+    <fieldset>
+      <legend>Destination</legend>
+      <label>Project <input name="destination"></label>
+      <label>Target
+        <select name="target">
+          <option value="node">Node</option>
+          <option value="graph">Ontology graph revision</option>
+        </select>
+      </label>
+      <label>Graph branch <input name="graph_destination" placeholder="/spec/"></label>
+      <label>Graph source <input name="graph_source"></label>
+      <label>Graph version <input name="graph_version" type="number" min="1"></label>
+      <label>Node ID <input name="node"></label>
+      <label>Link ID <input name="link"></label>
+      <label>Claimed ticket revision <input name="revision" type="number" min="1"></label>
+      <label>Claim lease token <input name="lease_token" type="password" autocomplete="off"></label>
+      <label>Relation
+        <select name="relation">
+          <option value="references">References</option>
+          <option value="cites">Cites</option>
+          <option value="tracked-as">Tracked as</option>
+          <option value="related-to">Related to</option>
+        </select>
+      </label>
+      <button type="submit" value="attach">Attach</button>
+      <button type="submit" value="resolve">Resolve</button>
+      <button type="submit" value="detach">Detach</button>
+    </fieldset>
+  </form>
+  <p id="status" role="status"></p>
+  <pre id="result" tabindex="0"></pre>
+</main>
+</body>
+</html>

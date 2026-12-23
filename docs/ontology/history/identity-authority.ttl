@@ -914,7 +914,9 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
 tx:history tx:includes tx:humanHomeProjectChange .
 
 tx:humanHomeProjectChange a tx:PullRequest ;
-    tx:number 706 ; tx:state "open" ;
+    tx:number 706 ; tx:state "merged" ;
+    tx:mergeCommit commit:5d5d68d7b2dfa4eba0d5857910fc3b722f68d761 ;
+    tx:mergedAt "2026-12-23T06:24:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/706> ;
     rdfs:label "feat(iam): open a private home project for each enrolled human" ;
     tx:workItem "HAC-01" ;
@@ -977,3 +979,35 @@ tx:agentDirectoryAccessChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/crates/domain/src/iam_agents.rs>,
         <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/qa/iam_agents.py>,
         <https://github.com/Epiphytic/tixology/blob/eacef01c12a572f0e24cc8b9988bb223b65e168b/docs/iam-agents.md> .
+
+tx:history tx:includes tx:agentRegistrantAuthority, tx:liveAgentIssuerAuthority, tx:liveAgentIssuerChange .
+
+tx:agentRegistrantAuthority a tx:Decision ;
+    rdfs:label "Allow the registering owner to manage the agent throughout the generation" ;
+    rdfs:comment "Registration preserved agent management and conversation access independently of current directory administration." ;
+    tx:affects tx:agentDirectoryAccess ;
+    tx:recordedIn tx:agentDirectoryAccessChange ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d55f3d1e7ed91828b9779c1bc398cdceb2e1e1bd/crates/domain/src/iam_agents.rs> .
+
+tx:liveAgentIssuerAuthority a tx:Decision ;
+    rdfs:label "Require current directory authority for registration privileges and grant issuers" ;
+    rdfs:comment "Check each issuer on every use so demotion or expiration suspends existing grants. Keep registration as attribution and allow a replacement administrator to issue fresh grants." ;
+    tx:supersedes tx:agentRegistrantAuthority ;
+    tx:affects tx:agentDirectoryAccess ;
+    tx:recordedIn tx:liveAgentIssuerChange ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/af90f56f57f242c89b417c0551d6cc544b3f1d02/crates/domain/src/iam_agents.rs> .
+
+tx:liveAgentIssuerChange a tx:PullRequest ;
+    tx:number 709 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/709> ;
+    rdfs:label "fix(iam): require live directory authority for agent grant issuers" ;
+    tx:workItem "HAC-02a" ;
+    tx:follows tx:agentDirectoryAccessChange ;
+    tx:affects tx:deploymentAuthority, tx:agentDirectoryAccess, tx:repositoryOntologies ;
+    rdfs:comment "Apply the same live administrator check to listing, agent actions and conversation admission. Protect directory error responses from caching. Record the merge of PR 706." ;
+    tx:verification "Signed and Chrome checks passed on SQLite and workerd. CLI checks passed. Filling 256 registrations and 256 grants and checking overflow took 2.750 seconds on SQLite and 4.494 seconds on workerd. Thirty signed reads took 0.158 and 0.209 seconds respectively. The unsigned Worker check initially exposed a missing cache header. After the edge fix, workerd returned private, no-store for both unsigned HTTP 401 and signed HTTP 404 responses. Both browser suites passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/709>,
+        <https://github.com/Epiphytic/tixology/blob/f41a75341aee43bffeb5776c6677410cda339043/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f41a75341aee43bffeb5776c6677410cda339043/qa/iam_agents.py>,
+        <https://github.com/Epiphytic/tixology/blob/af90f56f57f242c89b417c0551d6cc544b3f1d02/qa/iam_agents.py>,
+        <https://github.com/Epiphytic/tixology/blob/af90f56f57f242c89b417c0551d6cc544b3f1d02/docs/iam-agents.md> .

@@ -2,7 +2,7 @@
 
 A cold-root deployment hosts one agent directory per active ledger generation. Open `/v1/deployment/agent-access` on the deployment origin and sign requests with a Nostr browser extension, or use `tix access agent` with a local Nostr profile.
 
-The cold root, live deployment epoch holders and named deployment superusers can register agents and manage their grants. The registering account owns that agent for the generation. Key revocation also withdraws directory access for the key and disables agent grants it issued. An agent administrator can inspect and revoke grants on that agent. Grant issuance is reserved to the owner and deployment administrators. Rotation to a new deployment generation establishes a new directory.
+The cold root, live deployment epoch holders and named deployment superusers can register agents and manage their grants. The directory records the registering account for the generation. The registrant can enter conversations with its agent while it retains directory administrator authority. Other callers need an explicit conversation grant. Current directory administrators can issue grants, and an explicit agent administrator can inspect and revoke grants on that agent. Every use of an agent grant checks whether its issuer remains a directory administrator. Losing issuer authority suspends its grants, including those issued by a registrant. Restoring authority to that same key restores unrevoked grants whose own expiration still permits access. A replacement administrator can manage an existing agent and issue fresh grants under their own key. Rotation to a new deployment generation establishes a new directory.
 
 | Action | Permission |
 | --- | --- |
@@ -46,14 +46,14 @@ cargo test --locked --manifest-path crates/domain/Cargo.toml \
   denied_conversation_stops_admission_before_queue_worker_and_budget
 ```
 
-The HTTP fixture covers direct grants, a live project role, insufficient and custom authority, cross-project access, expiration and withdrawal on SQLite and local workerd. Its profile fills the directory and one agent's grant inventory, checks both overflow responses, then measures ten successful directory lists, ten project lists with no visible agents and ten denied conversation checks. Pass `--cli` with the built `tix` executable to also exercise grant, inspection and revocation through the CLI against SQLite.
+The HTTP fixture covers direct grants, a live project role, insufficient and custom authority, cross-project access, issuer expiration and demotion, cold recovery, and grant withdrawal on SQLite and local workerd. It also checks that denied directory requests carry the same private cache policy as successful requests. Its profile fills the directory and one agent's grant inventory, checks both overflow responses, then measures ten successful directory lists, ten project lists with no visible agents and ten denied conversation checks. Pass `--cli` with the built `tix` executable to also exercise grant, inspection and revocation through the CLI against SQLite.
 
 On the local macOS development host, the profiled fixture recorded the following elapsed times, including HTTP and fixture signing:
 
 | Host | Fill 256 agents and 256 grants and check overflow | 30 signed reads |
 | --- | ---: | ---: |
-| Native SQLite, debug build | 3.322 s | 0.185 s |
-| Local workerd, release Wasm | 4.011 s | 0.254 s |
+| Native SQLite, debug build | 2.750 s | 0.158 s |
+| Local workerd, release Wasm | 4.494 s | 0.209 s |
 
 Use Chrome with two isolated browser contexts to verify that a visitor sees
 the agent only between grant and revocation on SQLite and local workerd.
