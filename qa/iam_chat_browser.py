@@ -1,5 +1,6 @@
 """Exercise the accessible workspace chat entry point in Chrome."""
 import argparse
+from base64 import b64encode
 import re
 import subprocess
 from time import perf_counter
@@ -42,9 +43,13 @@ def exercise_signed_chat(browser, origin, cli, fixture_root, profile, qualificat
         owner = principal(signer, origin, 3)
         deployment = "/v1/deployment"
         leaked = []
+        private_encodings = {
+            encoded for actor in (2, 4)
+            for encoded in (f"{actor:064x}", b64encode(actor.to_bytes(32, "big")).decode())
+        }
         def check_wire(request):
             material = request.url + (request.post_data or "") + str(request.headers)
-            if f"{2:064x}" in material or f"{4:064x}" in material:
+            if any(key in material for key in private_encodings):
                 leaked.append(request.method)
         if qualification:
             page.on("request", check_wire)
@@ -186,7 +191,13 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                         assert opened["id"] == first
                         events = fetch(second, signer, origin, "POST", f"{base}/{first}/events", {"after":0}, actor=4)
                         assert not events["events"]
+                        fetch(second, signer, origin, "POST", f"{base}/{first}/messages", {
+                            "id":"concurrent-message","text":"Only the second human can read this.",
+                        }, actor=4)
+                        events = fetch(second, signer, origin, "POST", f"{base}/{first}/events", {"after":0}, actor=4)
+                        assert events["events"][0]["body"]["text"] == "Only the second human can read this."
                         expect(page.get_by_role("log")).to_contain_text("Signed adapter response")
+                        expect(page.get_by_role("log")).not_to_contain_text("Only the second human can read this.")
                     assert not leaked, "private fixture key left the browser signer"
                     print("HAC17: concurrent humans and signer wire isolation", flush=True)
                 if scope == "simulated-warm":
@@ -273,6 +284,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
         page.get_by_role("button", name="Sign out").click()
         expect(page.locator("#session")).not_to_contain_text(human)
+
+        assert not leaked, "private fixture key left the browser signer"
 
 
 if __name__ == "__main__":
