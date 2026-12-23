@@ -420,13 +420,12 @@ impl Gate<'_> {
     }
 
     pub(super) fn recheck(&self, query: &impl Fn(Request) -> Output<Value>) -> Output<()> {
-        if let Some(current) = &self.profiled {
-            if approval(current.trust_path)? != current.trust
+        if let Some(current) = &self.profiled
+            && (approval(current.trust_path)? != current.trust
                 || selected_runs(&get(query, current.dispatch.clone())?, &current.required)?
-                    != current.selected
-            {
-                return Err(refused());
-            }
+                    != current.selected)
+        {
+            return Err(refused());
         }
         if policy(query, &self.route)? != self.policy {
             return Err(refused());
