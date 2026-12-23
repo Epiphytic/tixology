@@ -373,3 +373,14 @@ build file. The normal collector can retire the file after the last hold is
 released. Reservations do not expire on age alone. The migration also protects
 build files published before source holds existed, because a source project
 cannot infer its complete legacy cross-project inventory.
+
+The signed attachment fixture exercised 64 attachments and a rejected
+overflow, then 40 signed reads. One SQLite run took 31.0 s for attachment
+admission and 2.36 s for reads. The local workerd run took 1.87 s and 0.37 s.
+
+```sh
+PYTHONPATH=crates/native/scripts uv run --no-project python -B qa/artifact_links.py --host sqlite --profile
+PYTHONPATH=crates/native/scripts uv run --no-project python -B qa/artifact_links.py --host workerd --profile
+TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run qa/ticket_ci_receipts.py --sqlite
+TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run qa/ticket_ci_receipts.py
+```
