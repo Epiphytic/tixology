@@ -444,10 +444,10 @@ CREATE TABLE IF NOT EXISTS deployment_listener_pairings (
     id TEXT PRIMARY KEY,
     origin TEXT NOT NULL,
     expires_at INTEGER NOT NULL,
-    login TEXT,
-    human TEXT,
-    device TEXT,
-    generation INTEGER,
+    login TEXT NOT NULL,
+    human TEXT NOT NULL,
+    device TEXT NOT NULL,
+    generation INTEGER NOT NULL,
     intent TEXT,
     manifest TEXT,
     worker TEXT UNIQUE,
@@ -455,6 +455,11 @@ CREATE TABLE IF NOT EXISTS deployment_listener_pairings (
     worker_proof TEXT,
     stopped INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_listener_pairings_expiry
+    ON deployment_listener_pairings(expires_at);
+CREATE INDEX IF NOT EXISTS deployment_listener_pairings_human
+    ON deployment_listener_pairings(human,expires_at);
 
 CREATE TABLE IF NOT EXISTS deployment_listener_jobs (
     pairing TEXT NOT NULL REFERENCES deployment_listener_pairings(id) ON DELETE CASCADE,
