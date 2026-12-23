@@ -143,6 +143,19 @@ struct Server {
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
+    if request
+        .uri()
+        .path()
+        .strip_prefix("/v1/deployment")
+        .is_some_and(tixology_domain::iam_requests::is_route)
+    {
+        let mut response = handle_request(server, request).await;
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+        return response;
+    }
     if !tixology_domain::is_dashboard_web_target(request.uri().path()) {
         return handle_request(server, request).await;
     }
@@ -395,7 +408,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
     }
     match tokio::task::spawn_blocking(move || {
         if deployment {
-            server.store.deployment_request(request)
+            server.store.deployment_request(request, &server.origin)
         } else {
             server.store.bound_request(
                 &project_db,

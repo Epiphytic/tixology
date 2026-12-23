@@ -153,7 +153,7 @@ impl Store {
         }
     }
 
-    pub fn deployment_request(&self, mut request: Request) -> StoreResult<Reply> {
+    pub fn deployment_request(&self, mut request: Request, origin: &str) -> StoreResult<Reply> {
         let Some(cold_root) = self.cold_root.as_deref() else {
             return Ok(Err(project_failure(404, "route not found")));
         };
@@ -161,6 +161,9 @@ impl Store {
             request.now = crate::unix_seconds();
             if request.now > request.valid_until {
                 return Err(project_failure(401, "authentication event expired"));
+            }
+            if tixology_domain::iam_requests::is_route(&request.route) {
+                return tixology_domain::iam_requests::dispatch(db, &request, origin);
             }
             dispatch_deployment(db, &request, cold_root)
         }))

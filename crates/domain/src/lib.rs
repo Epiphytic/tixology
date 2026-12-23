@@ -34,6 +34,7 @@ mod forest;
 mod graph_check;
 pub mod graph_solvability;
 mod history;
+pub mod iam_requests;
 mod imports;
 mod knowledge_memory;
 mod ticket_ci;

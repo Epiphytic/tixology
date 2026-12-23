@@ -135,7 +135,18 @@ impl Project {
                 {
                     return error_response("authentication event expired", 401);
                 }
-                command = Some(input.into_domain(now));
+                let origin = if tixology_domain::iam_requests::is_route(&input.route) {
+                    Some(
+                        input
+                            .project_url
+                            .strip_suffix("/projects/")
+                            .ok_or_else(|| Error::from("Missing deployment origin"))?
+                            .to_owned(),
+                    )
+                } else {
+                    None
+                };
+                command = Some((input.into_domain(now), origin));
             }
             "/authority-snapshot" => {
                 snapshot_request = Some(request.json::<SnapshotRequest>().await?)
@@ -165,9 +176,21 @@ impl Project {
                     .map(Some)
                 })();
                 result.map(|snapshot| Response::from_json(&snapshot))
-            } else if let Some(command) = &command {
-                dispatch_deployment(&db, command, &root)
-                    .map(|reply| Ok(Response::from_json(&reply.body)?.with_status(reply.status)))
+            } else if let Some((command, origin)) = &command {
+                let result = if let Some(origin) = origin {
+                    tixology_domain::iam_requests::dispatch(&db, command, origin)
+                } else {
+                    dispatch_deployment(&db, command, &root)
+                };
+                result.map(|reply| {
+                    let response = Response::from_json(&reply.body)?.with_status(reply.status);
+                    if origin.is_some() {
+                        response
+                            .headers()
+                            .set("Cache-Control", "private, no-store")?;
+                    }
+                    Ok(response)
+                })
             } else {
                 return Err(Error::from("Missing deployment operation"));
             };

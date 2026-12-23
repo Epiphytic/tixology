@@ -113,3 +113,41 @@ INSERT INTO deployment_schema VALUES (2) ON CONFLICT(version) DO NOTHING;
 -- shared ancestry query uses this relation only for flattened project rows.
 CREATE VIEW IF NOT EXISTS projected_grant_parents AS
 SELECT NULL AS grant_id, NULL AS parent_id WHERE 0;
+
+-- Signed access requests are separate from deployment grants and projections.
+CREATE TABLE IF NOT EXISTS deployment_iam_requests (
+    request_id TEXT PRIMARY KEY NOT NULL,
+    origin TEXT NOT NULL,
+    principal TEXT NOT NULL,
+    project TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    document TEXT NOT NULL CHECK (json_valid(document)),
+    request_sha256 TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL CHECK (expires_at > created_at),
+    state TEXT NOT NULL CHECK (state IN ('pending','approved','denied','cancelled')),
+    link_secret TEXT UNIQUE,
+    human_code TEXT UNIQUE,
+    decided_by TEXT,
+    decided_at INTEGER,
+    UNIQUE (origin, principal, operation_id),
+    CHECK ((state='pending' AND link_secret IS NOT NULL AND human_code IS NOT NULL
+               AND decided_by IS NULL AND decided_at IS NULL)
+        OR (state!='pending' AND link_secret IS NULL AND human_code IS NULL
+               AND decided_by IS NOT NULL AND decided_at IS NOT NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS iam_requests_by_requester ON deployment_iam_requests(origin,principal,created_at);
+CREATE INDEX IF NOT EXISTS iam_requests_by_project ON deployment_iam_requests(origin,project,state,expires_at);
+CREATE INDEX IF NOT EXISTS iam_requests_by_origin ON deployment_iam_requests(origin,created_at);
+
+CREATE TRIGGER IF NOT EXISTS iam_request_immutable_binding
+BEFORE UPDATE OF request_id,origin,principal,project,operation_id,document,request_sha256,created_at,expires_at
+ON deployment_iam_requests
+BEGIN
+    SELECT RAISE(ABORT,'IAM request binding is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS iam_request_terminal
+BEFORE UPDATE ON deployment_iam_requests WHEN OLD.state!='pending'
+BEGIN
+    SELECT RAISE(ABORT,'IAM request is already terminal');
+END;

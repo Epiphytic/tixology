@@ -894,3 +894,122 @@ fn ci_latest_request_does_not_depend_on_history_page_size() {
         latest
     );
 }
+
+#[test]
+fn iam_handoffs_bind_reviewed_digest_and_consume_both_codes_without_grants() {
+    use tixology_domain::{DEPLOYMENT_MIGRATION, iam_requests as iam};
+
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let db = Sqlite(&connection);
+    let origin = "https://fixture.example";
+    for (ordinal, decision, terminal) in [
+        (1, iam::Decision::Approved, "approved"),
+        (2, iam::Decision::Denied, "denied"),
+        (3, iam::Decision::Approved, "expired"),
+    ] {
+        let create = Request {
+            method: "POST".into(),
+            route: "/requests".into(),
+            body: json!({
+                "operation_id": format!("new-{ordinal}"), "kind":"enrollment",
+                "origin":origin,"project":"example","principal":OPERATOR,"scope":"/task/fixture/",
+                "permissions":["read"],"duration_seconds":600,"delegable":false,"reason":"Fixture",
+                "request_ttl_seconds":5,
+            })
+            .to_string()
+            .into_bytes(),
+            principal: OPERATOR.into(),
+            event_id: format!("{ordinal:064x}"),
+            now: NOW,
+            valid_until: NOW + 60,
+            operator: String::new(),
+        };
+        let created = iam::dispatch(&db, &create, origin).unwrap().body;
+        let digest = created["request_sha256"].as_str().unwrap();
+        let token = created["handoff"]["link"]
+            .as_str()
+            .unwrap()
+            .split_once("#access=")
+            .unwrap()
+            .1;
+        let code = created["handoff"]["code"].as_str().unwrap();
+        assert_eq!(
+            iam::pending_handoff(&db, origin, iam::Handoff::Code(code), NOW).unwrap()["request_sha256"],
+            digest
+        );
+        let reviewer = "b".repeat(64);
+        assert!(
+            iam::record_decision(
+                &db,
+                origin,
+                iam::Handoff::Link(token),
+                OPERATOR,
+                digest,
+                decision,
+                NOW
+            )
+            .is_err()
+        );
+        assert!(
+            iam::record_decision(
+                &db,
+                origin,
+                iam::Handoff::Link(token),
+                &reviewer,
+                &"0".repeat(64),
+                decision,
+                NOW
+            )
+            .is_err()
+        );
+        let decide_at = if terminal == "expired" {
+            NOW + 5
+        } else {
+            NOW + 1
+        };
+        let verdict = iam::record_decision(
+            &db,
+            origin,
+            iam::Handoff::Link(token),
+            &reviewer,
+            digest,
+            decision,
+            decide_at,
+        );
+        if terminal == "expired" {
+            assert!(verdict.is_err());
+        } else {
+            assert_eq!(verdict.unwrap()["state"], terminal);
+        }
+        assert!(iam::pending_handoff(&db, origin, iam::Handoff::Link(token), decide_at).is_err());
+        assert!(
+            iam::record_decision(
+                &db,
+                origin,
+                iam::Handoff::Code(code),
+                &reviewer,
+                digest,
+                decision,
+                decide_at
+            )
+            .is_err()
+        );
+        let get = Request {
+            method: "GET".into(),
+            route: format!("/requests/{}", created["request_id"].as_str().unwrap()),
+            body: vec![],
+            now: decide_at,
+            ..create
+        };
+        let status = iam::dispatch(&db, &get, origin).unwrap().body;
+        assert_eq!(status["state"], terminal);
+        assert!(status.get("handoff").is_none());
+    }
+    let grants = connection
+        .query_row("SELECT count(*) FROM deployment_grants", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert_eq!(grants, 0);
+}
