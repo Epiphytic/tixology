@@ -4892,7 +4892,9 @@ tx:workerAccessRecoveryChange a tx:PullRequest ;
 tx:history tx:includes tx:codexHookProtectionChange .
 
 tx:codexHookProtectionChange a tx:PullRequest ;
-    tx:number 731 ; tx:state "open" ;
+    tx:number 731 ; tx:state "merged" ;
+    tx:mergeCommit commit:1539f693c34a77be5259cad51f6bc2741dc3735e ;
+    tx:mergedAt "2026-12-23T11:45:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/731> ;
     rdfs:label "feat(cli): detect unprotected Codex hooks and simplify enrollment" ;
     tx:workItem "UX-05" ;
