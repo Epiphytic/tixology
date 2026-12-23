@@ -1,6 +1,36 @@
 //! Authenticated reads and conditional, read-verified writes for envelope stores.
 use crate::{ArchiveError, ArchiveKeyRing, ArchiveRecord, MAX_PAYLOAD, OVERHEAD, ObjectReference};
 
+/// Physical workspace storage partitions. Transcript derivatives use the
+/// same archive partition as other single-object artifacts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkspaceNamespace {
+    Artifact,
+    Upload,
+}
+
+impl WorkspaceNamespace {
+    /// Map one opaque authenticated object key to its exact R2 namespace.
+    pub fn bucket_key(self, key: &str) -> Result<String, ArchiveError> {
+        workspace_digest(key)?;
+        Ok(match self {
+            Self::Artifact => key.to_owned(),
+            Self::Upload => format!("artifact-uploads/{key}"),
+        })
+    }
+}
+
+pub fn workspace_digest(key: &str) -> Result<&str, ArchiveError> {
+    key.strip_prefix("v1/")
+        .filter(|digest| {
+            digest.len() == 64
+                && digest
+                    .bytes()
+                    .all(|byte| matches!(byte,b'0'..=b'9' | b'a'..=b'f'))
+        })
+        .ok_or(ArchiveError::Invalid)
+}
+
 /// Storage must provide atomic insert-if-absent and durable reads. Values are
 /// encrypted archive envelopes. Implementations must bound reads to the
 /// supplied limit before collecting response bytes.
