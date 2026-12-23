@@ -1948,3 +1948,26 @@ tx:projectArtifactTransferChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/qa/workspace_uploads.py>,
         <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/docs/headless-artifacts.md>,
         <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/docs/workspace-artifact-links.md> .
+
+tx:history tx:includes tx:workspaceRetentionPreviewChange .
+
+tx:workspaceRetentionPreviewChange a tx:Change ;
+    rdfs:label "Preview retention deadlines and pause published evidence collection" ;
+    tx:workItem "HAC-16" ;
+    tx:follows tx:buildEvidenceChange ;
+    tx:supersedes tx:artifactSourceHoldsChange ;
+    tx:affects tx:workspaceRetentionPreview, tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:buildEvidence, tx:repositoryOntologies ;
+    rdfs:comment "A local scan cannot establish the absence of remote references. Replace automatic collection after the last hold with a preview, preserving source holds and access checks. Distinguish staged uploads from published evidence by the publication media record. Continue reclaiming eligible unfinished uploads. Record the merge of PR 721. Remove 18 parent links duplicated by inverse partOf paths." ;
+    tx:verification "Earlier signed qa/workspace_artifacts.py preview checks passed on SQLite and local workerd. The fixture exercises inherited defaults, overrides, pinning, explicit use, resolution, reopening and 30 signed previews. The media fixture checks derivative protection and the CI fixture checks retained storage with expired read access after the final detach. The documented SPARQL query preserved all 3,071 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/migrations/0157_artifact_retention_preview.sql>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/workspace_artifacts.py>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/workspace_media.py>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/docs/workspace-artifact-retention.md>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/docs/ontology/README.md#find-child-capabilities> .
