@@ -1116,18 +1116,21 @@ tx:simulatedCodingPlacementChange a tx:PullRequest ;
 
 tx:history tx:includes tx:pairedAgentChatChange .
 
-tx:pairedAgentChatChange a tx:Change ;
-    rdfs:label "Pair an outbound coding listener with browser agent chat" ;
+tx:pairedAgentChatChange a tx:PullRequest ;
+    tx:number 717 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/717> ;
+    rdfs:label "feat(workspace): pair browser chat with a scoped coding listener" ;
     tx:workItem "HAC-06" ;
     tx:follows tx:simulatedCodingPlacementChange ;
     tx:affects tx:pairedAgentChat, tx:boundedAgentSessions, tx:scopedAgentConversations, tx:humanCodingRuns, tx:repositoryOntologies ;
     rdfs:comment "Keep the listener private by polling the deployment. Separate the terminal code from the launch fragment and clear the fragment in the browser. Bind the worker proof to the review ID so a still-fresh signature cannot authorize a replacement review. Count stopped pairings until expiry to bound churn. Reuse signed conversation delivery for local and simulated turns. Record the merge of PR 716." ;
-    tx:verification "At 2cf524c0 the signed pairing fixture passed with local placement on SQLite and simulated cold placement on local workerd. It covered expired offers, wrong codes, denied write mode, review expiry and stale proof rejection, duplicate enqueue, visible reply, stop and the unexpired pairing limit. An earlier SQLite browser run covered personal, specific project and all-project admin chat." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/2cf524c076c06a169a47268e9eaa77284e5fc460/qa/iam_listener_pairing.py>,
+    tx:verification "At 2cf524c0 the signed pairing fixture passed with local placement on SQLite and simulated cold placement on local workerd. It covered expired offers, wrong codes, denied write mode, review expiry and stale proof rejection, duplicate enqueue, visible reply, stop and the unexpired pairing limit. The signed Chrome fixture qa/iam_chat_browser.py --cli --profile timed pairing through the first sandboxed reply for personal, specific project, all-project admin, simulated cold and simulated warm chat in that order. SQLite took 10.251, 8.092, 10.725, 8.908 and 8.930 seconds. Local workerd reached those replies in 10.208, 8.066, 10.800, 8.941 and 8.959 seconds. The warm turn reused the cold owner. The fixture reports diagnostics when a listener exits with an error." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/717>,
+        <https://github.com/Epiphytic/tixology/blob/2cf524c076c06a169a47268e9eaa77284e5fc460/qa/iam_listener_pairing.py>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/domain/src/iam_pairings.rs>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/domain/src/iam_sessions.rs>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/cli/src/human_listener/pairing.rs>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/domain/assets/agent-chat.js>,
-        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/qa/iam_chat_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/299f039f6a70c08ad9c47bb6a95d920ee9ba69ea/qa/iam_chat_browser.py>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/docs/agent-chat.md>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/docs/human-listener.md#pair-with-the-browser-workspace> .
