@@ -121,3 +121,11 @@ no deletion. Any future retirement step needs its own fenced recheck.
 PYTHONPATH=crates/native/scripts python3 -B qa/artifact_retention_audit.py --host sqlite
 PYTHONPATH=crates/native/scripts python3 -B qa/artifact_retention_audit.py --host workerd
 ```
+
+With one source artifact and no live references, the signed grace recheck took
+179 milliseconds on native SQLite and 58 milliseconds on local workerd. The
+same fixture exercised a confirmed ticket link to a project literally named
+`conversations`, replay rejection, and notice invalidation. A destination
+preparation made before any source reservation may lack a source-side
+inventory entry. Retirement needs either complete coverage of such
+destinations or a reservation-first attach fence.
