@@ -1,4 +1,4 @@
-# Workspace artifact retention preview
+# Workspace artifact retention and collection
 
 The project retention API reports a projected deadline and the known reasons
 an artifact must remain protected. Published artifacts cannot become eligible
@@ -115,7 +115,7 @@ A source pin, use, publication, evidence change or hold change invalidates
 notices for the affected family. Destination and chat changes invalidate the
 previous observation even if the reference disappears before the next audit.
 An unrelated artifact upload does not reset a notice. This endpoint performs
-no deletion. Any future retirement step needs its own fenced recheck.
+no deletion. Collection requires a separate signed request and fresh checks.
 
 ```sh
 PYTHONPATH=crates/native/scripts python3 -B qa/artifact_retention_audit.py --host sqlite
@@ -128,12 +128,8 @@ same fixture exercised a confirmed ticket link to a project literally named
 `conversations`, replay rejection, and notice invalidation. A destination
 preparation made before any source reservation is an intent and may lack a
 source-side inventory entry. It cannot become a link without reserving the
-source. Before enabling retirement, the source transaction must reject
-reservation and reuse of prior hold identities for locked or retired families.
-The retirement coordinator must acquire that fence before repeating exact
-confirmed-reference checks and keep it until the retirement intent is durable.
+source. Collection locks the source before repeating these checks.
 A released receipt cannot stand in for a live reservation.
-
 
 A derivative audit reports a null projected deadline because its policy belongs
 to the source family. Audit the source artifact to inspect that family's
@@ -141,10 +137,42 @@ deadline. If an ontology revision has retired but its attachment still holds
 the source, explicitly detach the link to release the hold. Revision absence
 alone does not supply the exact link proof required by the audit.
 
-At activation, acquire the source-family lock before rechecking both project
-and chat revisions and reference results. Check those revisions again while the
-lock remains held immediately before committing retirement. Any changed or
-unavailable revision must prevent the commit.
+
+## Collection
+
+After the signed audit reports elapsed grace, a project administrator can
+sign `POST /artifact-retention/{id}/collect` with a new operation ID under
+`operation` (32 lowercase hexadecimal characters). A matching completed
+retirement request returns the same retirement result. Keep this ID with the source project and artifact ID.
+If the response is lost, sign a fresh request with the same operation ID.
+A current administrator can reconcile an expired, uncommitted attempt.
+After confirming cancellation or expiry, start a new attempt with a new ID.
+
+The source locks the exact family before scanning. Destination project
+reference changes are fenced through the shorter source lock. Deployment
+chat attachment publication is sealed for the same family, including
+read-only references. Collection compares two complete observations and
+requires the current notice fingerprint, original family, live administrator
+authority, and current eligibility in the source transaction. If source
+retirement succeeds, the chat seal remains to stop delayed publication.
+A confirmed abort can remove its own seal. If the outcome is ambiguous,
+retry the same operation to reconcile it safely. The collection response
+reports logical retirement, while storage cleanup and quota release follow
+durable proof processing. URL records never cause requests to external hosts.
+
+To verify cleanup, use a disposable two-chunk upload. The first fixture
+advances the notice clock offline and checks that collection alone starts
+cleanup. The second injects a bad storage key and simulates a lost
+acknowledgement across restarts. Keep the original archive configuration
+available until cleanup completes. Missing key versions can delay quota
+release.
+
+```sh
+uv run --script qa/workspace_collection_cleanup.py
+uv run --script qa/workspace_collection_cleanup.py --workerd
+uv run --script qa/workspace_retirement_reaper.py
+uv run --script qa/workspace_retirement_reaper.py --workerd
+```
 
 ## Verify source retirement across restarts
 
