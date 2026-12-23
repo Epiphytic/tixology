@@ -674,6 +674,9 @@ produce draft JSON. Use tix add to create a task."#)]
     #[command(visible_aliases = ["show", "get"])]
     Read {
         id: String,
+        /// Emit the node as JSON (the default)
+        #[arg(long)]
+        json: bool,
         /// Record this foreground access even when stdout is redirected
         #[arg(long)]
         record_access: bool,
@@ -779,6 +782,10 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
         worker: worker_selection::Args,
     },
     /// Read a task's current status
+    ///
+    /// An open task can have unfinished prerequisites. Read dependency_blocked
+    /// to check task and inherited phase dependencies. An absent field from an
+    /// older server means dependency status is unknown.
     Status { id: String },
     /// Stream committed task status changes as newline-delimited JSON
     #[command(
@@ -1467,7 +1474,9 @@ impl Command {
                 format!("/exports/{format}"),
                 Some(read_json(&file)?),
             ),
-            Self::Read { id, record_access } => {
+            Self::Read {
+                id, record_access, ..
+            } => {
                 validate_id(&id)?;
                 claim_commands::pages::detail_request(
                     &id,
@@ -3057,7 +3066,9 @@ fn run(
         Command::Priority(args) => {
             return task_commands::priority(args, &origin, &project, &credentials);
         }
-        Command::Read { id, record_access } => {
+        Command::Read {
+            id, record_access, ..
+        } => {
             return claim_commands::pages::Connection::new(&origin, &project, &credentials)
                 .read(&id, record_access || io::stdout().is_terminal());
         }

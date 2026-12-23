@@ -832,7 +832,9 @@ tx:stableHumanConditionReplay a tx:Decision ;
 tx:history tx:includes tx:revocationJournalReportingChange .
 
 tx:revocationJournalReportingChange a tx:PullRequest ;
-    tx:number 690 ; tx:state "open" ;
+    tx:number 690 ; tx:state "merged" ;
+    tx:mergeCommit commit:d147503c9d4acbb01c11fd192d3e671089870589 ;
+    tx:mergedAt "2026-12-23T00:53:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/690> ;
     rdfs:label "fix(secrets): report revocation journal outages once per operation" ;
     tx:workItem "UX-03" ;

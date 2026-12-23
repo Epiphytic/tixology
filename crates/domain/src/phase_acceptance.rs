@@ -28,17 +28,26 @@ pub(super) struct AcceptTask {
     pub(super) owning_phase_id: Option<String>,
 }
 
+/// Whether all inherited phase prerequisites are clear. The candidate node is n.
+macro_rules! phase_dependency_gate {
+    () => {
+        "NOT EXISTS (
+            SELECT 1 FROM workflow_phase_members member
+            JOIN workflow_blocked_phase_edges edge ON edge.consumer_id = member.phase_id
+            WHERE member.task_id = n.id
+        )"
+    };
+}
+pub(super) use phase_dependency_gate;
+
 /// Additional eligibility conditions for any new lease. The caller aliases
 /// its candidate node as n.
 macro_rules! accepted_phase_gate {
     () => {
         concat!(
             crate::ticket_fields::planning::executable!("n.document"),
-            " AND n.accepted_at IS NOT NULL AND NOT EXISTS (
-            SELECT 1 FROM workflow_phase_members member
-            JOIN workflow_blocked_phase_edges edge ON edge.consumer_id = member.phase_id
-            WHERE member.task_id = n.id
-        )"
+            " AND n.accepted_at IS NOT NULL AND ",
+            crate::phase_acceptance::phase_dependency_gate!()
         )
     };
 }

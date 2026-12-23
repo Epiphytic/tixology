@@ -1593,3 +1593,22 @@ tx:memoryCheckpointScanChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/qa/test_agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/Makefile> .
+
+tx:history tx:includes tx:ticketInspectionChange .
+
+tx:ticketInspectionChange a tx:PullRequest ;
+    tx:number 689 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/689> ;
+    rdfs:label "fix(cli): clarify ticket dependency status and accept explicit JSON inspection" ;
+    tx:affects tx:watches, tx:cli, tx:crossHostUpgradeMatrix, tx:phaseAcceptanceGates, tx:dispatchEligibilityExplanation, tx:repositoryOntologies ;
+    rdfs:comment "Reuse task and phase dependency checks without identifying hidden prerequisites or changing claim eligibility. Explain older server responses and accept --json on all three read aliases. Apply strict prerequisites to workflow-pinned tickets. Record the merges of PRs 687, 690 and 691." ;
+    tx:verification "Signed SQLite and local workerd checks passed for JSON aliases and dependency status, including a hidden prerequisite, inherited phase blocking and detached review disposition. Five offline upgrade matrix tests passed, including the retained claim comparison. The authority status refresh test passed for read access and lease expiry with dependency_blocked false on the open and claimed fixture. Four focused SQLite tests passed, including the retained-review exception before and after pinning a workflow." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/689>,
+        <https://github.com/Epiphytic/tixology/blob/ffb811e2adbe3f3dd4ede35b04050f5f498f576a/crates/domain/tests/authority/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/30e67899ae01042cef50e128677e63737146d957/qa/upgrade_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/30e67899ae01042cef50e128677e63737146d957/qa/test_upgrade_matrix.py>,
+        <https://github.com/Epiphytic/tixology/blob/5d159b04726ae48a295256125b739d8815040976/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/5d159b04726ae48a295256125b739d8815040976/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5d159b04726ae48a295256125b739d8815040976/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5d159b04726ae48a295256125b739d8815040976/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5d159b04726ae48a295256125b739d8815040976/qa/status_ux.py> .

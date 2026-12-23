@@ -175,6 +175,13 @@ def seed_previous(send, old_cli, root, origin):
     return holder, active, status, submission, exact
 
 
+def retained_claim(previous, upgraded):
+    # The fixture has no prerequisites. All predecessor fields must survive unchanged.
+    assert upgraded == {"dependency_blocked": False} | previous
+    assert upgraded["dependency_blocked"] is False
+    return upgraded
+
+
 def exercise(previous, current, root, options):
     from rdf_revision_index import latest_schema_version
 
@@ -190,7 +197,7 @@ def exercise(previous, current, root, options):
     current_schema = latest_schema_version()
     with current(store) as origin:
         send = sender(origin, options.signer)
-        assert send("GET", f"{LEASE}/status", actor=2) == status
+        status = retained_claim(status, send("GET", f"{LEASE}/status", actor=2))
         for executable in (options.old_cli, options.cli):
             observed = json.loads(cli(executable, root, "status", "active", origin=origin, actor=2))
             assert observed == status

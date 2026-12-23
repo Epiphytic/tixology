@@ -163,6 +163,7 @@ fn read_command_recovers_from_throttling_and_a_truncated_body() {
     let request = crate::Command::Read {
         id: "doc".into(),
         record_access: false,
+        json: false,
     }
     .request(&credentials)
     .unwrap();
