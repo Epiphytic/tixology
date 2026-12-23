@@ -222,6 +222,7 @@ button("logout", async () => {
 });
 
 accountField.addEventListener("input", () => {
+  window.dispatchEvent(new Event("tix-chat-reset"));
   clearHome();
   clearAgentSession();
   agentSessionProjects = undefined;

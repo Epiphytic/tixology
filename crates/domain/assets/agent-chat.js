@@ -194,8 +194,15 @@
       status("Listener paired.");
     }
     if (current.state === "pending") status("Waiting for the local listener.");
+    const proposed = typeof current.manifest === "string" ? JSON.parse(current.manifest) : current.manifest;
+    if (current.review && proposed && !state.review && !state.session) {
+      state.review = current.review;
+      state.projects = proposed.projects;
+      state.expires = proposed.expires_at;
+      save();
+      byId("chat-review").hidden = true;
+    }
     if (current.state === "review" && !state.review && !reviewed) {
-      const proposed = typeof current.manifest === "string" ? JSON.parse(current.manifest) : current.manifest;
       const approval = await signed(sessionApi + "review", proposed);
       if (version !== generation) return;
       reviewed = approval;
@@ -245,6 +252,7 @@
       byId("chat-history").append(row);
     }
     cursor = page.after;
+    if (page.more) schedule(100);
   }
   async function ensureThread(project, branch) {
     if (state.thread && state.target === project && state.branch === branch) return;
