@@ -106,7 +106,8 @@ async function jsonResponse(path, options) {
     ...options, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
   });
   if (response.ok) return response.json();
-  if (response.status === 410 && path.startsWith("/v1/passkeys/conversations/")) {
+  if (response.status === 410 && (path.startsWith("/v1/passkeys/conversations/")
+    || path.startsWith("/v1/passkeys/listener-pairings/"))) {
     const body = await response.json();
     throw Object.assign(new Error(body.error), {status: 410, resumeAfter: body.resume_after});
   }

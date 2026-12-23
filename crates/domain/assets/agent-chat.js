@@ -114,7 +114,9 @@
         if (await refresh(version)) next = 100;
       }
       catch (error) {
-        if (version === generation) {
+        if (version === generation && error.status === 410) {
+          clear("Pairing expired. Open a new pairing link.");
+        } else if (version === generation) {
           disconnected = true;
           errorMessage(error);
           status("Chat disconnected. Retrying while the session remains active.");
