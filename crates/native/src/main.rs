@@ -650,7 +650,11 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
     if !deployment && artifact_links::private_route(&request.route) {
         return error(StatusCode::NOT_FOUND, "route not found");
     }
-    if !deployment && artifact_links::route(&request.route) {
+    if !deployment
+        && (artifact_links::route(&request.route)
+            || (mechanism == CredentialMechanism::Nostr
+                && artifact_links::retention_read(&request.method, &request.route)))
+    {
         if mechanism != CredentialMechanism::Nostr {
             return error(StatusCode::FORBIDDEN, "permission denied");
         }

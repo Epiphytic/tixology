@@ -35,6 +35,7 @@ pub use deployment::{
 pub use deployment::{iam_attachment_models, iam_conversation_attachments};
 mod archive_consumers;
 pub mod artifact_links;
+pub mod artifact_reference_attestation;
 mod build_evidence;
 pub use build_evidence::is_route as is_build_evidence_route;
 mod claim_eligibility;
@@ -367,6 +368,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0155_conversation_actions.sql"),
     include_str!("../../../migrations/0156_artifact_source_holds.sql"),
     include_str!("../../../migrations/0157_artifact_retention_preview.sql"),
+    include_str!("../../../migrations/0158_artifact_reference_attestations.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

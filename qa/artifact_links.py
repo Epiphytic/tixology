@@ -52,6 +52,37 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
     intent = {"source_project": "source", "artifact": artifact, "relation": "cites"}
     send("PUT", link, intent, status=201)
     assert send("PUT", link, intent)["id"] == "exhibit"
+    preview_artifact = "ab" * 16
+    send("PUT", source + "/artifacts/" + preview_artifact,
+         {"url":"https://example.invalid/retention","provenance":"fixture"})
+    node = dest + "/nodes/retention-attestation"
+    send("POST", dest + "/nodes", {"id":"retention-attestation","path":"/task/retention/","title":"Retention"}, 201)
+    preview_link = node + "/artifact-links/reference"
+    send("PUT", preview_link, {**intent,"artifact":preview_artifact}, status=201)
+    preview = source + "/artifact-retention/" + preview_artifact
+    send("PUT", preview, {"finished_days":365,"unused_months":1,"pinned":False})
+    report = send("GET", preview)
+    assert "unfinished_ticket" in report["blockers"] and report["eligible_at"] is None, report
+    assert not ({"projects","family","destination","ticket"} & report.keys())
+    send("POST", dest + "/_artifact-links/attest-destination",
+         {"source_project":"source","artifacts":[preview_artifact]}, status=404)
+    resolve = dest + "/tasks/retention-attestation/resolve"
+    closing = {"expected_version":send("GET",node)["version"],"outcome":"obsolete",
+               "reason":"Retention fixture","evidence":["urn:fixture:retention"]}
+    event = send("POST",resolve,closing)["current"]["event_id"]
+    finished = send("GET",preview)
+    assert "unfinished_ticket" not in finished["blockers"]
+    assert finished["projected_deadline"] > report["projected_deadline"]
+    assert finished["eligible_at"] is None
+    send("POST",resolve,{**closing,"expected_version":send("GET",node)["version"],
+         "expected_resolution":event,"outcome":"reopened"})
+    assert send("GET",preview) == report
+    if profile:
+        started = perf_counter()
+        for _ in range(30):
+            assert send("GET",preview) == report
+        print(f"30 signed remote reference previews in {(perf_counter() - started)*1000:.0f} ms",flush=True)
+    send("DELETE",preview_link)
     assert send("GET", link)["artifact"]["id"] == artifact
     assert send("GET", link.rsplit("/", 1)[0])["links"] == [send("GET", link)]
     send("PUT", link, {**intent, "relation": "references"}, status=409)

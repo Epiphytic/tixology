@@ -115,6 +115,13 @@ pub fn private_route(path: &str) -> bool {
     path == PREFIX || path.starts_with("/_artifact-links/") || path.starts_with("/_artifact-links?")
 }
 
+pub fn retention_read(method: &str, route: &str) -> bool {
+    method == "GET"
+        && route
+            .strip_prefix("/artifact-retention/")
+            .is_some_and(crate::workspace_artifacts::id_valid)
+}
+
 pub fn route(path: &str) -> bool {
     let path = path.split('?').next().unwrap_or_default();
     let parts: Vec<_> = path.split('/').collect();
@@ -176,6 +183,9 @@ where
     F: FnMut(Step) -> Fut,
     Fut: Future<Output = Result<Reply, Failure>>,
 {
+    if retention_read(&request.method, &request.route) {
+        return retention_preview(destination, &request.route, &mut dispatch).await;
+    }
     let (path, query) = request
         .route
         .split_once('?')
@@ -971,11 +981,98 @@ fn linked_write(op: &Operation<'_>, node: Option<&str>, id: &str) -> Result<Repl
     Ok(reply)
 }
 
+async fn retention_preview<F, Fut>(
+    source: &str,
+    route: &str,
+    dispatch: &mut F,
+) -> Result<Reply, Failure>
+where
+    F: FnMut(Step) -> Fut,
+    Fut: Future<Output = Result<Reply, Failure>>,
+{
+    use crate::artifact_reference_attestation::{Attestation, Family};
+    let id = route.rsplit('/').next().ok_or_else(hidden)?;
+    let scan = || {
+        Step::new(
+            source,
+            "GET",
+            format!("/_artifact-links/retention-source/{id}"),
+        )
+    };
+    let baseline = dispatch(scan()).await?.body;
+    let mut report = baseline["report"].clone();
+    let projects = baseline["projects"]
+        .as_array()
+        .ok_or_else(Failure::internal)?;
+    let artifacts: Vec<String> =
+        serde_json::from_value(baseline["family"].clone()).map_err(|_| Failure::internal())?;
+    let mut unavailable = baseline["limited"] == true;
+    let mut unfinished = false;
+    let mut active_graph = false;
+    let policy_days = report["policy"]["finished_days"].as_i64();
+    let mut deadline = report["projected_deadline"].as_i64();
+    if let (Some(days), Some(current)) = (policy_days, deadline.as_mut()) {
+        let family = Family {
+            source_project: source.into(),
+            artifacts,
+        };
+        for project in projects {
+            let Some(project) = project.as_str() else {
+                unavailable = true;
+                continue;
+            };
+            let Ok(step) = family.destination_step(project) else {
+                unavailable = true;
+                continue;
+            };
+            let result = dispatch(step).await.and_then(|reply| {
+                serde_json::from_value::<Attestation>(reply.body).map_err(|_| Failure::internal())
+            });
+            match result {
+                Ok(attested) => {
+                    unfinished |= attested.unfinished_ticket;
+                    active_graph |= attested.active_graph;
+                    if let Some(finished) = attested.latest_finished_at {
+                        *current = (*current).max(finished.saturating_add(days * 86_400));
+                    }
+                }
+                Err(_) => unavailable = true,
+            }
+        }
+        if dispatch(scan()).await?.body != baseline {
+            return Err(Failure::new(409, "artifact reference inventory changed"));
+        }
+        report["projected_deadline"] = json!(deadline);
+    }
+    let blockers = report["blockers"]
+        .as_array_mut()
+        .ok_or_else(Failure::internal)?;
+    for (applies, label) in [
+        (unfinished, "unfinished_ticket"),
+        (active_graph, "source_hold"),
+        (unavailable, "unavailable_inventory"),
+    ] {
+        if applies && !blockers.iter().any(|blocker| *blocker == label) {
+            blockers.push(json!(label));
+        }
+    }
+    Ok(Reply {
+        status: 200,
+        body: report,
+    })
+}
+
 pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure> {
     if op.req.now > op.req.valid_until {
         return Err(Failure::new(401, "authentication event expired"));
     }
     match (op.req.method.as_str(), parts) {
+        ("GET", ["_artifact-links", "retention-source", id]) => {
+            crate::workspace_retention::destination_scan(op, id)
+        }
+        ("POST", ["_artifact-links", "attest-destination"]) => {
+            crate::artifact_reference_attestation::attest(op, &op.parse()?)
+        }
         (
             "GET",
             [
