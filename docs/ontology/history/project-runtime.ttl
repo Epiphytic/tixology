@@ -2112,7 +2112,9 @@ tx:workspaceRetirementChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceCollectionChange .
 
 tx:workspaceCollectionChange a tx:PullRequest ;
-    tx:number 729 ; tx:state "open" ;
+    tx:number 729 ; tx:state "merged" ;
+    tx:mergeCommit commit:c6ebb72a8be57ad6cd39ffe85dbe58477ce03b12 ;
+    tx:mergedAt "2026-12-23T11:16:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/729> ;
     rdfs:label "feat(retention): collect eligible archive families after signed notice" ;
     tx:workItem "HAC-16" ;
@@ -2142,3 +2144,26 @@ tx:workspaceCollectionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/artifact_retention_audit.py>,
         <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/workspace_collection_cleanup.py>,
         <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/workspace_retirement_reaper.py> .
+
+tx:history tx:includes tx:localWorkspaceQualificationChange .
+
+tx:localWorkspaceQualificationChange a tx:Change ;
+    rdfs:label "Qualify local agent workspaces with mandatory cross-host evidence" ;
+    tx:workItem "HAC-17" ;
+    tx:follows tx:workspaceCollectionChange ;
+    tx:affects tx:localWorkspaceQualification, tx:verification, tx:pairedAgentChat, tx:conversationAttachments, tx:workspaceRetirement, tx:buildEvidence, tx:repositoryOntologies ;
+    rdfs:comment "Require explicit scenario output to detect skipped worker and archive checks. Isolate fixture credentials and storage, bound execution and report process and scratch samples. Document pairing, rollback and sampling limits. Simplify CLI borrowing and cleanup branches without changing commands. Record the merge of PR 729 and remove 17 redundant workflow links with equivalent inverse partOf paths." ;
+    tx:verification "Ten qualification harness tests and strict CLI Clippy passed. Focused checks on SQLite and local workerd covered Chrome, broker exchange, signing, recording, restart and build evidence. The documented SPARQL query retained all 3,086 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/artifact_links/transfer.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/human_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/human_listener/pairing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/crates/cli/src/transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/docs/local-workspace-qualification.md>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/hac17_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/iam_chat_attachments.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/iam_chat_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/test_hac17_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/b0c70ca52e1dd5a172418524406abf367bcb147f/qa/workspace_collection_cleanup.py> .

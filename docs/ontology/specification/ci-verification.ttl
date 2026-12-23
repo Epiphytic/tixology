@@ -632,3 +632,24 @@ tx:profiledMergeGate a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_merge_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs> .
+
+tx:verification
+    rdfs:comment "Require scenario evidence from both SQLite and local workerd to qualify a disposable agent workspace." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hac17_qualification.py> .
+
+tx:localWorkspaceQualification a tx:Capability ;
+    rdfs:label "Qualify local agent chat and archive workflows across hosts" ;
+    tx:partOf tx:verification ;
+    rdfs:seeAlso tx:pairedAgentChat, tx:conversationAttachments, tx:workspaceRetirement, tx:buildEvidence,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/local-workspace-qualification.md> ;
+    rdfs:comment "Build disposable test inputs or require all prebuilt inputs together. Run eight fixtures per host. Require paired chat across scopes, simulated cold and warm placement, denial before spawn, concurrent signer isolation, broker exchange, recording, restart and rollback, signed collection, quota release and retained build evidence. Stop on missing scenario output, failure or timeout. Report JSON samples with elapsed time, sampled process RSS and temporary storage. Use trusted fixtures because detached processes can evade sampling." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hac17_qualification.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachments.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_hac17_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_collection_cleanup.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_artifact_exchange.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser_recording.py> .
