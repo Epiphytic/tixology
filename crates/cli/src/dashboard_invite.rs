@@ -435,7 +435,7 @@ fn writable_socket(socket: &UnixStream) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn terminal_sink() -> io::Result<File> {
+pub(super) fn terminal_sink() -> io::Result<File> {
     let terminal = File::from(duplicate(libc::STDOUT_FILENO)?);
     interactive_terminal(terminal.as_raw_fd())?;
     Ok(terminal)
