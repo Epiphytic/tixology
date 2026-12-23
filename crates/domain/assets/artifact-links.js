@@ -4,6 +4,11 @@ const form = document.querySelector("#artifacts");
 const status = document.querySelector("#status");
 const result = document.querySelector("#result");
 const encoder = new TextEncoder();
+const cursors = new Map();
+const nextRoutes = {
+  "list-next": "list",
+  "reverse-next": "reverse",
+};
 
 function hex(bytes) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -54,12 +59,16 @@ function command(fields, action) {
       : dest + `/nodes/${id("node")}/artifact-links/${id("link")}`;
   };
   switch (action) {
-    case "list": return send("GET", `/projects/${id("source")}/artifacts`);
+    case "list":
+    case "list-next":
+      return pageRequest("list", `/projects/${id("source")}/artifacts`, action === "list-next");
     case "create": return send("PUT", artifact(), {
       url: fields.get("url"), provenance: fields.get("provenance"),
     });
     case "inspect": return send("GET", artifact());
-    case "reverse": return send("GET", artifact() + "/reverse-links/" + id("destination"));
+    case "reverse":
+    case "reverse-next":
+      return pageRequest("reverse", artifact() + "/reverse-links/" + id("destination"), action === "reverse-next");
     case "attach": {
       const artifact_link = {
         source_project: id("source"), artifact: id("artifact"), relation: fields.get("relation"),
@@ -78,6 +87,16 @@ function command(fields, action) {
   }
 }
 
+async function pageRequest(action, route, next) {
+  const saved = cursors.get(action);
+  if (next && (saved?.route !== route || !saved.after)) {
+    throw new Error("Start a new search for the selected project or artifact.");
+  }
+  const response = await send("GET", next ? route + "?after=" + encodeURIComponent(saved.after) : route);
+  cursors.set(action, {route, after: response.after});
+  return response;
+}
+
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const buttons = form.querySelectorAll("button");
@@ -91,6 +110,9 @@ form.addEventListener("submit", async event => {
   } catch (error) {
     status.textContent = error.message;
   } finally {
-    buttons.forEach(button => { button.disabled = false; });
+    buttons.forEach(button => {
+      const list = nextRoutes[button.value];
+      button.disabled = list ? !cursors.get(list)?.after : false;
+    });
   }
 });

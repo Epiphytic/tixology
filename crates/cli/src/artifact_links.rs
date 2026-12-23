@@ -48,7 +48,12 @@ pub(crate) enum Command {
     /// Detach an artifact link from an ontology revision
     DetachGraph { link: String },
     /// Find accessible destination links for an artifact in the selected project
-    Reverse { id: String, destination: String },
+    Reverse {
+        id: String,
+        destination: String,
+        #[arg(long)]
+        after: Option<String>,
+    },
 }
 
 fn artifact(id: &str) -> Result<String> {
@@ -133,13 +138,25 @@ impl Command {
             }
             Self::ResolveGraph { link } => Request::new(Method::GET, graph_link(&link)?, None),
             Self::DetachGraph { link } => Request::new(Method::DELETE, graph_link(&link)?, None),
-            Self::Reverse { id, destination } => {
+            Self::Reverse {
+                id,
+                destination,
+                after,
+            } => {
                 validate_id(&destination)?;
-                Request::new(
-                    Method::GET,
-                    format!("{}/reverse-links/{destination}", artifact(&id)?),
-                    None,
-                )
+                let mut route = format!("{}/reverse-links/{destination}", artifact(&id)?);
+                if let Some(after) = after {
+                    if after.is_empty()
+                        || after.len() > 512
+                        || !after
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                    {
+                        return Err("invalid reverse links cursor".into());
+                    }
+                    route.push_str(&format!("?after={after}"));
+                }
+                Request::new(Method::GET, route, None)
             }
         })
     }

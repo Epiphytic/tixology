@@ -10,12 +10,12 @@ from signing import OPERATOR, build_signer, authorize
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 import json
-from time import perf_counter
+from time import perf_counter, sleep
 import subprocess
 import os
 
 
-def exercise(origin, signer, profile, cli, browser):
+def exercise(origin, signer, profile, cli, browser, regression=None):
     def send(method, path, data=None, status=200, actor=1):
         raw = data if isinstance(data, bytes) else json.dumps(data).encode() if data is not None else None
         token = authorize(signer, origin, method, path, raw, f"{actor:064x}")
@@ -27,7 +27,7 @@ def exercise(origin, signer, profile, cli, browser):
             response = error
         with response:
             body = json.load(response)
-            assert response.status == status, (path, response.status, body)
+            assert response.status in (status if isinstance(status, tuple) else (status,)), (path, response.status, body)
             return body
 
     with urlopen(origin + "/v1/artifact-links", timeout=15) as page:
@@ -71,7 +71,7 @@ def exercise(origin, signer, profile, cli, browser):
         }, status=201)
 
     grant(source, "read", ["read"])
-    assert send("GET", reverse, actor=2) == {"links": []}
+    assert send("GET", reverse, actor=2)["links"] == []
     send("GET", link, actor=2, status=404)
     second = dest + "/nodes/ticket/artifact-links/second"
     grant(dest, "write", ["read", "write"])
@@ -114,7 +114,21 @@ def exercise(origin, signer, profile, cli, browser):
     send("GET", graph_path, actor=2, status=404)
     send("POST", dest + "/grants/ontology-author/revoke", {})
     send("GET", graph_path, actor=3, status=404)
-    assert send("GET", reverse, actor=3) == {"links": []}
+    assert send("GET", reverse, actor=3)["links"] == []
+    if regression == "stale":
+        next_patch = {**patch, "expected_version": 1, "add": '<urn:research> <urn:result> "updated".'}
+        next_proposal = send("POST", dest + "/proposals", next_patch, status=201)["id"]
+        # Proposals require a second authorized account.
+        send("POST", dest + "/grants", {
+            "id": "ontology-reviewer", "parent_id": "root-spec", "recipient": key(4),
+            "branch": graph["destination"], "actions": ["read", "write", "approve"],
+        }, status=201)
+        assert send("POST", dest + f"/proposals/{next_proposal}/approve", {}, actor=4)["outcome"] == "approved"
+        send("GET", graph_path, status=404)
+        send("PUT", graph_path, graph_intent, status=404, actor=3)
+        send("DELETE", graph_path, status=404, actor=3)
+        assert send("PUT", graph_path, graph_intent)["graph_version"] == 1
+        assert send("DELETE", graph_path)["detached"] == 1
     send("DELETE", graph_path)
     send("GET", graph_path, status=404)
 
@@ -159,15 +173,72 @@ def exercise(origin, signer, profile, cli, browser):
     })
     assert send("GET", link)["link"]["id"] == "exhibit"
 
+    if regression == "reverse":
+        from concurrent.futures import ThreadPoolExecutor
+
+        jobs = []
+        for node, count in [(f"hidden-{i}", 64) for i in range(5)] + [("visible-a", 64), ("visible-b", 37)]:
+            branch = "hidden" if node.startswith("hidden") else "visible"
+            send("POST", dest + "/nodes", {"id": node, "path": f"/task/{branch}/{node}/", "title": node}, 201)
+            jobs.extend(dest + f"/nodes/{node}/artifact-links/link-{i:02}" for i in range(count))
+        def attach(path):
+            for _ in range(8):
+                reply = send("PUT", path, intent, status=(200, 201, 503))
+                if "id" in reply:
+                    return
+                sleep(0.1)
+            raise AssertionError(f"Could not seed {path}")
+
+        with ThreadPoolExecutor(max_workers=4) as clients:
+            list(clients.map(attach, jobs))
+        def register(index):
+            record = source + "/artifacts/" + f"{index:032x}"
+            for _ in range(8):
+                reply = send("PUT", record, {"url": "https://example.invalid/catalog", "provenance": "page"},
+                             status=(200, 503))
+                if "id" in reply:
+                    return
+                sleep(0.1)
+            raise AssertionError(f"Could not seed {record}")
+
+        with ThreadPoolExecutor(max_workers=4) as clients:
+            list(clients.map(register, range(1, 102)))
+        catalog = send("GET", source + "/artifacts")
+        assert len(catalog["artifacts"]) == 100 and catalog["after"]
+        following = send("GET", source + "/artifacts?after=" + catalog["after"])
+        assert len(following["artifacts"]) == 2 and following["after"] is None
+        grant(source, "page-reader", ["read"], actor=5)
+        send("POST", dest + "/grants", {
+            "id": "only-visible", "parent_id": "root-task", "recipient": key(5),
+            "branch": "/task/visible/", "actions": ["read"],
+        }, status=201)
+        first = send("GET", reverse, actor=5)
+        assert len(first["links"]) == 100 and first["after"], first
+        second = send("GET", reverse + "?after=" + first["after"], actor=5)
+        assert len(second["links"]) == 1 and second["after"] is None
+        entries = first["links"] + second["links"]
+        assert len({(row["node"], row["id"]) for row in entries}) == 101
+        assert all(row["node"].startswith("visible-") for row in entries)
+
     if cli:
-        env = {**os.environ, "TIXOLOGY_SECRET_KEY": f"{1:064x}"}
-        def run(project, *args):
+        def run(project, *args, actor=1):
             with TemporaryDirectory() as cwd:
+                env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
+                env.update(HOME=cwd, XDG_CONFIG_HOME=cwd, XDG_DATA_HOME=cwd, XDG_STATE_HOME=cwd,
+                           TIXOLOGY_SECRET_KEY=f"{actor:064x}")
                 return json.loads(subprocess.check_output(
                     [cli.resolve(), "--origin", origin, "--project", project, "artifact", *args],
                     env=env, cwd=cwd, timeout=15,
                 ))
-        assert run("source", "list")["artifacts"][0]["id"] == artifact
+        listed = run("source", "list")
+        if regression == "reverse":
+            assert len(listed["artifacts"]) == 100
+            assert len(run("source", "list", "--after", listed["after"])["artifacts"]) == 2
+            links = run("source", "reverse", artifact, "destination", actor=5)
+            assert len(links["links"]) == 100
+            assert len(run("source", "reverse", artifact, "destination", "--after", links["after"], actor=5)["links"]) == 1
+        else:
+            assert listed["artifacts"][0]["id"] == artifact
         assert run("source", "inspect", artifact)["id"] == artifact
         run("destination", "attach", "ticket", "cli", "source", artifact)
         assert run("destination", "resolve", "ticket", "cli")["link"]["id"] == "cli"
@@ -191,10 +262,10 @@ def exercise(origin, signer, profile, cli, browser):
         print(f"64 attachments and overflow in {attach_time:.3f}s, 40 signed reads in {perf_counter() - start:.3f}s")
 
     if browser:
-        exercise_browser(origin, signer)
+        exercise_browser(origin, signer, regression == "reverse")
 
 
-def exercise_browser(origin, signer):
+def exercise_browser(origin, signer, paged):
     from playwright.sync_api import expect, sync_playwright
 
     def sign_event(method, url, body):
@@ -239,6 +310,21 @@ def exercise_browser(origin, signer):
         page.get_by_role("button", name="Resolve", exact=True).click()
         expect(page.get_by_role("status")).to_have_text("artifact or link not found")
 
+        if paged:
+            for first, next_page, key in [
+                ("List artifacts", "Next catalog page", "artifacts"),
+                ("Find destination links", "Next links page", "links"),
+            ]:
+                page.get_by_label("Artifact ID").fill("1" * 32)
+                page.get_by_role("button", name=first, exact=True).click()
+                expect(page.get_by_role("status")).to_have_text("Request completed.")
+                first_page = json.loads(page.locator("#result").inner_text())
+                assert len(first_page[key]) == 100 and first_page["after"]
+                page.get_by_role("button", name=next_page, exact=True).click()
+                expect(page.get_by_role("status")).to_have_text("Request completed.")
+                second_page = json.loads(page.locator("#result").inner_text())
+                assert second_page[key] and second_page[key] != first_page[key]
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
@@ -248,6 +334,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--regression", choices=["reverse", "stale"])
     args = parser.parse_args()
     signer = build_signer()
     with TemporaryDirectory() as state:
@@ -256,4 +343,4 @@ if __name__ == "__main__":
         if args.worker_config:
             kwargs["config"] = args.worker_config
         with launch(Path(state), **kwargs) as origin:
-            exercise(origin, signer, args.profile, args.cli, args.browser)
+            exercise(origin, signer, args.profile, args.cli, args.browser, args.regression)

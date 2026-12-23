@@ -1,5 +1,7 @@
 //! Typed artifact links are served by trusted host coordination across project stores.
-use std::future::Future;
+use std::{collections::HashMap, future::Future};
+
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,6 +15,7 @@ use crate::{
 
 const PREFIX: &str = "/_artifact-links";
 const MAX_LINKS: i64 = 64;
+const REVERSE_PAGE: usize = 100;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -29,7 +32,7 @@ struct GraphIntent {
     graph: Graph,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Eq, Hash, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Graph {
     destination: String,
@@ -92,6 +95,7 @@ pub fn private_route(path: &str) -> bool {
 }
 
 pub fn route(path: &str) -> bool {
+    let path = path.split('?').next().unwrap_or_default();
     let parts: Vec<_> = path.split('/').collect();
     matches!(
         parts.as_slice(),
@@ -149,29 +153,44 @@ where
     F: FnMut(Step) -> Fut,
     Fut: Future<Output = Result<Reply, Failure>>,
 {
-    let parts: Vec<_> = request.route.split('/').collect();
+    let (path, query) = request
+        .route
+        .split_once('?')
+        .unwrap_or((&request.route, ""));
+    let parts: Vec<_> = path.split('/').collect();
     match (request.method.as_str(), parts.as_slice()) {
-        (method @ ("PUT" | "GET" | "DELETE"), ["", "nodes", node, "artifact-links", id]) => {
+        (method @ ("PUT" | "GET" | "DELETE"), ["", "nodes", node, "artifact-links", id])
+            if query.is_empty() =>
+        {
             validate_id(node)?;
             coordinate_link(request, destination, method, id, Some(node), &mut dispatch).await
         }
-        (method @ ("PUT" | "GET" | "DELETE"), ["", "ontology-artifact-links", id]) => {
+        (method @ ("PUT" | "GET" | "DELETE"), ["", "ontology-artifact-links", id])
+            if query.is_empty() =>
+        {
             coordinate_link(request, destination, method, id, None, &mut dispatch).await
         }
         ("GET", ["", "artifacts", artifact, "reverse-links", target]) => {
             validate_id(target)?;
+            let cursor = if query.is_empty() {
+                String::new()
+            } else {
+                let value = query.strip_prefix("after=").ok_or_else(invalid_cursor)?;
+                decode_cursor(value)?;
+                format!("/{value}")
+            };
             source(&mut dispatch, destination, artifact, false).await?;
             dispatch(Step::new(
                 target,
                 "GET",
-                format!("{PREFIX}/reverse/{destination}/{artifact}"),
+                format!("{PREFIX}/reverse/{destination}/{artifact}{cursor}"),
             ))
             .await
             .or_else(|failure| {
                 if matches!(failure.status, 403 | 404) {
                     Ok(Reply {
                         status: 200,
-                        body: json!({"links": []}),
+                        body: json!({"links": [], "after": null}),
                     })
                 } else {
                     Err(failure)
@@ -216,7 +235,12 @@ where
     if !request.body.is_empty() {
         return Err(Failure::bad_request("unexpected link request body"));
     }
-    let lookup = dispatch(Step::new(destination, "GET", internal.clone())).await?;
+    let lookup_route = if node.is_none() && method == "DELETE" {
+        format!("{internal}/detach")
+    } else {
+        internal.clone()
+    };
+    let lookup = dispatch(Step::new(destination, "GET", lookup_route)).await?;
     let link: Link =
         serde_json::from_value(lookup.body.clone()).map_err(|_| Failure::internal())?;
     let metadata = source(
@@ -238,11 +262,18 @@ where
     }
 }
 
-fn graph_visible(op: &Operation<'_>, graph: &Graph, write: bool) -> Result<bool, Failure> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GraphAccess {
+    Readable,
+    Retired,
+    Hidden,
+}
+
+fn graph_access(op: &Operation<'_>, graph: &Graph, write: bool) -> Result<GraphAccess, Failure> {
     crate::imports::validate_binding(&graph.destination, &graph.graph_source)?;
     let tree = forest::tree(&graph.destination);
     if !op.permitted(tree, &graph.destination, READ)? {
-        return Ok(false);
+        return Ok(GraphAccess::Hidden);
     }
     if write && (tree == "history" || !op.permitted(tree, &graph.destination, WRITE)?) {
         return Err(Failure::forbidden());
@@ -260,17 +291,27 @@ fn graph_visible(op: &Operation<'_>, graph: &Graph, write: bool) -> Result<bool,
         ],
     )?;
     let Some(count) = parts.first().and_then(|row| row["parts"].as_u64()) else {
-        let inline = op.query(
-            "SELECT document FROM import_graphs WHERE destination=?1 AND source=?2 AND version=?3 AND staged=0",
+        let versions = op.query(
+            "SELECT document, staged FROM import_graphs WHERE destination=?1 AND source=?2 AND version=?3
+             UNION ALL SELECT NULL, 1 FROM rdf_publications WHERE destination=?1 AND source=?2 AND version=?3
+             LIMIT 1",
             &[json!(graph.destination),json!(graph.graph_source),json!(graph.graph_version)],
-        )?.pop();
-        return match inline.as_ref().and_then(|row| row["document"].as_str()) {
-            Some(document) => Ok(op.visible_rdf_snapshot(document)? == document),
-            None => Ok(false),
+        )?;
+        return match versions.first() {
+            Some(row) if row["staged"] == 0 => {
+                let document = row["document"].as_str().ok_or_else(Failure::internal)?;
+                Ok(if op.visible_rdf_snapshot(document)? == document {
+                    GraphAccess::Readable
+                } else {
+                    GraphAccess::Hidden
+                })
+            }
+            Some(_) => Ok(GraphAccess::Hidden),
+            None => Ok(GraphAccess::Retired),
         };
     };
     if count == 0 {
-        return Ok(true);
+        return Ok(GraphAccess::Readable);
     }
     if parts.len() as u64 != count {
         return Err(Failure::internal());
@@ -278,10 +319,10 @@ fn graph_visible(op: &Operation<'_>, graph: &Graph, write: bool) -> Result<bool,
     for part in parts {
         let turtle = part["turtle"].as_str().ok_or_else(Failure::internal)?;
         if op.visible_rdf_part(turtle)? != turtle {
-            return Ok(false);
+            return Ok(GraphAccess::Hidden);
         }
     }
-    Ok(true)
+    Ok(GraphAccess::Readable)
 }
 
 fn graph_record(op: &Operation<'_>, id: &str) -> Result<Option<Value>, Failure> {
@@ -308,19 +349,23 @@ fn record_graph(row: &Value) -> Result<Graph, Failure> {
     })
 }
 
-fn graph_link(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
+fn graph_link(op: &Operation<'_>, id: &str, for_detach: bool) -> Result<Reply, Failure> {
     let stored = graph_record(op, id)?;
     if op.req.method == "PUT" {
         let input: GraphIntent = op.parse()?;
         let graph = input.graph;
         let intent = input.artifact_link;
         validate_source(&intent.source_project, &intent.artifact)?;
-        if !graph_visible(op, &graph, true)? {
+        let access = graph_access(op, &graph, true)?;
+        if access == GraphAccess::Hidden {
             return Err(hidden());
         }
         let relation = serde_json::to_value(&intent.relation).map_err(|_| Failure::internal())?;
-        if let Some(stored) = stored {
-            if !graph_visible(op, &record_graph(&stored)?, false)? {
+        if let Some(mut stored) = stored {
+            let stored_graph = record_graph(&stored)?;
+            if stored_graph != graph
+                && graph_access(op, &stored_graph, false)? != GraphAccess::Readable
+            {
                 return Err(hidden());
             }
             if stored["destination"] != graph.destination
@@ -331,12 +376,25 @@ fn graph_link(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
                 || stored["relation"] != relation
                 || stored["detached"] != 0
             {
-                return Err(Failure::new(409, "artifact link ID already used"));
+                return Err(if access == GraphAccess::Retired {
+                    hidden()
+                } else {
+                    Failure::new(409, "artifact link ID already used")
+                });
+            }
+            if access == GraphAccess::Retired {
+                stored
+                    .as_object_mut()
+                    .ok_or_else(Failure::internal)?
+                    .remove("owner");
             }
             return Ok(Reply {
                 status: 200,
                 body: stored,
             });
+        }
+        if access != GraphAccess::Readable {
+            return Err(hidden());
         }
         op.consume_event()?;
         let added = op.query(
@@ -355,7 +413,9 @@ fn graph_link(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
     }
     let mut stored = stored.ok_or_else(hidden)?;
     let deleting = op.req.method == "DELETE";
-    if !graph_visible(op, &record_graph(&stored)?, deleting)? {
+    let access = graph_access(op, &record_graph(&stored)?, deleting || for_detach)?;
+    if access == GraphAccess::Hidden || (access == GraphAccess::Retired && !deleting && !for_detach)
+    {
         return Err(hidden());
     }
     if deleting && stored["detached"] == 0 {
@@ -366,10 +426,12 @@ fn graph_link(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
         )?;
         stored["detached"] = json!(1);
     }
-    Ok(Reply {
-        status: 200,
-        body: stored,
-    })
+    let body = if deleting {
+        json!({"id": id, "detached": stored["detached"]})
+    } else {
+        stored
+    };
+    Ok(Reply { status: 200, body })
 }
 
 fn lookup(op: &Operation<'_>, node: &str, id: &str) -> Result<Option<Value>, Failure> {
@@ -505,34 +567,127 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
             })
         }
         ("PUT" | "DELETE", ["_artifact-links", "node", node, id]) => mutate(op, node, id),
-        ("GET" | "PUT" | "DELETE", ["_artifact-links", "graph", id]) => graph_link(op, id),
-        ("GET", ["_artifact-links", "reverse", project, artifact]) => {
-            let mut links = Vec::new();
-            for row in op.query(
-                "SELECT a.node,a.id,a.relation,a.node_version,n.path FROM artifact_links a
-                 JOIN nodes n ON n.id=a.node WHERE a.source_project=?1 AND a.artifact=?2 AND a.detached=0
-                 ORDER BY a.node,a.id LIMIT 257",
-                &[json!(project),json!(artifact)],
-            )? {
-                let path = row["path"].as_str().ok_or_else(Failure::internal)?;
-                if op.permitted(forest::tree(path),path,READ)? {
-                    links.push(json!({"node":row["node"],"id":row["id"],"relation":row["relation"],"node_version":row["node_version"]}));
-                }
-            }
-            for row in op.query(
-                "SELECT id,destination,graph_source,graph_version,relation FROM graph_artifact_links
-                 WHERE source_project=?1 AND artifact=?2 AND detached=0 ORDER BY id LIMIT 257",
-                &[json!(project),json!(artifact)],
-            )? {
-                if graph_visible(op, &record_graph(&row)?, false)? {
-                    links.push(row);
-                }
-            }
-            Ok(Reply {
-                status: 200,
-                body: json!({"links":links}),
-            })
+        ("GET" | "PUT" | "DELETE", ["_artifact-links", "graph", id]) => graph_link(op, id, false),
+        ("GET", ["_artifact-links", "graph", id, "detach"]) => graph_link(op, id, true),
+        ("GET", ["_artifact-links", "reverse", project, artifact, after @ ..]) => {
+            let cursor = match after {
+                [] => None,
+                [token] => Some(decode_cursor(token)?),
+                _ => return Err(invalid_cursor()),
+            };
+            reverse_page(op, project, artifact, cursor)
         }
         _ => Err(hidden()),
     }
+}
+
+#[derive(Deserialize, Serialize)]
+enum ReverseCursor {
+    Node { node: String, id: String },
+    Graph { id: String },
+}
+
+fn invalid_cursor() -> Failure {
+    Failure::bad_request("invalid reverse links cursor")
+}
+
+fn decode_cursor(token: &str) -> Result<ReverseCursor, Failure> {
+    if token.len() > 512 {
+        return Err(invalid_cursor());
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(token)
+        .map_err(|_| invalid_cursor())?;
+    let cursor: ReverseCursor = serde_json::from_slice(&bytes).map_err(|_| invalid_cursor())?;
+    match &cursor {
+        ReverseCursor::Node { node, id } => {
+            validate_id(node)?;
+            validate_id(id)?;
+        }
+        ReverseCursor::Graph { id } => validate_id(id)?,
+    }
+    Ok(cursor)
+}
+
+fn reverse_page(
+    op: &Operation<'_>,
+    project: &str,
+    artifact: &str,
+    cursor: Option<ReverseCursor>,
+) -> Result<Reply, Failure> {
+    let branches = json!(json!(op.read_branches()?).to_string());
+    let mut links = match &cursor {
+        Some(ReverseCursor::Graph { .. }) => Vec::new(),
+        previous => {
+            let (node, id) = match previous {
+                Some(ReverseCursor::Node { node, id }) => (node.as_str(), id.as_str()),
+                _ => ("", ""),
+            };
+            op.query(
+                "SELECT a.node,a.id,a.relation,a.node_version FROM artifact_links a
+                 JOIN nodes n ON n.id=a.node WHERE a.source_project=?1 AND a.artifact=?2
+                   AND a.detached=0 AND (a.node,a.id)>(?3,?4)
+                   AND EXISTS (SELECT 1 FROM json_each(?5) b WHERE substr(n.path,1,length(b.value))=b.value)
+                 ORDER BY a.node,a.id LIMIT ?6",
+                &[json!(project),json!(artifact),json!(node),json!(id),branches.clone(),json!(REVERSE_PAGE+1)],
+            )?
+        }
+    };
+    let mut graph_after = match cursor {
+        Some(ReverseCursor::Graph { id }) => id,
+        _ => String::new(),
+    };
+    let mut visibility = HashMap::new();
+    while links.len() <= REVERSE_PAGE {
+        let candidates = op.query(
+            "SELECT id,destination,graph_source,graph_version,relation FROM graph_artifact_links
+             WHERE source_project=?1 AND artifact=?2 AND detached=0 AND id>?3
+               AND EXISTS (SELECT 1 FROM json_each(?4) b WHERE substr(destination,1,length(b.value))=b.value)
+             ORDER BY id LIMIT ?5",
+            &[json!(project),json!(artifact),json!(graph_after),branches.clone(),json!(REVERSE_PAGE)],
+        )?;
+        if candidates.is_empty() {
+            break;
+        }
+        for row in candidates {
+            graph_after = row["id"].as_str().ok_or_else(Failure::internal)?.into();
+            let graph = record_graph(&row)?;
+            let access = match visibility.get(&graph) {
+                Some(access) => *access,
+                None => {
+                    let access = graph_access(op, &graph, false)?;
+                    visibility.insert(graph, access);
+                    access
+                }
+            };
+            if access == GraphAccess::Readable {
+                links.push(row);
+                if links.len() > REVERSE_PAGE {
+                    break;
+                }
+            }
+        }
+    }
+    let after = if links.len() > REVERSE_PAGE {
+        links.truncate(REVERSE_PAGE);
+        let last = links.last().ok_or_else(Failure::internal)?;
+        let id = last["id"]
+            .as_str()
+            .ok_or_else(Failure::internal)?
+            .to_owned();
+        let cursor = match last["node"].as_str() {
+            Some(node) => ReverseCursor::Node {
+                node: node.into(),
+                id,
+            },
+            None => ReverseCursor::Graph { id },
+        };
+        Some(URL_SAFE_NO_PAD.encode(serde_json::to_vec(&cursor).map_err(|_| Failure::internal())?))
+    } else {
+        None
+    };
+    Ok(Reply {
+        status: 200,
+        body: json!({"links":links,"after":after}),
+    })
 }
