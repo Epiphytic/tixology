@@ -484,8 +484,10 @@ tx:boundedAgentSessions tx:verifiedBy <https://github.com/Epiphytic/tixology/blo
 tx:humanCodingRuns a tx:Capability ;
     rdfs:label "Authorize local coding runs under a human session" ;
     tx:partOf tx:boundedAgentSessions ;
-    rdfs:comment "Allow one active run per generation, human, agent and project. Bind signed control requests to the worker, session, listener and request. Dispatch only queued work. The local listener checks authority before launch, during execution and before returning successful output. Renew the 90-second idle window only within live session authority. Recovery holds an uncertain dispatch and advances its epoch. Reject stale guards and results. Retirement marks the held run cancelled." ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-listener.md> ;
+    rdfs:comment "Allow one active run per generation, human, agent and project. Bind signed control requests to the worker, session, listener and request. Dispatch only queued work. The local listener checks authority before launch, during execution and before returning successful output. Renew the 90-second idle window only within live session authority. Recovery holds an uncertain dispatch and advances its epoch. Reject stale guards and results. Recover completed output only after fresh authorization confirms the receipt. Preserve the workspace and hold uncertain runs until the listener verifies process exit against the recorded identity. The worker can retire its own run after session expiry or revocation without gaining execution rights. Limit adapter input and output to 16 KiB each and execution to 25 seconds. macOS requires a single-process adapter. Linux requires bubblewrap with namespace support." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/process.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/engine.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
