@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import os
 import socket
+import subprocess
 import sqlite3
 import json
 from functools import partial
@@ -51,7 +52,65 @@ def watch_creation(origin, listener, signer, project, node_path):
             assert json.loads(stream.read(length))["path"] == node_path
 
 
-def exercise(browser, origin, listener, signer, profile=False, run_fixture=None):
+def exercise_conversation_listener(send, origin, human, cli):
+    with TemporaryDirectory() as temporary:
+        root = Path(temporary).resolve()
+        adapter = root / "adapter.sh"
+        adapter.write_text(r"""#!/bin/sh
+IFS= read -r prompt || test -n "$prompt" || exit 1
+test "$prompt" = "Only the signed delivery can read this" || exit 1
+printf '%s\n' '{"text":"Private fixture reply"}'
+""")
+        adapter.chmod(0o700)
+        data = root / "listener"
+        home = root / "fixture-home"
+        home.mkdir(mode=0o700)
+        env = {"HOME":str(home), "PATH":"/usr/bin:/bin"}
+        base = [str(cli.resolve()), "--origin", origin, "human-listener", "--root", str(data)]
+
+        def command(*args):
+            process = subprocess.run([*base, *map(str, args)], env=env, capture_output=True, text=True, timeout=45)
+            assert process.returncode == 0, (args[0], process.stderr)
+            return process.stdout.strip()
+
+        command("init", "--engine", adapter, "--enable-autostart")
+        manifest = json.loads(command("prepare", "--human", human, "--agent", "assistant",
+                                      "--scope", "second", "/task/allowed/"))
+        reviewed = send("POST", SESSION + "/review", manifest)
+        reviewed_bytes = root / "reviewed.json"
+        reviewed_bytes.write_text(reviewed["manifest"])
+        proof = command("proof", reviewed_bytes)
+        session = send("POST", SESSION + "/open", {"review":reviewed["review"],"worker_proof":proof})["session"]
+        conversation = "/v1/passkeys/conversations"
+        preface = "Only the signed delivery can read this"
+        send("POST", conversation + "/open", {
+            "id":"cli","agent":"assistant","project":"second","scope":"/task/allowed/","retention_seconds":3600,
+        })
+        send("POST", conversation + "/cli/messages", {"id":"prompt","text":preface})
+        run = ["run","--worker",manifest["worker"],"--session",session,"--project","second",
+               "--request","conversation-cli","--conversation","cli","--message","prompt"]
+        try:
+            result = json.loads(command(*run))
+            assert result["outcome"] == "succeeded", result
+            assert "output" not in result
+            assert json.loads(command(*run)) == result
+            stream = send("POST", conversation + "/cli/events", {"after":1})["events"]
+            assert [(event["kind"], event["body"]["text"]) for event in stream] == [
+                ("agent_message", "Private fixture reply"),
+            ]
+            files = data / "runs" / manifest["worker"] / "second" / "conversation-cli"
+            assert not (files / "engine-in").exists()
+            assert "Private fixture reply" not in (files / "result.json").read_text()
+        finally:
+            if (data / "control.sock").exists():
+                command("drain")
+                limit = perf_counter() + 5
+                while (data / "control.sock").exists() and perf_counter() < limit:
+                    sleep(0.025)
+                assert not (data / "control.sock").exists()
+
+
+def exercise(browser, origin, listener, signer, profile=False, run_fixture=None, conversation_cli=None):
     with browser.new_context() as context:
         page = context.new_page()
         human = principal(signer, origin, 2)
@@ -440,6 +499,8 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
             send("POST", runs + "/retire", private_control, actor=29)
             send("POST", runs + "/reserve",
                  {**private_reserve,"project":home,"request":"personal-duplicate"}, actor=29, status=409)
+        if conversation_cli:
+            exercise_conversation_listener(send, origin, human, conversation_cli)
         lane = f"/projects/work/agent-session/{write}"
         second = lane.replace("/work/", "/second/")
         one = {"path": "/task/allowed/new/", "title": "outside"}
@@ -580,6 +641,7 @@ if __name__ == "__main__":
     parser.add_argument("--host", choices=["sqlite", "workerd"], required=True)
     parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--conversation-cli", type=Path)
     parser.add_argument("--profile", action="store_true")
     args = parser.parse_args()
     host = partial(native, executable=args.native) if args.host == "sqlite" else (
@@ -587,7 +649,8 @@ if __name__ == "__main__":
     signer = build_signer()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
         with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
-            session, proof = exercise(browser, origin, listener, signer, args.profile)
+            session, proof = exercise(browser, origin, listener, signer, args.profile,
+                                      conversation_cli=args.conversation_cli)
             if args.host == "sqlite":
                 ledger = (Path(temp) / "deployment-authority.sqlite3").as_uri()
                 with closing(sqlite3.connect(ledger + "?mode=ro", uri=True)) as db:
