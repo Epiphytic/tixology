@@ -10,6 +10,12 @@ use tixology_ticket_archive::{
 
 const LOCK_SECONDS: i64 = 60;
 const BATCH: i64 = 32;
+const RETRY_SECONDS: i64 = 10;
+const PROVISIONAL: &str = "artifact retirement in progress";
+
+pub(super) fn is_provisional_lock(error: &Failure) -> bool {
+    error.status == 409 && error.body["error"].as_str() == Some(PROVISIONAL)
+}
 
 fn query(db: &dyn Db, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
     db.query(sql, args).map_err(|_| Failure::internal())
@@ -30,7 +36,7 @@ pub fn guard(db: &dyn Db, artifact: &str, now: i64) -> Result<(), Failure> {
     .pop()
     {
         return Err(if row["retired_at"].is_null() {
-            stale()
+            Failure::new(409, PROVISIONAL)
         } else {
             crate::forest::not_found()
         });
@@ -60,6 +66,7 @@ pub fn begin(db: &dyn Db, root: &str, operation_id: &str, now: i64) -> Result<()
          WHERE EXISTS (SELECT 1 FROM workspace_artifacts WHERE id=?2
            UNION ALL SELECT 1 FROM workspace_uploads WHERE id=?2 AND state='published'
            UNION ALL SELECT 1 FROM workspace_artifact_write_reservations WHERE artifact=?2)
+         AND NOT EXISTS (SELECT 1 FROM workspace_retirement_derivatives WHERE id=?2 AND source IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM workspace_retirement_closed_leases WHERE operation=?1)
          AND NOT EXISTS (SELECT 1 FROM family JOIN workspace_retirement_members m ON m.artifact=family.id)
          ON CONFLICT DO NOTHING RETURNING operation",
@@ -92,15 +99,6 @@ pub fn cancel(db: &dyn Db, root: &str, operation_id: &str) -> Result<(), Failure
     Ok(())
 }
 
-pub(super) fn write_reserved(db: &dyn Db, artifact: &str) -> Result<bool, Failure> {
-    Ok(!query(
-        db,
-        "SELECT 1 FROM workspace_artifact_write_reservations WHERE artifact=?1",
-        &[json!(artifact)],
-    )?
-    .is_empty())
-}
-
 pub(super) struct WriteReservation<'a> {
     pub artifact: &'a str,
     pub source: Option<&'a str>,
@@ -114,7 +112,7 @@ impl WriteReservation<'_> {
     fn args(&self) -> [Value; 7] {
         [
             json!(self.artifact),
-            json!(self.source),
+            json!(self.source.unwrap_or_default()),
             json!(self.owner),
             json!(self.origin),
             json!(self.digest),
@@ -128,6 +126,16 @@ impl WriteReservation<'_> {
         if let Some(source) = self.source {
             guard(db, source, now)?;
         }
+        if !query(
+            db,
+            "SELECT 1 FROM workspace_retirement_objects
+             WHERE namespace='artifact' AND object_key=?1 LIMIT 1",
+            &[json!(self.reference.key)],
+        )?
+        .is_empty()
+        {
+            return Err(crate::forest::not_found());
+        }
         Ok(())
     }
 
@@ -139,7 +147,11 @@ impl WriteReservation<'_> {
             db,
             "INSERT INTO workspace_artifact_write_reservations
              (artifact,source,owner,origin,digest,object_key,key_version,reserved_at)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT DO NOTHING",
+             SELECT ?1,?2,?3,?4,?5,?6,?7,?8
+             WHERE NOT EXISTS (SELECT 1 FROM workspace_uploads WHERE id=?1)
+               AND NOT EXISTS (SELECT 1 FROM workspace_artifacts WHERE id=?1 AND NOT (
+                 owner=?3 AND origin=?4 AND sha256 IS ?5 AND object_key IS ?6 AND key_version IS ?7))
+             ON CONFLICT DO NOTHING",
             &args,
         )?;
         self.require(db, now)
@@ -150,7 +162,7 @@ impl WriteReservation<'_> {
         if query(
             db,
             "SELECT 1 FROM workspace_artifact_write_reservations
-             WHERE artifact=?1 AND source IS ?2 AND owner=?3 AND origin=?4
+             WHERE artifact=?1 AND source=?2 AND origin=?4
                AND digest=?5 AND object_key=?6 AND key_version=?7",
             &self.args(),
         )?
@@ -163,15 +175,6 @@ impl WriteReservation<'_> {
         }
         Ok(())
     }
-}
-
-pub(super) fn release_write(db: &dyn Db, id: &str, owner: &str) -> Result<(), Failure> {
-    query(
-        db,
-        "DELETE FROM workspace_artifact_write_reservations WHERE artifact=?1 AND owner=?2",
-        &[json!(id), json!(owner)],
-    )?;
-    Ok(())
 }
 
 pub fn retire(db: &dyn Db, root: &str, operation_id: &str, now: i64) -> Result<(), Failure> {
@@ -226,13 +229,13 @@ impl PendingObject {
 
 /// Recover committed retirement work, including operations with no unfenced
 /// objects whose completion transaction was interrupted.
-pub fn unfinished(db: &dyn Db) -> Result<Vec<(String, String)>, Failure> {
+pub fn unfinished(db: &dyn Db, now: i64) -> Result<Vec<(String, String)>, Failure> {
     query(
         db,
         "SELECT root,operation FROM workspace_retirements
-         WHERE retired_at IS NOT NULL AND completed_at IS NULL
-         ORDER BY retired_at,operation LIMIT ?1",
-        &[json!(BATCH)],
+         WHERE retired_at IS NOT NULL AND completed_at IS NULL AND retry_at<=?1
+         ORDER BY retry_at,retired_at,operation LIMIT ?2",
+        &[json!(now), json!(BATCH)],
     )?
     .into_iter()
     .map(|row| {
@@ -247,17 +250,45 @@ pub fn unfinished(db: &dyn Db) -> Result<Vec<(String, String)>, Failure> {
     .collect()
 }
 
-pub fn pending(db: &dyn Db, operation_id: &str) -> Result<Vec<PendingObject>, Failure> {
+pub fn pending(db: &dyn Db, operation_id: &str, now: i64) -> Result<Vec<PendingObject>, Failure> {
     query(
         db,
         "SELECT operation,namespace,object_key,origin,record_id,digest,key_version
-      FROM workspace_retirement_objects WHERE operation=?1 AND fenced_at IS NULL
-      ORDER BY namespace,object_key LIMIT ?2",
-        &[json!(operation_id), json!(BATCH)],
+      FROM workspace_retirement_objects WHERE operation=?1 AND fenced_at IS NULL AND retry_at<=?2
+      ORDER BY retry_at,namespace,object_key LIMIT ?3",
+        &[json!(operation_id), json!(now), json!(BATCH)],
     )?
     .into_iter()
     .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
     .collect()
+}
+
+pub fn defer_operation(db: &dyn Db, operation_id: &str, now: i64) -> Result<(), Failure> {
+    query(
+        db,
+        "UPDATE workspace_retirements SET retry_at=max(retry_at,?2)
+         WHERE operation=?1 AND retired_at IS NOT NULL AND completed_at IS NULL",
+        &[
+            json!(operation_id),
+            json!(now.saturating_add(RETRY_SECONDS)),
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn defer_object(db: &dyn Db, object: &PendingObject, now: i64) -> Result<(), Failure> {
+    query(
+        db,
+        "UPDATE workspace_retirement_objects SET retry_at=max(retry_at,?4)
+         WHERE operation=?1 AND namespace=?2 AND object_key=?3 AND fenced_at IS NULL",
+        &[
+            json!(object.operation),
+            json!(object.namespace),
+            json!(object.object_key),
+            json!(now.saturating_add(RETRY_SECONDS)),
+        ],
+    )?;
+    Ok(())
 }
 
 pub fn acknowledge(db: &dyn Db, object: &PendingObject, now: i64) -> Result<(), Failure> {
@@ -345,7 +376,7 @@ mod tests {
         begin(&db, &root, &operation, 40).unwrap();
         retire(&db, &root, &operation, 50).unwrap();
         assert!(crate::workspace_artifacts::lookup(&op, &root).is_err());
-        assert!(pending(&db, &operation).unwrap().is_empty());
+        assert!(pending(&db, &operation, 100).unwrap().is_empty());
     }
     #[test]
     fn family_fences_reserved_derivatives_and_multipart_before_quota_release() {
@@ -404,6 +435,7 @@ mod tests {
             reference: &preview,
         };
         reservation.reserve(&db, 1).unwrap();
+        assert_eq!(begin(&db, &derivative, &other, 1).unwrap_err().status, 409);
         begin(&db, &root, &operation, 2).unwrap();
         assert_eq!(begin(&db, &derivative, &other, 3).unwrap_err().status, 409);
         assert_eq!(guard(&db, &derivative, 3).unwrap_err().status, 409);
@@ -422,10 +454,10 @@ mod tests {
         begin(&db, &root, &operation, 63).unwrap();
         retire(&db, &root, &operation, 64).unwrap();
         assert_eq!(
-            unfinished(&db).unwrap(),
+            unfinished(&db, 100).unwrap(),
             vec![(root.clone(), operation.clone())]
         );
-        let pending = pending(&db, &operation).unwrap();
+        let pending = pending(&db, &operation, 100).unwrap();
         assert_eq!(pending.len(), 2);
         assert_eq!(
             pending[0].verify(&ring).unwrap(),
@@ -436,6 +468,12 @@ mod tests {
             (WorkspaceNamespace::Upload, chunk.key.as_str())
         );
         assert_eq!(pending[0].key_version, 1);
+        defer_object(&db, &pending[0], 64).unwrap();
+        assert_eq!(self::pending(&db, &operation, 73).unwrap().len(), 1);
+        assert_eq!(self::pending(&db, &operation, 74).unwrap().len(), 2);
+        defer_operation(&db, &operation, 64).unwrap();
+        assert!(unfinished(&db, 73).unwrap().is_empty());
+        assert_eq!(unfinished(&db, 74).unwrap().len(), 1);
         let mut tampered = pending[0].clone();
         tampered.namespace = "upload".into();
         assert!(tampered.verify(&ring).is_err());
@@ -457,8 +495,121 @@ mod tests {
         acknowledge(&db, &pending[1], 67).unwrap();
         acknowledge(&db, &pending[0], 68).unwrap();
         assert_eq!(size(), 0);
-        assert!(unfinished(&db).unwrap().is_empty());
+        assert!(unfinished(&db, 100).unwrap().is_empty());
         assert_eq!(guard(&db, &root, 1000).unwrap_err().status, 404);
         assert_eq!(guard(&db, &derivative, 1000).unwrap_err().status, 404);
+    }
+    #[test]
+    fn stale_single_write_cannot_reserve_a_url_or_multipart_id() {
+        let db = fixture();
+        let url = "a".repeat(32);
+        let upload = "b".repeat(32);
+        db.0.execute(
+            "INSERT INTO workspace_artifacts(id,owner,origin,created_at,provenance,url)
+             VALUES (?1,'owner','https://fixture.invalid',1,'fixture','https://example.invalid')",
+            [&url],
+        )
+        .unwrap();
+        db.0.execute(
+            "INSERT INTO workspace_uploads(id,generation,owner,origin,created_at,expires_at,state,size,sha256,media_type,provenance,retention_policy,key_version)
+             VALUES (?1,'generation','owner','https://fixture.invalid',1,100,'active',123,'digest','text/plain','fixture','fixture',1)",
+            [&upload],
+        ).unwrap();
+        for id in [&url, &upload] {
+            let record = ArchiveRecord::from_digest(
+                "https://fixture.invalid",
+                &format!("workspace-artifact/{id}"),
+                1,
+                [7; 32],
+            )
+            .unwrap();
+            let keys = tixology_ticket_archive::ArchiveKeys::new(1, [1; 32], [2; 32]).unwrap();
+            let ring = ArchiveKeyRing::new(Some(1), [keys]).unwrap();
+            let reference = ring.reference(&record).unwrap();
+            let reservation = WriteReservation {
+                artifact: id,
+                source: None,
+                owner: "owner",
+                origin: "https://fixture.invalid",
+                digest: &hex::encode([7; 32]),
+                reference: &reference,
+            };
+            assert_eq!(reservation.reserve(&db, 2).unwrap_err().status, 409);
+            assert_eq!(
+                db.0.query_row(
+                    "SELECT count(*) FROM workspace_artifact_write_reservations WHERE artifact=?1",
+                    [id],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
+        }
+    }
+    #[test]
+    fn orphan_attempts_can_be_replaced_and_fenced_without_touching_a_later_link() {
+        let db = fixture();
+        let source = "a".repeat(32);
+        let artifact = "c".repeat(32);
+        let operation = "b".repeat(32);
+        let origin = "https://fixture.invalid";
+        db.0.execute(
+            "INSERT INTO workspace_artifacts(id,owner,origin,created_at,provenance,url)
+             VALUES (?1,'owner',?2,1,'fixture','https://example.invalid')",
+            rusqlite::params![source, origin],
+        )
+        .unwrap();
+        let old_key = || tixology_ticket_archive::ArchiveKeys::new(1, [1; 32], [2; 32]).unwrap();
+        let new_key = || tixology_ticket_archive::ArchiveKeys::new(2, [3; 32], [4; 32]).unwrap();
+        let ring = ArchiveKeyRing::new(Some(2), [old_key(), new_key()]).unwrap();
+        for (index, bytes) in [b"failed".as_slice(), b"replacement".as_slice()]
+            .into_iter()
+            .enumerate()
+        {
+            let record =
+                ArchiveRecord::new(origin, &format!("workspace-artifact/{artifact}"), 1, bytes)
+                    .unwrap();
+            let pointer = if index == 0 {
+                ArchiveKeyRing::new(Some(1), [old_key()])
+                    .unwrap()
+                    .reference(&record)
+                    .unwrap()
+            } else {
+                ring.reference(&record).unwrap()
+            };
+            let attempt = WriteReservation {
+                artifact: &artifact,
+                source: Some(&source),
+                owner: if index == 0 { "owner" } else { "another" },
+                origin,
+                digest: &hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes)),
+                reference: &pointer,
+            };
+            attempt.reserve(&db, 1).unwrap();
+        }
+        db.0.execute(
+            "INSERT INTO workspace_artifacts(id,owner,origin,created_at,provenance,url)
+             VALUES (?1,'another',?2,1,'fixture','https://example.invalid/retained')",
+            rusqlite::params![artifact, origin],
+        )
+        .unwrap();
+        begin(&db, &source, &operation, 2).unwrap();
+        retire(&db, &source, &operation, 3).unwrap();
+        assert!(guard(&db, &artifact, 4).is_ok());
+        let batch = pending(&db, &operation, 100).unwrap();
+        assert_eq!(batch.len(), 2);
+        for item in batch {
+            assert_eq!(item.verify(&ring).unwrap().0, WorkspaceNamespace::Artifact);
+            acknowledge(&db, &item, 4).unwrap();
+        }
+        assert_eq!(
+            db.0.query_row(
+                "SELECT count(*) FROM workspace_artifacts WHERE id=?1",
+                [&artifact],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
     }
 }

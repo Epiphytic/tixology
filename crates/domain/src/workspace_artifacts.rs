@@ -286,8 +286,6 @@ fn insert(
     pointer: Option<&ObjectReference>,
 ) -> Result<Reply, Failure> {
     if crate::workspace_uploads::claimed(operation.db, &metadata.id)?
-        || pointer.is_none()
-            && crate::workspace_retirement::write_reserved(operation.db, &metadata.id)?
         || metadata.transcript_job.is_none()
             && crate::workspace_transcription::reserved(operation, &metadata.id)?
     {
@@ -673,12 +671,21 @@ impl Write {
     ) -> Result<(), Failure> {
         let operation = operation(db, req, &self.project, now_micros, expiry)?;
         authorize(&operation, WRITE)?;
+        if self.committed(&operation, reference)?.is_some() {
+            return Ok(());
+        }
         if let Some(proof) = &self.proof {
             crate::workspace_transcription::publication_current(
                 &operation,
                 &self.metadata.id,
                 proof,
             )?;
+        }
+        if crate::build_evidence::reserved(&operation, &self.metadata.id)?
+            || self.proof.is_none()
+                && crate::workspace_transcription::reserved(&operation, &self.metadata.id)?
+        {
+            return Err(mismatch());
         }
         let options = media_options(&self.metadata)?;
         self.reservation(req, &options, reference)?
@@ -719,6 +726,9 @@ impl Write {
     ) -> Result<Reply, Failure> {
         let operation = operation(db, req, &self.project, now_micros, expiry)?;
         authorize(&operation, WRITE)?;
+        if let Some(reply) = self.committed(&operation, reference)? {
+            return Ok(reply);
+        }
         if let Some(proof) = &self.proof {
             crate::workspace_transcription::publication_current(
                 &operation,
@@ -734,9 +744,25 @@ impl Write {
         if options.source_id.is_some() {
             preview_capacity(&operation, &self.metadata.id, self.bytes.len())?;
         }
-        let reply = insert(&operation, &self.metadata, Some(reference))?;
-        crate::workspace_retirement::release_write(db, &self.metadata.id, &req.principal)?;
-        Ok(reply)
+        insert(&operation, &self.metadata, Some(reference))
+    }
+
+    fn committed(
+        &self,
+        operation: &Operation<'_>,
+        reference: &ObjectReference,
+    ) -> Result<Option<Reply>, Failure> {
+        let Some(stored) = lookup(operation, &self.metadata.id)? else {
+            return Ok(None);
+        };
+        if !same_registration(&stored.metadata, &self.metadata)
+            || stored.object_key.as_ref() != Some(&reference.key)
+            || stored.key_version != Some(reference.key_version)
+        {
+            return Err(mismatch());
+        }
+        authorize_transcript(operation, &stored.metadata)?;
+        Ok(Some(downloadable(&stored)))
     }
 }
 

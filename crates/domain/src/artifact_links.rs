@@ -329,7 +329,12 @@ where
         } else {
             let metadata = match source(dispatch, &key.0, &key.1, false).await {
                 Ok(reply) => Some(reply.body),
-                Err(failure) if matches!(failure.status, 403 | 404 | 410) => None,
+                Err(failure)
+                    if matches!(failure.status, 403 | 404 | 410)
+                        || crate::workspace_retirement::is_provisional_lock(&failure) =>
+                {
+                    None
+                }
                 Err(failure) => return Err(failure),
             };
             cached.entry(key).or_insert(metadata)

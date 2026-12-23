@@ -4,15 +4,18 @@
 # ///
 """Drive signed source requests against an isolated, administratively staged lock."""
 import argparse
+from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from hashlib import sha256
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from time import perf_counter, time
 
 from run import native, worker
-from workspace_artifacts import OPERATOR, PROJECT, build_signer, signed, workerd_config
+from workspace_artifacts import MAX_BYTES, OPERATOR, PROJECT, build_signer, signed, workerd_config
 from workspace_uploads import raw
 
 ROOT = "a" * 32
@@ -27,6 +30,8 @@ ARTIFACT = PROJECT + "/artifacts/" + ROOT
 UPLOAD = PROJECT + "/artifact-uploads/" + ROOT
 RETENTION = PROJECT + "/artifact-retention/" + ROOT
 QUOTA = PROJECT + "/artifact-uploads/quota"
+TICKET = PROJECT + "/nodes/linked"
+OTHER = "d" * 32
 
 
 def stage(state, action):
@@ -67,6 +72,24 @@ def verify(origin, signer, status):
     send("POST", ARTIFACT + "/link", {}, expect=status)
     send("PUT", ARTIFACT, URL, expect=status)
     assert send("GET", QUOTA)["used_bytes"] == len(DATA)
+    links = send("GET", TICKET + "/artifact-links")["links"]
+    assert [item["link"]["id"] for item in links] == ["visible"], links
+
+
+def verify_identical_uploads(origin, signer):
+    route = PROJECT + "/artifacts/" + "e" * 32
+    manifest = {**MANIFEST, "data": b64encode(MAX_BYTES).decode()}
+    del manifest["size"], manifest["sha256"]
+    barrier = Barrier(2)
+
+    def submit(_):
+        barrier.wait()
+        return signed(origin, signer, "PUT", route, manifest)
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        first, second = workers.map(submit, range(2))
+    assert first == second == signed(origin, signer, "GET", route)
+    assert first["size"] == len(MAX_BYTES)
 
 
 def main():
@@ -88,6 +111,15 @@ def main():
                 signed(origin, signer, "POST", UPLOAD, MANIFEST)
                 raw(origin, signer, "PUT", UPLOAD + "/chunks/0", DATA)
                 signed(origin, signer, "POST", UPLOAD + "/finalize", {})
+                signed(origin, signer, "POST", PROJECT + "/nodes",
+                       {"id": "linked", "path": "/task/fixture/", "title": "Linked"}, expect=201)
+                signed(origin, signer, "PUT", PROJECT + "/artifacts/" + OTHER, URL)
+                for link, artifact in [("locked", ROOT), ("visible", OTHER)]:
+                    signed(origin, signer, "PUT", TICKET + "/artifact-links/" + link,
+                           {"source_project": "artifacts", "artifact": artifact, "relation": "cites"},
+                           expect=201)
+                assert len(signed(origin, signer, "GET", TICKET + "/artifact-links")["links"]) == 2
+                verify_identical_uploads(origin, signer)
             start = perf_counter()
             stage(state, "lock")
             with host() as origin:
@@ -95,7 +127,7 @@ def main():
             stage(state, "retire")
             with host() as origin:
                 verify(origin, signer, 404)
-            print(f"one {len(DATA)}-byte committed chunk, two 10-request fence checks and restarts: {perf_counter() - start:.3f}s")
+            print(f"one {len(DATA)}-byte committed chunk, two 11-request fence checks and restarts: {perf_counter() - start:.3f}s")
 
 
 if __name__ == "__main__":
