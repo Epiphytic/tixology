@@ -2,7 +2,7 @@
 
 A cold-root deployment hosts one agent directory per active ledger generation. Open `/v1/deployment/agent-access` on the deployment origin and sign requests with a Nostr browser extension, or use `tix access agent` with a local Nostr profile.
 
-The cold root, live deployment epoch holders and named deployment superusers can register agents and manage their grants. The registering account owns that agent for the generation. Key revocation also withdraws directory access for the key and disables agent grants it issued. An agent administrator can inspect and revoke grants on that agent. Grant issuance is reserved to the owner and deployment administrators. Rotation to a new deployment generation establishes a new directory.
+The cold root, live deployment epoch holders and named deployment superusers can register agents and manage their grants. The directory records the registering account for the generation. The registrant can enter conversations with its agent while it retains directory administrator authority. Other callers need an explicit conversation grant. Current directory administrators can issue grants, and an explicit agent administrator can inspect and revoke grants on that agent. Every use of an agent grant checks whether its issuer remains a directory administrator. Losing issuer authority suspends its grants, including those issued by a registrant. Restoring authority to that same key restores unrevoked grants whose own expiration still permits access. A replacement administrator can manage an existing agent and issue fresh grants under their own key. Rotation to a new deployment generation establishes a new directory.
 
 | Action | Permission |
 | --- | --- |
