@@ -184,26 +184,35 @@ fn read_live(path: &Path) -> Option<LiveState> {
     if !path.is_absolute() {
         return None;
     }
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?
-        .take(4097);
-    let metadata = file.get_ref().metadata().ok()?;
-    if !metadata.is_file()
-        || metadata.uid() != uid()
-        || metadata.mode() & 0o7777 != 0o600
-        || metadata.nlink() != 1
-    {
-        return None;
+    read_live_file(|| {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+    })
+}
+
+fn read_live_file(mut open: impl FnMut() -> io::Result<std::fs::File>) -> Option<LiveState> {
+    for retry in [true, false] {
+        let mut file = open().ok()?.take(4097);
+        let metadata = file.get_ref().metadata().ok()?;
+        if !metadata.is_file() || metadata.uid() != uid() || metadata.mode() & 0o7777 != 0o600 {
+            return None;
+        }
+        match metadata.nlink() {
+            1 => {}
+            // Atomic replacement can unlink this inode between open and fstat.
+            0 if retry => continue,
+            _ => return None,
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        if bytes.len() > 4096 {
+            return None;
+        }
+        return serde_json::from_slice(&bytes).ok();
     }
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    if bytes.len() > 4096 {
-        return None;
-    }
-    serde_json::from_slice(&bytes).ok()
+    None
 }
 
 #[derive(Default)]
@@ -433,6 +442,77 @@ mod tests {
         let mut substituted = live(&attempt, State::Current);
         substituted.attempt += 1;
         assert_eq!(poll.check(&attempt, || Some(substituted)), Lease::Stale);
+    }
+
+    #[test]
+    fn retries_only_the_unlinked_descriptor_from_atomic_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("live.json");
+        let replacement = dir.path().join("replacement.json");
+        let snapshot = |state| {
+            json!({"run_id":"fixture","request_sha256":"a".repeat(64),"check_id":"review",
+                "attempt":1,"generation":2,"head":"b".repeat(40),"base":"c".repeat(40),
+                "state":state,"valid_until_ms":now_ms()+1000})
+            .to_string()
+        };
+        for (file, state) in [(&path, "stale"), (&replacement, "cancelled")] {
+            std::fs::write(file, snapshot(state)).unwrap();
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let mut reads = 0;
+        let current = read_live_file(|| {
+            reads += 1;
+            let file = std::fs::File::open(&path)?;
+            if reads == 1 {
+                std::fs::rename(&replacement, &path)?;
+                assert_eq!(file.metadata()?.nlink(), 0);
+            }
+            Ok(file)
+        });
+        assert!(matches!(current.unwrap().state, State::Cancelled));
+        assert_eq!(reads, 2);
+
+        std::fs::hard_link(&path, &replacement).unwrap();
+        reads = 0;
+        assert!(
+            read_live_file(|| {
+                reads += 1;
+                std::fs::File::open(&path)
+            })
+            .is_none()
+        );
+        assert_eq!(reads, 1);
+
+        std::fs::remove_file(&replacement).unwrap();
+        reads = 0;
+        assert!(
+            read_live_file(|| {
+                reads += 1;
+                std::fs::write(&path, snapshot("current"))?;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+                let file = std::fs::File::open(&path)?;
+                std::fs::remove_file(&path)?;
+                Ok(file)
+            })
+            .is_none()
+        );
+        assert_eq!(reads, 2);
+
+        reads = 0;
+        assert!(
+            read_live_file(|| {
+                reads += 1;
+                std::fs::write(&path, snapshot("current"))?;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+                let file = std::fs::File::open(&path)?;
+                std::fs::remove_file(&path)?;
+                Ok(file)
+            })
+            .is_none()
+        );
+        assert_eq!(reads, 1);
     }
 
     #[test]
