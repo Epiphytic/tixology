@@ -145,12 +145,16 @@ printf '%s\n' '{"text":"Private fixture reply"}'
             arm_fault(1)  # Lose the first create reply. Reconcile the exact instance.
             cold = simulated_request("cold", "cold")
             started = perf_counter()
-            assert json.loads(command(*cold))["outcome"] == "succeeded"
+            cold_reply = json.loads(command(*cold))
+            assert cold_reply["outcome"] == "succeeded"
+            assert cold_reply["placement"] == {"provider":"simulator","mode":"cold"}
             cold_ms = (perf_counter() - started) * 1000
             warm_owner = json.loads((simulator / "warm-owner").read_bytes())
             warm = simulated_request("warm", "warm")
             started = perf_counter()
-            assert json.loads(command(*warm))["outcome"] == "succeeded"
+            warm_reply = json.loads(command(*warm))
+            assert warm_reply["outcome"] == "succeeded"
+            assert warm_reply["placement"] == {"provider":"simulator","mode":"warm"}
             warm_ms = (perf_counter() - started) * 1000
             assert json.loads((simulator / "warm-owner").read_bytes()) == warm_owner
             assert not (files.parent / "warm" / "home").exists()
@@ -170,7 +174,8 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                 assert db.execute("SELECT count(*) FROM instances WHERE status=2").fetchone()[0] == 1
 
             local = simulated_request("local-after-faults", "cold")[:-2]
-            assert json.loads(command(*local))["outcome"] == "succeeded"
+            local_reply = json.loads(command(*local))
+            assert local_reply["outcome"] == "succeeded" and "placement" not in local_reply
             print(f"signed simulated coding turn cold {cold_ms:.1f} ms, warm {warm_ms:.1f} ms",
                   flush=True)
             for removal, payload in (("delete", {}), ("cancel", {}), ("prune", {"through":1}), ("expiry", None)):

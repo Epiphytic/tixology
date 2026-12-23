@@ -521,10 +521,31 @@ impl Backend {
                 snapshot.lookup == lookup && snapshot.evidence == Evidence::Absent
             })
         {
-            self.lifecycle(&host.fence.shortage, Action::Drain)?;
-            self.reconcile(&host.fence.shortage)?;
-            fs::remove_file(ready)?;
-            File::open(&self.paths.dir)?.sync_all()?;
+            let shortage = &host.fence.shortage;
+            let mut row = self
+                .ledger
+                .allocation(shortage)?
+                .filter(|row| row.fence == host.fence)
+                .ok_or_else(|| why("warm owner changed before expiry reconciliation"))?;
+            if row.phase == Phase::Ready {
+                row = self.lifecycle(shortage, Action::Drain)?;
+            }
+            if row.phase == Phase::Drained {
+                let now = clock()?;
+                let destroy = self.authorization(shortage, Action::Destroy, now)?;
+                row = match self.ledger.provision(&destroy, now, &mut self.cloud) {
+                    Ok(row) => row,
+                    Err(tixology_agent_provider::Error::Unknown) => self.reconcile(shortage)?,
+                    Err(error) => return Err(error.into()),
+                };
+            }
+            if matches!(row.phase, Phase::Draining | Phase::Destroying) {
+                row = self.reconcile(shortage)?;
+            }
+            if row.phase == Phase::Absent {
+                fs::remove_file(ready)?;
+                File::open(&self.paths.dir)?.sync_all()?;
+            }
         }
         Ok(())
     }
@@ -681,6 +702,81 @@ impl Backend {
         }
         if ready.exists() && load::<Host>(&ready)?.fence == row.fence {
             fs::remove_file(ready)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweeper_recovers_each_interrupted_retirement_phase() -> crate::Result<()> {
+        for cut in [Phase::Ready, Phase::Draining, Phase::Absent] {
+            let dir = tempfile::Builder::new()
+                .permissions(fs::Permissions::from_mode(0o700))
+                .tempdir()?;
+            let root = dir.path().canonicalize()?;
+            let origin = "http://127.0.0.1:12345";
+            let engine = PathBuf::from("/bin/sh");
+            Profile::init(&root, &engine, origin, "demo")?;
+            let local = Local {
+                root: root.clone(),
+                config: crate::human_listener::Config {
+                    listener: "test".into(),
+                    engine,
+                    auto: false,
+                    placement: placement::Placement::Local,
+                },
+                draining: AtomicBool::new(false),
+                clients: AtomicUsize::new(0),
+            };
+            let path = private_dir(&root.join("first"), true)?;
+            let run = Run::start(
+                &local,
+                &path,
+                origin,
+                "demo",
+                &json!("first"),
+                Mode::Cold,
+                || true,
+            )?;
+            run.settle(&path, true)?;
+            let mut backend = Backend::open(&root)?;
+            let ready = backend.paths.dir.join(READY);
+            let Host { fence, .. } = load(&ready)?;
+            let create = load::<Create>(&path.join(CREATE))?;
+            let now = clock()?;
+            backend.budget.retire(&create, now)?;
+            backend.cloud.api_mut().advance_to(now)?;
+            assert_eq!(
+                backend
+                    .budget
+                    .sweep(backend.cloud.api_mut(), now, deadline())?
+                    .closed,
+                1
+            );
+            if matches!(cut, Phase::Draining | Phase::Absent) {
+                backend.lifecycle(&fence.shortage, Action::Drain)?;
+            }
+            if cut == Phase::Absent {
+                backend.reconcile(&fence.shortage)?;
+            }
+            backend.sweep(clock()?)?;
+            assert!(!ready.exists());
+            drop(backend);
+            let path = private_dir(&root.join("second"), true)?;
+            let run = Run::start(
+                &local,
+                &path,
+                origin,
+                "demo",
+                &json!("second"),
+                Mode::Cold,
+                || true,
+            )?;
+            run.settle(&path, false)?;
         }
         Ok(())
     }

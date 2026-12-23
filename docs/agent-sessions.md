@@ -105,3 +105,57 @@ watch delivery, cancellation, replay, downgrade, revocation, and logout.
 
 On the local development host, 30 signed session reads took 1.070 seconds on
 debug Native SQLite and 0.479 seconds on release workerd with the final fixture.
+
+## Offline placement simulator
+
+A human listener runs coding turns locally by default. To qualify explicit
+placement without calling a cloud provider, initialize an isolated listener
+root for one deployment and project.
+
+```sh
+tix --origin "$TIX_DEPLOYMENT" human-listener --root "$LISTENER_ROOT" \
+  init --engine "$CODING_ADAPTER" --simulator-project "$PROJECT"
+```
+
+Prepare and confirm the worker session as usual. Add `--simulated cold` or
+`--simulated warm` to the listener's `run` command. A cold turn reserves new
+simulated capacity. A warm turn requires a previously enrolled, verified, and
+drained simulator instance from a successful turn. Warm mode refuses when
+that exact instance cannot be reused. Either mode can run an authorized file
+or conversation input. Omit the option to use the local placement.
+
+The simulator uses local SQLite provider, budget, and transport state. It
+runs the copied adapter through the existing local process sandbox with a fresh
+home and workspace for each turn. It makes no remote provisioning calls. The
+profile pins the deployment, project, adapter bytes, and simulator image.
+The supervisor verifies the copied adapter again before running it. The
+controller generates distinct simulator-only operator, provisioner, and host
+identities and keeps that material outside the sandbox. The configuration
+accepts no cloud credentials. This mode does not enable secrets or connector
+access. Real cloud placement is unavailable.
+
+The simulated provider can hold two instances. The listener admits one
+simulated turn at a time and can retain one verified idle instance.
+Concurrent and daily budgets charge synthetic infrastructure and model units
+once per simulated instance. Warm turns reuse that reservation and do not
+incur a separate model charge. The reply identifies a simulated placement
+with `placement.provider` set to `simulator` and `placement.mode` set to
+`cold` or `warm`. A warm instance is held for up to two minutes of idle time, and fresh
+provisioning expires one hour after initialization. The same signed worker
+run authority guards both placements. Simulator creation and cleanup use
+exact instance ownership and durable operation tokens. If a launch or
+cleanup response is uncertain, the listener keeps custody until it can
+confirm cancellation, absence, or a verified drain. A revoked run still
+allows custody cleanup. Local turns continue without the simulator.
+
+The signed browser fixture covers local and simulated conversation turns,
+lost create replies, delayed creation, warm isolation, and cleanup after
+conversation deletion. Build the CLI, then run the fixture against both hosts.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
+PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B \
+  qa/iam_agent_sessions.py --host sqlite --conversation-cli crates/cli/target/debug/tix --profile
+PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B \
+  qa/iam_agent_sessions.py --host workerd --conversation-cli crates/cli/target/debug/tix --profile
+```

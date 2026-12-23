@@ -106,6 +106,7 @@ enum Control {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 struct Config {
     listener: String,
     engine: PathBuf,
@@ -683,9 +684,17 @@ fn handle(local: &Local, mut socket: UnixStream) {
                     (None, Some(message)) => RunInput::Conversation(message),
                     _ => return Err(why("select one local file or conversation message")),
                 };
-                run(
+                let simulated = simulated.or(match local.config.placement {
+                    placement::Placement::Local => None,
+                    placement::Placement::Simulated { mode } => Some(mode),
+                });
+                let mut reply = run(
                     local, &worker, &session, &project, &request, input, simulated,
-                )
+                )?;
+                if let Some(mode) = simulated {
+                    reply["placement"] = json!({"provider":"simulator","mode":mode});
+                }
+                Ok(reply)
             }
             Message::Cancel {
                 worker,
@@ -849,10 +858,6 @@ fn run(
     input: RunInput<'_>,
     simulated: Option<placement::Mode>,
 ) -> crate::Result<Value> {
-    let simulated = simulated.or(match local.config.placement {
-        placement::Placement::Local => None,
-        placement::Placement::Simulated { mode } => Some(mode),
-    });
     if simulated.is_some() && !local.root.join("simulator/profile.json").is_file() {
         return Err(why("simulator is not enabled for this listener"));
     }
@@ -973,7 +978,7 @@ fn run(
     }
     let mut simulator = None;
     let mut live = || {
-        !local.draining.load(Ordering::Acquire)
+        (simulated.is_none() || !local.draining.load(Ordering::Acquire))
             && authority(origin, &secret, "guard", &control).is_ok()
     };
     let outcome = (|| -> crate::Result<Value> {
