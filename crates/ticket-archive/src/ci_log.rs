@@ -97,8 +97,13 @@ impl RunScope {
         Ok(fields)
     }
 
+    /// The stable, opaque partition used by archive backends for this run.
+    pub fn storage_partition(&self) -> Result<String, ArchiveError> {
+        Ok(hex::encode(Sha256::digest(self.binding()?)))
+    }
+
     fn record(&self, position: &str, digest: [u8; 32]) -> Result<ArchiveRecord, ArchiveError> {
-        let scope_digest = hex::encode(Sha256::digest(self.binding()?));
+        let scope_digest = self.storage_partition()?;
         let mut record = ArchiveRecord::from_digest(
             &self.project,
             &format!("{scope_digest}/{position}"),

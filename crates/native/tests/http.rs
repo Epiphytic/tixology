@@ -65,6 +65,7 @@ impl Server {
             .env_remove("TIXOLOGY_COLD_ROOT")
             .env_remove("TIXOLOGY_FEDERATED_AUTH_CONFIG")
             .env_remove("TIXOLOGY_X509_CONFIG")
+            .env_remove("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR")
             .stdout(Stdio::piped());
         command
     }
@@ -1565,4 +1566,45 @@ fn selected_jwt_svid_uses_live_pool_membership_for_reads() {
         200
     );
     assert_eq!(server.send("GET", &spec, "", &selected).0, 404);
+}
+
+#[test]
+fn local_ci_archive_refuses_non_loopback_listeners() {
+    use std::os::unix::fs::PermissionsExt;
+    let state = tempfile::tempdir().unwrap();
+    let database = state.path().join("db");
+    let archive = state.path().join("archive");
+    std::fs::create_dir(&archive).unwrap();
+    std::fs::set_permissions(&archive, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    for listen in ["0.0.0.0:0", "[::]:0"] {
+        let config = json!({
+            "listen":listen,"server_cert":"missing-cert","server_key":"missing-key",
+            "trust_domains":{"fixture.example":"missing-bundle"}
+        });
+        let output = Server::command(&database)
+            .env("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR", &archive)
+            .env("TIXOLOGY_X509_CONFIG", config.to_string())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("local CI archive requires a loopback X.509 listener"),
+            "{output:?}"
+        );
+        assert!(!archive.join("keys-v1").exists());
+    }
+
+    let output = Server::command(&database)
+        .env("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR", &archive)
+        .env("TIXOLOGY_ORIGIN", "http://192.0.2.1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("local CI archive requires a loopback HTTP origin")
+    );
+    assert!(!archive.join("keys-v1").exists());
 }

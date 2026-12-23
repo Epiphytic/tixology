@@ -31,7 +31,7 @@ use tixology_identity::CredentialMechanism;
 
 const DEPLOYMENT_DB: &str = "deployment-authority.sqlite3";
 const WATCH_SCHEMA_VERSION: u32 = 5;
-type StoreResult<T> = Result<Result<T, Failure>, Box<dyn Error + Send + Sync>>;
+pub(crate) type StoreResult<T> = Result<Result<T, Failure>, Box<dyn Error + Send + Sync>>;
 
 const OPEN_PROJECT: OpenFlags =
     OpenFlags::SQLITE_OPEN_READ_WRITE.union(OpenFlags::SQLITE_OPEN_NOFOLLOW);
@@ -42,6 +42,7 @@ pub struct Store {
     lease_changes: Sender<PathBuf>,
     watches: WatchHub,
     cold_root: Option<String>,
+    ci_archive: Option<std::sync::Arc<crate::ci_archive::Archive>>,
 }
 
 impl Store {
@@ -113,7 +114,56 @@ impl Store {
             lease_changes,
             watches,
             cold_root,
+            ci_archive: None,
         })
+    }
+
+    pub(crate) fn with_ci_archive(mut self, archive: Option<crate::ci_archive::Archive>) -> Self {
+        self.ci_archive = archive.map(std::sync::Arc::new);
+        self
+    }
+
+    /// Reconcile deployment authority and dispatch one metadata phase. The
+    /// archive adapter executes filesystem I/O only after this function returns.
+    pub(crate) fn ci_transaction<T>(
+        &self,
+        connection: &mut Connection,
+        path: &Path,
+        project: &str,
+        write: bool,
+        action: impl FnOnce(&dyn Db, i64) -> Result<T, Failure>,
+    ) -> StoreResult<T> {
+        let mut transaction =
+            connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let projection = match self.reconcile_project(&Sqlite(&transaction), project) {
+            Ok(Projection::Pending) => {
+                transaction.commit()?;
+                return Ok(Err(synchronization_pending()));
+            }
+            Ok(projection) => projection,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        let changed = projection == Projection::Changed;
+        let result = if changed {
+            let savepoint = transaction.savepoint()?;
+            let result = action(&Sqlite(&savepoint), unix_micros());
+            if result.is_ok() {
+                savepoint.commit()?;
+            } else {
+                savepoint.finish()?;
+            }
+            result
+        } else {
+            action(&Sqlite(&transaction), unix_micros())
+        };
+        if changed || (write && result.is_ok()) {
+            self.commit_changes(transaction, path)?;
+        } else if result.is_ok() {
+            transaction.commit()?;
+        } else {
+            transaction.rollback()?;
+        }
+        Ok(result)
     }
 
     pub(crate) fn mirror_transaction<T>(
@@ -292,6 +342,19 @@ impl Store {
             open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE)?
         };
         self.migrate_project(&mut connection, &path)?;
+        if let Some(archive) = &self.ci_archive
+            && crate::ci_archive::Archive::matches(&request)
+        {
+            return archive.dispatch(
+                self,
+                &mut connection,
+                &path,
+                project,
+                request,
+                credential_expires_at,
+                mechanism,
+            );
+        }
 
         let read_only = request.is_read_only();
         let cursor_metadata_write =
@@ -2124,6 +2187,7 @@ mod scheduler_tests {
             lease_changes,
             watches: WatchHub::default(),
             cold_root: None,
+            ci_archive: None,
         };
         let principal = "a".repeat(64);
         let project = "old-project";
@@ -2895,6 +2959,7 @@ mod scheduler_tests {
             lease_changes,
             watches: WatchHub::default(),
             cold_root: None,
+            ci_archive: None,
         };
         let key = "a".repeat(64);
         let req = Request {
@@ -2913,5 +2978,24 @@ mod scheduler_tests {
             .query_row("SELECT count(*) FROM grants", [], |r| r.get(0))
             .unwrap();
         assert_eq!(grants, 0);
+    }
+}
+
+#[cfg(test)]
+mod native_ci_archive_opt_in_tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    #[test]
+    fn test_archive_requires_a_separate_private_directory() {
+        let parent = tempfile::tempdir().unwrap();
+        let project = parent.path().join("projects");
+        let archive = parent.path().join("logs");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&archive).unwrap();
+        fs::set_permissions(&archive, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(crate::ci_archive::Archive::open(&archive, &project).is_err());
+        fs::set_permissions(&archive, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(crate::ci_archive::Archive::open(&archive, &archive).is_err());
+        assert!(crate::ci_archive::Archive::open(&archive, &project).is_ok());
     }
 }

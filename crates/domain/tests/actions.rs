@@ -617,8 +617,11 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
     assert!(envelope.is_object());
     host.conn
         .execute(
-            "INSERT INTO ticket_ci_receipts(run_id,envelope,archive_name,archive_sha256)
-         VALUES ('first',?1,'fixture.json',?2)",
+            "INSERT INTO ticket_ci_receipts(
+                run_id,envelope,archive_name,archive_sha256,verified_outcome,archive_key_version
+             ) VALUES
+                ('first',?1,'fixture.json',?2,'timeout',1),
+                ('second',?1,'legacy.json',?2,NULL,NULL)",
             [envelope.to_string(), "a".repeat(64)],
         )
         .unwrap();
@@ -626,6 +629,12 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
         host.call("GET", &completed_run, Value::Null, 200)["envelope"],
         *envelope
     );
+    let runs = format!("{route}/{}/runs", request["request_id"].as_str().unwrap());
+    host.call("GET", &format!("{runs}/second"), Value::Null, 404);
+    let page = host.call("GET", &runs, Value::Null, 200);
+    assert_eq!(page["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(page["runs"][0]["run_id"], "first");
+
     assert!(
         host.conn
             .execute("UPDATE ticket_ci_receipts SET archive_name='altered'", [])
@@ -892,5 +901,48 @@ fn ci_latest_request_does_not_depend_on_history_page_size() {
     assert_eq!(
         host.call("GET", &format!("{route}/latest"), Value::Null, 200),
         latest
+    );
+}
+
+#[test]
+fn workflow_pinned_ticket_cannot_use_ordinary_lease_release() {
+    let (mut host, binding) = Host::new();
+    let token: String = host
+        .conn
+        .query_row(
+            "SELECT token FROM task_leases WHERE task_id='task'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    use sha2::{Digest, Sha256};
+    let claim = hex::encode(Sha256::digest(token.as_bytes()));
+    host.conn
+        .execute_batch(
+            "INSERT INTO workflow_packages(digest,workflow_id,version,turtle)
+         VALUES ('release-fixture','urn:fixture:workflow','1','');
+         INSERT INTO task_workflow_pins(task_id,digest,state)
+         VALUES ('task','release-fixture','fixture');",
+        )
+        .unwrap();
+    let response = host.call(
+        "POST",
+        "/tasks/task/release",
+        json!({
+            "token":token, "claim_id":claim, "generation":binding["generation"], "revision":1,
+            "operation_id":"workflow-release",
+        }),
+        409,
+    );
+    assert_eq!(response["error"], "workflow controls lease release");
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT token FROM task_leases WHERE task_id='task'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+        token
     );
 }

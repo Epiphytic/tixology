@@ -8,6 +8,7 @@ use watch_runtime::{Recovery, WatchEvent, connect_watch_until, read_watch};
 pub(crate) mod add;
 mod current;
 pub(crate) mod deferral;
+pub(crate) mod release;
 pub(crate) mod resolution;
 pub(super) use current::AssignmentArgs;
 mod exact_claim;
@@ -671,6 +672,7 @@ pub(crate) fn dispatch(
     };
     match command {
         Command::Resolve(args) => resolution::resolve(&c, args)?,
+        Command::Release(args) => release::run(&c, args)?,
         Command::Defer(args) => deferral::defer(&c, args)?,
         Command::Undefer(args) => deferral::undefer(&c, args)?,
         Command::Resolution { id } => resolution::read(&c, &id)?,

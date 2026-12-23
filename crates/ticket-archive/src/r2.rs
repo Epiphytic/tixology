@@ -1,4 +1,3 @@
-use sha2::{Digest, Sha256};
 use worker::{Bucket, Conditional};
 
 use crate::ci_log::{LogError, LogStore, RunScope};
@@ -86,11 +85,11 @@ pub struct RunLogBucket<'a> {
 
 impl<'a> RunLogBucket<'a> {
     pub fn new(bucket: &'a Bucket, scope: RunScope) -> Result<Self, ArchiveError> {
-        let digest = Sha256::digest(scope.binding()?);
+        let digest = scope.storage_partition()?;
         Ok(Self {
             bucket,
             scope,
-            prefix: format!("ci-logs/v1/{}/", hex::encode(digest)),
+            prefix: format!("ci-logs/v1/{digest}/"),
         })
     }
 

@@ -1,3 +1,4 @@
+mod ci_archive;
 mod federation;
 mod mirror;
 mod relay;
@@ -101,12 +102,26 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let archive_directory = std::env::var_os("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR");
     let x509 = match std::env::var("TIXOLOGY_X509_CONFIG") {
-        Ok(config) => Some(x509::Listener::new(&config).await?),
+        Ok(config) => Some(x509::Listener::new(&config, archive_directory.is_some()).await?),
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
-    let store = Store::with_authority(directory, cold_root.clone())?;
+    let archive = archive_directory
+        .map(|path| {
+            if !address.ip().is_loopback()
+                || scheme != "http"
+                || !matches!(uri.host(), Some("localhost" | "127.0.0.1"))
+            {
+                return Err(std::io::Error::other(
+                    "local CI archive requires a loopback HTTP origin",
+                ));
+            }
+            ci_archive::Archive::open(std::path::Path::new(&path), &directory)
+        })
+        .transpose()?;
+    let store = Store::with_authority(directory, cold_root.clone())?.with_ci_archive(archive);
     mirror::start(store.clone())?;
     let app = Router::new().fallback(handle).with_state(Server {
         store,
@@ -393,6 +408,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         )
         .await;
     }
+    let ci_archive_response = !deployment && ci_archive::Archive::matches(&request);
     match tokio::task::spawn_blocking(move || {
         if deployment {
             server.store.deployment_request(request)
@@ -446,11 +462,18 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
                 }
                 Err(failure) => return domain_error(failure),
             };
-            (
+            let mut response = (
                 StatusCode::from_u16(status).expect("valid domain HTTP status"),
                 Json(body),
             )
-                .into_response()
+                .into_response();
+            if ci_archive_response {
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
+            }
+            response
         }
         Ok(Err(failure)) => internal_error(failure),
         Err(failure) => internal_error(failure),
