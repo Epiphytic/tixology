@@ -51,3 +51,4 @@ workspace-attachments { display: block; margin-block: 1rem; overflow-wrap: anywh
 workspace-attachments fieldset { min-width: 0; }
 workspace-attachments button + button { margin-inline-start: .5rem; }
 workspace-attachments pre { white-space: pre-wrap; }
+workspace-attachments video { max-width: 100%; }
