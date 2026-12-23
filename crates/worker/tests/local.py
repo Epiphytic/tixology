@@ -299,7 +299,7 @@ def check_cold_revocation_releases_lease(port, state, signer):
 
 
 def check_deployment_roles(config, signer):
-    admin, peer, viewer = (f"{key:064x}" for key in (2, 3, 4))
+    admin, peer, viewer, subordinate, working = (f"{key:064x}" for key in (2, 3, 4, 5, 6))
 
     def public(secret):
         return subprocess.check_output(
@@ -317,8 +317,21 @@ def check_deployment_roles(config, signer):
 
             check(port, "POST", f"{root}/roles", 201,
                   grant("primary", "deployment-superuser", admin), signer=signer)
+            check(port, "GET", root, 200,
+                  response_node={"epoch_initialized": False, "epoch": None})
+            check(port, "POST", f"{root}/epochs", 201,
+                  {"id": "working", "recipient": public(working)}, signer=signer)
             check(port, "POST", f"{root}/roles", 201,
                   grant("recovery", "deployment-superuser", peer), signer=signer)
+            check(port, "GET", root, 200,
+                  response_node={"epoch_initialized": True,
+                                 "epoch": {"id": "working", "recipient": public(working), "expires_at": None}})
+            check(port, "POST", f"{root}/roles", 201,
+                  grant("subordinate", "deployment-superuser", subordinate, parent_id="primary"),
+                  signer=signer, secret=admin)
+            route = f"{root}/keys/{public(subordinate)}/revoke"
+            check(port, "POST", route, 403, signer=signer, secret=working)
+            check(port, "POST", route, 200, signer=signer, secret=admin)
             check(port, "POST", f"{root}/roles", 201,
                   grant("viewer", "viewer", viewer, project="red", parent_id="primary"),
                   signer=signer, secret=admin)
@@ -337,12 +350,14 @@ def check_deployment_roles(config, signer):
                     for id in ("primary", "recovery")
                 ]
                 assert sorted(attempt.result()[0] for attempt in attempts) == [200, 409]
+            check(port, "POST", f"{root}/keys/{OPERATOR}/revoke", 200, signer=signer)
+            check(port, "GET", root, 200, response_node={"cold_revoked": True, "epoch": None})
         for database in Path(state).rglob("*.sqlite"):
             with closing(sqlite3.connect(database)) as db:
                 if db.execute("SELECT 1 FROM sqlite_schema WHERE name='deployment_role_audit'").fetchone():
                     assert db.execute(
                         "SELECT action FROM deployment_role_audit ORDER BY rowid"
-                    ).fetchall() == [("bootstrap",), ("recover",), ("enroll",)]
+                    ).fetchall() == [("bootstrap",), ("recover",), ("enroll",), ("enroll",)]
                     return
         raise AssertionError("role audit ledger missing")
 

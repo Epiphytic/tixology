@@ -519,11 +519,10 @@ fn delegate_grant(
 
 // A legacy unrestricted delegate can act across projects, but cannot
 // administer deployment authority. Only named administrators can do both.
-const SUPERUSER: &str = "project IS NULL AND branch IS NULL AND actions IS NULL
-    AND expires_at IS NULL AND delegable = 1 AND EXISTS (
-        SELECT 1 FROM deployment_role_audit a WHERE a.generation = live.generation
-            AND a.grant_id = live.id AND a.role = 'deployment-superuser'
-    )";
+const NAMED_SUPERUSER: &str = "EXISTS (
+    SELECT 1 FROM deployment_role_audit a WHERE a.generation = g.generation
+        AND a.grant_id = g.id AND a.role = 'deployment-superuser'
+)";
 
 fn ensure_superuser(operation: &Operation<'_>, generation: i64) -> Result<(), Failure> {
     let missing = operation.query(
@@ -532,7 +531,7 @@ fn ensure_superuser(operation: &Operation<'_>, generation: i64) -> Result<(), Fa
          SELECT 1 WHERE EXISTS (
              SELECT 1 FROM deployment_role_audit
              WHERE generation = ?1 AND role = 'deployment-superuser'
-         ) AND NOT EXISTS (SELECT 1 FROM live WHERE {SUPERUSER})"
+         ) AND NOT EXISTS (SELECT 1 FROM live g WHERE {NAMED_SUPERUSER})"
         ),
         &[json!(generation), Value::Null, json!(operation.req.now)],
     )?;
@@ -598,7 +597,7 @@ fn enroll_role(operation: &Operation<'_>, generation: i64, cold: &str) -> Result
             && operation
                 .query(
                     &format!(
-                        "{LIVE_DEPLOYMENT} SELECT 1 FROM live WHERE id = ?4 AND ({SUPERUSER})"
+                        "{LIVE_DEPLOYMENT} SELECT 1 FROM live g WHERE g.id = ?4 AND ({NAMED_SUPERUSER})"
                     ),
                     &[
                         json!(generation),
@@ -674,8 +673,8 @@ fn revoke_grant(
          SELECT 1 FROM deployment_grants target
          WHERE target.generation = ?1 AND target.id = ?4
            AND (?5 = ?6 OR EXISTS (
-               SELECT 1 FROM live WHERE recipient = ?5 AND
-                   ((id = target.parent_id AND delegable = 1) OR ({SUPERUSER}))
+               SELECT 1 FROM live g WHERE g.recipient = ?5 AND
+                   ((g.id = target.parent_id AND g.delegable = 1) OR ({NAMED_SUPERUSER}))
            ))"
         ),
         &[
@@ -715,38 +714,40 @@ fn revoke_key(
     let req = operation.req;
     operation.parse_empty()?;
     validate_principal(key)?;
-    if req.principal != cold {
-        let epoch_key = !operation
-            .query(
-                "SELECT id FROM deployment_grants
-             WHERE generation = ?1 AND recipient = ?2 AND parent_id IS NULL LIMIT 1",
-                &[json!(generation), json!(key)],
-            )?
-            .is_empty();
-        if key == cold
-            || epoch_key
+    if req.principal != cold
+        && (key == cold
             || operation
                 .query(
                     &format!(
                         "{LIVE_DEPLOYMENT}
-                     SELECT 1 FROM live WHERE recipient = ?4 AND
-                       (parent_id IS NULL OR ({SUPERUSER})) LIMIT 1"
+             SELECT 1 FROM live g WHERE g.recipient = ?4 AND (
+                 {NAMED_SUPERUSER}
+                 OR (g.parent_id IS NULL AND NOT EXISTS (
+                     SELECT 1 FROM live g WHERE g.recipient = ?5 AND ({NAMED_SUPERUSER})
+                 ))
+             ) AND NOT EXISTS (
+                 SELECT 1 FROM deployment_grants g WHERE g.generation = ?1
+                   AND g.recipient = ?5 AND g.parent_id IS NULL AND NOT ({NAMED_SUPERUSER})
+             ) LIMIT 1"
                     ),
                     &[
                         json!(generation),
                         Value::Null,
                         json!(req.now),
                         json!(req.principal),
+                        json!(key),
                     ],
                 )?
-                .is_empty()
-        {
-            return Err(Failure::forbidden());
-        }
+                .is_empty())
+    {
+        return Err(Failure::forbidden());
     }
     if !revoked(operation.db, key)? {
         revoke(operation.db, generation, cold, key, req.now)?;
-        ensure_superuser(operation, generation)?;
+        // The configured cold root can intentionally shut down its whole generation.
+        if key != cold {
+            ensure_superuser(operation, generation)?;
+        }
     }
     Ok(json!({"principal": key, "revoked": true}))
 }
@@ -761,21 +762,30 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
     let cold_revoked = revoked(db, cold)?;
     let operation = Operation::new(db, req, "", 0);
     if req.method == "GET" && matches!(req.route.as_str(), "" | "/") {
-        let epoch_initialized = !operation.query(
-            "SELECT id FROM deployment_grants WHERE generation = ?1 AND parent_id IS NULL LIMIT 1",
-            &[json!(generation)],
-        )?.is_empty();
+        let epoch_initialized = !operation
+            .query(
+                &format!(
+                    "SELECT 1 FROM deployment_grants g WHERE g.generation = ?1
+                        AND g.parent_id IS NULL AND NOT ({NAMED_SUPERUSER}) LIMIT 1"
+                ),
+                &[json!(generation)],
+            )?
+            .is_empty();
         let epoch = if cold_revoked {
             Value::Null
         } else {
             operation
                 .query(
                     &format!(
-                        "{LIVE_DEPLOYMENT}
-                 SELECT id, recipient, expires_at FROM live WHERE parent_id IS NULL
-                 ORDER BY sequence DESC LIMIT 1"
+                        "SELECT g.id, g.recipient, g.expires_at FROM deployment_grants g
+                 WHERE g.generation = ?1 AND g.parent_id IS NULL AND NOT ({NAMED_SUPERUSER})
+                   AND g.recipient NOT IN (SELECT principal FROM deployment_revocations)
+                   AND NOT EXISTS (SELECT 1 FROM deployment_grant_revocations r
+                                   WHERE r.generation = g.generation AND r.grant_id = g.id)
+                   AND (g.expires_at IS NULL OR g.expires_at > ?2)
+                 ORDER BY g.sequence DESC LIMIT 1"
                     ),
-                    &[json!(generation), Value::Null, json!(req.now)],
+                    &[json!(generation), json!(req.now)],
                 )?
                 .pop()
                 .unwrap_or(Value::Null)

@@ -942,3 +942,136 @@ fn deployment_roles_follow_scope_and_keep_a_recoverable_superuser() {
         .unwrap();
     assert_eq!(action, "recover");
 }
+
+#[test]
+fn deployment_status_keeps_named_superusers_out_of_working_epochs() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let mut status = deployment_req(OP, "/", Value::Null, 100);
+    status.method = "GET".into();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/roles",
+            json!({"id":"primary","role":"deployment-superuser","recipient": ROOT}),
+            101,
+        ),
+        201,
+    );
+    let body = command(&mut ledger, OP, &status, 200);
+    assert_eq!(body["epoch_initialized"], false);
+    assert!(body["epoch"].is_null());
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/epochs",
+            json!({"id":"working","recipient": CHILD}),
+            102,
+        ),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/roles",
+            json!({"id":"recovery","role":"deployment-superuser","recipient": GRANDCHILD}),
+            103,
+        ),
+        201,
+    );
+    let body = command(&mut ledger, OP, &status, 200);
+    assert_eq!(body["epoch_initialized"], true);
+    assert_eq!(body["epoch"]["id"], "working");
+}
+
+#[test]
+fn cold_root_retains_its_kill_switch_after_superuser_bootstrap() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/roles",
+            json!({"id":"primary","role":"deployment-superuser","recipient": ROOT}),
+            101,
+        ),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, &format!("/keys/{OP}/revoke"), json!({}), 102),
+        200,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/roles",
+            json!({"id":"peer","role":"deployment-superuser","recipient": CHILD,"parent_id":"primary"}),
+            103,
+        ),
+        403,
+    );
+}
+
+#[test]
+fn legacy_working_epoch_cannot_revoke_a_parented_superuser_key() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/roles",
+            json!({"id":"primary","role":"deployment-superuser","recipient": ROOT}),
+            101,
+        ),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/roles",
+            json!({"id":"peer","role":"deployment-superuser","recipient": CHILD,"parent_id":"primary"}),
+            102,
+        ),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/epochs",
+            json!({"id":"working","recipient": GRANDCHILD}),
+            103,
+        ),
+        201,
+    );
+    let route = format!("/keys/{CHILD}/revoke");
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(GRANDCHILD, &route, json!({}), 104),
+        403,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(ROOT, &route, json!({}), 105),
+        200,
+    );
+}
