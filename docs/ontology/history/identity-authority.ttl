@@ -914,7 +914,9 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
 tx:history tx:includes tx:humanHomeProjectChange .
 
 tx:humanHomeProjectChange a tx:PullRequest ;
-    tx:number 706 ; tx:state "open" ;
+    tx:number 706 ; tx:state "merged" ;
+    tx:mergeCommit commit:5d5d68d7b2dfa4eba0d5857910fc3b722f68d761 ;
+    tx:mergedAt "2026-12-23T06:24:39Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/706> ;
     rdfs:label "feat(iam): open a private home project for each enrolled human" ;
     tx:workItem "HAC-01" ;
