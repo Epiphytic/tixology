@@ -142,7 +142,7 @@ Signed evidence remained protected through a deadline and restart in
 | SQLite | 366.133 s | 1,572,528 KiB | 34,951,631 bytes |
 | Local workerd | 372.369 s | 2,832,576 KiB | 82,718,505 bytes |
 
-The combined run used the supervisor at `5df08f6b`. Separate fault-injection
+The combined run used the supervisor at `326f1d0d`. Separate fault-injection
 tests covered subsequent changes to cleanup when process inspection fails.
 Reproduce them from the repository root with
 `(cd qa && python3 -B -m unittest test_hac17_qualification)`.
