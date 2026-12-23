@@ -143,7 +143,9 @@ impl Project {
                 {
                     return error_response("authentication event expired", 401);
                 }
-                let origin = if tixology_domain::iam_requests::is_route(&input.route) {
+                let origin = if tixology_domain::iam_requests::is_route(&input.route)
+                    || tixology_domain::is_human_run_route(&input.route)
+                {
                     Some(
                         input
                             .project_url
@@ -224,14 +226,18 @@ impl Project {
                 result.map(|snapshot| Response::from_json(&snapshot))
             } else if let Some((command, origin, source)) = &command {
                 let result = if let Some(origin) = origin {
-                    deployment_version(&db, &root, command.now).and_then(|_| {
-                        tixology_domain::iam_requests::dispatch_from(
-                            &db,
-                            command,
-                            origin,
-                            source.map(tixology_domain::iam_requests::Source::Network),
-                        )
-                    })
+                    if tixology_domain::is_human_run_route(&command.route) {
+                        tixology_domain::dispatch_human_run(&db, &root, command, origin)
+                    } else {
+                        deployment_version(&db, &root, command.now).and_then(|_| {
+                            tixology_domain::iam_requests::dispatch_from(
+                                &db,
+                                command,
+                                origin,
+                                source.map(tixology_domain::iam_requests::Source::Network),
+                            )
+                        })
+                    }
                 } else {
                     dispatch_deployment(&db, command, &root)
                 };

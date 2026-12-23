@@ -1876,7 +1876,9 @@ tx:workspaceMediaChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceTranscriptionChange .
 
 tx:workspaceTranscriptionChange a tx:PullRequest ;
-    tx:number 713 ; tx:state "open" ;
+    tx:number 713 ; tx:state "merged" ;
+    tx:mergeCommit commit:3ab8b5e40bb091eb7bb2a0103e4fce6623bffda0 ;
+    tx:mergedAt "2026-12-23T07:33:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/713> ;
     rdfs:label "feat(archive): transcribe consented media with a local adapter" ;
     tx:workItem "HAC-18" ;

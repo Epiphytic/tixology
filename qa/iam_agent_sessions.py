@@ -51,7 +51,7 @@ def watch_creation(origin, listener, signer, project, node_path):
             assert json.loads(stream.read(length))["path"] == node_path
 
 
-def exercise(browser, origin, listener, signer, profile=False):
+def exercise(browser, origin, listener, signer, profile=False, run_fixture=None):
     with browser.new_context() as context:
         page = context.new_page()
         human = principal(signer, origin, 2)
@@ -99,8 +99,11 @@ def exercise(browser, origin, listener, signer, profile=False):
                 data["mode"] = mode
             return data
 
-        def open_session(actor, projects, mode=None):
-            review = send("POST", SESSION + "/review", manifest(actor, projects, mode))
+        def open_session(actor, projects, mode=None, lifetime=None):
+            request = manifest(actor, projects, mode)
+            if lifetime:
+                request["expires_at"] = int(time()) + lifetime
+            review = send("POST", SESSION + "/review", request)
             proof = signature(signer, origin, "POST", SESSION + "/proof", review["manifest"].encode(), actor)
             control = {"review": review["review"], "worker_proof": proof}
             opened = send("POST", SESSION + "/open", control)
@@ -181,6 +184,8 @@ def exercise(browser, origin, listener, signer, profile=False):
         send("POST", SESSION + "/open", {"review": altered["review"], "worker_proof": wrong}, status=403)
 
         write = open_session(22, {"work": ["/task/allowed/"], "second": ["/task/allowed/"]}, "read-write")
+        if run_fixture:
+            run_fixture(send, write, origin, signer, open_session)
         lane = f"/projects/work/agent-session/{write}"
         second = lane.replace("/work/", "/second/")
         one = {"path": "/task/allowed/new/", "title": "outside"}

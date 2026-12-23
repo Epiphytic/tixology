@@ -1017,7 +1017,9 @@ tx:liveAgentIssuerChange a tx:PullRequest ;
 tx:history tx:includes tx:boundedAgentSessionsChange .
 
 tx:boundedAgentSessionsChange a tx:PullRequest ;
-    tx:number 712 ; tx:state "open" ;
+    tx:number 712 ; tx:state "merged" ;
+    tx:mergeCommit commit:58ccf76f080b01718bd530b713c2df83e1789732 ;
+    tx:mergedAt "2026-12-23T07:24:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/712> ;
     rdfs:label "feat(iam): delegate bounded human agent sessions" ;
     tx:workItem "HAC-03" ;
@@ -1037,3 +1039,25 @@ tx:boundedAgentSessionsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/qa/iam_agent_sessions.py>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/docs/agent-sessions.md> .
+
+tx:history tx:includes tx:humanCodingRunsChange .
+
+tx:humanCodingRunsChange a tx:PullRequest ;
+    tx:number 714 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/714> ;
+    rdfs:label "feat(agent): authorize and launch bounded human coding runs" ;
+    tx:workItem "HAC-04" ;
+    tx:follows tx:boundedAgentSessionsChange ;
+    tx:affects tx:boundedAgentSessions, tx:humanCodingRuns, tx:repositoryOntologies ;
+    rdfs:comment "Use live session checks for run control. Keep local execution behind a private Unix socket and hold uncertain dispatches to prevent a retry from launching the same work twice. A killed supervisor can leave an adapter running. Check process group identity and birth information before reclaiming the workspace. Persist boot identity before spawn so recovery can establish exit after a reboot even if launch was interrupted before process registration. Keep listener keys outside the runtime trees that adapters can read. Keep prompts and output off the deployment ledger. Record the merges of PRs 712 and 713." ;
+    tx:verification "At f57cd495 the signed fixture raced 16 reservations and measured 30 guard checks in 0.221 seconds on SQLite and 0.304 seconds on local workerd. It covered wrong worker and project denial, duplicate dispatch, idle renewal, stale epochs and retirement. With a deterministic adapter in the macOS sandbox, a lost result response recovered the existing output and a lost dispatch response did not launch a second attempt. Escaped output with 16,000 backslashes round-tripped. After a forced supervisor exit the workspace remained until the adapter stopped and the run settled as cancelled with an uncertain outcome. At 56e051ef the focused listener_keys_stay_outside_adapter_runtime_paths test passed. At 09f522e8 reboot_reconciles_intent_without_a_process_identity passed with simulated prior boot, current boot, mismatched user and namespace kind, malformed boot ID and legacy intent cases." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/714>,
+        <https://github.com/Epiphytic/tixology/blob/09f522e8f3a5fbe94164215ad25d626ee4a10961/crates/agent-transport/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/09f522e8f3a5fbe94164215ad25d626ee4a10961/crates/cli/src/human_listener/engine.rs>,
+        <https://github.com/Epiphytic/tixology/blob/56e051ef2cb76f9586c7898f1928c9c292b82b37/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f57cd49541681ee60c5d6a525ce978608c9373b4/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f57cd49541681ee60c5d6a525ce978608c9373b4/qa/iam_human_runs.py>,
+        <https://github.com/Epiphytic/tixology/blob/aad67cb4b86282bd25cbc1f9576498d51f48fcb3/docs/human-listener.md>,
+        <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/qa/iam_human_runs.py> .

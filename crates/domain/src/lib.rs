@@ -15,6 +15,10 @@ pub use dashboard_invitations::{
 };
 mod context;
 mod deployment;
+pub use deployment::iam_human_runs::{
+    HumanRunRef, HumanRunState, VerifiedHumanRun, dispatch_human_run, is_human_run_route,
+    require_human_run,
+};
 pub use deployment::iam_sessions::{
     AgentSessionAccess, agent_session_route, authorize_agent_session,
     dispatch_agent_session_project,
