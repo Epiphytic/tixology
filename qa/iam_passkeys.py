@@ -100,7 +100,15 @@ def exercise(browser, origin, signer):
 
         session = origin + "/v1/passkeys/session"
         assert not api.get(session).ok
+        selector = page.locator("#remembered-accounts")
+        assert selector.locator("option").count() == 1
         page.locator("#account").fill(OPERATOR)
+        page.locator("#remember-account").click()
+        page.reload()
+        assert selector.input_value() == ""
+        assert page.locator("#account").input_value() == ""
+        selector.select_option(OPERATOR)
+        assert page.locator("#account").input_value() == OPERATOR
         with page.expect_response(origin + "/v1/passkeys/login/finish") as response:
             page.locator("#login").click()
         assert response.value.ok
@@ -119,6 +127,9 @@ def exercise(browser, origin, signer):
             page.locator("#logout").click()
         assert logout.value.ok
         assert not api.get(session).ok
+        page.locator("#forget-account").click()
+        page.reload()
+        assert selector.locator("option").count() == 1
         context.add_cookies([cookie])
         assert not api.get(session).ok
     finally:
