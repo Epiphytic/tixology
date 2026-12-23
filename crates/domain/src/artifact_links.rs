@@ -982,3 +982,75 @@ fn reverse_page(
         body: json!({"links":links,"after":after}),
     })
 }
+
+#[cfg(test)]
+mod coordination_tests {
+    use super::*;
+    use std::{
+        future::ready,
+        task::{Context, Poll, Waker},
+    };
+
+    fn complete<T>(future: impl Future<Output = T>) -> T {
+        let mut future = std::pin::pin!(future);
+        let Poll::Ready(result) = future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        else {
+            panic!("the simulated project dispatcher never suspends");
+        };
+        result
+    }
+
+    #[test]
+    fn detach_returns_destination_receipt_after_lost_source_response() {
+        let artifact = "1".repeat(32);
+        let req = Request {
+            method: "DELETE".into(),
+            route: "/nodes/ticket/artifact-links/link".into(),
+            body: vec![],
+            principal: "caller".into(),
+            event_id: "fixture".into(),
+            valid_until: 100,
+            now: 50,
+            operator: "operator".into(),
+        };
+        let mut attempts = 0;
+        let mut acked = false;
+        for turn in 0..2 {
+            let reply = complete(coordinate(&req, "destination", |step| {
+                let reply = if step.route == "/_artifact-links/node/ticket/link" {
+                    assert_eq!(step.method, "DELETE");
+                    assert_eq!(step.project, "destination");
+                    json!({"id":"link","detached":1,
+                           "_release":{"source_project":"source","artifact":artifact}})
+                } else if step.route == "/_artifact-links/hold/released" {
+                    assert_eq!(step.project, "source");
+                    attempts += 1;
+                    if turn == 0 {
+                        return ready(Err(Failure::new(503, "lost source response")));
+                    }
+                    Value::Null
+                } else if step.route.starts_with("/_artifact-links/outbox/") {
+                    assert_eq!(step.project, "destination");
+                    if step.method == "PUT" {
+                        acked = true;
+                        Value::Null
+                    } else {
+                        json!({"source_project":"source","artifact":artifact,"state":"released"})
+                    }
+                } else {
+                    panic!("detach must not look up source metadata");
+                };
+                ready(Ok(Reply {
+                    status: 200,
+                    body: reply,
+                }))
+            }))
+            .unwrap();
+            assert_eq!(reply.body, json!({"id":"link","detached":1}));
+            assert_eq!(acked, turn == 1);
+        }
+        assert_eq!(attempts, 2);
+    }
+}
