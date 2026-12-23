@@ -32,6 +32,7 @@ class QueueGuidance(unittest.TestCase):
         guide = " ".join(QUEUE_FILES[1].read_text().split())
         for phrase in (
             '--task', 'depends_on', '.stages.build.ready', 'HTTP 409',
+            '{visibility, truncated, blockers:', 'hidden blockers',
             'unleased', 'before claim', 'after member review', '--expected-revision',
         ):
             self.assertIn(phrase, guide)

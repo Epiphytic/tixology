@@ -158,10 +158,11 @@ blocking task prerequisites with a bounded read:
 
 ```sh
 tix graph dependencies --task demo-17 --depth 1 --limit 25 --json |
-  jq '{blockers: [.rows[] | select(.kind == "depends_on" and .blocking)], next_cursor}'
+  jq '{visibility, truncated, blockers: [.rows[] | select(.kind == "depends_on" and .blocking)], next_cursor}'
 ```
 
-Continue with the same filters and `--cursor` only if needed. Use
+With `scoped` visibility, hidden blockers may exist even if the list is empty.
+If truncated, continue with the same filters and `--cursor`. Use
 `tix phase status PHASE --json | jq '.stages.build.ready'` for the phase
 build count. If visibility is incomplete, report the gap. Use the
 dispatch queue to select a specific eligible tix.
