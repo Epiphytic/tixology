@@ -179,11 +179,19 @@ def exercise_issuer_authority(listener, signer):
     expires = int(time()) + 4
     send("POST", "/epochs", 3, {"id": "expiring", "recipient": key(6), "expires_at": expires}, 201)
     grant("expiring", 7, 6, "discover", "converse")
+    send("POST", "/agents", 6, {"id": "expiring-owner", "name": "Expiring owner"}, 201)
+    send("GET", "/agents/expiring-owner/converse", 6)
     send("GET", agent + "/converse", 7)
     sleep(max(0, expires - time() + 0.1))
+    send("GET", "/agents/expiring-owner/converse", 6, expect=404)
+    assert send("GET", "/agents", 6)["agents"] == []
     send("GET", agent + "/converse", 7, expect=404)
     assert send("GET", "/agents", 7)["agents"] == []
     send("GET", agent + "/converse", 5)
+
+    send("POST", "/grants/independent/revoke", 3, {})
+    send("GET", agent + "/converse", 5, expect=404)
+    send("GET", agent + "/converse", 2)
 
 
 def exercise_cli(listener, cli, signer):
