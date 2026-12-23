@@ -1017,7 +1017,9 @@ tx:liveAgentIssuerChange a tx:PullRequest ;
 tx:history tx:includes tx:scopedAgentConversationsChange .
 
 tx:scopedAgentConversationsChange a tx:PullRequest ;
-    tx:number 715 ; tx:state "open" ;
+    tx:number 715 ; tx:state "merged" ;
+    tx:mergeCommit commit:43f7649ac7d72d7da3231b97fc654c573cc5c0c5 ;
+    tx:mergedAt "2026-12-23T08:13:16Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/715> ;
     rdfs:label "feat(agent): persist scoped conversations and execute approved project actions" ;
     tx:workItem "HAC-05" ;
@@ -1083,3 +1085,22 @@ tx:humanCodingRunsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/crates/domain/src/iam_human_runs.rs>,
         <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/crates/cli/src/human_listener.rs>,
         <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/qa/iam_human_runs.py> .
+
+tx:history tx:includes tx:simulatedCodingPlacementChange .
+
+tx:simulatedCodingPlacementChange a tx:Change ;
+    rdfs:label "Exercise cold and warm coding turns in the offline simulator" ;
+    tx:workItem "HAC-07" ;
+    tx:follows tx:scopedAgentConversationsChange ;
+    tx:affects tx:boundedAgentSessions, tx:humanCodingRuns, tx:scopedAgentConversations, tx:managedCapacityProviders, tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:repositoryOntologies ;
+    rdfs:comment "Keep local execution as the default and require explicit simulator placement. Separate the signed human run from the capacity lease. Pin the deployment, project, adapter digest and simulator image. Bind warm use to the exact borrower so recovery can drain the loan without replacing the owner. Keep custody during uncertain creation and retirement. Record the merge of PR 715." ;
+    tx:verification "The signed qa/iam_agent_sessions.py --conversation-cli --profile fixture passed on SQLite and local workerd. One cold prompt including lost create reply recovery took 558 ms and 464 ms respectively. One warm prompt took 462 ms and 437 ms. The fixture checked unavailable warm capacity, delayed creation, isolated homes, local execution after simulator faults and interrupted warm cleanup after thread deletion. Provider, cloud simulator and CLI listener tests passed, including interrupted retirement at Ready, Draining and Absent. The profile_32_signed_simulator_lifecycles test took 7.91 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/cli/src/human_listener/placement/simulated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-cloud/src/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-cloud/src/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-provider/src/operations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-cloud/tests/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/docs/agent-sessions.md> .
