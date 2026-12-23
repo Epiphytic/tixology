@@ -22,7 +22,7 @@ from signing import OPERATOR, authorize, build_signer
 
 
 @contextmanager
-def local_origin(launch, root, *, with_listener=False):
+def local_origin(launch, root, *, with_listener=False, drop_reply=None, fail_request=None):
     # Keep the advertised origin fixed across startup and all browser requests.
     class Bridge(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -31,10 +31,16 @@ def local_origin(launch, root, *, with_listener=False):
         def do_GET(self):
             assert self.headers["Host"] == origin.removeprefix("http://")
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if fail_request and fail_request(self.path):
+                self.send_error(503)
+                return
             with closing(HTTPConnection(target.hostname, target.port, timeout=10)) as conn:
                 conn.request(self.command, self.path, body, dict(self.headers))
                 reply = conn.getresponse()
                 data = reply.read()
+                if drop_reply and drop_reply(self.path, reply.status):
+                    self.close_connection = True
+                    return
                 self.send_response(reply.status)
                 for name, value in reply.getheaders():
                     if name.lower() not in {"connection", "transfer-encoding", "content-length"}:

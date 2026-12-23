@@ -281,6 +281,9 @@ fn reserve(
         if record["session"] != input.session
             || record["worker"] != access.worker
             || record["listener"] != input.listener
+            || record["writable"] != i64::from(input.write)
+            || record["scopes"]
+                != serde_json::to_string(&access.scopes).map_err(|_| Failure::internal())?
         {
             return Err(stale());
         }
@@ -420,12 +423,28 @@ pub fn dispatch_human_run(
     let exact_epoch = current.binding.epoch == input.binding.epoch;
     let key = json!(input.binding.run);
     if req.route == "/agent-runs/retire"
-        && current.state == HumanRunState::Held
-        && (exact_epoch || current.binding.epoch == input.binding.epoch.saturating_add(1))
+        && matches!(
+            current.state,
+            HumanRunState::Finished | HumanRunState::Cancelled
+        )
+        && input.binding.epoch >= 1
+        && input.binding.epoch <= current.binding.epoch
+    {
+        return reply(db, &input.binding.run);
+    }
+    if req.route == "/agent-runs/retire"
+        && matches!(
+            current.state,
+            HumanRunState::Queued | HumanRunState::Running | HumanRunState::Held
+        )
+        && (exact_epoch
+            || (current.state == HumanRunState::Held
+                && current.binding.epoch == input.binding.epoch.saturating_add(1)))
     {
         // The worker controller has finished cleaning its sandbox. This path
         // grants no project effects and remains usable after login revocation.
         op.consume_event()?;
+        mark_uncertain(db, &key, &json!(input.request), &req.event_id)?;
         query(
             db,
             "UPDATE deployment_human_agent_runs SET state='cancelled',epoch=epoch+1 WHERE run=?1",

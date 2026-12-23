@@ -261,8 +261,11 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 data["mode"] = mode
             return data
 
-        def open_session(actor, projects, mode=None):
-            review = send("POST", SESSION + "/review", manifest(actor, projects, mode))
+        def open_session(actor, projects, mode=None, lifetime=None):
+            request = manifest(actor, projects, mode)
+            if lifetime:
+                request["expires_at"] = int(time()) + lifetime
+            review = send("POST", SESSION + "/review", request)
             proof = signature(signer, origin, "POST", SESSION + "/proof", review["manifest"].encode(), actor)
             control = {"review": review["review"], "worker_proof": proof}
             opened = send("POST", SESSION + "/open", control)
@@ -344,7 +347,7 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
 
         write = open_session(22, {"work": ["/task/allowed/"], "second": ["/task/allowed/"]}, "read-write")
         if run_fixture:
-            run_fixture(send, write, origin, signer)
+            run_fixture(send, write, origin, signer, open_session)
         if os.environ.get("TIX_CONVERSATIONS"):
             run_thread = conversation + "/run-thread"
             send("POST", conversation + "/open", {

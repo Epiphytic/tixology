@@ -493,3 +493,15 @@ tx:boundedAgentSessions a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py> .
+
+tx:boundedAgentSessions tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_human_runs.py> .
+
+tx:humanCodingRuns a tx:Capability ;
+    rdfs:label "Authorize local coding runs under a human session" ;
+    tx:partOf tx:boundedAgentSessions ;
+    rdfs:comment "Allow one active run per generation, human, agent and project. Bind signed control requests to the worker, session, listener and request. Dispatch only queued work. The local listener checks authority before launch, during execution and before returning successful output. Renew the 90-second idle window only within live session authority. Recovery holds an uncertain dispatch and advances its epoch. Reject stale guards and results. Retirement marks the held run cancelled." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/engine.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_human_runs.py> .

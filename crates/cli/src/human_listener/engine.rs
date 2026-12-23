@@ -6,8 +6,8 @@ struct Child(std::process::Child);
 
 impl Drop for Child {
     fn drop(&mut self) {
-        // Kill descendants of the adapter as well as the adapter itself.
-        unsafe { libc::kill(-(self.0.id() as libc::pid_t), libc::SIGKILL) };
+        // macOS forbids forks, and Linux terminates the isolated PID namespace.
+        let _ = self.0.kill();
         let _ = self.0.wait();
     }
 }
@@ -16,7 +16,7 @@ struct Supervisor(std::process::Child);
 
 impl Drop for Supervisor {
     fn drop(&mut self) {
-        // The supervisor kills its own process group when the control pipe closes,
+        // The supervisor stops its adapter when the control pipe closes,
         // including when this listener crashes and cannot execute Drop.
         drop(self.0.stdin.take());
         let _ = self.0.wait();
@@ -54,17 +54,30 @@ pub(super) fn execute(
         command.arg("--write");
     }
     if local.draining.load(Ordering::Acquire) || !authorized() {
+        write_private(&path.join("supervisor-stopped"), b"not started")?;
         fs::remove_file(source)?;
         fs::remove_file(receipt)?;
         return Err(why("launch authority ended"));
     }
-    let mut child = Supervisor(command.spawn()?);
+    write_private(&path.join("supervisor-intent"), b"supervisor launch")?;
+    let mut child = Supervisor(match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            write_private(&path.join("supervisor-stopped"), b"not started")?;
+            return Err(error.into());
+        }
+    });
     let deadline = Instant::now() + TURN_LIMIT + Duration::from_secs(1);
     let mut recheck = Instant::now() + Duration::from_millis(400);
     let result = loop {
         if let Some(exit) = child.0.try_wait()? {
             if exit.success() && authorized() {
-                break Ok(String::from_utf8(read_private(&receipt)?)?);
+                break read_private(&receipt).and_then(|bytes| {
+                    if bytes.len() as u64 > MAX_INPUT {
+                        return Err(why("coding adapter output exceeds the limit"));
+                    }
+                    String::from_utf8(bytes).map_err(Into::into)
+                });
             }
             break Err(why("isolated operation did not complete"));
         }
@@ -80,6 +93,12 @@ pub(super) fn execute(
         thread::sleep(Duration::from_millis(25));
     };
     drop(child);
+    if !path.join("spawn-intent").exists() && !path.join("supervisor-stopped").exists() {
+        write_private(&path.join("supervisor-stopped"), b"not started")?;
+    }
+    if !verified_stopped(path)? {
+        return Err(why("sandbox exit could not be verified"));
+    }
     fs::remove_file(source)?;
     fs::remove_file(receipt)?;
     result
@@ -112,7 +131,19 @@ pub(super) fn supervise(engine: &Path, directory: &Path, writable: bool) -> crat
         let _ = std::io::stdin().read(&mut [0; 1]);
         let _ = done.send(());
     });
-    let mut child = Child(process.spawn()?);
+    write_private(&directory.join("spawn-intent"), b"adapter launch")?;
+    let mut child = Child(match process.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            write_private(&directory.join("supervisor-stopped"), b"not started")?;
+            return Err(error.into());
+        }
+    });
+    let identity = tixology_agent_transport::ProcessIdentity::capture_child(&child.0)?;
+    write_private(
+        &directory.join("sandbox-process.json"),
+        &serde_json::to_vec(&identity)?,
+    )?;
     let deadline = Instant::now() + TURN_LIMIT;
     let result = loop {
         if let Some(exit) = child.0.try_wait()? {
@@ -128,8 +159,24 @@ pub(super) fn supervise(engine: &Path, directory: &Path, writable: bool) -> crat
         thread::sleep(Duration::from_millis(25));
     };
     drop(child);
+    if !identity.verify_stopped()? {
+        return Err(why("sandbox exit could not be verified"));
+    }
     write_private(&directory.join("supervisor-stopped"), b"stopped")?;
     result
+}
+
+pub(super) fn verified_stopped(path: &Path) -> crate::Result<bool> {
+    if path.join("supervisor-stopped").exists() {
+        return Ok(true);
+    }
+    let identity = path.join("sandbox-process.json");
+    if identity.exists() {
+        let process: tixology_agent_transport::ProcessIdentity =
+            serde_json::from_slice(&read_private(&identity)?)?;
+        return Ok(process.verify_stopped_after_restart()?);
+    }
+    Ok(false)
 }
 
 #[cfg(target_os = "macos")]
@@ -149,18 +196,18 @@ fn sandbox(engine: &Path, workspace: &Path, home: &Path, writable: bool) -> crat
         String::new()
     };
     let profile = format!(
-        "(version 1)(deny default)
-         (allow process-fork)
-         (allow process-exec (literal {engine_path}) (subpath \"/usr/bin\") (subpath \"/bin\"))
+        r#"(version 1)(deny default)
+         (deny process-fork)
+         (allow process-exec (literal {engine_path}) (subpath "/usr/bin") (subpath "/bin"))
          (allow sysctl-read)
          (allow file-read-metadata)
-         (allow file-read* (literal {engine_path}) (literal \"/dev/null\")
-           (subpath \"/usr/lib\") (subpath \"/usr/bin\") (subpath \"/bin\")
-           (subpath \"/System/Library\") (subpath \"/private/var/db/dyld\")
+         (allow file-read* (literal "/") (literal {engine_path}) (literal "/dev/null")
+           (subpath "/usr/lib") (subpath "/usr/bin") (subpath "/bin")
+           (subpath "/System/Library") (subpath "/private/var/db/dyld")
            (subpath {workspace_path}) (subpath {home_path}))
-         (allow file-write* (subpath {home_path}))
+         (allow file-write* (literal "/dev/null") (subpath {home_path}))
          {write_workspace}
-         (deny network*)"
+         (deny network*)"#
     );
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command
