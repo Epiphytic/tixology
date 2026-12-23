@@ -20,7 +20,9 @@ fn npub(secret: &str) -> String {
     let key = public_key(secret).unwrap();
     let bytes: Vec<_> = key
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|part| u8::from_str_radix(std::str::from_utf8(part).unwrap(), 16).unwrap())
         .collect();
     bech32::encode::<Bech32>(Hrp::parse("npub").unwrap(), &bytes).unwrap()
