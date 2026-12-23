@@ -40,11 +40,6 @@ def exercise_signed_chat(browser, origin, cli, fixture_root, profile):
             }, 3, 201)
         register_passkey(page, context, signer, origin, human)
         install_browser_signer(page, signer, origin, human, 2, "/")
-        assert page.goto(origin + deployment + "/request").ok
-        page.locator("#account").fill(human)
-        page.get_by_role("button", name="Sign in with a passkey").click()
-        expect(page.locator("#session")).to_contain_text(human)
-        page.get_by_role("button", name="Connect browser signer").click()
         adapter = fixture_root / "chat-adapter"
         adapter.write_text("""#!/bin/sh
 IFS= read -r input || test -n "$input" || exit 1
@@ -79,6 +74,10 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     expect(page.get_by_role("textbox", name="Listener code")).to_have_value(
                         re.compile(r"^[0-9a-f]{32}$"))
                 assert "#listener" not in page.url
+                if scope == "personal":
+                    page.locator("#account").fill(human)
+                    page.get_by_role("button", name="Sign in with a passkey").click()
+                    expect(page.locator("#session")).to_contain_text(human)
                 page.get_by_role("button", name="Connect browser signer").click()
                 page.get_by_role("button", name="Confirm matching code").press("Enter")
                 expect(page.locator("#chat-agent")).to_have_value("assistant")

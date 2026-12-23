@@ -430,6 +430,14 @@
     }
   });
   window.addEventListener("tix-chat-reset", () => clear());
+  window.addEventListener("tix-chat-account-input", () => {
+    if (state || connected || sessionAccount) clear();
+  });
+  byId("chat-access").querySelector("a").addEventListener("click", event => {
+    event.preventDefault();
+    select("create");
+    byId("request-form").querySelector("input, select").focus();
+  });
   window.addEventListener("tix-chat-signer", () => {
     if (state || !connected || connected !== sessionAccount) return;
     try {
