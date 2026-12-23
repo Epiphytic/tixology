@@ -3,8 +3,9 @@
 PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B qa/iam_passkeys.py
 """
 import argparse
+from functools import partial
 from hashlib import sha256
-from base64 import urlsafe_b64decode
+from base64 import b64decode, urlsafe_b64decode
 from contextlib import closing, contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -98,6 +99,15 @@ def exercise(browser, origin, signer):
             assert 400 <= register(body).status < 500
             page.reload()
 
+        inventory_path = "/v1/passkeys/inventory"
+        inventory_request = json.dumps({"account": OPERATOR}).encode()
+        assert register(inventory_request, actor=2, path=inventory_path).status == 403
+        inventory = register(inventory_request, path=inventory_path)
+        assert inventory.ok
+        credentials = inventory.json()["credentials"]
+        assert {urlsafe_b64decode(row["credential_id"] + "==") for row in credentials} == ids
+        assert all(row["active"] and not row["backup_eligible"] for row in credentials)
+
         session = origin + "/v1/passkeys/session"
         assert not api.get(session).ok
         selector = page.locator("#remembered-accounts")
@@ -144,7 +154,32 @@ def exercise(browser, origin, signer):
         removal = json.dumps({"account": OPERATOR, "credential_id": used}).encode()
         assert register(removal, actor=2, path=revoke).status in (403, 404)
         assert api.get(session).ok
-        assert register(removal, path=revoke).ok
+        alternate_context = browser.new_context()
+        try:
+            alternate_page = alternate_context.new_page()
+            alternate_page.set_default_timeout(10000)
+            alternate_cdp = alternate_context.new_cdp_session(alternate_page)
+            alternate_cdp.send("WebAuthn.enable")
+            alternate_cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+                "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+                "hasUserVerification": True, "isUserVerified": True,
+                "automaticPresenceSimulation": True,
+            }})
+            assert alternate_page.goto(origin + "/passkeys").ok
+            alternate_page.locator("#account").fill(OPERATOR)
+            alternate_page.locator("#register").click()
+            alternate_page.locator("#handoff").wait_for(state="visible")
+            assert register(alternate_page.locator("#handoff").input_value().encode()).ok
+            with alternate_page.expect_response(origin + "/v1/passkeys/login/finish") as alternate:
+                alternate_page.locator("#login").click()
+            assert alternate.value.ok
+            assert alternate.value.request.post_data_json["credential"]["id"] != used
+            assert register(removal, path=revoke).ok
+            assert alternate_context.request.get(session).ok
+        finally:
+            alternate_context.close()
+        current = register(inventory_request, path=inventory_path).json()["credentials"]
+        assert next(row for row in current if row["credential_id"] == used)["active"] is False
         assert not api.get(session).ok
 
         # Valid local proof from an unenrolled signer must not consume a slot.
@@ -159,16 +194,77 @@ def exercise(browser, origin, signer):
         context.close()
 
 
+def exercise_device_session(browser, origin, signer):
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        cdp = context.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+            "hasUserVerification": True, "isUserVerified": True,
+            "automaticPresenceSimulation": True,
+            "defaultBackupEligibility": True, "defaultBackupState": True,
+        }})
+        api = context.request
+
+        def actor_key(actor):
+            proof = authorize(signer, origin, "GET", "/v1/deployment", None, f"{actor:064x}")
+            return json.loads(b64decode(proof.split()[1]))["pubkey"]
+
+        def sign(path, actor, payload):
+            body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            signature = authorize(signer, origin, "POST", path, body, f"{actor:064x}")
+            return api.post(origin + path, data=body, headers={
+                "Authorization": signature, "Content-Type": "application/json",
+                "Origin": origin,
+            }, max_redirects=0)
+
+        owner, device = actor_key(3), actor_key(4)
+        assert sign("/v1/deployment/epochs", 1, {"id": "device-owner", "recipient": owner}).ok
+        assert sign("/v1/deployment/devices/prepare", 3, {"device": device}).ok
+        assert sign("/v1/deployment/devices/prove", 4, {"owner": owner}).ok
+        assert sign(f"/v1/deployment/devices/{device}/enroll", 3, {
+            "id": "browser-device", "parent_id": "device-owner", "recipient": device,
+            "project": "fixture", "branch": "/task/", "actions": ["read"],
+        }).ok
+        assert page.goto(origin + "/passkeys").ok
+        page.locator("#account").fill(device)
+        page.locator("#register").click()
+        page.locator("#handoff").wait_for(state="visible")
+        assert sign("/v1/passkeys/register/finish", 4, page.locator("#handoff").input_value().encode()).ok
+        inventory = sign("/v1/passkeys/inventory", 4, {"account": device})
+        credential, = inventory.json()["credentials"]
+        assert credential["active"] and credential["backup_eligible"] and credential["backup_state"]
+        with page.expect_response(origin + "/v1/passkeys/login/finish") as login:
+            page.locator("#login").click()
+        assert login.value.ok
+        assert api.get(origin + "/v1/passkeys/session").ok
+        assert sign(f"/v1/deployment/devices/{device}/revoke", 3, {}).ok
+        assert api.get(origin + "/v1/passkeys/session").status == 403
+        assert sign("/v1/passkeys/inventory", 4, {"account": device}).status == 403
+    finally:
+        context.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"])
+    parser.add_argument("--native")
+    parser.add_argument("--worker-config")
     args = parser.parse_args()
     signer = build_signer()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
         for name, host in [("sqlite", native), ("workerd", suite_worker())]:
             if args.host and args.host != name:
                 continue
+            if name == "sqlite" and args.native:
+                host = partial(host, executable=Path(args.native))
+            if name == "workerd" and args.worker_config:
+                host = partial(host, config=Path(args.worker_config))
             with TemporaryDirectory() as tmp, local_origin(host, Path(tmp)) as origin:
                 start = monotonic()
                 exercise(browser, origin, signer)
+                exercise_device_session(browser, origin, signer)
                 print(name, "two registrations, login and logout", round(monotonic()-start, 3), flush=True)

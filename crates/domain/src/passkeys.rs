@@ -34,7 +34,10 @@ pub struct PasskeyResponse {
 
 impl PasskeyRequest {
     pub fn verified_account(&mut self, authorization: Option<&str>) {
-        if matches!(self.route.as_str(), "/register/finish" | "/revoke") {
+        if matches!(
+            self.route.as_str(),
+            "/register/finish" | "/revoke" | "/inventory"
+        ) {
             self.signed_account = authorization.and_then(|header| {
                 tixology_identity::verify(
                     header,
@@ -298,6 +301,7 @@ fn finish(
     )?;
     let token = random()?;
     let expires_at = req.now + SESSION_SECONDS;
+    let token_digest = digest(&token);
     if query(
         db,
         "INSERT INTO passkey_sessions SELECT ?1,?2,?3,?4
@@ -305,7 +309,7 @@ fn finish(
            AND (SELECT count(*) FROM passkey_sessions WHERE origin=?2 AND account=?3) < 32
          RETURNING token_digest",
         &[
-            json!(digest(&token)),
+            json!(token_digest),
             json!(req.origin),
             json!(input.account),
             json!(expires_at),
@@ -315,6 +319,11 @@ fn finish(
     {
         return Err(Failure::new(429, "passkey session capacity reached"));
     }
+    query(
+        db,
+        "INSERT INTO passkey_session_credentials (token_digest,credential_id) VALUES (?1,?2)",
+        &[json!(token_digest), json!(id)],
+    )?;
     Ok(PasskeyResponse {
         body: json!({"account":input.account,"expires_at":expires_at}),
         cookie: Some(req.cookie(&token, SESSION_SECONDS)),
@@ -332,6 +341,47 @@ struct Revoke {
     credential_id: String,
 }
 
+fn inventory(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    admit: &impl Fn(&str) -> Result<(), Failure>,
+) -> Result<PasskeyResponse, Failure> {
+    let input: Account = serde_json::from_slice(&req.body)
+        .map_err(|_| Failure::bad_request("invalid passkey inventory request"))?;
+    if !is_nostr_principal(&input.account)
+        || req.signed_account.as_deref() != Some(input.account.as_str())
+    {
+        return Err(Failure::forbidden());
+    }
+    admit(&input.account)?;
+    let rows = query(
+        db,
+        "SELECT id,credential FROM passkey_credentials
+         WHERE origin=?1 AND account=?2 ORDER BY id LIMIT 32",
+        &[json!(req.origin), json!(input.account)],
+    )?;
+    let credentials = rows
+        .iter()
+        .map(|row| {
+            let document = row["credential"].as_str().ok_or_else(Failure::internal)?;
+            let credential: Option<Credential> = if document.is_empty() {
+                None
+            } else {
+                Some(serde_json::from_str(document).map_err(|_| Failure::internal())?)
+            };
+            Ok(json!({
+                "credential_id": row["id"], "active": credential.is_some(),
+                "backup_eligible": credential.as_ref().map(|item| item.backup_eligible),
+                "backup_state": credential.as_ref().map(|item| item.backup_state),
+            }))
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    Ok(PasskeyResponse {
+        body: json!({"account":input.account,"credentials":credentials}),
+        cookie: None,
+    })
+}
+
 fn revoke(
     db: &dyn Db,
     req: &PasskeyRequest,
@@ -346,16 +396,13 @@ fn revoke(
     }
     admit(&input.account)?;
     let id = from_base64url(&input.credential_id)
+        .map(|bytes| base64url(&bytes))
         .map_err(|_| Failure::bad_request("invalid passkey credential ID"))?;
     if query(
         db,
         "UPDATE passkey_credentials SET credential=''
          WHERE id=?1 AND origin=?2 AND account=?3 AND credential<>'' RETURNING id",
-        &[
-            json!(base64url(&id)),
-            json!(req.origin),
-            json!(input.account),
-        ],
+        &[json!(id), json!(req.origin), json!(input.account)],
     )?
     .is_empty()
     {
@@ -363,8 +410,11 @@ fn revoke(
     }
     query(
         db,
-        "DELETE FROM passkey_sessions WHERE origin=?1 AND account=?2",
-        &[json!(req.origin), json!(input.account)],
+        "DELETE FROM passkey_sessions WHERE origin=?1 AND account=?2 AND NOT EXISTS (
+            SELECT 1 FROM passkey_session_credentials source
+            WHERE source.token_digest=passkey_sessions.token_digest AND source.credential_id<>?3
+         )",
+        &[json!(req.origin), json!(input.account), json!(id)],
     )?;
     Ok(PasskeyResponse {
         body: json!({"revoked":true}),
@@ -388,6 +438,7 @@ pub fn dispatch_passkey(
         ("POST", "/register/finish") => finish(db, req, &rp, "register", &admit),
         ("POST", "/login/finish") => finish(db, req, &rp, "login", &admit),
         ("POST", "/revoke") => revoke(db, req, &admit),
+        ("POST", "/inventory") => inventory(db, req, &admit),
         ("POST", "/logout") if req.body.is_empty() => {
             if let Some(token) = &req.session {
                 query(

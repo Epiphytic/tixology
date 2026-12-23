@@ -1,5 +1,7 @@
 #[path = "iam_decisions.rs"]
 pub(super) mod iam_decisions;
+#[path = "iam_devices.rs"]
+mod iam_devices;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -762,6 +764,7 @@ fn revoke_key(
         // The configured cold root can intentionally shut down its whole generation.
         if key != cold {
             ensure_superuser(operation, generation)?;
+            iam_devices::record_revocation(operation, key)?;
         }
     }
     Ok(json!({"principal": key, "revoked": true}))
@@ -862,6 +865,15 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
             status: 200,
             body: json!({"cold_root": cold, "cold_revoked": cold_revoked, "epoch": epoch, "epoch_initialized": epoch_initialized}),
         });
+    }
+    if req.route == "/devices" || req.route.starts_with("/devices/") {
+        if req.now > req.valid_until {
+            return Err(Failure::new(401, "authentication event expired"));
+        }
+        if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
+            return Err(Failure::forbidden());
+        }
+        return iam_devices::dispatch(&operation, generation, cold);
     }
     if req.method != "POST" {
         return Err(Failure::new(404, "route not found"));

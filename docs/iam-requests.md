@@ -89,3 +89,6 @@ access from an approved decision. It returns `{"grant":null}` when the
 request has no effective grant. The endpoint checks the current
 deployment generation, revocation, expiry and parent lineage before
 returning a grant. A revoked signing key cannot call this endpoint.
+
+To manage individual signing devices after enrollment, see
+[device enrollment and recovery](iam-devices.md).

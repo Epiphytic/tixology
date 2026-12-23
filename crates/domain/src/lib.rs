@@ -2256,3 +2256,6 @@ pub use passkeys::{
     PASSKEY_ASSET, PASSKEY_CSP, PASSKEY_MIGRATION, PasskeyRequest, PasskeyResponse,
     dispatch_passkey,
 };
+
+#[cfg(test)]
+mod iam_device_tests;
