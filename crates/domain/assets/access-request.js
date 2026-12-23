@@ -209,11 +209,12 @@ button("passkey", async () => {
 });
 
 button("logout", async () => {
-  window.dispatchEvent(new Event("tix-chat-reset"));
+  window.dispatchEvent(new Event("tix-chat-logout-pending"));
   clearHome();
   clearAgentSession();
   agentSessionProjects = undefined;
   await passkeyApi("logout", "POST");
+  window.dispatchEvent(new Event("tix-chat-reset"));
   connected = undefined;
   accountField.value = "";
   setSession(undefined);

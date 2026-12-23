@@ -1231,3 +1231,30 @@ tx:conversationSourceProtectionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/qa/conversation_source_protection.py>,
         <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/qa/iam_agent_sessions.py>,
         <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/docs/ontology/README.md#find-child-capabilities> .
+
+tx:history tx:includes tx:pairedSimulatorReadinessChange .
+
+tx:pairedSimulatorReadinessChange a tx:PullRequest ;
+    tx:number 734 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/734> ;
+    rdfs:label "fix(agent): check paired simulator availability before dispatch" ;
+    tx:workItem "UX-06" ;
+    tx:follows tx:pairedAgentChatChange, tx:simulatedCodingPlacementChange ;
+    tx:affects tx:boundedAgentSessions, tx:pairedAgentChat, tx:humanCodingRuns, tx:managedCapacityProviders, tx:managedInstanceSimulator, tx:repositoryOntologies ;
+    rdfs:comment "Expire signed availability after six seconds and recheck before dispatch so a stale choice cannot silently switch hosts. Pin the advertised warm instance and decline unavailable requests. Preserve Stop retries after failed sign-out. Release simulator locks despite inherited descriptors. Record the merge of PR 732 and remove 18 redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Before rebase, paired Chrome cold checks including expiry and decline took 21.632 s on SQLite and 21.627 s on local workerd. Exact warm checks took 11.041 s and 11.010 s respectively. After rebase SQLite took 21.671 s and 11.009 s. Signed simulator polling covered clock skew and lapsed readiness retry with 30 polls in 0.311 s on SQLite and 0.403 s on local workerd. Strict CLI Clippy and 421 CLI unit tests passed with 22 ignored. Twelve sweeper stress runs with four concurrent processes took 19.033 s total. The documented SPARQL query retained all 3,092 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/734>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/agent-cloud/src/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/agent-provider/src/operations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/agent-provider/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/cli/src/human_listener/pairing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/cli/src/human_listener/placement/simulated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/domain/assets/access-request.html>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/domain/assets/agent-chat.js>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/crates/domain/src/iam_pairings.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/docs/agent-sessions.md>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/qa/iam_chat_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/fcb1828fdb47564e599551d66f12931e97df895f/qa/iam_listener_pairing.py> .

@@ -124,6 +124,19 @@ drained simulator instance from a successful turn. Warm mode refuses when
 that exact instance cannot be reused. Either mode can run an authorized file
 or conversation input. Omit the option to use the local placement.
 
+Paired chat shows cold and warm availability reported by the signed listener.
+Cold requires an open provisioning window and capacity. Warm requires the
+same verified idle instance the listener advertised. If the report expires,
+the selected simulator stops accepting new messages until readiness returns.
+If the selected placement stays unavailable, stop and pair again to choose
+another placement.
+
+If Stop reports a connection error and sign-out also fails, retry **Stop chat**
+while the browser session is still signed in. A failed sign-out clears the chat
+view and preserves the pending Stop action. If a new pairing code is rejected
+immediately, check that the listener and service clocks agree before opening
+a fresh pairing link.
+
 The simulator uses local SQLite provider, budget, and transport state. It
 runs the copied adapter through the existing local process sandbox with a fresh
 home and workspace for each turn. It makes no remote provisioning calls. The

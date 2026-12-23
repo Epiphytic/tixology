@@ -1,8 +1,10 @@
 """Exercise the accessible workspace chat entry point in Chrome."""
 import argparse
+import fcntl
 from base64 import b64decode, b64encode
 import json
 import re
+import signal
 import subprocess
 from time import perf_counter
 from functools import partial
@@ -127,12 +129,20 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 if scope == "one" or simulated:
                     page.get_by_role("button", name="Find eligible projects").click()
                     page.locator("#chat-project").select_option("work")
+                if scope == "simulated-cold":
+                    expect(page.locator('#chat-placement option[value="simulated-warm"]')).to_be_disabled()
+                    expect(page.locator("#chat-placement-status")).to_contain_text("No verified warm host")
+                    bound = page.evaluate("JSON.parse(sessionStorage.getItem('tix-agent-chat'))")
+                    post("/v1/passkeys/listener-pairings/intent", {
+                        "pairing":bound["pairing"],"agent":"assistant","mode":"read-only",
+                        "projects":{"work":["/task/"]},"placement":{"simulated":{"mode":"warm"}},
+                    },code=409)
                 if simulated:
                     page.locator("#chat-placement").select_option(scope)
                 if scope == "all":
                     page.locator("#chat-mode").select_option("admin")
                 page.get_by_role("button", name="Review chat access").click()
-                expect(page.get_by_role("heading", name="Confirm session access")).to_be_visible()
+                expect(page.get_by_role("heading", name="Confirm session access")).to_be_visible(timeout=15000)
                 assert not any((local / "runs").iterdir())
                 stop = page.get_by_role("button", name="Stop chat")
                 if scope == "deny":
@@ -225,6 +235,40 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     assert {human, other} <= signed_messages, "missing signed outgoing message"
                     assert not leaked, "private fixture key left the browser signer"
                     print("HAC17: concurrent humans and signer wire isolation", flush=True)
+                if scope == "simulated-cold":
+                    bound = page.evaluate("JSON.parse(sessionStorage.getItem('tix-agent-chat'))")
+                    process.send_signal(signal.SIGSTOP)
+                    try:
+                        expect(page.locator("#chat-send-button")).to_be_disabled(timeout=12000)
+                        expect(page.locator("#chat-status")).to_contain_text("placement is unavailable")
+                        post("/v1/passkeys/conversations/" + bound["thread"] + "/messages", {
+                            "id":"unavailable","text":"Do not queue on stale readiness",
+                        })
+                        post("/v1/passkeys/listener-pairings/enqueue", {
+                            "pairing":bound["pairing"],"session":bound["session"],
+                            "project":bound["target"],"conversation":bound["thread"],"message":"unavailable",
+                        },code=409)
+                    finally:
+                        process.send_signal(signal.SIGCONT)
+                    expect(page.locator("#chat-send-button")).to_be_enabled(timeout=12000)
+                    runs = set((local / "runs").rglob("control.json"))
+                    with (local / "simulator" / "turn.lock").open("r+b") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        process.send_signal(signal.SIGSTOP)
+                        try:
+                            post("/v1/passkeys/conversations/" + bound["thread"] + "/messages", {
+                                "id":"decline","text":"Do not run without the selected simulator",
+                            })
+                            queued = post("/v1/passkeys/listener-pairings/enqueue", {
+                                "pairing":bound["pairing"],"session":bound["session"],
+                                "project":bound["target"],"conversation":bound["thread"],"message":"decline",
+                            })
+                            assert queued["state"] == "queued"
+                            process.send_signal(signal.SIGCONT)
+                            expect(page.locator("#chat-status")).to_contain_text("The last message did not run", timeout=12000)
+                            assert set((local / "runs").rglob("control.json")) == runs
+                        finally:
+                            process.send_signal(signal.SIGCONT)
                 if scope == "simulated-warm":
                     assert warm_owner.read_bytes() == known_warm
                 if profile:
@@ -248,6 +292,9 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     page.route("**/listener-pairings/stop", lambda route: route.fulfill(status=503), times=1)
                     stop.click()
                     expect(page.locator("#chat-error")).to_contain_text("503")
+                    page.route("**/passkeys/logout", lambda route: route.fulfill(status=503), times=1)
+                    page.get_by_role("button", name="Sign out").click()
+                    expect(page.locator("#message")).to_contain_text("503")
                     expect(stop).to_be_visible()
                     expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
                     stop.click()

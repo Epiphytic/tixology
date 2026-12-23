@@ -93,13 +93,27 @@ pub(super) fn pair(
     let mut worker = None;
     let run_pairing = (|| -> crate::Result<()> {
         let mut following = false;
+        let mut warm_pin = None;
         let mut cleanup_at = Instant::now() + Duration::from_secs(5);
         while now()? < until {
             if Instant::now() >= cleanup_at {
                 let _ = reap_expired(&local.root);
+                let _ = placement::Run::sweep(&local.root);
                 cleanup_at = Instant::now() + Duration::from_secs(5);
             }
-            let poll = post("poll", json!({}))?;
+            let (cold_ready, warm) = if simulator_project.is_some() {
+                placement::Profile::availability(&local.root, origin)
+            } else {
+                (false, None)
+            };
+            if warm_pin.is_none() {
+                warm_pin = warm.clone();
+            }
+            let warm_ready = warm.is_some() && warm == warm_pin;
+            let poll = post(
+                "poll",
+                json!({"simulator_ready":{"cold":cold_ready,"warm":warm_ready,"observed_at":now()?}}),
+            )?;
             let state = poll["state"].as_str();
             if state == Some("waiting") && (following || now()? >= claim_expiry) {
                 break;
@@ -196,6 +210,18 @@ pub(super) fn pair(
                             placement::Placement::Local => None,
                             placement::Placement::Simulated { mode } => Some(mode),
                         };
+                        if let Some(mode) = simulated {
+                            let (cold, warm) =
+                                placement::Profile::availability(&local.root, origin);
+                            let ready = match mode {
+                                placement::Mode::Cold => cold,
+                                placement::Mode::Warm => warm.is_some() && warm == warm_pin,
+                            };
+                            if !ready {
+                                post("complete", json!({"request":request,"state":"declined"}))?;
+                                continue;
+                            }
+                        }
                         let result = run(
                             &local,
                             key,
@@ -204,6 +230,11 @@ pub(super) fn pair(
                             request,
                             RunInput::Conversation(&message),
                             simulated,
+                            if matches!(simulated, Some(placement::Mode::Warm)) {
+                                warm_pin.as_deref()
+                            } else {
+                                None
+                            },
                         );
                         let state = if result.is_ok_and(|receipt| receipt["outcome"] == "succeeded")
                         {

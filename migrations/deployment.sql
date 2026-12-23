@@ -462,6 +462,14 @@ CREATE INDEX IF NOT EXISTS deployment_listener_pairings_expiry
 CREATE INDEX IF NOT EXISTS deployment_listener_pairings_human
     ON deployment_listener_pairings(human,expires_at);
 
+CREATE TABLE IF NOT EXISTS deployment_listener_readiness (
+    pairing TEXT PRIMARY KEY REFERENCES deployment_listener_pairings(id) ON DELETE CASCADE,
+    observed_at INTEGER NOT NULL,
+    cold INTEGER NOT NULL CHECK (cold IN (0,1)),
+    warm INTEGER NOT NULL CHECK (warm IN (0,1)),
+    declined_request TEXT
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS deployment_listener_jobs (
     pairing TEXT NOT NULL REFERENCES deployment_listener_pairings(id) ON DELETE CASCADE,
     request TEXT NOT NULL,
