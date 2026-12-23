@@ -329,3 +329,20 @@ Publication does not change either resource.
 tix artifact attach TICKET_ID LINK_ID SOURCE_PROJECT TRANSCRIPT_ARTIFACT_ID
 tix artifact attach-graph LINK_ID SOURCE_PROJECT TRANSCRIPT_ARTIFACT_ID DESTINATION_PATH GRAPH_SOURCE GRAPH_VERSION
 ```
+
+### Local verification
+
+Run the signed offline fixture with the built CLI against both storage hosts.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml
+uv run qa/workspace_transcription.py --cli crates/cli/target/debug/tix
+uv run qa/workspace_transcription.py --workerd --cli crates/cli/target/debug/tix
+```
+
+One local run used a two-second 16,044-byte WAV and a two-second lease.
+SQLite publication took 66.4 ms and the full scenario took 3.01 s. Local
+workerd publication took 12.4 ms and the full scenario took 1.84 s. The
+fixture covers duplicate submissions, the two-second project budget,
+lease expiry, cancellation, restart, consent revocation, transcript
+validation, and shutdown of the local adapter on interruption.
