@@ -115,11 +115,13 @@ printf '%s\\n' '{"text":"paired response"}'
                     return candidate if candidate["state"] == state else None
                 offer = until(lambda: expected("review"))
                 review = send("POST", SESSION + "/review", offer["manifest"])
+                # Sign near the review deadline so the old worker proof itself remains fresh.
+                sleep(50)
                 assert call("confirm", {"review":review["review"]})["state"] == "review"
                 assert call("confirm", {"review":review["review"]})["state"] == "review"
                 ready = until(lambda: expected("ready"))
                 retired_review, retired_proof = review["review"], ready["worker_proof"]
-                sleep(61)
+                sleep(11)
                 stale = call("status")
                 assert stale["state"] == "review" and stale["review_required"] and not stale.get("worker_proof")
                 review = send("POST", SESSION + "/review", offer["manifest"])
