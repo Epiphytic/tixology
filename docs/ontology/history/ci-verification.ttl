@@ -1195,7 +1195,9 @@ tx:ciReceiptAdmissionChange a tx:PullRequest ;
 tx:history tx:includes tx:reservedPrReviewChange .
 
 tx:reservedPrReviewChange a tx:PullRequest ;
-    tx:number 682 ; tx:state "open" ;
+    tx:number 682 ; tx:state "merged" ;
+    tx:mergeCommit commit:6c23e54402f56b72f48037b0f28c9585e48e56dd ;
+    tx:mergedAt "2026-12-22T23:59:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/682> ;
     rdfs:label "feat(ci): launch independent pinned Opus review sessions" ;
     tx:workItem "PR-02" ;
