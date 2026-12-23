@@ -219,3 +219,116 @@ class Driver(unittest.TestCase):
         with patch("driver.runner.run",side_effect=attempt):
             self.assertEqual(driver.tick(self.state,self.host)["outcome"],"timeout")
         self.assertEqual(self.host.seal.call_args.args[1]["result"],"timeout")
+
+    def test_review_statement(self):
+        check = self.offer["request"]["checks"][0]
+        del check["argv"]
+        identity = dict(harness="claude-code",harness_version="2.1.356",model="claude-opus-5-6")
+        check.update(kind="pr_review",reviewer="operator",**identity)
+        self.assignment["request_sha256"] = driver.digest(self.offer["request"])
+        proof = dict(archive=dict(complete=True,manifest="m",sha256="9"*64),
+                     error_tail=[],truncated=False)
+        review = dict(verdict="approved",blocking=0,advisory=1,observed=identity)
+        out = dict(container="native-review",result="passed",exit_code=0,
+                   summary="Reviewed public changes",review=review)
+        def seal():
+            return driver.statement(self.offer,out,proof,1700000000,1700000001)["predicate"]
+        self.assertEqual(seal()["review"],review)
+        self.assertEqual(seal()["summary"],out["summary"])
+        with patch.dict(out,summary="字"*400):
+            self.assertEqual(seal()["summary"],"字"*400)
+        with patch.dict(out,summary="字"*1025),self.assertRaises(ValueError):
+            seal()
+        for change in (dict(blocking=1),dict(verdict="inconclusive"),
+                       dict(observed=dict(identity,model="other"))):
+            with patch.dict(review,change),self.assertRaises(ValueError):
+                seal()
+        with patch.dict(proof["archive"],complete=False),self.assertRaises(ValueError):
+            seal()
+        with patch.dict(check,reviewer="other"),self.assertRaises(ValueError):
+            seal()
+        review.update(verdict="changes_requested",blocking=1)
+        out["result"]="failed"
+        self.assertEqual(seal()["review"],review)
+        review.update(verdict="execution_failure",observed=None)
+        out.update(result="infrastructure_error",exit_code=None)
+        self.assertEqual(seal()["review"],review)
+
+    def test_review_archive(self):
+        import review
+        identity = dict(model="opus",harness="claude-code",harness_version="1")
+        decision = dict(verdict="approved",summary="ready",blocking=0,advisory=0)
+        events = [dict(kind="started",attempt=1),dict(kind="observed",identity=identity),
+                  dict(kind="completed",decision=decision),
+                  dict(kind="outcome",result_code="passed",observed=identity,decision=decision,
+                       exit_code=0,signal=None,started_at_ms=1000,stopped_at_ms=2000)]
+        def replay(frames):
+            archive = Mock()
+            session = review.Session(archive,1,[b"secret"])
+            for event in frames:
+                session.accept(event)
+            result = session.finish()
+            self.assertEqual(archive.emit.call_count,len(frames))
+            return result
+        self.assertEqual(replay(events)["summary"],"ready")
+        for frames in (events[:-1],events[1:],events[:2]+events[-1:],
+                       events+[events[-1]], [dict(kind="thinking",text="private")]+events,
+                       [dict(events[0],unexpected="anything")]+events,
+                       events[:-1]+[dict(events[-1],decision=dict(decision,summary="other"))]):
+            with self.assertRaises(ValueError):
+                replay(frames)
+        with patch.dict(decision,summary="contains secret"),self.assertRaises(ValueError):
+            replay(events)
+
+    def test_review_slot(self):
+        check = self.offer["request"]["checks"][0]
+        check.update(kind="pr_review",reviewer="operator",base="b"*40)
+        self.assignment["request_sha256"]=driver.digest(self.offer["request"])
+        self.host.review_enabled = True
+        self.host.run_review.return_value = dict(result="passed")
+        with patch("driver.runner.run") as command:
+            self.assertEqual(driver.tick(self.state,self.host)["outcome"],"passed")
+            command.assert_not_called()
+            self.host.run_review.assert_called_once()
+            self.host.source.assert_not_called()
+        self.host.review_enabled = False
+        with self.assertRaises(ValueError):
+            driver.tick(self.state,self.host)
+        self.host.claim.assert_called_once()
+
+    def test_native_review_pipe(self):
+        import review
+        host = self.host
+        self.offer["request"]["head"]="c"*40
+        exe = self.state/"agentd"
+        exe.write_text("""#!/usr/bin/env python3
+import json,sys
+data=json.load(sys.stdin)
+assert data['credential']['oauth_token']=='synthetic-secret'
+assert json.load(open(data['live_state']))['state']=='current'
+print(json.dumps(dict(kind='verified_test',reference=data['admitted_tests'][0])))
+print(json.dumps(dict(kind='started',attempt=1)))
+print(json.dumps(dict(kind='diagnostic',code='native_process_failed',exit_code=1,signal=None)))
+print(json.dumps(dict(kind='outcome',result_code='infrastructure_error',observed=None,
+decision=None,exit_code=1,signal=None,started_at_ms=1,stopped_at_ms=2)))
+""")
+        exe.chmod(0o700)
+        host.config=dict(state=str(self.state),root=str(self.state),agentd=str(exe))
+        host.signed={}
+        host.broker.side_effect=lambda action,_: (dict(account="test",oauth_token="synthetic-secret")
+            if action=="credential" else dict(state="current",base="a"*40,head="c"*40))
+        archive=Mock()
+        pins=dict(approved=dict(base="a"*40,head="c"*40),input={},
+                  admitted_tests=[dict(check_id="build",head="c"*40,tree="b"*40,
+                                       manifest_sha256="d"*64,receipt_sha256="f"*64)])
+        result=review.run(host,self.offer,pins,archive)
+        self.assertEqual(result["review"]["verdict"],"execution_failure")
+        self.assertNotIn("synthetic-secret",str(archive.emit.call_args_list))
+        self.assertEqual(archive.emit.call_count,4)
+
+    def test_authorization_schedule(self):
+        import review
+        with patch("review.time.monotonic",side_effect=[10,13.5,14,18.1]):
+            self.assertEqual(review.refresh_by(lambda:True),12)
+            with self.assertRaises(ValueError):
+                review.refresh_by(lambda:True)

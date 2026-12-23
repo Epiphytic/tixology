@@ -936,7 +936,9 @@ tx:lockedCiRunnerChange a tx:PullRequest ;
 tx:history tx:includes tx:ciCommandDriverChange .
 
 tx:ciCommandDriverChange a tx:PullRequest ;
-    tx:number 683 ; tx:state "open" ;
+    tx:number 683 ; tx:state "merged" ;
+    tx:mergeCommit commit:a33288dacd156a6f88938fee5c35c94d273b4289 ;
+    tx:mergedAt "2026-12-23T00:10:37Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/683> ;
     rdfs:label "feat(ci): drive enrolled command listeners and gate ticket completion" ;
     tx:workItem "CI-10" ;
@@ -951,3 +953,21 @@ tx:ciCommandDriverChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/migrations/0147_ticket_ci_completion.sql>,
         <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/.github/scripts/test_release_inputs.py> .
+
+tx:history tx:includes tx:prReviewEvidenceChange .
+
+tx:prReviewEvidenceChange a tx:PullRequest ;
+    tx:number 684 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/684> ;
+    rdfs:label "feat(ci): archive supervised PR reviews and sign their verdicts" ;
+    tx:workItem "PR-03" ;
+    tx:follows tx:reservedPrReviewChange, tx:ciCommandDriverChange ;
+    tx:affects tx:reservedPrReview, tx:prReviewEvidence, tx:ciCommandDriver, tx:repositoryOntologies ;
+    rdfs:comment "Reuse the command listener archive and receipt path for dedicated review slots. Keep PR state checks, test receipt trust and credential custody with an operator-supplied broker. Bound the public event stream and check its terminal result against the observed model and decision. Account for broker latency when scheduling refreshes, tolerate one atomic replacement during a liveness read and count Unicode summary characters. Record the merge of PR 683." ;
+    tx:verification "The full agentd suite including synthetic review-run tests and 41 Python tests passed. The rebased local exercise took 0.921 seconds. After the fixes, 42 Python tests and three Rust liveness tests passed and the local exercise took 1.009 seconds. Local workerd admitted a signed Podman and agentd command receipt before a simulated native reviewer used that evidence. The fixture used disposable keys and did not call a live review provider." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/684>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/crates/agentd/src/ci_review/supervise.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/.devcontainer/tix-ci/review.py>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/qa/ci_driver_fixture.py> .

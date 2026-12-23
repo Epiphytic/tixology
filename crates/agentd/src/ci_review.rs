@@ -1,6 +1,7 @@
 //! Local, tool-free review of independently approved immutable CI inputs.
 
 mod process;
+pub(crate) mod supervise;
 
 use std::{
     collections::BTreeSet,
@@ -364,8 +365,24 @@ pub fn run(
     credential: &Credential<'_>,
     input: &Input<'_>,
     journal: &Path,
+    live: impl FnMut(&Attempt) -> Lease,
+    emit: impl FnMut(PublicEvent<'_>),
+) -> Result<ReviewResult> {
+    run_with_status(
+        assignment, approved, credential, input, journal, live, emit, &mut None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_with_status(
+    assignment: &Assignment,
+    approved: &Approved<'_>,
+    credential: &Credential<'_>,
+    input: &Input<'_>,
+    journal: &Path,
     mut live: impl FnMut(&Attempt) -> Lease,
     mut emit: impl FnMut(PublicEvent<'_>),
+    status: &mut Option<std::process::ExitStatus>,
 ) -> Result<ReviewResult> {
     let (attempt, observed, prompt) = pin(assignment, approved, credential, input)?;
     active(assignment, &attempt, &mut live)?;
@@ -398,6 +415,7 @@ pub fn run(
         &observed.model,
         credential.oauth_token,
         &prompt,
+        status,
         || active(assignment, &attempt, &mut live),
         |line| {
             if parser.line(line)? {
@@ -428,11 +446,12 @@ fn reserve(journal: &Path, attempt: &Attempt) -> Result<()> {
         )
         .as_bytes(),
     );
+    let attempt_path = journal.join(format!("{key}.attempt"));
     let mut file = OpenOptions::new()
         .write(true)
         .mode(0o600)
         .create_new(true)
-        .open(journal.join(format!("{key}.attempt")))
+        .open(&attempt_path)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 Error::Duplicate
@@ -451,6 +470,7 @@ fn reserve(journal: &Path, attempt: &Attempt) -> Result<()> {
         .open(journal.join(format!("{run_key}.run")))
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
+                let _ = fs::remove_file(&attempt_path);
                 Error::Duplicate
             } else {
                 Error::Process

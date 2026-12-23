@@ -106,3 +106,37 @@ archive publication and receipt verification.
 For local qualification set TIX_CI_TEST_RECEIPT as above and run
 `uv run --no-project qa/ticket_ci_receipts.py`. This uses a disposable
 agentd, Podman, workerd and test-only signing identities.
+
+### Run a dedicated review slot
+
+Use a separate listener enrollment with independent reviewer approval.
+Replace the source object with `review_broker`, the absolute path to a
+trusted host program. Keep that program and its policy outside the checkout.
+The broker receives a single action argument and the offered job as JSON on
+stdin. It must exit nonzero on any missing authority, ambiguous account,
+unavailable evidence or unknown action. The driver reads one JSON reply
+from stdout. Never log broker output. No broker is selected by default.
+
+* `qualify` checks the ticket, attempt, authorized accounts, executable pin,
+  exact PR head and base, immutable diff, instructions and approved test
+  evidence. Return `approved`, `input` and `admitted_tests` as defined in
+  [the supervisor](../../crates/agentd/src/ci_review/supervise.rs). The
+  driver supplies the frozen request. Verify the independent signatures
+  and admission of the listed test receipts before returning their digests.
+  The supervisor checks consistency with this trusted list.
+* `credential` returns only `account` and `oauth_token` from the same
+  native custody record for this approved reviewer. The driver uses a
+  private pipe. Tokens must never be included in plans or checkout files.
+* `current` independently checks issuer authority and fetches the PR
+  `head` and `base`. Return both and a `state` of `current`, `stale` or
+  `cancelled`. The slot also checks ticket dispatch. The supervisor stops
+  on loss of the short-lived local authorization record.
+
+The archive contains ordered public test references, launch and model
+events, the validated decision, typed failure diagnostics and terminal
+status. Raw stderr, private reasoning and credentials are excluded. The
+native process runs outside the command guest. The receipt identifies it
+as `native-review` and binds the enrolled execution profile. Review
+approval requires a complete archive. Operator policies must still check
+the latest PR state at merge time. The local qualification uses a mock
+reviewer and disposable keys, with no access to provider services.
