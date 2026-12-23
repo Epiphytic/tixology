@@ -409,10 +409,15 @@ def sqlite_check(signer, assignment_signer):
                     if folder == archive:
                         total += len(raw)
         assert total
+        corrupted = 0
         for path in Path(archive).glob("ci-log-*"):
             raw = path.read_bytes()
-            assert raw
+            if not raw:
+                # Aborted scoped uploads leave empty conditional-write fences.
+                continue
             path.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+            corrupted += 1
+        assert corrupted
         with native(Path(state),environment=config) as origin:
             signed(origin,signer,"GET",route,expect=503)
             signed(origin,signer,"GET",route,actor=3,expect=404)
