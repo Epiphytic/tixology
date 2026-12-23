@@ -2673,7 +2673,9 @@ fn main() -> ExitCode {
 fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     match command {
         Command::Session(session::Control::Run { no_prompt, .. }) => !no_prompt,
-        Command::Session(session::Control::Daemon(_)) => !session::active(),
+        Command::Session(session::Control::Daemon(daemon)) => {
+            !daemon.no_prompt && !session::active()
+        }
         Command::Codex { .. } => terminal && !session::active(),
         Command::Learn(command) if matches!(command.as_ref(), knowledge::Learn::Session(_)) => {
             terminal && !session::active()
@@ -2817,6 +2819,13 @@ fn run(
     {
         return Err(input_error(
             "session run --no-prompt is supported on macOS only",
+        ));
+    }
+    #[cfg(not(target_os = "macos"))]
+    if matches!(&options.command,Command::Session(session::Control::Daemon(daemon)) if daemon.no_prompt)
+    {
+        return Err(input_error(
+            "session daemon --no-prompt is supported on macOS only",
         ));
     }
     let codex = matches!(options.command, Command::Codex { .. });

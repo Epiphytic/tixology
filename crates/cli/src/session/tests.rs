@@ -1288,6 +1288,7 @@ fn identity_daemon_fixture() {
         generation: 1,
         count: Some(10),
         restart_on_tempfail: true,
+        no_prompt: true,
         interval_ms: if env::var_os("IDLE").is_some() {
             5000
         } else {
@@ -1370,7 +1371,7 @@ fn identity_daemon_stops_active_worker() {
                 if idle {
                     r#"echo "$TIXOLOGY_SESSION_SOCKET" > endpoint"#
                 } else {
-                    r#"echo "$TIXOLOGY_SESSION_SOCKET" > endpoint; exec /bin/sleep 5"#
+                    r#"(trap 'echo stopped > stopped; exit 0' TERM; echo "$TIXOLOGY_SESSION_SOCKET" > endpoint; /bin/sleep 5) & wait"#
                 },
             )
             .args(["--exact", "session::tests::identity_daemon_fixture"])
@@ -1414,6 +1415,9 @@ fn identity_daemon_stops_active_worker() {
         assert!(!child.wait().unwrap().success());
         assert!(start.elapsed() < Duration::from_secs(4));
         assert!(!home.path().join("second").exists());
+        if !idle {
+            assert!(home.path().join("stopped").exists());
+        }
         assert!(!Path::new(fs::read_to_string(file).unwrap().trim()).exists());
     }
 }
@@ -1431,6 +1435,7 @@ fn identity_retire_fixture() {
             count: Some(1),
             interval_ms: 0,
             restart_on_tempfail: false,
+            no_prompt: true,
             command: vec!["/bin/true".into()],
         };
         let mut broker =
@@ -1504,4 +1509,65 @@ fn identity_daemon_requires_inventory() {
         .unwrap();
     assert!(!output.status.success());
     assert!(!home.path().join("ran").exists());
+}
+
+#[test]
+fn identity_daemon_ignores_unrelated_registry_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = Process::new(env::current_exe().unwrap())
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("TIX_TEST_WORKER_STORE", home.path())
+        .env(
+            "DAEMON_SCRIPT",
+            r#"echo ready > ready; /bin/sleep 1.3; exit 17"#,
+        )
+        .args(["--exact", "session::tests::identity_daemon_fixture"])
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while !home.path().join("ready").exists() && start.elapsed() < Duration::from_secs(2) {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let lock = fs::read_dir(home.path().join(".local/state/tixology/credentials"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("agents-")
+                && p.extension().unwrap() == "lock"
+        })
+        .unwrap();
+    let guard = fs::File::open(lock).unwrap();
+    guard.lock().unwrap();
+    thread::sleep(Duration::from_secs(1));
+    drop(guard);
+    assert_eq!(child.wait().unwrap().code(), Some(17));
+}
+
+#[test]
+fn identity_daemon_stops_descendants_before_next_launch() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Process::new(env::current_exe().unwrap())
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("TIX_TEST_WORKER_STORE", home.path())
+        .env(
+            "DAEMON_SCRIPT",
+            r#"
+if [ -f ready ]; then
+    if [ -f stopped ]; then exit 17; else exit 18; fi
+fi
+(trap 'echo stopped > stopped; exit 0' TERM; echo ready > ready; /bin/sleep 2) &
+while [ ! -f ready ]; do /bin/sleep 0.01; done
+exit 0"#,
+        )
+        .args(["--exact", "session::tests::identity_daemon_fixture"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(17));
 }

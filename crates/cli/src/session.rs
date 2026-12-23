@@ -1061,7 +1061,7 @@ fn run_broker(
     let mut process = Process::new(&command[0]);
     process.args(&command[1..]);
     if daemon.is_some() {
-        process.env_clear();
+        process.process_group(0).env_clear();
         for name in [
             "HOME",
             "XDG_STATE_HOME",
@@ -1127,6 +1127,9 @@ fn run_broker(
         if signal != 0
             && !(child_handles_terminal_interrupt && interactive_interrupt(signal, &child))
         {
+            if daemon.is_some() {
+                break Err(((128 + signal.abs()) as u8, "daemon interrupted".into()));
+            }
             drop(listener);
             drop(directory);
             return terminate(&mut child, signal);
@@ -1148,7 +1151,7 @@ fn run_broker(
             Err(error) => break Err(failure(error)),
         }
         if let Some(d) = daemon
-            && let Err(error) = d.check(&broker.target, &broker.public_key)
+            && let Err(error) = d.poll(&broker.target, &broker.public_key)
         {
             break Err(error);
         }
@@ -1171,11 +1174,36 @@ fn run_broker(
     };
     drop(listener);
     drop(directory);
-    if outcome.is_err() {
+    if daemon.is_some() {
+        stop_worker_group(&mut child);
+    } else if outcome.is_err() {
         let _ = child.kill();
         let _ = child.wait();
     }
     outcome
+}
+
+// Daemon workers start in their own group. Revoke their endpoint first,
+// then stop any descendants even when the direct worker already exited.
+fn stop_worker_group(child: &mut Child) {
+    let group = -(child.id() as libc::pid_t);
+    // SAFETY: process_group(0) made the worker PID the group ID.
+    let signal = |sig| unsafe { libc::kill(group, sig) };
+    if signal(libc::SIGTERM) == 0 {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let _ = child.try_wait();
+            if signal(0) != 0 {
+                break;
+            }
+            if Instant::now() >= deadline {
+                signal(libc::SIGKILL);
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let _ = child.wait();
 }
 
 static STOP_SIGNAL: AtomicI32 = AtomicI32::new(0);

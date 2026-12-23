@@ -240,6 +240,37 @@ fn read(path: &Path, target: &Target) -> Outcome<Registry> {
     Ok(registry)
 }
 
+fn agent_lock(path: &Path, id: &str) -> Outcome<fs::File> {
+    let digest = hex::encode(Sha256::digest(id.as_bytes()));
+    lock(&path.with_file_name(format!("binding-{digest}")))
+}
+
+// Called with the inventory lock during deletion. A concurrent registry
+// publication must take that lock before it can activate a Nostr key.
+pub(crate) fn protects(origin: &str, project: &str, key: &str) -> Outcome<bool> {
+    if origin.is_empty() || project.is_empty() {
+        return Ok(false);
+    }
+    let target = Target::new(Some(origin), Some(project))?;
+    let path = path(&target)?;
+    if !path.try_exists().map_err(failure)? {
+        return Ok(false);
+    }
+    Ok(read(&path, &target)?
+        .agents
+        .iter()
+        .any(|agent| agent.active_key(key)))
+}
+
+impl Agent {
+    fn active_key(&self, key: &str) -> bool {
+        self.retired_at.is_none() && self.bindings.iter().any(|b| {
+            b.retired_at.is_none()
+                && matches!(&b.credential, Credential::Nostr { public_key } if public_key == key)
+        })
+    }
+}
+
 pub(crate) fn apply(target: &Target, op: Operation) -> Outcome<Value> {
     let path = path(target)?;
     let dir = path.parent().unwrap();
@@ -248,6 +279,26 @@ pub(crate) fn apply(target: &Target, op: Operation) -> Outcome<Value> {
         .recursive(true)
         .create(dir)
         .map_err(failure)?;
+    // Lock order is agent, inventory, registry. A broker holds only its
+    // own agent lock during a request. Readers see atomic file replacements.
+    let _agent = match &op {
+        Operation::Bind { id, .. }
+        | Operation::Unbind { id, .. }
+        | Operation::Retire { id, .. } => Some(agent_lock(&path, id)?),
+        _ => None,
+    };
+    let _inventory = match &op {
+        Operation::Create {
+            credential: Credential::Nostr { .. },
+        }
+        | Operation::Bind {
+            credential: Credential::Nostr { .. },
+            ..
+        } => Some(lock(
+            &lifecycle::inventory_path().ok_or_else(|| input_error("missing inventory path"))?,
+        )?),
+        _ => None,
+    };
     let _lock = lock(&path)?;
     let mut registry = if path.try_exists().map_err(failure)? {
         read(&path, target)?
@@ -277,6 +328,9 @@ pub(crate) fn apply(target: &Target, op: Operation) -> Outcome<Value> {
 pub(crate) struct Daemon {
     pub(super) id: String,
     pub(super) generation: u64,
+    /// Fail if macOS Keychain access requires user interaction
+    #[arg(long)]
+    pub(crate) no_prompt: bool,
     /// Number of launches. Omit to continue until shutdown or failure.
     #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
     pub(super) count: Option<u32>,
@@ -290,23 +344,26 @@ pub(crate) struct Daemon {
 }
 
 impl Daemon {
-    // Hold the registry lock through spawn or a signing decision so retirement
+    // Hold the agent lock through spawn or a signing decision so retirement
     // cannot race the final check. Do not hold it while waiting for a worker.
     pub(super) fn check(&self, target: &Target, key: &str) -> Outcome<fs::File> {
+        let guard = agent_lock(&path(target)?, &self.id)?;
+        self.poll(target, key)?;
+        Ok(guard)
+    }
+
+    pub(super) fn poll(&self, target: &Target, key: &str) -> Outcome<()> {
         if SignalHandler::interrupted() {
             return Err(input_error("daemon interrupted"));
         }
         let path = path(target)?;
-        let guard = lock(&path)?;
+
         let mut registry = read(&path, target)?;
         let agent = registry.current(&self.id, self.generation)?;
-        if !agent.bindings.iter().any(|b| {
-            b.retired_at.is_none()
-                && matches!(&b.credential, Credential::Nostr { public_key } if public_key == key)
-        }) {
+        if !agent.active_key(key) {
             return Err(input_error("agent does not match the selected Nostr key"));
         }
-        Ok(guard)
+        Ok(())
     }
 
     pub(crate) fn run(&self, launch: Launch<'_>, credentials: &Credentials) -> Outcome<()> {
@@ -315,12 +372,12 @@ impl Daemon {
         if !Path::new(&self.command[0]).is_absolute() {
             return Err(input_error("daemon requires an absolute executable path"));
         }
-        self.check(&launch.target, &key)?;
+        self.poll(&launch.target, &key)?;
         let exclusive = path(&launch.target)?.with_file_name(format!("daemon-{}.json", self.id));
         let _exclusive = lock(&exclusive)?;
         let mut remaining = self.count;
         loop {
-            self.check(&launch.target, &key)?;
+            self.poll(&launch.target, &key)?;
             let outcome = run_broker(
                 &self.command,
                 launch.clone(),
@@ -341,7 +398,7 @@ impl Daemon {
             let start = Instant::now();
             let interval = Duration::from_millis(self.interval_ms);
             while let Some(left) = interval.checked_sub(start.elapsed()) {
-                self.check(&launch.target, &key)?;
+                self.poll(&launch.target, &key)?;
                 thread::sleep(left.min(Duration::from_millis(100)));
             }
         }

@@ -92,3 +92,14 @@ fn rotation_preserves_independent_binding_history() {
     assert_eq!(rotated["bindings"][1]["retired_generation"], 5);
     assert!(!run(&["unbind", id, "5", "nostr", &old]).status.success());
 }
+
+#[test]
+fn daemon_accepts_noninteractive_startup() {
+    let output = Command::new(env!("CARGO_BIN_EXE_tixology"))
+        .env_clear()
+        .args(["session", "daemon", "--no-prompt", "--help"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("--no-prompt"));
+}
