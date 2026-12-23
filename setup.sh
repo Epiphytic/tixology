@@ -791,6 +791,21 @@ PYTHON
             [[ "$#" == 1 ]] || fail "Specify one update operation."
             polling=yes
             ;;
+        --protect-codex-hooks)
+            [[ "$#" == 1 ]] || fail "Specify one Codex hook operation."
+            local scripts
+            scripts=$(cd "$(dirname "$0")/integrations/agent-turn/scripts" && pwd -P) ||
+                fail "Run --protect-codex-hooks from a verified release checkout."
+            python3 -I -B - "$scripts" enable <<'PYTHON'
+import runpy
+import sys
+if sys.version_info < (3, 11):
+    sys.exit("Codex hook protection requires Python 3.11 or later.")
+sys.path.insert(0, sys.argv.pop(1))
+runpy.run_module("codex_hook_marketplace", run_name="__main__", alter_sys=True)
+PYTHON
+            return
+            ;;
         --check-codex-hooks|--review-codex-hooks)
             [[ "$#" == 1 ]] || fail "Specify one Codex hook operation."
             [[ "$1" != --review-codex-hooks ]] || review_codex=yes
@@ -811,7 +826,7 @@ PYTHON
             enroll_codex=yes
             ;;
         '') ;;
-        *) fail "Usage: bash setup.sh [--enroll-codex-updates | --codex-plugin TIXOLOGY_CHECKOUT [--review-codex-hooks]]" ;;
+        *) fail "Usage: bash setup.sh [--enroll-codex-updates | --protect-codex-hooks | --codex-plugin TIXOLOGY_CHECKOUT [--review-codex-hooks]]" ;;
     esac
 
     case "$install_dir" in

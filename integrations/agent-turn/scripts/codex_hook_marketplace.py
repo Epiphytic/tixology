@@ -24,7 +24,7 @@ def check_cache(home, row, files):
     if {p.name for p in cache.iterdir()} != {root.name}:
         raise ValueError("expected one installed agent-turn version")
     # Python writes bytecode beneath the installed package during ordinary hooks.
-    releases.inventory(root, files, allow_bytecode=True)
+    releases.inventory(root, files, native_cache=True)
 
 
 def prepare(home, version):

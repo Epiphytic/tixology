@@ -61,6 +61,12 @@ def exercise(root):
         fixture.startup(refreshed=refreshed[0])
         assert not fixture.old.exists() and refreshed[0].is_file()
         assert config()["hooks"] == before["hooks"]
+        # A fresh session must also work after a deliberate replacement.
+        # Review only in this disposable home after the original host exits.
+        fixture.review(refreshed[0], "modified")
+        with native_host(fixture) as fresh:
+            require_turn(fresh(), refreshed[0])
+        assert not fixture.old.exists()
     print(f"Codex {version} preserved both native hook paths during concurrent refresh and exact resume")
 
 

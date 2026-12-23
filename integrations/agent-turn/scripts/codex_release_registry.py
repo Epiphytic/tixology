@@ -56,10 +56,14 @@ def directory(path, private=False):
         raise ValueError("release path must be a canonical owner-controlled directory")
 
 
-def file_bytes(path, mode, limit):
+def file_bytes(path, mode, limit, *, native_cache=False):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
         info = os.fstat(source.fileno())
-        if (not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != mode
+        actual = stat.S_IMODE(info.st_mode)
+        # Native installation can mask group/other permissions. Keep owner
+        # permissions exact and never allow additional bits or relax staging.
+        masked = native_cache and actual & 0o700 == mode & 0o700 and not actual & ~mode
+        if (not stat.S_ISREG(info.st_mode) or (actual != mode and not masked)
                 or info.st_uid != os.getuid() or info.st_size > limit):
             raise ValueError("invalid managed release file")
         data = source.read(limit + 1)
@@ -255,7 +259,7 @@ def raise_walk_error(error):
     raise error
 
 
-def inventory(root, files, *, allow_bytecode=False):
+def inventory(root, files, *, native_cache=False):
     expected = {str(parent) for name in files for parent in PurePosixPath(name).parents
                 if parent != PurePosixPath(".")}
     count = 0
@@ -266,19 +270,19 @@ def inventory(root, files, *, allow_bytecode=False):
             path = current / name
             directory(path)
             relative = path.relative_to(root).as_posix()
-            if allow_bytecode and name == "__pycache__":
+            if native_cache and name == "__pycache__":
                 continue
             if relative not in expected:
                 raise ValueError("staged release has an extra directory")
             expected.remove(relative)
         for name in entries:
             path = current / name
-            if allow_bytecode and current.name == "__pycache__" and path.suffix == ".pyc" and not path.is_symlink():
+            if native_cache and current.name == "__pycache__" and path.suffix == ".pyc" and not path.is_symlink():
                 continue
             record = files.get(path.relative_to(root).as_posix())
             if not record:
                 raise ValueError("staged release has an extra file")
-            data = file_bytes(path, record["mode"], MAX_BUNDLE - total)
+            data = file_bytes(path, record["mode"], MAX_BUNDLE - total, native_cache=native_cache)
             if hashlib.sha256(data).hexdigest() != record["sha256"]:
                 raise ValueError("staged release file differs from its digest")
             total += len(data)
