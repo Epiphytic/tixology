@@ -198,6 +198,20 @@ pub(super) async fn fence_workspace(
     storage_deadline(r2::fence_workspace(bucket, namespace, key)).await
 }
 
+/// Internal adapter for the future attested retirement collector.
+#[allow(dead_code)]
+pub(super) async fn fence_retirement_object(
+    project: &Project,
+    pending: &tixology_domain::workspace_retirement::PendingObject,
+) -> std::result::Result<(), tixology_domain::Failure> {
+    let (bucket, keys) = archive::artifact_read_storage(&project.env, pending.key_version)
+        .ok_or_else(uploads::unavailable)?;
+    let (namespace, key) = pending.verify(&keys)?;
+    fence_workspace(&bucket, namespace, key)
+        .await
+        .map_err(|_| uploads::unavailable())
+}
+
 pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) {
     let bucket = project.env.bucket(archive::BUCKET).ok();
     for (generation, keys) in due {

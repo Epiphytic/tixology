@@ -277,6 +277,7 @@ impl<'a> Context<'a> {
     }
 
     fn entry(&self, id: &str) -> Result<Option<Session>, Failure> {
+        crate::workspace_retirement::guard(self.operation.db, id, self.operation.req.now)?;
         self.operation
             .query("SELECT * FROM workspace_uploads WHERE id=?1", &[json!(id)])?
             .into_iter()
@@ -343,6 +344,7 @@ impl<'a> Context<'a> {
             return Err(conflict("artifact upload identifier already registered"));
         }
         if artifacts::lookup(&self.operation, id)?.is_some()
+            || crate::workspace_retirement::write_reserved(self.operation.db, id)?
             || crate::workspace_transcription::reserved(&self.operation, id)?
         {
             return Err(conflict("artifact identifier already registered"));
@@ -1116,15 +1118,19 @@ mod tests {
     #[test]
     fn retired_generation_rechecks_exact_key_and_fences_late_commit() {
         let db = Sqlite(Connection::open_in_memory().unwrap());
-        db.0.execute_batch(include_str!(
-            "../../../migrations/0150_workspace_uploads.sql"
+        db.0.execute_batch(concat!(
+            include_str!("../../../migrations/0149_workspace_artifacts.sql"),
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0152_workspace_media.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            include_str!("../../../migrations/0154_workspace_transcription.sql"),
+            include_str!("../../../migrations/0158_workspace_retirement.sql"),
         ))
         .unwrap();
-        db.0.execute_batch(include_str!("../../../migrations/0153_build_evidence.sql"))
-            .unwrap();
         db.0.execute_batch(
-            "INSERT INTO workspace_uploads VALUES
-              ('one','generation','owner','origin',1,10,'active',NULL,1,'digest','media','fixture','retain',1,0);
+            "INSERT INTO workspace_uploads
+              (id,generation,owner,origin,created_at,expires_at,state,size,sha256,media_type,provenance,retention_policy,key_version)
+              VALUES ('one','generation','owner','origin',1,10,'active',1,'digest','media','fixture','retain',1);
              INSERT INTO workspace_upload_chunks VALUES ('generation',0,1,'digest','v1/key',0);"
         ).unwrap();
         let request = Request {

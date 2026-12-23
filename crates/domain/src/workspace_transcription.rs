@@ -265,9 +265,11 @@ fn lookup(op: &Operation<'_>, id: &str) -> Result<Option<Job>, Failure> {
 }
 
 fn owned(op: &Operation<'_>, id: &str) -> Result<Job, Failure> {
-    lookup(op, id)?
+    let job = lookup(op, id)?
         .filter(|job| job.requester == op.req.principal)
-        .ok_or_else(missing)
+        .ok_or_else(missing)?;
+    crate::workspace_retirement::guard(op.db, &job.source_id, op.req.now)?;
+    Ok(job)
 }
 
 fn job_json(job: &Job) -> Value {

@@ -58,6 +58,7 @@ mod ticket_ci;
 pub mod workspace_artifacts;
 mod workspace_media;
 mod workspace_retention;
+pub mod workspace_retirement;
 mod workspace_transcription;
 pub mod workspace_uploads;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
@@ -371,6 +372,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0157_artifact_retention_preview.sql"),
     include_str!("../../../migrations/0158_artifact_reference_attestations.sql"),
     include_str!("../../../migrations/0159_artifact_retention_audits.sql"),
+    include_str!("../../../migrations/0158_workspace_retirement.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
