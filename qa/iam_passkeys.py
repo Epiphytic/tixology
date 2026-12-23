@@ -82,6 +82,9 @@ def exercise(browser, origin, signer):
         assert page.goto(origin + "/passkeys").ok
         path = "/v1/passkeys/register/finish"
         api = context.request
+        for _ in range(2):
+            denied = api.post(origin + "/v1/passkeys/conversations/x/info", data={})
+            assert denied.status == 403, denied.status
 
         def register(body, actor=1, path=path):
             signature = authorize(signer, origin, "POST", path, body, f"{actor:064x}")

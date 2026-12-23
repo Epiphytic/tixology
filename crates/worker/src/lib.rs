@@ -797,7 +797,10 @@ impl DurableObject for Project {
                     return error_response("passkey storage unavailable", 503);
                 }
             };
-            if root.is_some() && command.route.starts_with("/conversations/") {
+            if response.status_code() < 400
+                && root.is_some()
+                && command.route.starts_with("/conversations/")
+            {
                 let deadline =
                     tixology_domain::iam_conversation_attachments::deadline(&Sqlite(&sql))
                         .map_err(database_error)?;

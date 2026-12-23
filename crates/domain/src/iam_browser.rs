@@ -50,6 +50,9 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
 pub fn artifact_target(path: &str) -> bool {
     matches!(
         path,
-        "/v1/artifact-links" | "/v1/artifact-links.js" | "/v1/artifact-links.css" | "/v1/workspace-attachments.js"
+        "/v1/artifact-links"
+            | "/v1/artifact-links.js"
+            | "/v1/artifact-links.css"
+            | "/v1/workspace-attachments.js"
     )
 }
