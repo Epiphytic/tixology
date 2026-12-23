@@ -9,7 +9,10 @@ use std::{
 
 use security_framework::{
     base::Error,
-    os::macos::keychain::{KeychainUserInteractionLock, SecKeychain},
+    os::macos::{
+        keychain::{KeychainUserInteractionLock, SecKeychain},
+        keychain_item::SecKeychainItem,
+    },
 };
 
 use super::Secret;
@@ -223,6 +226,43 @@ pub(super) fn delete_pinned(name: &str, pinned: &str) -> Result<(), &'static str
     delete_item(name, Some(pinned))
 }
 
+pub(super) struct InspectedItem {
+    keychain: SecKeychain,
+    item: Option<SecKeychainItem>,
+}
+
+pub(super) fn inspect_pinned(name: &str, pinned: &str) -> Result<InspectedItem, &'static str> {
+    let keychain = current_keychain()?;
+    let item = match keychain.find_generic_password(SERVICE, name) {
+        Ok((secret, item)) => {
+            super::verify_pinned_secret(&secret, pinned)?;
+            Some(item)
+        }
+        Err(error) if error.code() == -25300 => None,
+        Err(error) => return Err(native_error(error)),
+    };
+    Ok(InspectedItem { keychain, item })
+}
+
+impl InspectedItem {
+    pub(super) fn remove(self, name: &str, pinned: &str) -> Result<(), &'static str> {
+        let _interaction = SecKeychain::disable_user_interaction().map_err(native_error)?;
+        match self.keychain.find_generic_password(SERVICE, name) {
+            Ok((secret, current)) => {
+                super::verify_pinned_secret(&secret, pinned)?;
+                let item = self
+                    .item
+                    .filter(|item| item == &current)
+                    .ok_or("refusing to remove a replaced signing identity")?;
+                item.delete();
+                verify_removed(&self.keychain, name)
+            }
+            Err(error) if error.code() == -25300 => Ok(()),
+            Err(error) => Err(native_error(error)),
+        }
+    }
+}
+
 pub(super) fn delete(name: &str) -> Result<(), &'static str> {
     delete_item(name, None)
 }
@@ -239,6 +279,10 @@ fn delete_item(name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
         Err(err) if err.code() == -25300 => return Ok(()),
         Err(err) => return Err(native_error(err)),
     }
+    verify_removed(&keychain, name)
+}
+
+fn verify_removed(keychain: &SecKeychain, name: &str) -> Result<(), &'static str> {
     match keychain.find_generic_password(SERVICE, name) {
         Err(err) if err.code() == -25300 => Ok(()),
         Err(err) if matches!(err.code(), -25293 | -25308 | -128) => Err(native_error(err)),

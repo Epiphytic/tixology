@@ -2591,9 +2591,26 @@ fn main() -> ExitCode {
     }
     if matches!(
         options.command,
-        Command::Credentials(lifecycle::Command::Gc { dry_run: true })
+        Command::Credentials(lifecycle::Command::Gc { dry_run: true, .. })
     ) {
         return match lifecycle::collect_explicit(true)
+            .and_then(|report| writeln!(io::stdout().lock(), "{report}").map_err(failure))
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
+    if matches!(
+        options.command,
+        Command::Credentials(lifecycle::Command::Gc {
+            interactive: true,
+            ..
+        })
+    ) {
+        return match lifecycle::collect_interactive()
             .and_then(|report| writeln!(io::stdout().lock(), "{report}").map_err(failure))
         {
             Ok(()) => ExitCode::SUCCESS,
@@ -2850,7 +2867,7 @@ fn run(
             )));
         }
     }
-    if let Command::Credentials(lifecycle::Command::Gc { dry_run }) = &options.command {
+    if let Command::Credentials(lifecycle::Command::Gc { dry_run, .. }) = &options.command {
         let report = lifecycle::collect_explicit(*dry_run)?;
         return writeln!(io::stdout().lock(), "{report}").map_err(failure);
     }

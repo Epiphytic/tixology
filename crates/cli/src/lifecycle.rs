@@ -31,6 +31,9 @@ pub(crate) enum Command {
         /// Count candidates from the public inventory without changing local state
         #[arg(long)]
         dry_run: bool,
+        /// Retry denied macOS worker removals with Keychain prompts
+        #[arg(long, conflicts_with = "dry_run")]
+        interactive: bool,
     },
     /// Show which credential records the last sweep could not clean up
     CleanupStatus,
@@ -857,6 +860,147 @@ pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
     }))
 }
 
+pub(crate) fn collect_interactive() -> Result<serde_json::Value> {
+    if crate::session::active() {
+        return Err(input_error(
+            "run interactive cleanup outside tix session run",
+        ));
+    }
+    #[cfg(not(target_os = "macos"))]
+    return Err(input_error(
+        "interactive credential cleanup is available only on macOS",
+    ));
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::IsTerminal;
+        let foreground = |fd| {
+            // SAFETY: tcgetpgrp and getpgrp only inspect process metadata.
+            unsafe { libc::tcgetpgrp(fd) == libc::getpgrp() }
+        };
+        if !std::io::stdin().is_terminal()
+            || !std::io::stderr().is_terminal()
+            || !foreground(libc::STDIN_FILENO)
+            || !foreground(libc::STDERR_FILENO)
+            || env::var_os("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE").is_some()
+        {
+            return Err(input_error(
+                "interactive credential cleanup requires an interactive terminal in the foreground",
+            ));
+        }
+        let path = inventory_path().ok_or_else(|| {
+            input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
+        })?;
+        let initial = cleanup::read_inventory(&path)?;
+        let mut removed = 0;
+        keystore::configure_interaction(true);
+        for (name, worker) in &initial.workers {
+            if !interactive_candidate(&initial, name, &worker.public_key, now()?)? {
+                continue;
+            }
+            let remove = keystore::inspect_worker(name, &worker.public_key)?;
+            let outcome = inventory(false, |inv, _| {
+                Ok(retry_worker(inv, name, &worker.public_key, now()?, remove))
+            })?;
+            if outcome.transpose()?.unwrap_or(false) {
+                removed += 1;
+            }
+        }
+        Ok(serde_json::json!({"removed": removed}))
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn interactive_candidate(inv: &Inventory, name: &str, pinned: &str, time: i64) -> Result<bool> {
+    let Some(worker) = inv.workers.get(name) else {
+        return Ok(false);
+    };
+    if worker.public_key != pinned
+        || inv.leases.values().any(|lease| lease.owner == pinned)
+        || !inv
+            .cleanup_pending
+            .iter()
+            .any(|row| row.denied_worker() == Some(name))
+    {
+        return Ok(false);
+    }
+    Ok(
+        cleanup::worker_reason(name, worker, time, &cleanup::shared_workers(inv), |_| {})?
+            == cleanup::PlanReason::AbandonedWorker,
+    )
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn retry_worker(
+    inv: &mut Inventory,
+    name: &str,
+    pinned: &str,
+    time: i64,
+    remove: impl FnOnce() -> Result<()>,
+) -> Result<bool> {
+    if !interactive_candidate(inv, name, pinned, time)? {
+        return Ok(false);
+    }
+    let result = remove_eligible_worker(name, &inv.workers[name], remove);
+    match result {
+        Ok(false) => Ok(false),
+        Ok(true) => {
+            inv.workers.remove(name);
+            inv.cleanup_pending
+                .retain(|row| row.denied_worker() != Some(name));
+            Ok(true)
+        }
+        Err((stage, error)) => {
+            inv.cleanup_pending
+                .retain(|row| row.denied_worker() != Some(name));
+            inv.cleanup_pending
+                .push(cleanup::Pending::worker(name, stage).with_error(&error));
+            Err(error)
+        }
+    }
+}
+
+fn remove_eligible_worker(
+    name: &str,
+    worker: &Worker,
+    remove: impl FnOnce() -> Result<()>,
+) -> std::result::Result<bool, (cleanup::Stage, crate::CliError)> {
+    use cleanup::Stage;
+    let registration_lock = if let Some(worktree) = &worker.worktree {
+        let Some(lock) = worktree
+            .lock_registration()
+            .map_err(|error| (Stage::WorktreeRegistration, error))?
+        else {
+            return Ok(false);
+        };
+        if !worktree
+            .registration_available()
+            .map_err(|error| (Stage::WorktreeRegistration, error))?
+            || worktree
+                .survives()
+                .map_err(|error| (Stage::WorkerInspection, error))?
+            || worktree
+                .registration_in_recovery(name, &worker.public_key)
+                .map_err(|error| (Stage::WorktreeRegistration, error))?
+        {
+            return Ok(false);
+        }
+        Some(lock)
+    } else {
+        None
+    };
+    remove().map_err(|error| (Stage::WorkerRemoval, error))?;
+    if let Some(worktree) = worker
+        .worktree
+        .as_ref()
+        .filter(|_| registration_lock.is_some())
+    {
+        worktree
+            .remove_registration()
+            .map_err(|error| (Stage::WorktreeRegistration, error))?;
+    }
+    Ok(true)
+}
+
 fn sweep(
     inv: &mut Inventory,
     time: i64,
@@ -904,41 +1048,7 @@ fn sweep(
             if reason != cleanup::PlanReason::AbandonedWorker {
                 return Ok(false);
             }
-            let registration_lock = if let Some(worktree) = &worker.worktree {
-                let Some(lock) = worktree
-                    .lock_registration()
-                    .map_err(|error| (Stage::WorktreeRegistration, error))?
-                else {
-                    return Ok(false);
-                };
-                if !worktree
-                    .registration_available()
-                    .map_err(|error| (Stage::WorktreeRegistration, error))?
-                    || worktree
-                        .survives()
-                        .map_err(|error| (Stage::WorkerInspection, error))?
-                    || worktree
-                        .registration_in_recovery(name, &worker.public_key)
-                        .map_err(|error| (Stage::WorktreeRegistration, error))?
-                {
-                    return Ok(false);
-                }
-                Some(lock)
-            } else {
-                None
-            };
-            delete_worker(name, &worker.public_key)
-                .map_err(|error| (Stage::WorkerRemoval, error))?;
-            if let Some(worktree) = worker
-                .worktree
-                .as_ref()
-                .filter(|_| registration_lock.is_some())
-            {
-                worktree
-                    .remove_registration()
-                    .map_err(|error| (Stage::WorktreeRegistration, error))?;
-            }
-            Ok(true)
+            remove_eligible_worker(name, worker, || delete_worker(name, &worker.public_key))
         })();
         match cleanup {
             Ok(false) => true,
@@ -960,6 +1070,84 @@ fn sweep(
 #[cfg(test)]
 mod worktree_tests {
     use super::*;
+
+    #[test]
+    fn interactive_retry_rechecks_leases_and_inventory_pins_and_preserves_other_work() {
+        let name = format!("agent-{:026x}", 1);
+        let other = format!("agent-{:026x}", 2);
+        let mut inv = Inventory::default();
+        let time = LAUNCH_WINDOW + 1;
+        inv.workers
+            .insert(name.clone(), test_worker("pinned", None));
+        inv.workers
+            .insert(other.clone(), test_worker("other", None));
+        inv.cleanup_pending.push(
+            cleanup::Pending::worker(&name, cleanup::Stage::WorkerRemoval)
+                .with_error(&failure("macOS Keychain locked or access denied")),
+        );
+        let lease = format!("lease:{:064x}", 1);
+        inv.cleanup_pending.push(cleanup::Pending::lease(&lease));
+        assert!(interactive_candidate(&inv, &name, "pinned", time).unwrap());
+        assert!(!interactive_candidate(&inv, &other, "other", time).unwrap());
+        inv.leases.insert(
+            lease.clone(),
+            Lease {
+                owner: "pinned".into(),
+                expires: 0,
+            },
+        );
+        assert!(
+            !retry_worker(&mut inv, &name, "pinned", time, || panic!("expired lease")).unwrap()
+        );
+        inv.leases.remove(&lease);
+        inv.workers.get_mut(&name).unwrap().public_key = "replacement".into();
+        assert!(!retry_worker(&mut inv, &name, "pinned", time, || panic!("changed pin")).unwrap());
+        inv.workers.get_mut(&name).unwrap().public_key = "pinned".into();
+        assert!(
+            retry_worker(&mut inv, &name, "pinned", time, || {
+                Err(failure("macOS Keychain locked or access denied"))
+            })
+            .is_err()
+        );
+        assert!(inv.workers.contains_key(&name));
+        assert!(retry_worker(&mut inv, &name, "pinned", time, || Ok(())).unwrap());
+        assert!(
+            !retry_worker(&mut inv, &name, "pinned", time, || panic!(
+                "already removed"
+            ))
+            .unwrap()
+        );
+        assert!(inv.workers.contains_key(&other));
+        assert_eq!(inv.cleanup_pending, [cleanup::Pending::lease(&lease)]);
+        assert_eq!(inv.last_sweep, 0);
+    }
+
+    #[test]
+    fn interactive_retry_rechecks_a_restored_checkout_after_item_inspection() {
+        let directory = TestDirectory::new();
+        let worktree = directory.worktree();
+        let parked = worktree.git_dir.with_extension("parked");
+        fs::rename(&worktree.git_dir, &parked).unwrap();
+        let name = format!("tree-{:024x}", 1);
+        let mut inv = Inventory::default();
+        let time = LAUNCH_WINDOW + 1;
+        inv.workers
+            .insert(name.clone(), test_worker("pinned", Some(worktree.clone())));
+        inv.cleanup_pending.push(
+            cleanup::Pending::worker(&name, cleanup::Stage::WorkerRemoval)
+                .with_error(&failure("macOS Keychain locked or access denied")),
+        );
+        assert!(interactive_candidate(&inv, &name, "pinned", time).unwrap());
+        fs::rename(parked, &worktree.git_dir).unwrap();
+        assert!(worktree.survives().unwrap());
+        assert!(
+            !retry_worker(&mut inv, &name, "pinned", time, || panic!(
+                "checkout restored"
+            ))
+            .unwrap()
+        );
+        assert!(inv.workers.contains_key(&name));
+    }
 
     #[test]
     fn cleanup_status_is_available_as_an_explicit_command() {

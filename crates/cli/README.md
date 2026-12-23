@@ -465,6 +465,17 @@ unavailable. Restore access to the directory before you retry cleanup.
 Review the pending binding and provisioning record before you
 reconcile the enrollment.
 
+On macOS, use a foreground terminal in the logged-in desktop session.
+For a locked login Keychain, open the system unlock dialog using
+`security unlock-keychain -u "$HOME/Library/Keychains/login.keychain-db"`.
+If you selected a separate Keychain, supply its path instead.
+Run `tix credentials gc --interactive` from that terminal for pending
+`locked_or_denied` worker removals. Inspect and respond to the system prompts
+there. This command rechecks retirement and the pinned public key for
+each worker before deletion. It leaves lease credentials for the regular
+sweep. Run `tix credentials cleanup-status` again to check what remains.
+Background cleanup runs without Keychain prompts.
+
 Inside a signing session, GC
 returns success for compatibility with existing hooks. Check `.skipped`
 and follow `.next_action` before counting a cleanup as performed.

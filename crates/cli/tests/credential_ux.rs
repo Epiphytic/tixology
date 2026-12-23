@@ -357,3 +357,32 @@ fn dashboard_registers_its_reader_before_attempting_to_load_the_key() {
         assert!(data["workers"][profile].get("launch_until").is_none());
     }
 }
+
+#[test]
+fn interactive_gc_rejects_nonterminal_callers() {
+    let output = cli()
+        .args(["credentials", "gc", "--interactive"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    #[cfg(target_os = "macos")]
+    assert!(
+        stderr.contains("requires an interactive terminal"),
+        "{stderr}"
+    );
+    #[cfg(not(target_os = "macos"))]
+    assert!(stderr.contains("is available only on macOS"), "{stderr}");
+}
+
+#[test]
+fn interactive_gc_rejects_signing_sessions() {
+    let output = cli()
+        .env("TIXOLOGY_SESSION_SOCKET", "/fixture/nonexistent.sock")
+        .args(["credentials", "gc", "--interactive"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("outside tix session run"), "{stderr}");
+}
