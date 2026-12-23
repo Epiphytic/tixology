@@ -92,10 +92,19 @@ pub(crate) fn control(
             &req.origin,
             req.now,
         )?;
+        let claim_deadline = offer["claim_expires_at"]
+            .as_i64()
+            .ok_or_else(Failure::forbidden)?;
+        if claim_deadline <= req.now {
+            return Err(Failure::new(410, "listener claim expired"));
+        }
+        if claim_deadline > req.now + 60 || claim_deadline > signed.valid_until {
+            return Err(Failure::forbidden());
+        }
         let deadline = offer["expires_at"]
             .as_i64()
             .ok_or_else(Failure::forbidden)?;
-        if deadline <= req.now || deadline > req.now + PAIRING_SECONDS {
+        if deadline < claim_deadline || deadline > req.now + PAIRING_SECONDS {
             return Err(Failure::forbidden());
         }
         let expires = deadline.min(login_expiry);
@@ -441,11 +450,17 @@ pub(crate) fn control(
             if manifest["mode"] == "admin" && input["acknowledge_admin"] != true {
                 return Err(Failure::forbidden());
             }
-            if row["review"].is_string() {
-                if row["review"] == review {
-                    return reply(json!({"state":"review"}));
+            if let Some(previous) = row["review"].as_str() {
+                let mut status = Value::Null;
+                if apply_review_status(db, previous, req.now, false, &mut status)? {
+                    if previous == review {
+                        return reply(json!({"state":"review"}));
+                    }
+                    return Err(Failure::new(409, "listener review already bound"));
                 }
-                return Err(Failure::new(409, "listener review already bound"));
+                if review_admitted(db, previous)? {
+                    return Err(Failure::new(410, "listener session ended"));
+                }
             }
             let reviewed = query(
                 db,
@@ -466,12 +481,16 @@ pub(crate) fn control(
             operation.consume_event()?;
             query(
                 db,
-                "UPDATE deployment_listener_pairings SET review=?2 WHERE id=?1",
+                "UPDATE deployment_listener_pairings SET review=?2,worker_proof=NULL WHERE id=?1",
                 &[json!(pairing), json!(review)],
             )?;
             return reply(json!({"state":"review"}));
         }
         "proof" if row["review"].is_string() => {
+            let review_id = text(&input, "review")?;
+            if row["review"] != review_id {
+                return Err(Failure::forbidden());
+            }
             if row["worker_proof"].is_string() {
                 return reply(json!({"state":"ready"}));
             }
@@ -485,7 +504,12 @@ pub(crate) fn control(
             .ok_or_else(crate::forest::not_found)?;
             let raw = text(&review, "manifest")?;
             let worker_proof = text(&input, "worker_proof")?;
-            let worker = proof(req, worker_proof, "/agent-sessions/proof", raw.as_bytes())?;
+            let worker = proof(
+                req,
+                worker_proof,
+                &format!("/agent-sessions/proof/{review_id}"),
+                raw.as_bytes(),
+            )?;
             if parsed(&review, "manifest")?["worker"] != worker.principal {
                 return Err(Failure::forbidden());
             }
@@ -512,7 +536,12 @@ pub(crate) fn control(
     if let Some(review) = row["review"].as_str() {
         body["review"] = json!(review);
         if !apply_review_status(db, review, req.now, local, &mut body)? {
-            return reply(json!({"state":"expired","placement":"local"}));
+            if review_admitted(db, review)? {
+                return reply(json!({"state":"expired","placement":"local"}));
+            }
+            body["state"] = json!("review");
+            body["review_required"] = json!(true);
+            body["review"] = Value::Null;
         }
     }
     if !local {
@@ -531,9 +560,20 @@ pub(crate) fn control(
         body["device"] = row["device"].clone();
     } else {
         body["manifest"] = parsed(&row, "manifest")?;
-        body["worker_proof"] = row["worker_proof"].clone();
+        if body["review_required"] != true {
+            body["worker_proof"] = row["worker_proof"].clone();
+        }
     }
     reply(body)
+}
+
+fn review_admitted(db: &dyn Db, review: &str) -> Result<bool, Failure> {
+    Ok(!query(
+        db,
+        "SELECT 1 FROM deployment_agent_sessions WHERE id=?1",
+        &[json!(review)],
+    )?
+    .is_empty())
 }
 
 /// Project the reviewed manifest or admitted session. Once a review is

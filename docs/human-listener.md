@@ -65,8 +65,7 @@ The command opens the deployment workspace and prints a comparison code to the
 terminal. Compare the code when prompted within one minute. The launch link
 carries a signed public ticket in the URL fragment. The authenticated browser
 sends the code, ticket, and its enrolled-device signature to claim the pairing.
-For scripted local fixtures, `--print-url` emits a link containing the code.
-Treat that output as private.
+For scripted local fixtures, `--print-url` writes the link to standard output and the comparison code separately to standard error.
 
 The foreground command owns the listener root for this pairing. A browser tab
 can refresh and recover the confirmed session from the deployment. A pairing
