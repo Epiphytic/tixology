@@ -3,7 +3,7 @@
 Use a disposable checkout, local Chrome, local workerd, and synthetic identities.
 The host starts ephemeral loopback fixtures. The Linux guest has no network
 interface available for reaching the host. The harness relays only the
-fixture's signed deployment requests over Podman standard I/O to that
+fixture's signed deployment and project requests over Podman standard I/O to that
 fixture's loopback address. Request bodies, handoffs, and authorization
 headers are fixture inputs. Keep them out of saved logs and screenshots.
 
@@ -43,7 +43,6 @@ podman exec \
   -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_BUILD_JOBS=2 \
   -e CARGO_INCREMENTAL=0 -e CARGO_NET_OFFLINE=true \
   "$iam_guest" cargo build --frozen --manifest-path crates/cli/Cargo.toml --bin tix
-podman cp qa/iam_guest.py "$iam_guest":/workspace/qa/iam_guest.py
 ```
 
 Check the guest image and network mode with
@@ -76,6 +75,21 @@ CLI checks the effective grant before and after revocation. A browser
 request then generates a QR code. The harness decodes the rendered canvas
 and uses its link for CLI inspection and the device code for CLI approval.
 The browser confirms the terminal status and clears the handoff display.
+
+The guest bootstraps a fixture project with its epoch identity. Its worker
+receives access only to the example ticket. The harness repeats a denied
+read after verifying the grant, checks a neighboring ticket and a write
+stay inaccessible, then repeats the read after revocation and after a
+separate four-second elevation expires. The last administrator check
+includes a successor whose authority depends on the original grant.
+
+On the candidate containing `053a5776`, the two directions and lifecycle
+checks took 6.683 seconds on SQLite and 6.447 seconds on local workerd,
+including the wait for expiration. After shutdown the harness scanned two
+SQLite fixture files and 28 workerd fixture files and their backup copies.
+It found no raw handoff code or link token. The scan checks literal bytes
+in fixture files. It cannot establish what an external telemetry collector
+or provider retains.
 
 The browser suites exercise passkey enrollment, login, logout, reviewer
 identity, origin checks, the body-only proof, expiry and unavailable
