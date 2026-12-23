@@ -32,16 +32,37 @@ printf '%s\\n' '{"text":"paired response"}'
         engine.chmod(0o700)
         command = [str(cli.resolve()), "--origin", origin, "human-listener", "--root", str(root / "listener")]
         subprocess.run([*command, "init", "--engine", str(engine)], check=True, timeout=10)
+        def listener_link(process):
+            with selectors.DefaultSelector() as reader:
+                reader.register(process.stdout, selectors.EVENT_READ)
+                assert reader.select(timeout=8)
+                link = urlsplit(process.stdout.readline().strip())
+            assert link.path == "/v1/deployment/request"
+            fragment = parse_qs(link.fragment)
+            return {key:fragment[key][0] for key in ("listener","code","ticket")}
+
+        with subprocess.Popen([*command, "pair", "--print-url"], text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as denied:
+            try:
+                claim = listener_link(denied)
+                pairing = claim.pop("listener")
+                send("POST", PAIR + "/claim", {"pairing":pairing, **claim})
+                send("POST", PAIR + "/intent", {"pairing":pairing,"agent":"assistant",
+                    "mode":"read-write","projects":{"work":["/task/allowed/"]}})
+                assert denied.wait(timeout=8) == 0, denied.stderr.read()
+                assert send("POST", PAIR + "/status", {"pairing":pairing})["state"] == "stopped"
+                assert not list((root / "listener" / "keys").iterdir())
+                assert not list((root / "listener" / "runs").iterdir())
+            finally:
+                if denied.poll() is None:
+                    denied.kill()
+                    denied.wait(timeout=5)
+
         with subprocess.Popen([*command, "pair", "--print-url"], text=True, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE) as process:
             try:
-                with selectors.DefaultSelector() as reader:
-                    reader.register(process.stdout, selectors.EVENT_READ)
-                    assert reader.select(timeout=8)
-                    link = urlsplit(process.stdout.readline().strip())
-                assert link.path == "/v1/deployment/request"
-                fragment = parse_qs(link.fragment)
-                pairing, code, ticket = (fragment[k][0] for k in ("listener","code","ticket"))
+                fragment = listener_link(process)
+                pairing, code, ticket = (fragment[k] for k in ("listener","code","ticket"))
 
                 def call(verb, fields=None, status=200, actor=2):
                     return send("POST", PAIR + "/" + verb, {"pairing":pairing, **(fields or {})},
@@ -64,11 +85,13 @@ printf '%s\\n' '{"text":"paired response"}'
                 intent = {"agent":"assistant","mode":"read-only","projects":{"work":["/task/allowed/"]}}
                 call("intent", {**intent,"placement":"cloud"}, status=403)
                 assert call("intent", intent)["state"] == "pending"
+                assert call("intent", intent)["state"] == "pending"
                 def expected(state):
                     candidate = call("status")
                     return candidate if candidate["state"] == state else None
                 offer = until(lambda: expected("review"))
                 review = send("POST", SESSION + "/review", offer["manifest"])
+                assert call("confirm", {"review":review["review"]})["state"] == "review"
                 assert call("confirm", {"review":review["review"]})["state"] == "review"
                 ready = until(lambda: expected("ready"))
                 opened = send("POST", SESSION + "/open", {"review":review["review"],"worker_proof":ready["worker_proof"]})
