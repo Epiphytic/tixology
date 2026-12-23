@@ -848,7 +848,9 @@ tx:revocationJournalReportingChange a tx:PullRequest ;
 tx:history tx:includes tx:deploymentAccessRequestsChange .
 
 tx:deploymentAccessRequestsChange a tx:PullRequest ;
-    tx:number 694 ; tx:state "open" ;
+    tx:number 694 ; tx:state "merged" ;
+    tx:mergeCommit commit:9d9670f6bce6b8712469458aa113474c43a7db2e ;
+    tx:mergedAt "2026-12-23T01:30:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/694> ;
     rdfs:label "feat(iam): accept signed enrollment and elevation requests" ;
     tx:workItem "IAM-03" ;
