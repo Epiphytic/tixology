@@ -1019,7 +1019,10 @@ tix --origin https://tix.example.org --project demo --profile admin access appro
 Check the proposal and its expiration before you approve it. Set
 `REVIEW_DIGEST` to the `review_digest` from the inspection. Use `access deny`
 with the same proposal options to deny a request. To confirm interactively,
-omit `--confirm-digest` and type the word shown after the review. A changed
+omit `--confirm-digest` and type the word shown after the review. The CLI
+shows the operation ID and digest before it submits the decision. Keep
+these values. If the response is lost, repeat the same decision with those
+values and the same proof and proposal to read its receipt. A changed
 review requires a new inspection.
 
 Use `access grant --preview` to review a direct grant. Use `access revoke

@@ -233,6 +233,13 @@ impl Command {
                 if let Some(id) = &args.operation_id {
                     crate::validate_id(id).map_err(input_error)?;
                 }
+                if args
+                    .confirm_digest
+                    .as_deref()
+                    .is_some_and(|digest| !lowercase_hex(digest, 64))
+                {
+                    return Err(input_error("invalid access review digest"));
+                }
                 Some(args.proof.read(origin)?)
             }
             _ => None,
@@ -313,16 +320,24 @@ impl Command {
             }
             Self::Approve(args) | Self::Deny(args) => {
                 let proof = proof.as_ref().ok_or_else(invalid)?;
-                let review = preview(&exchange, origin, project, proof, Some(&args.proposal))?;
                 let decision = if matches!(self, Self::Deny(_)) {
-                    if review["can_deny"] != true {
-                        return Err(input_error("the selected parent cannot deny this request"));
-                    }
                     "denied"
                 } else {
                     "approved"
                 };
-                let digest = confirm(&review, decision, args.confirm_digest.as_deref())?;
+                let digest = match &args.confirm_digest {
+                    Some(digest) => digest.clone(),
+                    None => {
+                        let review =
+                            preview(&exchange, origin, project, proof, Some(&args.proposal))?;
+                        if decision == "denied" && review["can_deny"] != true {
+                            return Err(input_error(
+                                "the selected parent cannot deny this request",
+                            ));
+                        }
+                        confirm(&review, decision, None)?.to_owned()
+                    }
+                };
                 let operation_id = match &args.operation_id {
                     Some(id) => id.clone(),
                     None => {
@@ -332,11 +347,17 @@ impl Command {
                         hex::encode(random)
                     }
                 };
+                if args.confirm_digest.is_none() {
+                    let mut output = io::stderr().lock();
+                    writeln!(output, "Decision operation ID {operation_id}").map_err(failure)?;
+                    writeln!(output, "Review digest {digest}").map_err(failure)?;
+                    output.flush().map_err(failure)?;
+                }
                 let result = exchange(
                     &format!("{ROUTE}/decisions"),
                     json!({
                         "proof":proof, "proposal":args.proposal, "review_digest":digest,
-                        "decision":decision, "operation_id":operation_id,
+                        "decision":decision, "operation_id":operation_id, "project":project,
                     }),
                 )?;
                 print(&result)
@@ -507,18 +528,7 @@ fn confirm<'a>(
 ) -> Result<&'a str, CliError> {
     let digest = read_digest(review)?;
     let mut output = io::stderr().lock();
-    // Neutralize terminal controls and directional formatting in request text.
-    let text = review.to_string();
-    for character in text.chars() {
-        if character.is_ascii() {
-            write!(output, "{character}").map_err(failure)?;
-        } else {
-            for unit in character.encode_utf16(&mut [0; 2]) {
-                write!(output, r"\u{unit:04x}").map_err(failure)?;
-            }
-        }
-    }
-    writeln!(output).map_err(failure)?;
+    write_review(&mut output, review)?;
     if let Some(expected) = expected {
         if expected == digest {
             return Ok(digest);
@@ -539,5 +549,20 @@ fn confirm<'a>(
 }
 
 fn print(value: &Value) -> Result<(), CliError> {
-    writeln!(io::stdout().lock(), "{value}").map_err(failure)
+    write_review(&mut io::stdout().lock(), value)
+}
+
+fn write_review(output: &mut impl Write, value: &Value) -> Result<(), CliError> {
+    // Neutralize terminal controls and directional formatting in request text.
+    let text = value.to_string();
+    for character in text.chars() {
+        if character.is_ascii() {
+            write!(output, "{character}").map_err(failure)?;
+        } else {
+            for unit in character.encode_utf16(&mut [0; 2]) {
+                write!(output, r"\u{unit:04x}").map_err(failure)?;
+            }
+        }
+    }
+    writeln!(output).map_err(failure)
 }
