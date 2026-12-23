@@ -868,7 +868,9 @@ tx:deploymentAccessRequestsChange a tx:PullRequest ;
 tx:history tx:includes tx:accessRequestDecisionChange .
 
 tx:accessRequestDecisionChange a tx:PullRequest ;
-    tx:number 696 ; tx:state "open" ;
+    tx:number 696 ; tx:state "merged" ;
+    tx:mergeCommit commit:48544d8026a1a43163b45c02e856567facaf66fb ;
+    tx:mergedAt "2026-12-23T01:58:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/696> ;
     rdfs:label "feat(iam): review and decide signed access requests" ;
     tx:workItem "IAM-05" ;
