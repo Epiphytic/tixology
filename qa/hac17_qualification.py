@@ -32,16 +32,16 @@ def executable(value):
     return str(path)
 
 
-def fixture_environment(directory):
+def fixture_environment(directory, *, tools=None):
     inherited = ("PATH", "RUSTUP_HOME", "npm_config_cache")
     env = {key: os.environ[key] for key in inherited if key in os.environ}
     env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
     cache = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    cargo = directory / "cargo"
-    cargo.mkdir()
+    cargo = (tools or directory) / "cargo"
+    cargo.mkdir(exist_ok=True)
     for component in ("registry", "git"):
         source = cache / component
-        if source.is_dir():
+        if source.is_dir() and not (cargo / component).exists():
             (cargo / component).symlink_to(source.resolve(), target_is_directory=True)
     env["CARGO_HOME"] = str(cargo)
     env["CARGO_TARGET_DIR"] = str(ROOT / "target/hac17")
@@ -250,9 +250,9 @@ def fixtures(host, args):
     ]
 
 
-def build_inputs(args, stack):
+def build_inputs(args, stack, tools):
     directory = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="h17-b-", dir=TEMP_BASE)))
-    env = fixture_environment(directory)
+    env = fixture_environment(directory, tools=tools)
 
     def compile_command(*command):
         output, profile = bounded(command, env, directory, max(args.timeout, 600))
@@ -308,13 +308,14 @@ def main():
     if any(existing) and not all(existing):
         parser.error("supply --native, --cli, --broker, --conversation-cli, and --worker-config together")
     with ExitStack() as stack:
+        tools = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="h17-t-", dir=TEMP_BASE)))
         if not any(existing):
-            build_inputs(args, stack)
+            build_inputs(args, stack, tools)
         for host in ("sqlite", "workerd"):
             for script, flags, toggles, markers in fixtures(host, args):
                 with tempfile.TemporaryDirectory(prefix="h17-", dir=TEMP_BASE) as path:
                     directory = Path(path)
-                    env = fixture_environment(directory)
+                    env = fixture_environment(directory, tools=tools)
                     env.update(toggles)
                     output, profile = bounded([sys.executable, "-B", str(ROOT / "qa" / (script + ".py")), *flags],
                                               env, directory, args.timeout)
