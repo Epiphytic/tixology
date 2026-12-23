@@ -9,6 +9,8 @@ use super::{
 use crate::{Db, Failure, Operation, PasskeyRequest, Reply, Request, validate_id};
 
 const MAX_ATTACHMENTS: i64 = 64;
+const MAX_HISTORY: i64 = 512;
+const PREPARE_SECONDS: i64 = 30;
 const DESTINATION: &str = "conversations";
 
 #[derive(Deserialize)]
@@ -27,7 +29,9 @@ struct Empty {}
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Phase {
     Prepare,
-    Commit(Value),
+    BeginHold,
+    Abort,
+    Commit { metadata: Value, retained: bool },
     List,
     Inspect,
     Detach,
@@ -87,7 +91,7 @@ fn query(db: &dyn Db, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> 
 pub fn load(db: &dyn Db, conversation: &str, id: &str) -> Result<Option<Value>, Failure> {
     Ok(query(
         db,
-        "SELECT conversation,id,source_project,artifact,sha256,owner,revision,detached,message
+        "SELECT conversation,id,source_project,artifact,sha256,owner,revision,detached,message,retained,prepared_until
                   FROM deployment_conversation_attachments WHERE conversation=?1 AND id=?2",
         &[json!(conversation), json!(id)],
     )?
@@ -101,9 +105,14 @@ pub(super) fn mark_detached(
 ) -> Result<(), Failure> {
     op.query(
         "UPDATE deployment_conversation_attachments
-              SET detached=1,revision=revision+1,release_at=?2
+              SET detached=1,revision=revision+1,prepared_until=NULL,release_at=CASE retained WHEN 1 THEN ?2 END
               WHERE conversation=?1 AND detached=0 AND (?3 IS NULL OR sequence<=?3)",
         &[conversation.clone(), json!(op.req.now), json!(through)],
+    )?;
+    op.query(
+        "DELETE FROM deployment_attachment_model_grants WHERE conversation=?1 AND attachment IN
+        (SELECT id FROM deployment_conversation_attachments WHERE conversation=?1 AND detached=1)",
+        std::slice::from_ref(conversation),
     )?;
     Ok(())
 }
@@ -156,7 +165,10 @@ pub fn phase(
     }
     let key = conversation["key"].as_str().ok_or_else(Failure::internal)?;
     let body = match (&phase, parts.as_slice()) {
-        (Phase::Prepare | Phase::Commit(_), [_, "conversations", _, "attachments", "attach"]) => {
+        (
+            Phase::Prepare | Phase::BeginHold | Phase::Abort | Phase::Commit { .. },
+            [_, "conversations", _, "attachments", "attach"],
+        ) => {
             if conversation["cancelled"] != 0 {
                 return Err(hidden());
             }
@@ -187,16 +199,51 @@ pub fn phase(
             {
                 return Err(Failure::new(409, "attachment id already used"));
             }
-            if let Phase::Commit(metadata) = &phase {
+            if matches!(phase, Phase::Abort) {
+                op.query("UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,prepared_until=NULL,
+                    release_at=CASE retained WHEN 1 THEN ?3 END WHERE conversation=?1 AND id=?2 AND sha256 IS NULL AND detached=0",
+                    &[json!(key),json!(id),json!(req.now)])?;
+                return Ok(Reply {
+                    status: 200,
+                    body: json!({}),
+                });
+            }
+            if existing.as_ref().is_some_and(|row| {
+                row["sha256"].is_null()
+                    && row["prepared_until"]
+                        .as_i64()
+                        .is_none_or(|deadline| deadline <= req.now)
+            }) {
+                return Err(Failure::new(
+                    409,
+                    "attachment preparation expired; use a new id",
+                ));
+            }
+            if matches!(phase, Phase::BeginHold) {
+                let row = existing.ok_or_else(hidden)?;
+                if row["sha256"].is_null() {
+                    op.query("UPDATE deployment_conversation_attachments SET retained=1 WHERE conversation=?1 AND id=?2",
+                        &[json!(key),json!(id)])?;
+                }
+                return Ok(Reply {
+                    status: 200,
+                    body: json!({"committed":!row["sha256"].is_null()}),
+                });
+            }
+            if let Phase::Commit { metadata, retained } = &phase {
                 let hash = digest(metadata)?;
                 if metadata["id"] != input.artifact {
                     return Err(hidden());
                 }
                 let row = existing.ok_or_else(hidden)?;
                 if row["sha256"].is_null() {
+                    if row["retained"] != i64::from(*retained) {
+                        return Err(Failure::new(409, "attachment preparation changed; retry"));
+                    }
                     op.consume_event()?;
-                    op.query("UPDATE deployment_conversation_attachments SET sha256=?3,media_type=?4,size_bytes=?5 WHERE conversation=?1 AND id=?2",
-                        &[json!(key),json!(id),json!(hash),metadata["media_type"].clone(),metadata["size"].clone()])?;
+                    let sensitive = metadata["media"]["sensitive"].as_bool().map(i64::from);
+                    op.query("UPDATE deployment_conversation_attachments SET sha256=?3,media_type=?4,size_bytes=?5,sensitive=?6,prepared_until=NULL WHERE conversation=?1 AND id=?2",
+                        &[json!(key),json!(id),json!(hash),metadata["media_type"].clone(),metadata["size"].clone(),json!(sensitive)])?;
                 } else if row["sha256"] != hash {
                     return Err(hidden());
                 }
@@ -205,18 +252,20 @@ pub fn phase(
             } else {
                 if existing.is_none() {
                     let rows = op.query("INSERT INTO deployment_conversation_attachments
-                        (conversation,id,source_project,artifact,owner,message,sequence)
-                        SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE
-                        (SELECT count(*) FROM deployment_conversation_attachments WHERE conversation=?1)<?8
+                        (conversation,id,source_project,artifact,owner,message,sequence,prepared_until)
+                        SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE
+                        (SELECT count(*) FROM deployment_conversation_attachments WHERE conversation=?1 AND detached=0)<?9
+                        AND (SELECT count(*) FROM deployment_conversation_attachments WHERE conversation=?1)<?10
                         RETURNING id", &[json!(key),json!(id),json!(input.source_project),json!(input.artifact),
-                            json!(owner),json!(input.message),json!(sequence),json!(MAX_ATTACHMENTS)])?;
+                            json!(owner),json!(input.message),json!(sequence),json!(req.now+PREPARE_SECONDS),json!(MAX_ATTACHMENTS),json!(MAX_HISTORY)])?;
                     if rows.is_empty() {
                         return Err(Failure::new(409, "attachment inventory is full"));
                     }
                 }
                 json!({"conversation":key,"id":id,"source_project":input.source_project,
                     "artifact":input.artifact,"principal":request.principal,"valid_until":request.valid_until,
-                    "operator":request.operator})
+                    "operator":request.operator,"human":owner,"committed":existing.as_ref().is_some_and(|row|!row["sha256"].is_null()),
+                    "retained":existing.as_ref().is_some_and(|row|row["retained"]==1)})
             }
         }
         (Phase::List, [_, "conversations", _, "attachments", "list"]) => {
@@ -228,7 +277,7 @@ pub fn phase(
                 &[json!(key)],
             )?;
             json!({"attachments":rows,"principal":request.principal,"valid_until":request.valid_until,
-                "operator":request.operator})
+                "operator":request.operator,"human":owner})
         }
         (Phase::Inspect, [_, "conversations", _, "attachments", id, "inspect"]) => {
             let _: Empty = op.parse()?;
@@ -236,7 +285,7 @@ pub fn phase(
                 .filter(|row| row["detached"] == 0 && !row["sha256"].is_null())
                 .ok_or_else(hidden)?;
             json!({"attachments":[row],"principal":request.principal,"valid_until":request.valid_until,
-                "operator":request.operator})
+                "operator":request.operator,"human":owner})
         }
         (Phase::Detach | Phase::Reconcile, [_, "conversations", _, "attachments", id, _])
             if removing =>
@@ -273,7 +322,7 @@ pub fn phase(
                         SELECT ?1,?2,?3,?4,?5,1 WHERE
                         (SELECT count(*) FROM deployment_conversation_attachments WHERE conversation=?1)<?6
                          RETURNING id",
-                        &[json!(key),json!(id),json!(input.source_project),json!(input.artifact),json!(owner),json!(MAX_ATTACHMENTS)])?;
+                        &[json!(key),json!(id),json!(input.source_project),json!(input.artifact),json!(owner),json!(MAX_HISTORY)])?;
                     if count.is_empty() {
                         return Err(Failure::new(409, "attachment inventory is full"));
                     }
@@ -286,9 +335,11 @@ pub fn phase(
             }
             if existing.is_some_and(|row| row["detached"] == 0) {
                 op.consume_event()?;
-                op.query("UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,release_at=?3
+                op.query("UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,prepared_until=NULL,release_at=CASE retained WHEN 1 THEN ?3 END
                     WHERE conversation=?1 AND id=?2", &[json!(key),json!(id),json!(req.now)])?;
             }
+            op.query("DELETE FROM deployment_attachment_model_grants WHERE conversation=?1 AND attachment=?2",
+                &[json!(key),json!(id)])?;
             json!({"id":id,"detached":1})
         }
         _ => return Err(hidden()),
@@ -297,17 +348,23 @@ pub fn phase(
 }
 
 pub fn due(db: &dyn Db, now: i64) -> Result<Vec<Release>, Failure> {
-    query(db, "UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,release_at=?1
-         WHERE detached=0 AND conversation IN
-         (SELECT key FROM deployment_conversations WHERE expires_at<=?1 OR purged=1)",
+    query(db, "UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,prepared_until=NULL,
+         release_at=CASE retained WHEN 1 THEN ?1 END WHERE (conversation,id) IN
+         (SELECT conversation,id FROM deployment_conversation_attachments WHERE detached=0 AND
+         (prepared_until<=?1 OR conversation IN
+            (SELECT key FROM deployment_conversations WHERE expires_at<=?1 OR purged=1))
+          ORDER BY conversation,id LIMIT 64)",
          &[json!(now)])?;
+    query(db,"DELETE FROM deployment_attachment_model_grants WHERE EXISTS
+        (SELECT 1 FROM deployment_conversation_attachments a WHERE a.conversation=deployment_attachment_model_grants.conversation
+         AND a.id=deployment_attachment_model_grants.attachment AND a.detached=1)", &[])?;
     query(
         db,
         "UPDATE deployment_conversation_attachments SET release_at=?2 WHERE (conversation,id) IN
         (SELECT conversation,id FROM deployment_conversation_attachments WHERE release_at<=?1
          ORDER BY release_at,conversation,id LIMIT 16)
         RETURNING conversation,id,source_project,artifact",
-        &[json!(now), json!(now + 10)],
+        &[json!(now), json!(now + 60)],
     )?
     .into_iter()
     .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
@@ -334,6 +391,7 @@ pub fn deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
         db,
         "SELECT min(deadline) AS deadline FROM
         (SELECT min(release_at) AS deadline FROM deployment_conversation_attachments
+         UNION ALL SELECT min(prepared_until) FROM deployment_conversation_attachments WHERE detached=0
          UNION ALL SELECT min(c.expires_at) AS deadline FROM deployment_conversations c
            WHERE EXISTS (SELECT 1 FROM deployment_conversation_attachments a
                          WHERE a.conversation=c.key AND a.detached=0))",
@@ -376,6 +434,42 @@ fn source_request(
     })
 }
 
+async fn catalog<F, Fut>(
+    dispatch: &mut F,
+    auth: &Value,
+    project: &str,
+    artifact: &str,
+    permission: &str,
+    now: i64,
+) -> Result<Reply, Failure>
+where
+    F: FnMut(Step) -> Fut,
+    Fut: std::future::Future<Output = Result<Reply, Failure>>,
+{
+    let request = source_request(
+        auth,
+        "GET",
+        format!("/_artifact-links/source/{artifact}/{permission}"),
+        vec![],
+        now,
+    )?;
+    let human = text(auth, "human")?;
+    if human != request.principal {
+        let mut checked = request.clone();
+        checked.principal = human;
+        dispatch(Step::Project {
+            project: project.into(),
+            request: checked,
+        })
+        .await?;
+    }
+    dispatch(Step::Project {
+        project: project.into(),
+        request,
+    })
+    .await
+}
+
 pub async fn coordinate<F, Fut>(req: &PasskeyRequest, mut dispatch: F) -> Result<Reply, Failure>
 where
     F: FnMut(Step) -> Fut,
@@ -387,20 +481,64 @@ where
             let auth = dispatch(Step::Deployment(Phase::Prepare)).await?.body;
             let item: Release =
                 serde_json::from_value(auth.clone()).map_err(|_| Failure::internal())?;
-            let action = source_request(
-                &auth,
-                "POST",
-                "/_artifact-links/conversation-hold/reserve".into(),
-                item.body(),
-                req.now,
-            )?;
-            let artifact = dispatch(Step::Project {
-                project: item.source_project,
-                request: action,
-            })
-            .await?;
-            dispatch(Step::Deployment(Phase::Commit(artifact.body))).await
+            let result = async {
+                let mut metadata = catalog(
+                    &mut dispatch,
+                    &auth,
+                    &item.source_project,
+                    &item.artifact,
+                    "read",
+                    req.now,
+                )
+                .await?
+                .body;
+                let mut retained = auth["retained"] == true;
+                if auth["committed"] != true {
+                    match catalog(
+                        &mut dispatch,
+                        &auth,
+                        &item.source_project,
+                        &item.artifact,
+                        "link",
+                        req.now,
+                    )
+                    .await
+                    {
+                        Ok(_) => {
+                            let begin = dispatch(Step::Deployment(Phase::BeginHold)).await?;
+                            if begin.body["committed"] != true {
+                                let request = source_request(
+                                    &auth,
+                                    "POST",
+                                    "/_artifact-links/conversation-hold/reserve".into(),
+                                    item.body(),
+                                    req.now,
+                                )?;
+                                metadata = dispatch(Step::Project {
+                                    project: item.source_project,
+                                    request,
+                                })
+                                .await?
+                                .body;
+                                retained = true;
+                            }
+                        }
+                        Err(error) if matches!(error.status, 403 | 404) && !retained => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+                dispatch(Step::Deployment(Phase::Commit { metadata, retained })).await
+            }
+            .await;
+            if result
+                .as_ref()
+                .is_err_and(|error| matches!(error.status, 403 | 404 | 409 | 410))
+            {
+                let _ = dispatch(Step::Deployment(Phase::Abort)).await;
+            }
+            result
         }
+
         "list" | "inspect" => {
             let phase = if action == "list" {
                 Phase::List
@@ -414,17 +552,14 @@ where
             let mut visible = Vec::new();
             for row in rows {
                 let artifact = text(row, "artifact")?;
-                let request = source_request(
+                match catalog(
+                    &mut dispatch,
                     &auth,
-                    "GET",
-                    format!("/_artifact-links/source/{artifact}/read"),
-                    vec![],
+                    &text(row, "source_project")?,
+                    &artifact,
+                    "read",
                     req.now,
-                )?;
-                match dispatch(Step::Project {
-                    project: text(row, "source_project")?,
-                    request,
-                })
+                )
                 .await
                 {
                     Ok(metadata)
@@ -469,7 +604,7 @@ pub fn model_bytes_policy(
         || metadata["kind"] != "archive_upload"
         || size == 0
         || size > super::iam_attachment_models::MAX_MODEL_ATTACHMENT_BYTES as u64
-        || metadata["media"]["sensitive"] == true
+        || metadata["media"]["sensitive"] != false
     {
         return Err(hidden());
     }

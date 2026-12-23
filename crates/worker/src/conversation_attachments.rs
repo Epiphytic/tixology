@@ -127,29 +127,41 @@ async fn model_read(
         now: caller.now,
         operator: operator.into(),
     };
-    let metadata = reply(
-        source(
+    let read_metadata = |principal: String| {
+        let mut request = request(format!(
+            "/_artifact-links/source/{}/model",
+            binding.artifact
+        ));
+        request.principal = principal;
+        let binding = &binding;
+        async move {
+            let metadata =
+                reply(source(env, &caller.origin, &binding.source_project, request).await?)
+                    .await?
+                    .body;
+            Ok((
+                core::model_bytes_policy(&metadata, binding)?,
+                metadata["streamed"].as_bool().unwrap_or(false),
+            ))
+        }
+    };
+    let storage = read_metadata(binding.human.clone()).await?;
+    if binding.device != binding.human && read_metadata(binding.device.clone()).await? != storage {
+        return Err(hidden());
+    }
+    let bytes = if storage.1 {
+        let mut response = source(
             env,
             &caller.origin,
             &binding.source_project,
-            request(format!("/_artifact-links/source/{}/read", binding.artifact)),
+            request(format!("/artifacts/{}/chunks/0", binding.artifact)),
         )
-        .await?,
-    )
-    .await?
-    .body;
-    let size = core::model_bytes_policy(&metadata, &binding)?;
-    let mut stream = source(
-        env,
-        &caller.origin,
-        &binding.source_project,
-        request(format!("/artifacts/{}/chunks/0", binding.artifact)),
-    )
-    .await?;
-    let bytes = if stream.status_code() == 200 {
-        // The checked catalog size and the source stream contract bound this body.
-        stream.bytes().await.map_err(|_| unavailable())?
-    } else if stream.status_code() == 404 {
+        .await?;
+        if response.status_code() != 200 {
+            return reply(response).await;
+        }
+        response.bytes().await.map_err(|_| unavailable())?
+    } else {
         let value = reply(
             source(
                 env,
@@ -162,9 +174,13 @@ async fn model_read(
         .await?
         .body;
         core::decode_model_bytes(&value)?
-    } else {
-        return reply(stream).await;
     };
+    if read_metadata(binding.human.clone()).await? != storage
+        || (binding.device != binding.human
+            && read_metadata(binding.device.clone()).await? != storage)
+    {
+        return Err(hidden());
+    }
     let current: model::ModelRead =
         serde_json::from_value(command(env, caller, Command::CheckModel).await?.body)
             .map_err(|_| unavailable())?;
@@ -173,7 +189,7 @@ async fn model_read(
     }
     Ok(Reply {
         status: 200,
-        body: core::model_reply(caller, &binding, bytes, size)?,
+        body: core::model_reply(caller, &binding, bytes, storage.0)?,
     })
 }
 
@@ -324,6 +340,11 @@ impl Project {
                 transaction_sync(&self.storage, || {
                     core::acknowledge(&db, &item).map_err(database_error)
                 })?;
+            } else {
+                console_error!(
+                    "conversation attachment release deferred for project {}",
+                    item.source_project
+                );
             }
         }
         let _order = self.transaction_order.lock().await;

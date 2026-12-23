@@ -276,33 +276,65 @@ impl Store {
             )
             .map_err(|_| project_failure(503, "attachment source unavailable"))?
         };
-        let metadata = read(format!("/_artifact-links/source/{}/read", binding.artifact))?.body;
-        let size = attachments::model_bytes_policy(&metadata, &binding)?;
-        let project_url = format!("{}/projects/{}", req.origin, binding.source_project);
-        let stream = self
-            .streaming_request(
-                &binding.source_project,
-                &project_url,
-                make_request(format!("/artifacts/{}/chunks/0", binding.artifact)),
-                None,
-            )
-            .map_err(|_| project_failure(503, "attachment source unavailable"))?;
-        let bytes = match stream {
-            Ok(Output::Bytes(bytes)) => bytes,
-            Err(failure) if failure.status == 404 => {
-                let value = read(format!("/artifacts/{}/bytes", binding.artifact))?.body;
-                attachments::decode_model_bytes(&value)?
+        let read_metadata = |principal: &str| -> Result<(usize, bool), Failure> {
+            let mut request = make_request(format!(
+                "/_artifact-links/source/{}/model",
+                binding.artifact
+            ));
+            request.principal = principal.into();
+            if tixology_domain::is_human_home_project(&binding.source_project) {
+                self.authorize_home(&binding.source_project, principal)?;
             }
-            Ok(_) => return Err(project_failure(404, "attachment not found")),
-            Err(error) => return Err(error),
+            let metadata = self
+                .bound_request(
+                    &binding.source_project,
+                    request,
+                    None,
+                    None,
+                    None,
+                    CredentialMechanism::Nostr,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))??
+                .body;
+            Ok((
+                attachments::model_bytes_policy(&metadata, &binding)?,
+                metadata["streamed"].as_bool().unwrap_or(false),
+            ))
         };
+        let storage = read_metadata(&binding.human)?;
+        if binding.device != binding.human && read_metadata(&binding.device)? != storage {
+            return Err(project_failure(404, "attachment not found"));
+        }
+        let bytes = if storage.1 {
+            let project_url = format!("{}/projects/{}", req.origin, binding.source_project);
+            let stream = self
+                .streaming_request(
+                    &binding.source_project,
+                    &project_url,
+                    make_request(format!("/artifacts/{}/chunks/0", binding.artifact)),
+                    None,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))??;
+            match stream {
+                Output::Bytes(bytes) => bytes,
+                _ => return Err(project_failure(404, "attachment not found")),
+            }
+        } else {
+            let value = read(format!("/artifacts/{}/bytes", binding.artifact))?.body;
+            attachments::decode_model_bytes(&value)?
+        };
+        if read_metadata(&binding.human)? != storage
+            || (binding.device != binding.human && read_metadata(&binding.device)? != storage)
+        {
+            return Err(project_failure(404, "attachment not found"));
+        }
         fresh.now = crate::unix_seconds();
         if self.authority_transaction(|db| model::authorize_model_read(db, &fresh, cold))?
             != binding
         {
             return Err(project_failure(404, "attachment not found"));
         }
-        attachments::model_reply(req, &binding, bytes, size)
+        attachments::model_reply(req, &binding, bytes, storage.0)
     }
 
     pub(crate) fn attachment_step(
@@ -356,6 +388,11 @@ impl Store {
             })();
             if matches!(release, Ok(Ok(()))) {
                 self.authority_transaction(|db| acknowledge(db, &item))?;
+            } else {
+                eprintln!(
+                    "conversation attachment release deferred for project {}",
+                    item.source_project
+                );
             }
         }
         Ok(())
