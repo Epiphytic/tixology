@@ -131,6 +131,21 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None):
             send("PUT", grant, reader, actor=2, expect=404)
             assert send("PUT", grant, reader, expect=201) == send("PUT", grant, reader)
             assert raw("GET", read_path, actor=3) == data
+            if os.environ.get("TIX_CI_EVIDENCE_MEDIA"):
+                blocked_id = "e" + run[:31]
+                blocked_route = f"/ci/runs/{run}/evidence/{blocked_id}"
+                blocked_upload = "/artifact-uploads/" + blocked_id
+                blocked = b"GIF89a unsupported fixture"
+                blocked_digest = sha256(blocked).hexdigest()
+                blocked_predicate = statement("upload", blocked_id, run, offer["attempt"],
+                                              blocked_digest, len(blocked))
+                send("PUT", blocked_route, proof(blocked_route, blocked_predicate), actor=2, expect=201)
+                send("POST", blocked_upload, {**manifest, "size":len(blocked),
+                     "sha256":blocked_digest,"media_type":"application/octet-stream"}, actor=2)
+                raw("PUT", blocked_upload + "/chunks/0", blocked, actor=2)
+                send("POST", blocked_upload + "/finalize", {}, actor=2, expect=400)
+                send("GET", blocked_route, actor=2, expect=404)
+                send("DELETE", blocked_upload, actor=2)
             evidence_files[run] = (route, read_path, data, grant)
         def upload(action, actor=2, expect=200):
             return send("POST", "/ci/log", {"run_id": run, "generation": 1, **action}, actor=actor, expect=expect)
