@@ -932,3 +932,18 @@ tx:lockedCiRunnerChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/runner.py>,
         <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.devcontainer/tix-ci/test_runner.py>,
         <https://github.com/Epiphytic/tixology/blob/96f0984ebebaf12d27c8d74043a05d7ffc4ad877/.github/workflows/phase-checks.yml> .
+
+tx:history tx:includes tx:ciCommandDriverChange .
+
+tx:ciCommandDriverChange a tx:Change ;
+    rdfs:label "Connect the offline command runner to signed ticket CI and gate completion" ;
+    tx:workItem "CI-10" ;
+    tx:follows tx:ciReceiptAdmissionChange, tx:lockedCiRunnerChange ;
+    tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:ciCommandDriver, tx:ciReceiptAdmission, tx:migrations, tx:repositoryOntologies ;
+    rdfs:comment "Journal the reserved attempt and signed receipt so recovery can resume delivery without repeating a command. Acknowledge cancellation after guest cleanup. Require verified passes for successful completion and allow authorized retries of failed checks. Include daemon dependencies in release input checks. Record the merges of PRs 679 and 680." ;
+    tx:verification "36 driver and runner tests including cancellation acknowledgement, 21 domain action tests and the agentd listener and library checks passed. The signed local workerd fixture ran with Podman and agentd using a disposable QA signer in place of the OS profile signer." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/e9cb3da5ebc4b90f8e745dd0676417d38e09ba35/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/e9cb3da5ebc4b90f8e745dd0676417d38e09ba35/docs/checks/local-signing.md>,
+        <https://github.com/Epiphytic/tixology/blob/e9cb3da5ebc4b90f8e745dd0676417d38e09ba35/migrations/0147_ticket_ci_completion.sql>,
+        <https://github.com/Epiphytic/tixology/blob/e9cb3da5ebc4b90f8e745dd0676417d38e09ba35/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/e9cb3da5ebc4b90f8e745dd0676417d38e09ba35/.github/scripts/test_release_inputs.py> .
