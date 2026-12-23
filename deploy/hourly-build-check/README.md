@@ -304,8 +304,9 @@ coalesces missed wakes during sleep. Each check reads the signed Tixology
 blocked queue, blocking dependencies and related task statuses. It starts
 Claude Opus only for nonempty work on first observation, after an observed
 empty queue, on changes to that snapshot, or once the cooldown expires.
-Transitions that revert between polls may be invisible. Unrelated changes
-and title edits do not trigger a wake. The reviewer receives bounded task
+Transitions that revert between polls may be invisible. The graph covers up to eight upstream levels per blocked ticket. Changes
+to a gating phase's milestone, stage counts or next action can trigger a
+review. Title edits and statuses outside the observed graph do not. The reviewer receives bounded task
 text through stdin with tools disabled. It cannot change tickets.
 
 From the enrolled checkout, use a fresh private directory and a unique

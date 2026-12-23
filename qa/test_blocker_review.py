@@ -267,3 +267,10 @@ class Review(unittest.TestCase):
         self.assertIn("child", self.model.call_args.args[0]["queue"]["phases"])
         active[0] = 1
         self.assertEqual("reviewed", br.tick(self.root, read, self.model, 1800, 3600))
+        self.edge["milestone"] = {
+            "required": "verified_integration",
+            "stage": "building",
+        }
+        self.assertEqual("reviewed", br.tick(self.root, read, self.model, 2400, 3600))
+        self.edge["milestone"]["stage"] = "review_approved"
+        self.assertEqual("reviewed", br.tick(self.root, read, self.model, 3000, 3600))
