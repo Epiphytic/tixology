@@ -977,7 +977,9 @@ tx:prReviewEvidenceChange a tx:PullRequest ;
 tx:history tx:includes tx:localCiQualificationChange .
 
 tx:localCiQualificationChange a tx:PullRequest ;
-    tx:number 688 ; tx:state "open" ;
+    tx:number 688 ; tx:state "merged" ;
+    tx:mergeCommit commit:35d4431bf1d7331b6bd07b8e44cfd3b833507f53 ;
+    tx:mergedAt "2026-12-23T01:04:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/688> ;
     rdfs:label "feat(ci): qualify offline builds and authenticated SQLite archives" ;
     tx:workItem "CI-12" ;
