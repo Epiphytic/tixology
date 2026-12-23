@@ -171,7 +171,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         .uri()
         .path()
         .strip_prefix("/v1/deployment")
-        .is_some_and(tixology_domain::iam_requests::is_route)
+        .is_some_and(tixology_domain::iam_requests::is_private_route)
     {
         let mut response = handle_request(server, request).await;
         response.headers_mut().insert(

@@ -552,7 +552,7 @@ produce draft JSON. Use tix add to create a task."#)]
     Whoami,
     /// Create or reuse a local identity and request access to a deployment
     Join(access_request::Submit),
-    /// Request or track access to a deployment
+    /// Request, track, or administer access to a deployment
     #[command(subcommand)]
     Access(access_request::Command),
     /// Confirm a browser passkey registration with a local Nostr signing profile
@@ -2265,7 +2265,7 @@ fn main() -> ExitCode {
     let origin_explicit = given("origin");
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
-    let access_target_explicit = given("origin") && given("project") && ci_profile_explicit;
+    let access_target_explicit = given("origin") && given("project");
     let explicit_agent_scope_override =
         explicit_signer || explicit_site || given("origin") || given("project");
     let mut command = Vec::new();
@@ -2287,7 +2287,11 @@ fn main() -> ExitCode {
     if let Some(access) = access {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
-        return match access.run(&options, access_target_explicit) {
+        return match access.run(
+            &options,
+            access_target_explicit && ci_profile_explicit,
+            access_target_explicit,
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));

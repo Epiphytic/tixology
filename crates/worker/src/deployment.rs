@@ -192,7 +192,7 @@ impl Project {
                 };
                 result.map(|reply| {
                     let response = Response::from_json(&reply.body)?.with_status(reply.status);
-                    if origin.is_some() {
+                    if tixology_domain::iam_requests::is_private_route(&command.route) {
                         response
                             .headers()
                             .set("Cache-Control", "private, no-store")?;

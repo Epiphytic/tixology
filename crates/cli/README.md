@@ -987,6 +987,60 @@ grant covers the requested scope and permissions for the pinned signer.
 If coverage cannot be established, it reports `approved_unverified` or an
 endpoint error. The wait command returns success only when access is verified.
 
+## Administer deployment access
+
+Select the deployment with explicit `--origin` and `--project` options.
+Use a local Nostr profile or an identity pointer file outside a project
+signing session.
+List the active grants visible to your signer with `access list`. List the
+pending requests that your signer can review with `access pending`. Pass
+`--after` with a returned `next_after` value to read the next page.
+
+Read a link, human code, or request ID from a private text file with
+`--proof-file`. Put one value on one line. Give the file permissions
+`0600`. Use `--proof-stdin` to redirect the value from a private source.
+An approval link must match the selected origin.
+
+Use `access inspect` to see the requester, current access, requested rights,
+reason, ticket, and agent identity. Add the proposal options to review the
+exact grant. Set `EXPIRY` to the intended expiration in Unix seconds.
+
+```sh
+tix --origin https://tix.example.org --project demo --profile admin access pending
+tix --origin https://tix.example.org --project demo --profile admin access inspect \
+  --proof-file ./demo-proof --parent admin-grant --scope /task/demo/ \
+  --permission read --expires-at "$EXPIRY"
+tix --origin https://tix.example.org --project demo --profile admin access approve \
+  --proof-file ./demo-proof --parent admin-grant --scope /task/demo/ \
+  --permission read --expires-at "$EXPIRY" --operation-id demo-review-1 \
+  --confirm-digest "$REVIEW_DIGEST"
+```
+
+Check the proposal and its expiration before you approve it. Set
+`REVIEW_DIGEST` to the `review_digest` from the inspection. Use `access deny`
+with the same proposal options to deny a request. To confirm interactively,
+omit `--confirm-digest` and type the word shown after the review. A changed
+review requires a new inspection.
+
+Use `access grant --preview` to review a direct grant. Use `access revoke
+GRANT_ID --preview` to review removal of an active grant. Repeat the same
+command with `--confirm-digest` and the new review digest in place of
+`--preview` to apply it.
+
+```sh
+tix --origin https://tix.example.org --project demo --profile admin access grant \
+  --id demo-reader --parent admin-grant --recipient "$NOSTR_PUBKEY" \
+  --scope /task/demo/ --permission read --expires-at "$EXPIRY" --preview
+tix --origin https://tix.example.org --project demo --profile admin access revoke \
+  demo-reader --preview
+```
+
+Use `--delegable` to give a scoped grant permission to delegate. To delegate
+the permanent deployment superuser role, use `--deployment-superuser` in
+place of the scope, permission, and expiration options. Select a named
+deployment superuser grant as the parent. For bootstrap with the cold root
+identity, omit the parent. The role applies to all projects.
+
 ## Browser passkeys
 
 Open `/passkeys` at your Tix site and enter the hexadecimal `public_key` from

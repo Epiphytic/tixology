@@ -97,7 +97,7 @@ fn permission_names(mask: u8) -> Vec<&'static str> {
         .collect()
 }
 
-fn grant_view(grant: &DeploymentGrant) -> Value {
+pub(super) fn grant_view(grant: &DeploymentGrant) -> Value {
     json!({
         "id": grant.id, "parent_id": grant.parent_id, "generation": grant.generation,
         "issuer": grant.issuer, "recipient": grant.recipient, "project": grant.project,
@@ -106,7 +106,7 @@ fn grant_view(grant: &DeploymentGrant) -> Value {
     })
 }
 
-fn digest(value: &Value) -> Result<String, Failure> {
+pub(super) fn digest(value: &Value) -> Result<String, Failure> {
     Ok(format!(
         "{:x}",
         Sha256::digest(canonical_json(value)?.as_bytes())
