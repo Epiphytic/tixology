@@ -347,6 +347,30 @@ pub fn phase(
     Ok(Reply { status: 200, body })
 }
 
+/// Checks deployment retention state independently of the caller's read permissions.
+pub fn protects_source(
+    db: &dyn Db,
+    source_project: &str,
+    artifact: &str,
+    now: i64,
+) -> Result<bool, Failure> {
+    validate_id(source_project)?;
+    if !crate::workspace_artifacts::id_valid(artifact) {
+        return Err(Failure::bad_request("invalid artifact id"));
+    }
+    Ok(!query(
+        db,
+        "SELECT 1 FROM deployment_conversation_attachments a
+         JOIN deployment_conversations c ON c.key=a.conversation
+         WHERE a.source_project=?1 AND a.artifact=?2 AND a.detached=0
+           AND c.purged=0 AND c.expires_at>?3
+           AND (a.sha256 IS NOT NULL OR a.prepared_until>?3)
+         LIMIT 1",
+        &[json!(source_project), json!(artifact), json!(now)],
+    )?
+    .is_empty())
+}
+
 pub fn due(db: &dyn Db, now: i64) -> Result<Vec<Release>, Failure> {
     query(db, "UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,prepared_until=NULL,
          release_at=CASE retained WHEN 1 THEN ?1 END WHERE (conversation,id) IN

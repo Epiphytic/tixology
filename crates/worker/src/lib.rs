@@ -719,6 +719,9 @@ impl DurableObject for Project {
         if path == "/attachment-delegation-operation" {
             return self.attachment_delegation_operation(request).await;
         }
+        if path == "/attachment-source-protection" {
+            return self.attachment_source_protection(request).await;
+        }
         if path == "/attachment-operation" {
             return self.attachment_operation(request).await;
         }

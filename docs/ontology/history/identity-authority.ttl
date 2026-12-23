@@ -1207,3 +1207,25 @@ tx:chatAttachmentDelegationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/docs/headless-chat-attachments.md>,
         <https://github.com/Epiphytic/tixology/blob/56ad37ab5b3b7ec1e33f73cbbed47dc7158729c3/docs/workspace-attachments.md#grant-cli-access-to-a-conversation>,
         <https://github.com/Epiphytic/tixology/blob/56ad37ab5b3b7ec1e33f73cbbed47dc7158729c3/docs/agent-conversations.md#delegate-attachment-only-access-to-a-project-signer> .
+
+tx:history tx:includes tx:conversationSourceProtectionChange .
+
+tx:conversationSourceProtectionChange a tx:PullRequest ;
+    tx:number 725 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/725> ;
+    rdfs:label "feat(retention): check private conversation references before archive cleanup" ;
+    tx:workItem "HAC-16" ;
+    tx:follows tx:chatAttachmentDelegationChange, tx:workspaceStorageFencesChange ;
+    tx:affects tx:conversationAttachments, tx:chatAttachmentDelegation, tx:repositoryOntologies ;
+    rdfs:comment "Index attached references by source and report only whether protection exists. Keep the check private and independent of reader visibility. Cap the lookup clock at deployment time so a fast caller cannot expire a live reservation. Leave collector integration for a separate change. Record the merge of PR 724 and remove 12 redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "At fa7180fd the clock skew regression passed after initially failing. Signed session fixtures on SQLite and local workerd accepted a valid delegated attachment after 16 denied attempts. The workerd fixture measured 11 protection decisions in 65 ms including routing and state setup. It checked denial on the wrong Durable Object and on signed and unsigned public paths. The documented SPARQL query preserved all 3,079 navigation pairs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/725>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/crates/domain/src/iam_attachment_delegations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/qa/conversation_source_protection.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa7180fd7b46211d76f17c4a5c62142e6d1afbe3/docs/ontology/README.md#find-child-capabilities> .
