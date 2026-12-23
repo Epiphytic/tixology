@@ -14,7 +14,7 @@ tx:ciAptMirrorPayloadRecovery a tx:Capability ;
 tx:executionTraceReports a tx:Capability ;
     rdfs:label "Execution timing and coverage reports" ;
     rdfs:comment "Ring reports group observed calls and tix timing by phase, host and workflow with hourly counts, nearest-rank timings and known losses. Archive reports omit prompts and hash tix and claim IDs. Queue, active and unobserved activity stay unknown.\n\nThe Phase V review consumes one sanitized CLI aggregate and 62 reviewed-build histories whose provenance is verified during collection. Check the workflow digest, work revision, unique event and task identities, ordered states and monotonic timestamps. Accept the standard 13 transitions or 14 transitions with a repeated integration claim before integration. Emit sorted compact JSON with the canonical input SHA-256, fixed categories, observed CLI outcomes, retries and coverage losses. Report nearest-rank median and p95 over five elapsed intervals in microseconds overall and by task prefix. Elapsed time includes waits. Leave active time, full queue time and unseen attempts unknown. Keep CLI and build observations separate." ;
-    rdfs:seeAlso tx:assignmentTelemetryBaseline, tx:assignmentAttemptTelemetry, tx:agentTraceInputs,
+    rdfs:seeAlso tx:agentTraceInputs,
         tx:executionTraces,
         tx:recoveryReports ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/telemetry_baseline.py>,
@@ -327,8 +327,10 @@ tx:verification a tx:Capability ;
     rdfs:seeAlso tx:claimExecutionBrief ;
     rdfs:seeAlso tx:scopedAgentMemory ;
     rdfs:label "Reproducible verification and profiling" ;
-    rdfs:seeAlso tx:composableWorkflowTrial, tx:workflowCompositionDiscovery, tx:workflowCompositionResolution, tx:workflowCompositionRehearsal, tx:phaseCiImages, tx:parallelPhaseChecks,
-        tx:disposableVerificationCheckouts,
+    rdfs:seeAlso tx:composableWorkflowTrial,
+        tx:workflowCompositionDiscovery,
+        tx:workflowCompositionResolution,
+        tx:workflowCompositionRehearsal,
         <https://github.com/Epiphytic/tixology/blob/ca75ad526b61284d32a2a9cba82d231255f6ffe3/docs/superpowers/plans/2026-12-05-workflow-handoffs.md#5-qualify-and-roll-out>,
         tx:externalReferencePlan,
         tx:nativePoolObserverSignerRestartability,
@@ -337,10 +339,7 @@ tx:verification a tx:Capability ;
         tx:rustFormattingGateRepairChange,
         tx:sharedRepositoryReaderLintRepairChange,
         tx:qualifyReviewedRoleTransitionsBeforeRestart,
-        tx:reviewedPullRequestIntegration,
-        tx:stackIntegrationEvidenceVerification,
         tx:workflowHandoffPlan,
-        tx:workflowHandoffsConcurrency,
         tx:workflowOntologyHandoffsPlan,
         tx:workflowPluginQualification ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/ci-images.yml>,

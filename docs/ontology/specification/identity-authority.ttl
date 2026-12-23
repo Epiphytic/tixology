@@ -193,7 +193,8 @@ tx:workflowEvidence a tx:Capability ;
     rdfs:comment "The private registry uses the shared DSSE verifier with a separate in-toto predicate for manifest commitments.\n\nThe identity library signs typed decisions on native hosts. Verification checks one BIP-340 signature over the SHA-256 of DSSE pre-authentication encoding with the Nostr key supplied by trusted authority. It preserves the original envelope and payload. The decision profile limits envelope size to 16 KiB, decoded payload size to 8 KiB and scoped text fields to 512 bytes each. The in-toto Statement v1 must match the artifact name and SHA-256, project, workflow and policy digests, ticket and revision, artifact event, repository and commits, action, operation, environment, provider and version, grant and optional upstream receipt digest. A current vote must fit the authorized window. Each in-memory VoteSet counts a signer once per subject and decision context across grants and receipts. Hosts remain responsible for live authorization and durable admission.\n\nThe GitHub adapter checks the artifact and trusted root digests and delegates bundle verification to gh attestation verify with explicit repository, certificate identity, issuer, predicate, source ref and commit. It checks the returned statement for the exact named subject and SHA-256 and reports the bundle digest.\n\nThe native tixology-sign verify-decision command takes regular files for authority and envelope plus a Unix time. It verifies without a secret key and reports the signer, provider version, vote, times and receipt. A validity error exits with status 2." ;
     rdfs:label "Scoped workflow decisions and upstream artifact attestations" ;
     tx:partOf tx:authority ;
-    rdfs:seeAlso tx:registryManifestEvidence, tx:providerEvidence, tx:nostr, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md> ;
+    rdfs:seeAlso tx:nostr,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/README.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence.rs>, <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tools/verify_upstream.py> ;
@@ -245,7 +246,8 @@ tx:privateHumanWorkspace a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md> ;
     rdfs:label "Compose principal-scoped project mounts in a private human workspace" ;
     tx:partOf tx:cli ;
-    rdfs:seeAlso tx:humanDaemonCustody, tx:privateHumanTimeBudget, tx:humanWorkspaceSync, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/workspace.md> ;
+    rdfs:seeAlso tx:humanDaemonCustody,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/workspace.md> ;
     rdfs:comment "Keep up to 128 local mounts under personal, family, professional and community branches. Resolve, rename and detach aliases for the authenticated principal. Bind each mount to origin, project, subtree, principal and grant. Deduplicate exact bindings for reads. Qualify nodes by origin, project and ID after checking subtree membership. Keep cached bytes scoped to the full binding.\n\nMounts confer no server access. Keep credentials outside the manifest. On Unix, checkpoint under an owner-only directory with a lock and reject a stale snapshot. Reopen and verify before retrying an uncertain save." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace/state.rs> ;
@@ -522,7 +524,7 @@ tx:pairedAgentChat a tx:Capability ;
     tx:partOf tx:boundedAgentSessions ;
     rdfs:seeAlso tx:scopedAgentConversations, tx:humanCodingRuns, <https://github.com/Epiphytic/tixology/blob/main/docs/agent-chat.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/human-listener.md#pair-with-the-browser-workspace> ;
-    rdfs:comment "Claim a signed ticket within one minute using the separate terminal code, passkey login and enrolled device. Bind one worker session to that login and device for at most ten minutes. Limit each human to four active and sixteen unexpired pairings including stopped ones, with 1,024 unexpired per deployment. Review personal, specific or all discovered project scopes, mode and placement. Require separate admin acknowledgement and a new worker proof for each fresh review. Reset admin acknowledgement when the review changes. Keep each conversation on one branch even in an all-project session. Default to read-only local execution. Offer simulated cold or warm placement only for the configured project. Queue message identifiers for outbound listener polling and show ordered replies in one conversation branch. Reconnect the same signer after reload. Retain the draft after a failed message submission. Hide the conversation while stop is pending and allow retries after a failed stop. Stopping cancels the paired session. Logout, expiry or revocation blocks further work." ;
+    rdfs:comment "Claim a signed ticket within one minute using the separate terminal code, passkey login and enrolled device. Bind one worker session to that login and device for at most ten minutes. Limit each human to four active and sixteen unexpired pairings including stopped ones, with 1,024 unexpired per deployment. Review personal, specific or all discovered project scopes, mode and placement. Require separate admin acknowledgement and a new worker proof for each fresh review. Reset admin acknowledgement when the review changes. Keep each conversation on one branch even in an all-project session. Default to read-only local execution. Offer simulated cold or warm placement only for the configured project. Accept only newer signed listener observations less than six seconds old and at most one second ahead. Disable unavailable choices and sending for a stale placement. Return HTTP 409 for unavailable placement on review or message submission. Recheck before dispatch and report a declined request as unexecuted. Require a new pairing to switch placement. Queue message identifiers for outbound listener polling and show ordered replies in one conversation branch. Reconnect the same signer after reload. Retain the draft after a failed message submission. Hide the conversation while stop is pending and allow retries after a failed stop. Preserve the pending stop action if sign-out also fails. Stopping cancels the paired session. Logout, expiry or revocation blocks further work." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_pairings.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_sessions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/pairing.rs>,
@@ -584,3 +586,16 @@ tx:chatAttachmentDelegation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachments.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachment_cli.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_attachment_delegations.rs> .
+
+tx:boundedAgentSessions rdfs:comment "Use current listener availability to gate paired simulator requests. Preserve the reviewed worker scope and placement on retries." .
+
+tx:pairedAgentChat
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/placement/simulated.rs> .
+
+tx:humanCodingRuns
+    rdfs:comment "Cold simulator readiness requires the configured origin, a live provisioning window, provider capacity and budget headroom. For warm placement pin the first verified idle host advertised for this pairing and require its exact digest at reuse. Explicitly unlock the simulator when the backend closes even if a child inherited the descriptor." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-cloud/src/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/operations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-provider/src/store.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_browser.py> .

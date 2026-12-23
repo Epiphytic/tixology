@@ -2177,7 +2177,9 @@ tx:localWorkspaceQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:collectionSealRecoveryChange .
 
 tx:collectionSealRecoveryChange a tx:PullRequest ;
-    tx:number 732 ; tx:state "open" ;
+    tx:number 732 ; tx:state "merged" ;
+    tx:mergeCommit commit:442b051c348d80782c6bef514b671ad3408555a5 ;
+    tx:mergedAt "2026-12-23T11:48:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/732> ;
     rdfs:label "feat(retention): recover expired collection seals without the old operation ID" ;
     tx:workItem "UX-06" ;
