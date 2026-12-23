@@ -244,6 +244,13 @@ def fixtures(host, args):
         r"^HAC17: conversation attachment timer$", r"^HAC17: signed conversation attachment delegation$",
     ]
     yield "iam_browser_recording", common + config, {}, [r"^audio: \d+ bytes", r"^video\+audio: \d+ bytes"]
+    pinned = config or ["--native", args.native]
+    yield "artifact_retention_audit", ["--host", host] + pinned, {}, [
+        r"^Signed grace audit ", r"^Signed fenced collection ",
+    ]
+    yield "workspace_collection_cleanup", pinned, {}, [
+        r"^1048580 bytes collected and quota released in ",
+    ]
     yield "ticket_ci_receipts", ["--sqlite", "--native", args.native] if host == "sqlite" else [], EVIDENCE, [
         r"^Evidence: retained across deadline and restart", r"^HAC17: evidence source holds$",
         *([r"^HAC17: storage-probe Worker variant$"] if host == "workerd" else []),
@@ -321,7 +328,7 @@ def main():
                                               env, directory, args.timeout)
                     evidence = require_markers(output, markers)
                     print(json.dumps({"host": host, "fixture": script, **profile, "evidence": evidence}), flush=True)
-    print("HAC17 qualification infrastructure passed; collector qualification pending.", flush=True)
+    print("HAC17 qualification passed on SQLite and workerd.", flush=True)
 
 
 if __name__ == "__main__":

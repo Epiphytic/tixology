@@ -8,11 +8,26 @@ import sys
 import tempfile
 import unittest
 
-from hac17_qualification import bounded, fixture_environment, require_markers
+from types import SimpleNamespace
+
+from hac17_qualification import fixtures, bounded, fixture_environment, require_markers
 from host_resources import snapshot
 
 
 class QualificationTests(unittest.TestCase):
+    def test_collection_requires_pinned_hosts_and_evidence(self):
+        args = SimpleNamespace(native="native", cli="cli", conversation_cli="chat",
+                               broker="broker", worker_config="config")
+        for host, option, value in [("sqlite", "--native", "native"),
+                                    ("workerd", "--worker-config", "config")]:
+            stages = {script: (flags, markers) for script, flags, _, markers in fixtures(host, args)}
+            for script in ("artifact_retention_audit", "workspace_collection_cleanup"):
+                self.assertIn(script, stages)
+                flags, markers = stages[script]
+                self.assertEqual(flags[flags.index(option) + 1], value)
+                with self.assertRaisesRegex(RuntimeError, "omitted required"):
+                    require_markers("generic success", markers)
+
     def test_requires_positive_scenario_markers(self):
         with self.assertRaisesRegex(RuntimeError, "omitted required"):
             require_markers("generic success\n", [r"^HAC17: paired chat$"])
