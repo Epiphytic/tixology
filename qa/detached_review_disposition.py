@@ -75,6 +75,7 @@ def exercise(host, signer):
         call("POST", route + "/retire-authorization", approval, actor=2, expect=403)
         call("POST", route + "/retire", commit, expect=409)
         call("POST", "/tasks/blocked/claim", {"lease_seconds": 120}, expect=409)
+        assert call("GET", "/tasks/blocked/status")["dependency_blocked"] is True
         call("POST", route + "/retire-authorization",
              approval | {"replacement_revision": replacement["revision"] + 1}, actor=4, expect=409)
         call("POST", route + "/retire-authorization", approval | {"extra": "not bound"}, actor=4, expect=400)
@@ -101,6 +102,7 @@ def exercise(host, signer):
         call("POST", "/tasks/retained/claim", {"lease_seconds": 120}, expect=409)
         assert call("POST", "/tasks/list", {"path": "/task/blocked/"})["items"][0]["status"] == "open"
         assert call("POST", "/tasks/list", {"blocker": "retained"})["items"] == []
+        assert call("GET", "/tasks/blocked/status")["dependency_blocked"] is False
         call("POST", "/tasks/blocked/claim", {"lease_seconds": 120})
         assert call("GET", "/tasks/blocked/execution-brief")["payload"]["dependencies"] == []
         # The project database is disposable. Simulate loss of current completion
@@ -112,6 +114,7 @@ def exercise(host, signer):
             assert db.execute("SELECT task_id FROM task_queue_dirty WHERE task_id='stale'").fetchone()
         assert call("POST", "/tasks/list", {"path": "/task/stale/"})["items"][0]["status"] == "blocked"
         assert any(item["id"] == "stale" for item in call("POST", "/tasks/list", {"blocker": "retained"})["items"])
+        assert call("GET", "/tasks/stale/status")["dependency_blocked"] is True
         call("POST", "/tasks/stale/claim", {"lease_seconds": 120}, expect=409)
         assert call("POST", route + "/retire", commit) == retired
         git_route, git_decision = accepted("git-only")

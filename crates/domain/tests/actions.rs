@@ -495,7 +495,7 @@ fn task_status_projects_only_the_unexpired_active_claim() {
     host.now = NOW + 3600;
     assert_eq!(
         host.call("GET", "/tasks/task/status", Value::Null, 200),
-        json!({"id":"task","path":"/task/task/","status":"open"})
+        json!({"id":"task","path":"/task/task/","status":"open","dependency_blocked":false})
     );
 }
 
@@ -893,4 +893,36 @@ fn ci_latest_request_does_not_depend_on_history_page_size() {
         host.call("GET", &format!("{route}/latest"), Value::Null, 200),
         latest
     );
+}
+
+#[test]
+fn signed_status_identifies_dependencies_without_replacing_open() {
+    let (mut host, _) = Host::new();
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"consumer","path":"/task/consumer/","title":"Consumer"}),
+        201,
+    );
+    let route = "/tasks/consumer/status";
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["dependency_blocked"],
+        false
+    );
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"dep","path":"/task/dep/","title":"Prerequisite"}),
+        201,
+    );
+    host.call(
+        "POST",
+        "/edges",
+        json!({"from_id":"consumer","to_id":"dep","kind":"depends_on"}),
+        201,
+    );
+    let status = host.call("GET", route, Value::Null, 200);
+    assert_eq!(status["dependency_blocked"], true);
+    assert_ne!(status["status"], "blocked");
+    assert!(!status.to_string().contains("Prerequisite"));
 }

@@ -5,8 +5,8 @@ use crate::{
     Db, Failure, Operation, PoolEvidence,
     authority::{CLAIM, READ, has_review_overlap, permitted_for, scoped_actions},
     forest::{not_found, tree},
-    phase_acceptance::accepted_phase_gate,
-    tasks::{accessible_queue_branches, claim_id},
+    phase_acceptance::{accepted_phase_gate, phase_dependency_gate},
+    tasks::{accessible_queue_branches, claim_id, graph_task_dependency_gate},
     validate_id,
     workflow_packages::legacy_workflow_gate,
 };
@@ -746,11 +746,18 @@ impl Operation<'_> {
         validate_id(id)?;
         let mut row = self
             .query(
-                "SELECT id, path,
-                    CASE WHEN deferred_until > ?2 AND status = 'deferred' THEN 'deferred'
-                         WHEN ordinary_status = 'claimed' AND expires_at <= ?2 THEN 'open'
-                         ELSE ordinary_status END AS status
-             FROM task_watch_state WHERE id = ?1",
+                concat!(
+                    "SELECT w.id, w.path,
+                        CASE WHEN w.deferred_until > ?2 AND w.status = 'deferred' THEN 'deferred'
+                             WHEN w.ordinary_status = 'claimed' AND w.expires_at <= ?2 THEN 'open'
+                             ELSE w.ordinary_status END AS status,
+                        (n.task_open = 1 AND NOT (",
+                    graph_task_dependency_gate!(),
+                    " AND ",
+                    phase_dependency_gate!(),
+                    ")) AS dependency_blocked
+                    FROM task_watch_state w JOIN nodes n ON n.id = w.id WHERE w.id = ?1"
+                ),
                 &[json!(id), json!(self.req.now)],
             )?
             .pop()
@@ -777,6 +784,10 @@ impl Operation<'_> {
             row["generation"] = json!(generation);
             row["expires_at"] = json!(expiry);
         }
+        let dependency_blocked = row["dependency_blocked"]
+            .as_i64()
+            .ok_or_else(Failure::internal)?;
+        row["dependency_blocked"] = json!(dependency_blocked == 1);
         if row["status"] == "deferred" {
             let detail = self.read_task_deferral(id)?;
             row["deferred_until"] = detail["deferred_until"].clone();

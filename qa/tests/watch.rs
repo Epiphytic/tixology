@@ -69,7 +69,12 @@ fn filtered_watch_survives_irrelevant_and_failed_mutations_and_refreshes() {
     );
     drop(ws);
     let _again = Watch::connect(&p, 1, "/watch?task=parser");
-    assert_eq!(p.check(1, "GET", "/tasks/parser/status", None, 200), event);
+    let mut status = p.check(1, "GET", "/tasks/parser/status", None, 200);
+    assert_eq!(
+        status.as_object_mut().unwrap().remove("dependency_blocked"),
+        Some(json!(false))
+    );
+    assert_eq!(status, event);
 }
 
 #[test]
@@ -273,7 +278,8 @@ fn scoped_task_status_tracks_claimant_reassignment_and_expiry() {
         );
     }
     let read = || p.check(3, "GET", "/tasks/parser/status", None, 200);
-    let open = json!({"id":"parser","path":"/task/parser/","status":"open"});
+    let open =
+        json!({"id":"parser","path":"/task/parser/","status":"open","dependency_blocked":false});
     assert_eq!(read(), open);
     let first = p.check(
         1,
@@ -285,7 +291,7 @@ fn scoped_task_status_tracks_claimant_reassignment_and_expiry() {
     assert_eq!(
         read(),
         json!({
-            "id":"parser","path":"/task/parser/","status":"claimed",
+            "id":"parser","path":"/task/parser/","status":"claimed","dependency_blocked":false,
             "claimant":pubkey(1),"generation":first["generation"],"expires_at":first["expires_at"]
         })
     );
@@ -309,7 +315,7 @@ fn scoped_task_status_tracks_claimant_reassignment_and_expiry() {
     assert_eq!(
         read(),
         json!({
-            "id":"parser","path":"/task/parser/","status":"claimed",
+            "id":"parser","path":"/task/parser/","status":"claimed","dependency_blocked":false,
             "claimant":pubkey(2),"generation":next["generation"],"expires_at":next["expires_at"]
         })
     );
