@@ -15,6 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod ci_gate;
 mod journal;
 
 type Output<T> = std::result::Result<T, CliError>;
@@ -41,6 +42,9 @@ pub(crate) struct Command {
     /// Trusted Git checkout containing the reviewed base and head
     #[arg(long, default_value = ".")]
     repo: PathBuf,
+    /// Private operator trust metadata for required CI and PR review receipts
+    #[arg(long)]
+    ci_trust: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -145,6 +149,22 @@ impl Command {
         if self.check {
             self.require_ready(&context, &query)?;
             let protection = self.check_provider(&github, &context)?;
+            let gate = ci_gate::verify(
+                &query,
+                project,
+                &self.scope.task,
+                &self.scope.pr,
+                &context,
+                &tree,
+                &self.repo,
+                self.ci_trust.as_deref(),
+            )?;
+            if gate.profiled() && self.check_provider(&github, &context)? != protection {
+                return Err(failure(
+                    "GitHub branch protection changed during CI verification",
+                ));
+            }
+            gate.recheck(&query)?;
             return Ok(json!({
                 "status": "merge_preflight", "task": self.scope.task, "repository_id": target.repository_id,
                 "pull_request_id": authorization.pull_request.id, "pull_request_number": self.scope.pr,
@@ -196,25 +216,30 @@ impl Command {
                 }
                 self.require_ready(&context, &query)?;
                 let current = Context::read(&route, "integrator", &self.scope.grant, &query)?;
-                let current_authorization = current
-                    .authorization(&self.authorization_event, &self.scope.pr)
-                    .map_err(failure)?;
-                let current_lease = self.lease(&current, &actor)?;
-                if current_lease.identity != intent.lease
-                    || current.integration_target != intent.target
-                    || current.base != intent.base
-                    || current.head != intent.head
-                    || current.artifact_event_id != intent.artifact_event_id
-                    || current.sha256 != intent.artifact_sha256
-                    || current.ontology_event_id != intent.ontology_event_id
-                    || current.technical_event_id != intent.technical_event_id
-                    || current_authorization.recorded_at != intent.authorization_at
-                    || current_authorization.pull_request.id != intent.pr_id
-                {
-                    return Err(failure(
-                        "integrator authority or reviewed candidate changed before merge",
-                    ));
-                }
+                self.require_same_intent(&current, &actor, &intent)?;
+                let gate = ci_gate::verify(
+                    &query,
+                    project,
+                    &self.scope.task,
+                    &self.scope.pr,
+                    &current,
+                    &intent.tree,
+                    &self.repo,
+                    self.ci_trust.as_deref(),
+                )?;
+                let final_context = if gate.profiled() {
+                    self.require_ready(&current, &query)?;
+                    if &self.check_provider(&github, &current)? != pin {
+                        return Err(failure(
+                            "GitHub branch protection changed during CI verification",
+                        ));
+                    }
+                    Context::read(&route, "integrator", &self.scope.grant, &query)?
+                } else {
+                    current
+                };
+                let current_lease = self.require_same_intent(&final_context, &actor, &intent)?;
+                gate.recheck(&query)?;
                 let started_second = self.require_live(current_lease, authorization.recorded_at)?;
                 let mut saved =
                     journal::State::new(intent, started_second, retry.unwrap_or_default());
@@ -284,6 +309,34 @@ impl Command {
         ))?;
         self.check_receipt(&receipt, Some(&merge_sha))?;
         Ok(receipt)
+    }
+
+    fn require_same_intent<'a>(
+        &self,
+        current: &'a Context,
+        actor: &str,
+        intent: &Intent,
+    ) -> Output<&'a Lease> {
+        let authorization = current
+            .authorization(&self.authorization_event, &self.scope.pr)
+            .map_err(failure)?;
+        let lease = self.lease(current, actor)?;
+        if lease.identity != intent.lease
+            || current.integration_target != intent.target
+            || current.base != intent.base
+            || current.head != intent.head
+            || current.artifact_event_id != intent.artifact_event_id
+            || current.sha256 != intent.artifact_sha256
+            || current.ontology_event_id != intent.ontology_event_id
+            || current.technical_event_id != intent.technical_event_id
+            || authorization.recorded_at != intent.authorization_at
+            || authorization.pull_request.id != intent.pr_id
+        {
+            return Err(failure(
+                "integrator authority or reviewed candidate changed before merge",
+            ));
+        }
+        Ok(lease)
     }
 
     fn check_receipt(&self, receipt: &Value, commit: Option<&str>) -> Output<()> {
