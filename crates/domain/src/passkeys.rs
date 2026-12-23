@@ -457,6 +457,13 @@ pub fn dispatch_passkey_with_deployment(
             cold.ok_or_else(Failure::forbidden)?,
         );
     }
+    if req.route.starts_with("/conversations/") && req.route.contains("/attachment-model/") {
+        return crate::deployment::iam_attachment_models::control(
+            db,
+            req,
+            cold.ok_or_else(Failure::forbidden)?,
+        );
+    }
     if req.route.starts_with("/conversations/") {
         return crate::deployment::iam_conversations::control(
             db,

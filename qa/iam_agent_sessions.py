@@ -241,7 +241,7 @@ printf '%s\n' '{"text":"Private fixture reply"}'
             listener_process.wait(timeout=5)
 
 
-def exercise(browser, origin, listener, signer, profile=False, run_fixture=None, conversation_cli=None):
+def exercise(browser, origin, listener, signer, profile=False, run_fixture=None, conversation_cli=None, state_root=None):
     with browser.new_context() as context:
         page = context.new_page()
         human = principal(signer, origin, 2)
@@ -289,6 +289,79 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 "id":"thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3601,
             }, status=409)
             thread = conversation + "/thread"
+            assert send("POST", thread + "/attachments/list", {}) == {"attachments":[]}
+            if os.environ.get("TIX_CONVERSATION_ATTACHMENTS"):
+                send("POST", conversation + "/open", {"id":"attachment-thread","agent":"assistant",
+                    "project":"work","scope":"/task/allowed/","retention_seconds":3600})
+                ordinary_thread = thread
+                thread = conversation + "/attachment-thread"
+                artifact = "a" * 32
+                artifact_path = "/projects/work/artifacts/" + artifact
+                public_url = "https://example.invalid/attachment"
+                send("PUT", artifact_path, {"url":public_url,"provenance":"conversation fixture"})
+                before = send("GET", "/projects/work/nodes/record")
+                message = send("POST", thread + "/messages", {"id":"attachment-message","text":"See attachment"})
+                request = {"id":"reference","source_project":"work","artifact":artifact,"message":"attachment-message"}
+                created = send("POST", thread + "/attachments/attach", request)
+                assert created["model_access"] == "none"
+                assert send("POST", thread + "/attachments/attach", request) == created
+                attached = send("POST", thread + "/attachments/reference/inspect", {})
+                assert attached["url"] == public_url and attached["sha256"] == created["sha256"]
+                assert send("GET", "/projects/work/nodes/record") == before
+                send("POST", thread + "/attachments/list", {}, 3, 403)
+                send("POST", thread + "/attachments/attach", {**request,"id":"denied","source_project":"hidden"}, status=404)
+                viewer = "attachment-viewer"
+                send("POST", f"/projects/{viewer}/bootstrap", actor=3, status=201)
+                send("POST", DEPLOYMENT + "/roles", {
+                    "id":"attachment-viewer-role","parent_id":"directory","recipient":human,
+                    "role":"viewer","project":viewer,
+                }, 3, 201)
+                readonly = f"/projects/{viewer}/artifacts/{artifact}"
+                send("PUT", readonly, {"url":public_url,"provenance":"viewer fixture"}, actor=3)
+                send("PUT", readonly.replace(artifact,"b"*32), {"url":public_url,"provenance":"denied"},
+                     status=403)
+                reference = send("POST", thread + "/attachments/attach",
+                                 {**request,"id":"read-only","source_project":viewer})
+                assert reference["artifact"] == artifact
+                def holds():
+                    records = []
+                    for database in state_root.rglob("*.sqlite*"):
+                        if database.suffix not in (".sqlite", ".sqlite3"):
+                            continue
+                        with closing(sqlite3.connect(database.as_uri()+"?mode=ro", uri=True)) as db:
+                            if db.execute("SELECT 1 FROM sqlite_schema WHERE name='artifact_source_holds'").fetchone():
+                                records.extend(db.execute("SELECT key,state FROM artifact_source_holds WHERE artifact=? AND destination='conversations'",(artifact,)))
+                    return dict(records)
+
+                first = holds()
+                assert len(first) == 1 and next(iter(first.values())) in ("reserved", "confirmed"), first
+                expires = None
+                if os.environ.get("TIX_ATTACHMENT_TIMERS"):
+                    expires = send("POST", conversation + "/open", {"id":"attachment-expiry","agent":"assistant",
+                        "project":"work","scope":"/task/allowed/","retention_seconds":60})["expires_at"]
+                    expiring_thread = conversation + "/attachment-expiry"
+                    send("POST", expiring_thread + "/attachments/attach",
+                         {"id":"expires","source_project":"work","artifact":artifact})
+                assert send("POST", thread + "/attachments/reference/detach", {}) == {"id":"reference","detached":1}
+                assert send("POST", thread + "/attachments/reference/detach", {}) == {"id":"reference","detached":1}
+                assert send("GET", artifact_path)["url"] == public_url
+                send("POST", thread + "/prune", {"through":message["seq"]})
+                assert send("POST", thread + "/attachments/list", {}) == {"attachments":[]}
+                assert send("GET", readonly)["url"] == public_url
+                end = perf_counter() + 10
+                while not all(holds().get(key) == "released" for key in first):
+                    assert perf_counter() < end, holds()
+                    sleep(.05)
+                if expires is not None:
+                    sleep(max(0, expires - time() + 1))
+                    end = perf_counter() + 10
+                    while len(holds()) != 2 or any(value != "released" for value in holds().values()):
+                        assert perf_counter() < end, holds()
+                        sleep(.05)
+                    send("POST", expiring_thread + "/attachments/list", {}, status=410)
+                    assert send("GET", artifact_path)["url"] == public_url
+                send("POST", DEPLOYMENT + "/grants/attachment-viewer-role/revoke", {}, actor=3)
+                thread = ordinary_thread
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:
                 visitor = outsider.new_page()
@@ -811,7 +884,7 @@ if __name__ == "__main__":
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
         with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
             session, proof = exercise(browser, origin, listener, signer, args.profile,
-                                      conversation_cli=args.conversation_cli)
+                                      conversation_cli=args.conversation_cli,state_root=Path(temp).resolve())
             if args.host == "sqlite":
                 ledger = (Path(temp) / "deployment-authority.sqlite3").as_uri()
                 with closing(sqlite3.connect(ledger + "?mode=ro", uri=True)) as db:

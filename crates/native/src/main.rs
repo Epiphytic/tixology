@@ -123,6 +123,29 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         .transpose()?;
     let store = Store::with_authority_archive(directory, cold_root.clone(), archive)?;
     mirror::start(store.clone())?;
+    if cold_root.is_some() {
+        let maintenance = store.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                let store = maintenance.clone();
+                match tokio::task::spawn_blocking(move || store.maintain_conversation_attachments())
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!(
+                        "conversation attachment maintenance failed: {}",
+                        error.status
+                    ),
+                    Err(error) => {
+                        eprintln!("conversation attachment maintenance interrupted: {error}")
+                    }
+                }
+            }
+        });
+    }
     let app = Router::new().fallback(handle).with_state(Server {
         store,
         cold_mode: cold_root.is_some(),
@@ -333,6 +356,47 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         }
         if parts.headers.get_all("cookie").iter().count() <= 1 {
             request.read_cookie(header("cookie"));
+        }
+        if request.route.starts_with("/conversations/")
+            && request.route.ends_with("/attachment-model/read")
+        {
+            let result = tokio::task::spawn_blocking(move || {
+                server
+                    .store
+                    .attachment_model_read(&request, &server.operator)
+            })
+            .await;
+            return match result {
+                Ok(Ok(body)) => {
+                    ([("cache-control", "private, no-store")], Json(body)).into_response()
+                }
+                Ok(Err(failure)) => domain_error(failure),
+                Err(error) => internal_error(error),
+            };
+        }
+        use tixology_domain::iam_conversation_attachments;
+        if iam_conversation_attachments::route(&request.route) {
+            let result = iam_conversation_attachments::coordinate(&request, |step| {
+                let store = server.store.clone();
+                let request = request.clone();
+                async move {
+                    tokio::task::spawn_blocking(move || store.attachment_step(&request, step))
+                        .await
+                        .unwrap_or_else(|_| {
+                            Err(tixology_domain::Failure {
+                                status: 503,
+                                body: serde_json::json!({"error":"attachment storage unavailable"}),
+                            })
+                        })
+                }
+            })
+            .await;
+            return match result {
+                Ok(reply) => {
+                    ([("cache-control", "private, no-store")], Json(reply.body)).into_response()
+                }
+                Err(failure) => domain_error(failure),
+            };
         }
         return match tokio::task::spawn_blocking(move || {
             server.store.passkey_request(&request, &server.operator)

@@ -1,5 +1,9 @@
 #[path = "iam_agents.rs"]
 mod iam_agents;
+#[path = "iam_attachment_models.rs"]
+pub mod iam_attachment_models;
+#[path = "iam_conversation_attachments.rs"]
+pub mod iam_conversation_attachments;
 #[path = "iam_conversations.rs"]
 pub(crate) mod iam_conversations;
 #[path = "iam_human_runs.rs"]
@@ -27,7 +31,10 @@ use crate::authority::{
 };
 use crate::{Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, validate_id};
 
-pub const DEPLOYMENT_MIGRATION: &str = include_str!("../../../migrations/deployment.sql");
+pub const DEPLOYMENT_MIGRATION: &str = concat!(
+    include_str!("../../../migrations/deployment.sql"),
+    include_str!("../../../migrations/deployment_attachment_models.sql")
+);
 
 const MAX_GRANTS: i64 = 2048;
 const MAX_DEPTH: u8 = 32;

@@ -137,3 +137,37 @@ retained inventory limit, revoked approval devices, duplicate terminal
 requests and personal delivery bound to the private home. On the local development
 host, writing and paging the messages took 0.501 seconds on Native SQLite and
 0.384 seconds on workerd.
+
+## Conversation attachments
+
+A signed human conversation request can attach a finalized catalog artifact
+without creating or editing a ticket. Use the same artifact ID when separately
+attaching it to a ticket or ontology revision.
+
+| Signed POST under `/v1/passkeys/conversations/{conversation}` | JSON body |
+| --- | --- |
+| `/attachments/attach` | `{"id":"report","source_project":"work","artifact":"0123456789abcdef0123456789abcdef","message":"request-1"}` |
+| `/attachments/list` | `{}` |
+| `/attachments/report/inspect` | `{}` |
+| `/attachments/report/detach` | `{}` |
+| `/attachments/report/reconcile` | `{"source_project":"work","artifact":"0123456789abcdef0123456789abcdef"}` |
+
+The optional `message` binds the attachment to an existing message.
+Pruning the message detaches its attachments. Attach and list recheck current
+conversation and source permissions, including the enrolled signing device
+when present. URL records are inert and the server never fetches them. The
+attachment stores the verified digest and its own revision. Model access
+starts off and needs the separate exact-turn grant.
+
+A caller with source read access can attach a read-only reference. Only
+callers who also hold source write access can reserve source retention.
+Read-only references become unavailable when the source expires. A failed
+or interrupted prepare is fenced after 30 seconds. Retry the identical attach
+while preparation is live, or reconcile to close an uncertain attempt. A
+tombstoned ID requires a fresh ID for the next attachment.
+
+Detach commits in the conversation before the source release. Deleting or
+expiring the conversation detaches every active attachment. The deployment
+timer retries release without deleting the shared source object or other
+links. If the attachment is already detached, repeating detach returns its
+recorded result.

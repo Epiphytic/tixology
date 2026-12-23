@@ -31,6 +31,7 @@ pub use deployment::{
     is_human_home_project, reconcile_deployment, require_agent_conversation,
     require_legacy_authority, require_passkey_signer, require_queued_message,
 };
+pub use deployment::{iam_attachment_models, iam_conversation_attachments};
 mod archive_consumers;
 pub mod artifact_links;
 mod build_evidence;

@@ -1899,7 +1899,9 @@ tx:workspaceTranscriptionChange a tx:PullRequest ;
 tx:history tx:includes tx:artifactSourceHoldsChange .
 
 tx:artifactSourceHoldsChange a tx:PullRequest ;
-    tx:number 718 ; tx:state "open" ;
+    tx:number 718 ; tx:state "merged" ;
+    tx:mergeCommit commit:8be2db96b03cf915540868542cea52d22365bd26 ;
+    tx:mergedAt "2026-12-23T09:00:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/718> ;
     rdfs:label "fix(archive): protect linked build files across project boundaries" ;
     tx:workItem "HAC-12a" ;

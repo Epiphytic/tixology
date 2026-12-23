@@ -236,6 +236,170 @@ impl Store {
         }
     }
 
+    pub(crate) fn attachment_model_read(
+        &self,
+        req: &tixology_domain::PasskeyRequest,
+        operator: &str,
+    ) -> Result<serde_json::Value, Failure> {
+        use tixology_domain::workspace_uploads::Output;
+        use tixology_domain::{
+            iam_attachment_models as model, iam_conversation_attachments as attachments,
+        };
+        let cold = self
+            .cold_root
+            .as_deref()
+            .ok_or_else(|| project_failure(404, "route not found"))?;
+        let mut fresh = req.clone();
+        fresh.now = crate::unix_seconds();
+        let binding = self.authority_transaction(|db| model::begin_model_read(db, &fresh, cold))?;
+        if tixology_domain::is_human_home_project(&binding.source_project) {
+            self.authorize_home(&binding.source_project, &binding.human)?;
+        }
+        let make_request = |route| Request {
+            method: "GET".into(),
+            route,
+            body: vec![],
+            principal: binding.human.clone(),
+            event_id: String::new(),
+            valid_until: fresh.now + 5,
+            now: fresh.now,
+            operator: operator.into(),
+        };
+        let project_url = format!("{}/projects/{}", req.origin, binding.source_project);
+        let read = |route| {
+            self.bound_request(
+                &binding.source_project,
+                make_request(route),
+                None,
+                Some(SecretTransport::Http {
+                    deployment: &project_url,
+                }),
+                None,
+                CredentialMechanism::Nostr,
+            )
+            .map_err(|_| project_failure(503, "attachment source unavailable"))?
+        };
+        let read_metadata = |principal: &str| -> Result<(usize, bool), Failure> {
+            let mut request = make_request(format!(
+                "/_artifact-links/source/{}/model",
+                binding.artifact
+            ));
+            request.principal = principal.into();
+            if tixology_domain::is_human_home_project(&binding.source_project) {
+                self.authorize_home(&binding.source_project, principal)?;
+            }
+            let metadata = self
+                .bound_request(
+                    &binding.source_project,
+                    request,
+                    None,
+                    None,
+                    None,
+                    CredentialMechanism::Nostr,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))??
+                .body;
+            Ok((
+                attachments::model_bytes_policy(&metadata, &binding)?,
+                metadata["streamed"].as_bool().unwrap_or(false),
+            ))
+        };
+        let storage = read_metadata(&binding.human)?;
+        if binding.device != binding.human && read_metadata(&binding.device)? != storage {
+            return Err(project_failure(404, "attachment not found"));
+        }
+        let bytes = if storage.1 {
+            let stream = self
+                .streaming_request(
+                    &binding.source_project,
+                    &project_url,
+                    make_request(format!("/artifacts/{}/chunks/0", binding.artifact)),
+                    None,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))??;
+            match stream {
+                Output::Bytes(bytes) => bytes,
+                _ => return Err(project_failure(404, "attachment not found")),
+            }
+        } else {
+            let value = read(format!("/artifacts/{}/bytes", binding.artifact))?.body;
+            attachments::decode_model_bytes(&value)?
+        };
+        if read_metadata(&binding.human)? != storage
+            || (binding.device != binding.human && read_metadata(&binding.device)? != storage)
+        {
+            return Err(project_failure(404, "attachment not found"));
+        }
+        fresh.now = crate::unix_seconds();
+        if self.authority_transaction(|db| model::authorize_model_read(db, &fresh, cold))?
+            != binding
+        {
+            return Err(project_failure(404, "attachment not found"));
+        }
+        attachments::model_reply(req, &binding, bytes, storage.0)
+    }
+
+    pub(crate) fn attachment_step(
+        &self,
+        req: &tixology_domain::PasskeyRequest,
+        step: tixology_domain::iam_conversation_attachments::Step,
+    ) -> Result<Reply, Failure> {
+        use tixology_domain::iam_conversation_attachments::{Step, phase};
+        let cold = self
+            .cold_root
+            .as_deref()
+            .ok_or_else(|| project_failure(404, "route not found"))?;
+        match step {
+            Step::Deployment(action) => self.authority_transaction(|db| {
+                let mut fresh = req.clone();
+                fresh.now = crate::unix_seconds();
+                phase(db, &fresh, cold, action)
+            }),
+            Step::Project { project, request } => {
+                if tixology_domain::is_human_home_project(&project) {
+                    self.authorize_home(&project, &request.principal)?;
+                }
+                self.bound_request(
+                    &project,
+                    request,
+                    None,
+                    None,
+                    None,
+                    CredentialMechanism::Nostr,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))?
+            }
+        }
+    }
+
+    pub(crate) fn maintain_conversation_attachments(&self) -> Result<(), Failure> {
+        use tixology_domain::iam_conversation_attachments::{acknowledge, due, release_source};
+        let items = self.authority_transaction(|db| due(db, crate::unix_seconds()))?;
+        for item in items {
+            let release = (|| -> StoreResult<()> {
+                let path = self.path(&item.source_project);
+                let mut connection = open_project(&path, OPEN_PROJECT)?;
+                self.migrate_project(&mut connection, &path)?;
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let result = release_source(&Sqlite(&transaction), &item);
+                if result.is_ok() {
+                    self.commit_changes(transaction, &path)?;
+                }
+                Ok(result)
+            })();
+            if matches!(release, Ok(Ok(()))) {
+                self.authority_transaction(|db| acknowledge(db, &item))?;
+            } else {
+                eprintln!(
+                    "conversation attachment release deferred for project {}",
+                    item.source_project
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn passkey_request(
         &self,
         request: &tixology_domain::PasskeyRequest,
