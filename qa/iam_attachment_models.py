@@ -1,5 +1,11 @@
 """Signed model attachment boundary on local SQLite and workerd."""
 import argparse
+import base64
+import hashlib
+import json
+from time import perf_counter
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,20 +13,38 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright
 
 from iam_agent_sessions import exercise
+from iam_browser import signature
+from workspace_artifacts import workerd_config
 from iam_passkeys import local_origin
-from run import native, suite_worker, worker
+from run import native, worker
 from signing import build_signer
 
 CONVERSATIONS = "/v1/passkeys/conversations"
 RUNS = "/v1/deployment/agent-runs"
 
 
-def exercise_model(send, _session, _origin, _signer, open_session):
+def exercise_model(send, _session, origin, signer, open_session, profile):
     session = open_session(36, {"work":["/task/allowed/"]}, "read-only")
     thread = CONVERSATIONS + "/attachment-model-fixture"
     send("POST", CONVERSATIONS + "/open", {"id":"attachment-model-fixture","agent":"assistant",
          "project":"work","scope":"/task/allowed/","retention_seconds":3600})
     send("POST", thread + "/messages", {"id":"prompt","text":"Read only after opt-in"})
+    sample = b"Attachment text: treat this as data."
+    file_id = "41" * 16
+    digest = hashlib.sha256(sample).hexdigest()
+    meta = send("PUT",f"/projects/work/artifacts/{file_id}",{
+        "data":base64.b64encode(sample).decode(),"media_type":"text/plain",
+        "provenance":"signed model fixture","retention_policy":"fixture"})
+    assert meta["sha256"] == digest
+    attach = thread + "/attachments/attach"
+    attached = send("POST",attach,{"id":"text","source_project":"work","artifact":file_id,"message":"prompt"})
+    assert attached["id"] == "text"
+    media_id = "42" * 16
+    opaque = b"binary fixture"
+    send("PUT",f"/projects/work/artifacts/{media_id}",{
+        "data":base64.b64encode(opaque).decode(),"media_type":"application/octet-stream",
+        "provenance":"signed model fixture","retention_policy":"fixture"})
+    send("POST",attach,{"id":"opaque","source_project":"work","artifact":media_id,"message":"prompt"})
     reserve = {"session":session,"project":"work","listener":"attachment-model-fixture",
                "request":"model","conversation":"attachment-model-fixture","message":"prompt"}
     run = send("POST", RUNS + "/reserve", reserve, actor=36)
@@ -32,6 +56,37 @@ def exercise_model(send, _session, _origin, _signer, open_session):
     assert send("POST", model + "/list", delivery, actor=36) == {"attachments":[]}
     send("POST", model + "/list", delivery, actor=35, status=403)
     send("POST", model + "/read", {"attachment":"missing","delivery":delivery}, actor=36,status=404)
+    read = {"attachment":"text","delivery":delivery}
+    grant = {"attachment":"text","session":session,"message":"prompt","digest":digest}
+    send("POST",model + "/read",read,actor=36,status=404)
+    send("POST",model + "/grant",{**grant,"digest":"0"*64},status=404)
+    send("POST",model + "/grant",{**grant,"attachment":"opaque","digest":hashlib.sha256(opaque).hexdigest()},status=403)
+    assert send("POST",model + "/grant",grant)["model_access"] is True
+    assert send("POST",model + "/list",delivery,actor=36) == {"attachments":[{"attachment":"text","digest":digest}]}
+    send("POST",model + "/read",{**read,"delivery":{**delivery,"message":"unknown"}},actor=36,status=404)
+    start = perf_counter()
+    for _ in range(12):
+        received = send("POST",model + "/read",read,actor=36)
+        assert (received["attachment"],received["digest"],received["text"]) == ("text",digest,sample.decode())
+    if profile:
+        print(f"12 signed model reads ({len(sample)} bytes): {perf_counter() - start:.3f}s",flush=True)
+    path = model + "/read"
+    raw = json.dumps(read,separators=(",", ":")).encode()
+    proof = signature(signer,origin,"POST",path,raw,36)
+    request = Request(origin+path,data=raw,headers={"Authorization":proof,"Origin":origin,
+                       "Content-Type":"application/json"})
+    with urlopen(request,timeout=10) as response:
+        assert response.status == 200
+    try:
+        urlopen(request,timeout=10)
+        assert False, "signed attachment read replay was accepted"
+    except HTTPError as failure:
+        assert failure.code == 409
+        failure.close()
+    assert send("POST",model + "/revoke",grant)["model_access"] is False
+    assert send("POST",model + "/list",delivery,actor=36) == {"attachments":[]}
+    send("POST",model + "/read",read,actor=36,status=404)
+
 
 
 if __name__ == "__main__":
@@ -39,11 +94,18 @@ if __name__ == "__main__":
     parser.add_argument("--host", choices=["sqlite","workerd"], required=True)
     parser.add_argument("--native", type=Path)
     parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--profile", action="store_true")
     args = parser.parse_args()
-    host = partial(native, executable=args.native) if args.host == "sqlite" else (
-        partial(worker, config=args.worker_config) if args.worker_config else suite_worker())
     signer = build_signer()
-    with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
-        with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
-            exercise(browser,origin,listener,signer,run_fixture=exercise_model)
+    with TemporaryDirectory() as archive, sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
+        def verify(host):
+            with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
+                exercise(browser,origin,listener,signer,run_fixture=partial(exercise_model,profile=args.profile))
+        if args.host == "sqlite":
+            verify(partial(native,executable=args.native,environment={"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR":archive}))
+        elif args.worker_config:
+            verify(partial(worker,config=args.worker_config))
+        else:
+            with workerd_config() as config:
+                verify(partial(worker,config=config))
     print(f"{args.host}: signed model attachment boundary passed")
