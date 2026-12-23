@@ -50,7 +50,17 @@ def exercise(root, tix, host, native_server=None):
             env.update(stack.enter_context(fixture_keychain(root)))
         elif not (sys.platform.startswith("linux") and env.get("TIX_QA_PRIVATE_SESSION") == "1"):
             raise RuntimeError("run inside the disposable keyring created by qa/secret-service.sh")
+        # Each invocation starts a fresh process against the same disposable native store.
+        profile = ("--profile", "fixture-human")
+        identity = json.loads(cli(*profile, "signup"))
+        assert identity["profile"] == "fixture-human"
+        assert identity["npub"].startswith("npub1")
+        assert cli(*profile, "pubkey") == identity["public_key"]
+        assert json.loads(cli(*profile, "whoami")) == identity
+        assert json.loads(cli(*profile, "signup", "--public-key", identity["npub"])) == identity
         cold = cli("--profile", "fixture-cold", "key", "generate")
+        denied(*profile, "signup", "--public-key", cold, cwd=repo)
+        assert json.loads(cli(*profile, "whoami")) == identity
         epoch = cli("--profile", "fixture-epoch", "key", "generate")
         host_options = {"executable": native_server} if host is run.native else {}
         origin = stack.enter_context(host(str(root / "db"), cold_root=cold, **host_options))
@@ -59,6 +69,8 @@ def exercise(root, tix, host, native_server=None):
         cli("--project", "fixture", "init", "--repo")
         parent = cli("pubkey")
         assert parent not in (cold, epoch)
+        assert json.loads(cli("whoami"))["public_key"] == parent
+        assert json.loads(cli(*profile, "whoami")) == identity
         cli("--project", "fixture", "init", "--repo")
         assert cli("pubkey") == parent
         node("phase", "/task/phase/")

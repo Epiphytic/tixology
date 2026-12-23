@@ -478,7 +478,8 @@ pub(crate) fn apply_defaults(
     }
     if explicit_signer {
         if options.site.is_none() {
-            if (options.origin.is_none() || options.project.is_none())
+            if !matches!(options.command, crate::Command::Whoami)
+                && (options.origin.is_none() || options.project.is_none())
                 && let Some(profile) = &options.profile
                 && let Some((origin, project)) = lifecycle::project_target(profile)?
             {

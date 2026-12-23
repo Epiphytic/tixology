@@ -4799,3 +4799,22 @@ tx:isolatedCargoBuildChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/919da825f217310b6af5a90a0df8c069dcdbb1d4/crates/agent-command-cli/src/bridge/executor.rs>,
         <https://github.com/Epiphytic/tixology/blob/919da825f217310b6af5a90a0df8c069dcdbb1d4/crates/agent-command-cli/src/bridge/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/919da825f217310b6af5a90a0df8c069dcdbb1d4/crates/agent-exec/src/tests.rs> .
+
+tx:history tx:includes tx:localHumanSignupChange .
+
+tx:localHumanSignupChange a tx:PullRequest ;
+    tx:number 692 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/692> ;
+    rdfs:label "feat(cli): create or reuse local signing profiles and inspect public identity" ;
+    tx:workItem "IAM-01" ;
+    tx:affects tx:cli, tx:signingProfiles, tx:repositoryOntologies ;
+    rdfs:comment "Reuse an existing signer and check the expected identity before importing a secret. Keep signup separate from enrollment and use the selected signer for local whoami. Limit argument redaction to the signup subcommand and skip target defaults when whoami already has a signer. Avoid project target lookup through the credential inventory during local identity inspection. Record the merges of PRs 687 through 691." ;
+    tx:verification "Five integration tests and four synthetic tests passed after the diagnostic fixes. Synthetic fixtures cover profile reuse across processes, import mismatches, unavailable storage, profile selection and rejection of secret arguments. The latest 27 synthetic tests passed, including malformed inventory inside and outside a checkout. The new disposable native store check in qa/worktree_identities.py was not run." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/692>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/qa/worktree_identities.py>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/src/scope_config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/README.md#nostr-signing-identities>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/src/human_identity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/src/human_identity_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/tests/human_identity.rs> .
