@@ -1252,3 +1252,27 @@ tx:profiledMergeGateChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/185fd82dc911f9108423dbbc8f1f466b7725eaf3/crates/cli/src/workflow_integration/merge/ci_gate.rs>,
         <https://github.com/Epiphytic/tixology/blob/185fd82dc911f9108423dbbc8f1f466b7725eaf3/qa/ci_merge_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/185fd82dc911f9108423dbbc8f1f466b7725eaf3/qa/workflow_conditional_merge.py> .
+
+tx:history tx:includes tx:buildEvidenceChange .
+
+tx:buildEvidenceChange a tx:PullRequest ;
+    tx:number 711 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/711> ;
+    rdfs:label "feat(archive): publish scoped build evidence with independent retention" ;
+    tx:workItem "HAC-15" ;
+    tx:follows tx:workspaceArtifactUploadsChange ;
+    tx:affects tx:buildEvidence, tx:ciLogArchive, tx:workspaceArtifacts, tx:workspaceArtifactLinks, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Bind evidence to the assigned listener and exact run so publication needs no project-wide write grant. Keep the original log scope for archive authentication and calculate its access deadline separately. Store a reference to the verified run to avoid copying encrypted chunks. Recheck evidence reservations when committing an ordinary upload to prevent a late insert from taking the identifier. Record the merges of PRs 708, 709 and 710." ;
+    tx:verification "Signed checks counted the same number of archived log objects before and after evidence publication. For 65 chunks totaling 326,611 bytes, receipt admission took 106.4 ms on SQLite and 26.6 ms on local workerd. Signed checks on both hosts covered predicate substitution, exact retries, reader withdrawal and pins. After ticket completion, expiry of the original short log deadline and restart, authorized readers could still retrieve the log page, alias and attachment. Revoking source access hid the link. Both hosts preserved the longer 30-day original log deadline over the seven-day minimum. The earlier domain suite passed 131 tests with four ignored. After media integration both signed host fixtures preserved multiline RIFF prose, rejected GIF finalization with HTTP 400 and returned HTTP 404 for the rejected evidence. SQLite corruption checks skipped empty cleanup markers. Four upload cleanup tests and the late catalog insert regression passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/711>,
+        <https://github.com/Epiphytic/tixology/blob/f612417e99dce1ce24c89a2c7dca70e12883eb32/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/f612417e99dce1ce24c89a2c7dca70e12883eb32/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f612417e99dce1ce24c89a2c7dca70e12883eb32/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/127c9c0d293170be3f80d3324b3d746a773bf828/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/127c9c0d293170be3f80d3324b3d746a773bf828/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/127c9c0d293170be3f80d3324b3d746a773bf828/docs/workspace/build-evidence.md>,
+        <https://github.com/Epiphytic/tixology/blob/fc521629ce73b07d746e00abba790b2292b348fd/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/crates/domain/src/ticket_ci/read.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/docs/workspace/build-evidence.md> .

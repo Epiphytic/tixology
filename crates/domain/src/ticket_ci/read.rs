@@ -16,10 +16,11 @@ use crate::{
 
 pub const MAX_PAGE: usize = 4;
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LogPage {
     pub scope: RunScope,
     pub manifest: ManifestReference,
+    pub effective_deadline: u64,
     pub offset: usize,
     pub limit: usize,
 }
@@ -108,7 +109,8 @@ pub fn prepare(
     let retain_until = (issued / 1000)
         .checked_add(retention)
         .ok_or_else(unavailable)?;
-    if retain_until <= u64::try_from(request.now).map_err(|_| unavailable())? {
+    let effective_deadline = crate::build_evidence::log_deadline(&op, run, retain_until)?;
+    if effective_deadline <= u64::try_from(request.now).map_err(|_| unavailable())? {
         return Err(unavailable());
     }
     let env: serde_json::Value =
@@ -154,6 +156,7 @@ pub fn prepare(
             sha256,
             complete: archive.complete,
         },
+        effective_deadline,
         offset,
         limit: limit as usize,
     })
@@ -166,10 +169,10 @@ pub async fn read(
     page: &LogPage,
     now: u64,
 ) -> Result<serde_json::Value, Failure> {
-    use tixology_ticket_archive::ci_log::{Stream, read_log_page};
+    use tixology_ticket_archive::ci_log::{Stream, read_log_page_until};
     let mut chunks = Vec::with_capacity(page.limit);
-    let next = read_log_page(
-        store, keys, &page.scope, &page.manifest, now,
+    let next = read_log_page_until(
+        store, keys, &page.scope, &page.manifest, now, page.effective_deadline,
         page.offset..page.offset + page.limit, |_| true,
         |stream, bytes| {
             let stream = match stream {

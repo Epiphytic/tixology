@@ -335,6 +335,7 @@ mod tests {
         let store = reopened.directory.log(&scope).unwrap();
         let page = read::LogPage {
             scope: scope.clone(),
+            effective_deadline: scope.retain_until,
             manifest,
             offset: 0,
             limit: 4,
@@ -355,6 +356,16 @@ mod tests {
                 .unwrap_err()
                 .status,
             503
+        );
+        let retained = read::LogPage {
+            effective_deadline: 400,
+            ..page.clone()
+        };
+        assert_eq!(
+            ready(read::read(&store, &reopened.keys, &retained, 200))
+                .unwrap()
+                .unwrap(),
+            response
         );
         let other = RunScope {
             project: "other".into(),
