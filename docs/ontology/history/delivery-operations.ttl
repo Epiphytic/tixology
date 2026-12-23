@@ -4824,7 +4824,9 @@ tx:localHumanSignupChange a tx:PullRequest ;
 tx:history tx:includes tx:accessRequestCliChange .
 
 tx:accessRequestCliChange a tx:PullRequest ;
-    tx:number 697 ; tx:state "open" ;
+    tx:number 697 ; tx:state "merged" ;
+    tx:mergeCommit commit:0b51375fb5770b12a837f06a03268ed40475e42a ;
+    tx:mergedAt "2026-12-23T02:03:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/697> ;
     rdfs:label "feat(cli): request and verify scoped access" ;
     tx:workItem "IAM-06" ;
