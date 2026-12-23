@@ -2173,3 +2173,20 @@ tx:localWorkspaceQualificationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/test_hac17_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/a1f18a405985556ca1c1dc8b8f3dfd667c7384b5/qa/workspace_collection_cleanup.py> .
+
+tx:history tx:includes tx:collectionSealRecoveryChange .
+
+tx:collectionSealRecoveryChange a tx:PullRequest ;
+    tx:number 732 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/732> ;
+    rdfs:label "feat(retention): recover expired collection seals without the old operation ID" ;
+    tx:workItem "UX-06" ;
+    tx:follows tx:workspaceCollectionChange ;
+    tx:affects tx:workspaceRetirement, tx:workspaceRetentionPreview, tx:artifactRetentionAudit, tx:repositoryOntologies ;
+    rdfs:comment "Let administrators release abandoned seals when a lost operation ID and renewed protection prevent collection. Require a closed lease and an uncommitted receipt without a retirement row. Bind recovery to its signed event and expose only batch counts and a continuation flag. Record the merge of PR 731." ;
+    tx:verification "Signed qa/artifact_retention_audit.py passed with --host sqlite and --host workerd. With the source pinned and recently used, a second administrator recovered 16 of 17 expired attempts and a fresh request recovered the last. Both hosts checked replay, wrong source, extra fields, live locks, committed retirement and continued pin protection. After renewed notice and grace, fenced collection took 273.6 ms on SQLite and 112.9 ms on local workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/732>,
+        <https://github.com/Epiphytic/tixology/blob/f9f964ca9226d769e1519cf78fbf214716b45798/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f9f964ca9226d769e1519cf78fbf214716b45798/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f9f964ca9226d769e1519cf78fbf214716b45798/docs/workspace-artifact-retention.md>,
+        <https://github.com/Epiphytic/tixology/blob/f9f964ca9226d769e1519cf78fbf214716b45798/qa/artifact_retention_audit.py> .
