@@ -543,6 +543,7 @@
   byId("chat-send").addEventListener("submit", act(async () => {
     const box = byId("chat-input");
     const text = box.value;
+    const modelAccess = new Map(attachments.modelSelection());
     const project = byId("chat-target").value;
     const branch = byId("chat-branch").value;
     const version = generation;
@@ -554,7 +555,6 @@
         pendingModel.clear();
       }
       await signed(conversations + state.thread + "/messages", pendingMessage);
-      const modelAccess = new Map(attachments.modelSelection());
       const base = conversations + state.thread;
       const permission = (verb, attachment, digest) => signed(base + "/attachment-model/" + verb, {
         attachment,digest,session:state.session,message:pendingMessage.id,
