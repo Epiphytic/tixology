@@ -350,3 +350,26 @@ workerd publication took 12.4 ms and the full scenario took 1.84 s. The
 fixture covers duplicate submissions, the two-second project budget,
 lease expiry, cancellation, restart, consent revocation, transcript
 validation, and shutdown of the local adapter on interruption.
+
+### Attachment retention
+
+Ticket and ontology attachments reserve source custody before the destination
+publishes the link. The destination commits the link and its confirmation to
+the same transaction. Detaching requires current destination write authority.
+The destination commits the detach and records the release before attempting
+source cleanup. A source outage or loss of source read access does not block
+detach. Resolving an attachment still checks current access to both projects.
+
+Repeat the original attach or detach after a lost response. For an abandoned
+attach, send a signed `POST` to the attachment URL with `/reconcile` appended and
+the original attach body. An authorized reconciliation preserves an existing
+attachment or records a tombstone for a missing one. Once a missing link is
+tombstoned, use a new link ID for a later attach. Reconciliation retries only
+the exact source entry for that link. An unavailable source can leave a release
+pending until the caller retries.
+
+An active or unconfirmed source hold prevents retirement of an expired streamed
+build file. The normal collector can retire the file after the last hold is
+released. Reservations do not expire on age alone. The migration also protects
+build files published before source holds existed, because a source project
+cannot infer its complete legacy cross-project inventory.

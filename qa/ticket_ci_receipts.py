@@ -30,18 +30,24 @@ from workflow_rework_profile import signed
 from vectors import canonical, seal
 
 
-def backdate_artifact_fixture(root, artifact):
-    updated = 0
+def artifact_fixture_database(root, artifact):
     for database in root.rglob("*.sqlite*"):
         if database.suffix not in (".sqlite", ".sqlite3"):
             continue
-        with closing(sqlite3.connect(database)) as db, db:
+        with closing(sqlite3.connect(database)) as db:
             if db.execute("SELECT 1 FROM sqlite_schema WHERE name='build_evidence'").fetchone():
-                updated += db.execute("UPDATE build_evidence SET retain_until=0 WHERE id=?", (artifact,)).rowcount
-    assert updated == 1, (artifact, updated)
+                if db.execute("SELECT 1 FROM build_evidence WHERE id=?", (artifact,)).fetchone():
+                    return database
+    raise AssertionError(f"fixture artifact database missing: {artifact}")
 
 
-def exercise(origin, signer, assignment_signer, restart, archive_count=None):
+def backdate_artifact_fixture(root, artifact):
+    database = artifact_fixture_database(root, artifact)
+    with closing(sqlite3.connect(database)) as db, db:
+        assert db.execute("UPDATE build_evidence SET retain_until=0 WHERE id=?", (artifact,)).rowcount == 1
+
+
+def exercise(origin, signer, assignment_signer, restart, archive_count=None, state_root=None):
     project = "ci-fixture"
     listener_key = PrivateKey.from_int(2)
     listener = listener_key.public_key_xonly.format().hex()
@@ -360,14 +366,17 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None):
             assert send("GET", local_link)["artifact"]["id"] == artifact
             send("DELETE", local_link)
             until = perf_counter() + 10
-            while True:
-                try:
-                    raw("GET", read_path, actor=3, status=404)
-                    break
-                except AssertionError:
-                    if perf_counter() >= until:
-                        raise
+            database = artifact_fixture_database(state_root, artifact)
+            with closing(sqlite3.connect(database)) as db:
+                while True:
+                    state = db.execute(
+                        "SELECT state, cleanup_at FROM workspace_uploads WHERE id=?", (artifact,)
+                    ).fetchone()
+                    if state == ("retired", None):
+                        break
+                    assert perf_counter() < until, state
                     sleep(.2)
+            raw("GET", read_path, actor=3, status=404)
         send("DELETE", grant)
         raw("GET", read_path, actor=3, status=404)
         print(f"Evidence: retained across deadline and restart in {perf_counter()-started:.2f}s",flush=True)
@@ -438,7 +447,7 @@ def sqlite_check(signer, assignment_signer):
                     backdate_artifact_fixture(Path(state), artifact)
                 return stack.enter_context(native(Path(state),environment=config))
             project, log = exercise(restart(), signer, assignment_signer, restart,
-                archive_count=lambda: len(list(Path(archive).glob("ci-log-*"))))
+                archive_count=lambda: len(list(Path(archive).glob("ci-log-*"))), state_root=Path(state))
         route = f"/projects/{project}{log}"
         with native(Path(state),environment={}) as origin:
             signed(origin,signer,"GET",route,expect=503)
@@ -507,7 +516,8 @@ def main():
             def count_r2_objects():
                 return sum(path.is_file() for path in Path(state).glob("**/r2/**/blobs/*"))
             project, log = exercise(restart(), signer, assignment_signer, restart,
-                                    archive_count=count_r2_objects if os.environ.get("TIX_CI_BUILD_EVIDENCE") else None)
+                                    archive_count=count_r2_objects if os.environ.get("TIX_CI_BUILD_EVIDENCE") else None,
+                                    state_root=Path(state))
         if os.environ.get("TIX_CI_TEST_RECEIPT"):
             with TemporaryDirectory() as fresh, worker(Path(fresh), config=Path(settings.name)) as origin:
                 driver_check(origin,signer,assignment_signer)

@@ -510,9 +510,7 @@ pub(super) fn dispatch(op: &Operation<'_>, origin: &str, parts: &[&str]) -> Resu
                 .filter(|item| item["run_id"] == *run)
                 .ok_or_else(hidden)?;
             let row = binding(op, run)?;
-            if !can_read(op, &item, &row)?
-                || item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now
-            {
+            if !can_read(op, &item, &row)? || !live_read(op, &item)? {
                 return Err(hidden());
             }
             if item["kind"] != "ci_log" && !published_file(op, &item)? {
@@ -545,12 +543,19 @@ pub(super) fn reserved(op: &Operation<'_>, id: &str) -> Result<bool, Failure> {
     Ok(evidence(op, id)?.is_some())
 }
 
+fn live_read(op: &Operation<'_>, item: &Value) -> Result<bool, Failure> {
+    let deadline = item["deadline"].as_i64().ok_or_else(Failure::internal)?;
+    Ok(deadline > op.req.now
+        || (item["kind"] != "ci_log" && crate::artifact_links::source_held(op, text(item, "id")?)?))
+}
+
 pub(super) fn upload_access(op: &Operation<'_>, id: &str, write: bool) -> Result<bool, Failure> {
     let Some(item) = evidence(op, id)? else {
         return Ok(false);
     };
     if item["kind"] == "ci_log"
-        || item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now
+        || (write && item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now)
+        || (!write && !live_read(op, &item)?)
     {
         return Err(hidden());
     }

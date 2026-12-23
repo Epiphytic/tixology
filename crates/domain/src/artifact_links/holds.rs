@@ -181,6 +181,54 @@ mod tests {
     use rusqlite::Connection;
 
     #[test]
+    fn stale_confirmation_ack_cannot_clear_a_release() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "CREATE TABLE workspace_uploads(id TEXT,state TEXT);
+             CREATE TABLE build_evidence(id TEXT,kind TEXT);",
+            include_str!("../../../../migrations/0156_artifact_source_holds.sql")
+        ))
+        .unwrap();
+        let key = "2".repeat(64);
+        let first =
+            json!({"source_project":"unreachable", "artifact":"1".repeat(32), "state":"confirmed"});
+        let second =
+            json!({"source_project":"reachable", "artifact":"3".repeat(32), "state":"confirmed"});
+        let mut req = Request {
+            method: "PUT".into(),
+            route: "/_artifact-links/outbox/fixture".into(),
+            body: serde_json::to_vec(&second).unwrap(),
+            principal: "authorized".into(),
+            event_id: "fixture".into(),
+            valid_until: 100,
+            now: 50,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &req, "destination", 50_000_000);
+        record(&op, &key, &first, "released").unwrap();
+        record(&op, &key, &second, "confirmed").unwrap();
+        record(&op, &key, &second, "released").unwrap();
+        outbox(&op, &key).unwrap(); // Lost confirmation has an old state.
+        req.method = "POST".into();
+        let op = Operation::new(&db, &req, "destination", 50_000_000);
+        let pending = outbox(&op, &key).unwrap().body;
+        assert_eq!(pending["state"], "released");
+        assert_eq!(pending["source_project"], "reachable");
+        req.method = "PUT".into();
+        req.body = serde_json::to_vec(&pending).unwrap();
+        let op = Operation::new(&db, &req, "destination", 50_000_000);
+        outbox(&op, &key).unwrap();
+        assert_eq!(
+            op.query(
+                "SELECT source_project FROM artifact_link_outbox WHERE delivered=0",
+                &[]
+            )
+            .unwrap(),
+            vec![json!({"source_project":"unreachable"})]
+        );
+    }
+
+    #[test]
     fn released_preparation_fences_late_source_admission() {
         let db = Sqlite(Connection::open_in_memory().unwrap());
         db.0.execute_batch(concat!(

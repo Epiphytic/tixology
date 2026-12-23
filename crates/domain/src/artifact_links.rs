@@ -97,6 +97,16 @@ impl Step {
     }
 }
 
+pub(super) fn source_held(op: &Operation<'_>, artifact: &str) -> Result<bool, Failure> {
+    Ok(!op
+        .query(
+            "SELECT 1 FROM artifact_source_holds WHERE artifact=?1 AND state!='released'
+         UNION ALL SELECT 1 FROM artifact_legacy_holds WHERE artifact=?1 LIMIT 1",
+            &[json!(artifact)],
+        )?
+        .is_empty())
+}
+
 fn hidden() -> Failure {
     Failure::new(404, "artifact or link not found")
 }
