@@ -38,3 +38,34 @@ base64 data.
 An authorized operator can use `tix ci cancel TICKET REQUEST RUN` to cancel
 the selected generation, or `tix ci rerun TICKET REQUEST RUN` to authorize
 another attempt after a verified failure.
+
+## Merge a profiled ticket
+
+The workflow integration merge command checks the latest ticket request
+again before it journals a new attempt. Once a ticket has a profiled request,
+a later request without an execution profile cannot remove the requirement.
+Run the normal preflight and the subsequent merge with the same
+`--ci-trust /absolute/path/to/approval.json`. Use an operator-owned 0600
+file outside the checkout. An unprofiled ticket does not use that argument.
+
+The file has `plan_sha256`, `policy_sha256` and `runs`. Key the runs
+object by current required run IDs. Each value is the independent assignment
+record described above. Use the operator's signed enrollment and assignment
+records and observed admission time. Never populate these pins from the
+candidate receipt. A past execution lease must cover the admission time.
+The complete authenticated archive must still be readable at merge.
+
+All required checks must pass. The plan must include a required, independently
+approved review of the exact repository, PR number, base, head, tree and
+Git diff. The current launcher supports pinned numeric Claude Opus model
+versions. Neon aliases cannot authorize a merge until the native harness
+can prove an exact model identity. A moved branch, replaced request, missing
+page or changed trust record requires a new preflight. The provider still
+enforces branch protection and the expected head on the conditional PUT.
+The client cannot atomically freeze a remote base between inspection and PUT.
+
+For the offline regression, build the CLI with the workflow-role-preview
+feature and run `qa/workflow_conditional_merge.py` with the Worker scenario
+`ci-after-preflight` to build the preview Worker. Then run
+`uv run --no-project qa/ci_merge_gate.py` from the same unchanged checkout.
+It uses disposable identities, a local archive and a simulated provider.
