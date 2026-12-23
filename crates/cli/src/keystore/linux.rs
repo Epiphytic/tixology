@@ -184,18 +184,21 @@ fn delete_key(purpose: KeyPurpose, name: &str, pinned: Option<&str>) -> Result<(
     Ok(())
 }
 
-fn session_attrs(name: &str) -> HashMap<&str, &str> {
+fn session_attrs<'a>(name: &'a str, purpose: &'a str) -> HashMap<&'a str, &'a str> {
     HashMap::from([
         ("application", "org.tixology.cli"),
-        ("purpose", "oidc-session-v1"),
+        ("purpose", purpose),
         ("profile", name),
     ])
 }
 
-pub(super) fn session(name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
+pub(super) fn session(
+    name: &str,
+    purpose: &str,
+) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
     let service = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
     let mut items = service
-        .search_items(session_attrs(name))
+        .search_items(session_attrs(name, purpose))
         .map_err(native_error)?;
     match (items.unlocked.len(), items.locked.len()) {
         (0, 0) => Ok(None),
@@ -211,15 +214,19 @@ pub(super) fn session(name: &str) -> Result<Option<Zeroizing<Vec<u8>>>, &'static
     }
 }
 
-pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'static str> {
+pub(super) fn store_session(
+    name: &str,
+    purpose: &str,
+    value: Option<&[u8]>,
+) -> Result<(), &'static str> {
     let service = SecretService::connect(EncryptionType::Dh).map_err(|_| UNAVAILABLE)?;
     if let Some(value) = value {
         service
             .get_default_collection()
             .map_err(native_error)?
             .create_item(
-                "Tixology OIDC session",
-                session_attrs(name),
+                "Tixology OAuth session",
+                session_attrs(name, purpose),
                 value,
                 true,
                 "application/json",
@@ -227,7 +234,7 @@ pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'st
             .map_err(native_error)?;
     } else {
         let items = service
-            .search_items(session_attrs(name))
+            .search_items(session_attrs(name, purpose))
             .map_err(native_error)?;
         if !items.locked.is_empty() {
             return Err(LOCKED);
@@ -251,7 +258,11 @@ mod tests {
         assert_eq!(account["purpose"], "nostr-signing");
         assert_eq!(memory["purpose"], "memory-origin");
         assert_ne!(account, memory);
-        assert_ne!(session_attrs(name)["purpose"], memory["purpose"]);
+        let oidc = session_attrs(name, super::super::oidc_service());
+        let chatgpt = session_attrs(name, super::super::CHATGPT_SERVICE);
+        assert_ne!(oidc["purpose"], memory["purpose"]);
+        assert_ne!(chatgpt["purpose"], memory["purpose"]);
+        assert_ne!(oidc, chatgpt);
     }
 
     #[test]

@@ -370,11 +370,31 @@ fn pinned_removal_requires_the_inspected_items_public_key() {
 
 pub(crate) fn session(profile: &str) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
     require_native()?;
-    native::session(profile_name(profile)?).map_err(failure)
+    native::session(profile_name(profile)?, oidc_service()).map_err(failure)
 }
 pub(crate) fn store_session(profile: &str, value: Option<&[u8]>) -> Result<(), CliError> {
     require_native()?;
-    native::store_session(profile_name(profile)?, value).map_err(failure)
+    native::store_session(profile_name(profile)?, oidc_service(), value).map_err(failure)
+}
+
+fn oidc_service() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "org.tixology.cli.oidc.v1"
+    } else {
+        "oidc-session-v1"
+    }
+}
+
+const CHATGPT_SERVICE: &str = "org.tixology.cli.chatgpt.v1";
+
+pub(crate) fn chatgpt_session(label: &str) -> Result<Option<Zeroizing<Vec<u8>>>, CliError> {
+    require_native()?;
+    native::session(label, CHATGPT_SERVICE).map_err(failure)
+}
+
+pub(crate) fn store_chatgpt_session(label: &str, value: &[u8]) -> Result<(), CliError> {
+    require_native()?;
+    native::store_session(label, CHATGPT_SERVICE, Some(value)).map_err(failure)
 }
 
 fn memory_origin_entry(capability: &str) -> Result<String, CliError> {

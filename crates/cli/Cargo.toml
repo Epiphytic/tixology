@@ -40,6 +40,7 @@ spiffe = { version = "0.19", features = ["workload-api"] }
 tokio = { version = "1", features = ["rt", "time", "net"] }
 socket2 = { version = "0.6.5", features = ["all"] }
 tixology = { path = "../..", features = ["rdf"] }
+tixology-agent-transport = { path = "../agent-transport" }
 tixology-identity = { path = "../identity" }
 tixology-ontology = { path = "../ontology", default-features = false, features = ["navigation"] }
 tixology-workflow = { path = "../workflow" }
