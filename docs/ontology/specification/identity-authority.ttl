@@ -382,3 +382,17 @@ tx:privatePolicyEvaluation a tx:Capability ;
 tx:secretDelivery rdfs:seeAlso tx:delegatedCredentialHelper .
 
 tx:delegatedCredentialHelper rdfs:comment "Within a running helper, report revoke_journal_unavailable once per operation and outage. Emit JSON on stderr with request_id, recipe_version, outcome, journal_stage and at. Identify the failed journal_stage as record_marker or remove_marker and emit revoke_journal_recovered when that stage succeeds. Report later failures independently. After successful revocation, retry pending marker cleanup alone. Validate and sync the journal directory even when the marker is already absent." .
+
+tx:deploymentAuthority rdfs:seeAlso tx:deploymentAccessRequests ;
+    rdfs:comment "Allow a Nostr signer to request project enrollment or elevation before holding a grant. Submission, preview, cancellation and status reads leave grant authority unchanged." .
+
+tx:deploymentAccessRequests a tx:Capability ;
+    rdfs:label "Submit and track signed requests for scoped project access" ;
+    tx:partOf tx:deploymentAuthority ;
+    rdfs:comment "POST /v1/deployment/requests binds the advertised origin, signer, scope and requested rights. Limit duration to seven days and pending validity to 900 seconds. Cap pending requests at eight per signer and 128 per project, and hourly submissions at 32 per signer and 1024 per deployment. Identical retries recover a pending link, QR payload and human code. Reject changed inputs under the same operation ID. Only the requester can read status without handoff secrets or cancel a pending request. The internal decision transition checks the reviewed digest, proof and expiry and consumes both proof forms together. Reviewer authorization and grant issuance remain separate work." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/deployment.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_requests.py> .

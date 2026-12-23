@@ -832,7 +832,9 @@ tx:stableHumanConditionReplay a tx:Decision ;
 tx:history tx:includes tx:revocationJournalReportingChange .
 
 tx:revocationJournalReportingChange a tx:PullRequest ;
-    tx:number 690 ; tx:state "open" ;
+    tx:number 690 ; tx:state "merged" ;
+    tx:mergeCommit commit:d147503c9d4acbb01c11fd192d3e671089870589 ;
+    tx:mergedAt "2026-12-23T00:53:55Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/690> ;
     rdfs:label "fix(secrets): report revocation journal outages once per operation" ;
     tx:workItem "UX-03" ;
@@ -842,3 +844,17 @@ tx:revocationJournalReportingChange a tx:PullRequest ;
     tx:verification "18 manager tests passed, including distinct operations, repeated outages after recovery and cleanup with the helper command unavailable." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/690>,
         <https://github.com/Epiphytic/tixology/blob/e433cd14b068f0e370d0c1df7d3409510b393843/crates/cli/src/secrets_runtime/delegated.rs> .
+
+tx:history tx:includes tx:deploymentAccessRequestsChange .
+
+tx:deploymentAccessRequestsChange a tx:Change ;
+    rdfs:label "Accept signed enrollment and elevation requests in the deployment ledger" ;
+    tx:workItem "IAM-03" ;
+    tx:affects tx:deploymentAuthority, tx:deploymentAccessRequests, tx:repositoryOntologies ;
+    rdfs:comment "Bind requests to the signing principal and advertised origin. Keep the review proof separate from authority. IAM-05 owns the reviewer authorization endpoint and atomic grant and audit writes. Record the merges of PRs 687, 690 and 691." ;
+    tx:verification "Signed SQLite and local workerd parity checks passed. The fixture seeded approved and denied rows offline and verified requester-only status after restart with no grants. Rust tests exercised the internal decision transition." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dfa4511c4da3a6533e3c76b80acce19b65ba8359/docs/iam-requests.md>,
+        <https://github.com/Epiphytic/tixology/blob/dfa4511c4da3a6533e3c76b80acce19b65ba8359/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dfa4511c4da3a6533e3c76b80acce19b65ba8359/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/dfa4511c4da3a6533e3c76b80acce19b65ba8359/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dfa4511c4da3a6533e3c76b80acce19b65ba8359/qa/iam_requests.py> .
