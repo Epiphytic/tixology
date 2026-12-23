@@ -8,8 +8,15 @@ five minutes, and the human can revoke it at any time.
 
 The recipient uses their own project credentials directly or through the
 project-bound Tix signing session. A grant ID identifies an authorization
-record. It does not carry signing authority. These commands do not need a
-browser cookie or a human private key.
+record. It does not carry signing authority. The CLI sends no browser cookie.
+An agent uses its own key. Keep the issuer's credentials on the human's
+device.
+
+The issuer needs permission to write to the thread's branch, including
+append permission for a history branch. The recipient needs independent
+catalog read access to list and write access to attach or detach.
+See [grant setup](workspace-attachments.md#grant-cli-access-to-a-conversation)
+for supported files and the explicit sharing controls.
 
 ```sh
 tix --origin "$origin" --project "$project" artifact chat-list "$grant"
