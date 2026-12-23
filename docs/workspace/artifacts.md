@@ -137,3 +137,20 @@ cleanup does not schedule further alarms.
 
 Run `uv run qa/workspace_uploads.py` for SQLite or
 `uv run qa/workspace_uploads.py --workerd` for workerd and local R2.
+
+The local macOS arm64 fixture set the file limit to 1,048,580 bytes and
+verified a full 1,048,576-byte chunk plus a four-byte final chunk. Both hosts
+rejected a declaration one byte over the configured file limit and chunk
+requests one byte over the chunk limit. One run measured the following
+signed request times, including local archive operations.
+
+| Host | First chunk upload | Finalize | First chunk download |
+| --- | ---: | ---: | ---: |
+| SQLite debug build | 385.9 ms | 232.4 ms | 144.3 ms |
+| workerd release build and local R2 | 74.2 ms | 22.5 ms | 18.5 ms |
+
+The SQLite domain tests drained a 2,500-session retirement backlog and
+verified that partial fencing of a 16-key upload leaves its full reservation
+charged until the last batch completes. Each backend's marker fixture
+attempted a delayed conditional write and verified that the marker could
+not be authenticated as an empty archive.
