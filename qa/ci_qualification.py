@@ -16,12 +16,7 @@ def build_profile(root,info):
                       os.environ["TIX_CI_APPROVED"],info["platform"],commit)
     def git(*args):
         return subprocess.check_output(["git",*args],cwd=prebuild.ROOT)
-    raw = git("archive",commit,"Cargo.toml","src","crates/cli","crates/identity","crates/workflow",
-              "crates/ontology","crates/domain/src","migrations","integrations/agent-turn")
-    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
-        inputs = [f.name for f in archive if f.isfile()]
-        assert all(f.isfile() or f.isdir() for f in archive)
-        archive.extractall(root,filter="data")
+    inputs = extract_inputs(root,commit)
     assert sha256((root/"crates/cli/Cargo.lock").read_bytes()).hexdigest()==info["lock"]
     version = subprocess.check_output(["podman","run","--rm","--network=none","--pull=never",
         "--read-only",info["image_id"],"cargo","--version"],text=True).split()[1]
@@ -29,3 +24,16 @@ def build_profile(root,info):
         "--config","profile.dev.debug=0","--manifest-path","crates/cli/Cargo.toml","--bin","tix"])
     print(f"Frozen build {commit[:12]} with Cargo {version} and {len(inputs)} inputs",flush=True)
     return inputs,{"cargo":version},check,commit,git("rev-parse",commit+"^{tree}").decode().strip()
+
+
+def extract_inputs(root,commit):
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=Path(__file__).resolve().parents[1])
+    raw = git("archive",commit,"Cargo.toml","src","crates/cli","crates/identity","crates/workflow",
+              "crates/agent-transport","crates/agentd","crates/agent-host","crates/agent-journal","crates/agent-upgrade",
+              "crates/ontology","crates/domain/src","migrations","integrations/agent-turn")
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        inputs = [f.name for f in archive if f.isfile()]
+        assert all(f.isfile() or f.isdir() for f in archive)
+        archive.extractall(root,filter="data")
+    return inputs
