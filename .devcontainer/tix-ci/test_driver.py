@@ -209,3 +209,13 @@ class Driver(unittest.TestCase):
         host.update = Mock()
         self.assertTrue(host.terminal(self.assignment,self.offer["request"]))
         host.update.assert_called_once_with(self.assignment,"cancelled")
+
+    def test_lease_exhaustion_is_retryable(self):
+        def attempt(*args):
+            with patch("driver.remaining",return_value=9):
+                self.assertTrue(args[-2]())
+            return dict(result="cancelled")
+        self.host.submit.return_value["outcome"]="timeout"
+        with patch("driver.runner.run",side_effect=attempt):
+            self.assertEqual(driver.tick(self.state,self.host)["outcome"],"timeout")
+        self.assertEqual(self.host.seal.call_args.args[1]["result"],"timeout")

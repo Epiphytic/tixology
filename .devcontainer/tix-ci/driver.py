@@ -124,12 +124,17 @@ def tick(root, host):
             entry["guest"] = [run,image,cid]
             save(path,entry)
 
+        exhausted = False
         def cancelled():
-            return remaining(a) <= 10 or not host.current(offer)
+            nonlocal exhausted
+            exhausted = remaining(a) <= 10
+            return exhausted or not host.current(offer)
 
         binding["remaining"] = remaining(a)
         archive = host.archive(offer)
         result = runner.run(source,bundle,binding,image_id,archive.emit,cancelled,record)
+        if exhausted and result["result"] == "cancelled":
+            result["result"] = "timeout"
         entry.pop("guest",None)
         evidence = archive.finish()
         receipt = host.seal(offer,result,evidence)
