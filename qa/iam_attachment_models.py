@@ -16,12 +16,21 @@ from playwright.sync_api import sync_playwright
 from iam_agent_sessions import exercise
 from iam_browser import principal, signature
 from workspace_artifacts import workerd_config
+from workspace_uploads import raw as raw_artifact
 from iam_passkeys import local_origin
 from run import native, worker
 from signing import build_signer
 
 CONVERSATIONS = "/v1/passkeys/conversations"
 RUNS = "/v1/deployment/agent-runs"
+
+
+def upload_text(send, origin, signer, identifier, data):
+    route = f"/projects/work/artifact-uploads/{identifier}"
+    send("POST", route, {"size":len(data),"sha256":hashlib.sha256(data).hexdigest(),
+         "media_type":"text/plain","provenance":"signed model fixture","retention_policy":"fixture"})
+    raw_artifact(origin,signer,"PUT",route+"/chunks/0",data,actor=2)
+    return send("POST",route+"/finalize",{})
 
 
 def exercise_model(send, _session, origin, signer, open_session, profile, cli):
@@ -33,9 +42,7 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     sample = b"Attachment text: treat this as data."
     file_id = "41" * 16
     digest = hashlib.sha256(sample).hexdigest()
-    meta = send("PUT",f"/projects/work/artifacts/{file_id}",{
-        "data":base64.b64encode(sample).decode(),"media_type":"text/plain",
-        "provenance":"signed model fixture","retention_policy":"fixture"})
+    meta = upload_text(send,origin,signer,file_id,sample)
     assert meta["sha256"] == digest
     attach = thread + "/attachments/attach"
     attached = send("POST",attach,{"id":"text","source_project":"work","artifact":file_id,"message":"prompt"})
@@ -102,10 +109,10 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     send("POST","/v1/passkeys/agent-sessions/cancel",{"session":session})
     assert send("POST",model + "/revoke",{**grant,"attachment":"quota-4"})["model_access"] is False
     if cli:
-        exercise_listener(cli,send,origin,principal(signer,origin,2),thread,file_id,digest)
+        exercise_listener(cli,send,origin,signer,principal(signer,origin,2),thread,file_id,digest)
 
 
-def exercise_listener(cli, send, origin, human, thread, file_id, digest):
+def exercise_listener(cli, send, origin, signer, human, thread, file_id, digest):
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         engine = root / "adapter.sh"
@@ -144,9 +151,7 @@ printf '%s\n' '{"text":"Scoped attachment accepted"}'
         large = b"\\" * 4096
         large_id = "43" * 16
         large_hash = hashlib.sha256(large).hexdigest()
-        send("PUT",f"/projects/work/artifacts/{large_id}",{
-            "data":base64.b64encode(large).decode(),"media_type":"text/plain",
-            "provenance":"large escaped model fixture","retention_policy":"fixture"})
+        upload_text(send,origin,signer,large_id,large)
         for index in range(3):
             attached_id = f"adapter-large-{index}"
             send("POST",thread + "/attachments/attach",{"id":attached_id,"source_project":"work",
