@@ -89,7 +89,7 @@
           <ul aria-label="Attachment previews"></ul>
           <fieldset data-cli-access hidden>
             <legend>CLI attachment access</legend>
-            <p>Allow one signing key to attach, list and remove its own attachments in this conversation. To share existing attachments with that key, select them individually above.</p>
+            <p>Allow one signing key to attach, list and remove its own attachments in this conversation. To share existing attachments with that key, select them individually above. Issuing a project grant requires write access to the conversation branch, or append access for a history branch.</p>
             <label>Recipient<select name="recipientType"><option value="self">My account key</option><option value="agent">Dedicated agent key</option></select></label>
             <label data-cli-recipient hidden>Agent public key<input name="recipient" autocomplete="off" spellcheck="false"></label>
             <label>Access duration (seconds)<input name="ttl" type="number" min="1" max="300" value="120"></label>
@@ -549,6 +549,7 @@
           label.className = "check";
           const choice = document.createElement("input");
           choice.type = "checkbox";
+          choice.dataset.modelShare = "";
           choice.checked = last.has(item.id);
           const selected = {source_project:item.source_project,artifact:item.artifact,digest:item.sha256};
           if (choice.checked) this.#selected.set(item.id, selected);
@@ -588,7 +589,7 @@
     modelSelection() { return [...this.#selected]; }
     clearModelSelection() {
       this.#selected.clear();
-      for (const checkbox of this.#rows.querySelectorAll('input[type="checkbox"]')) checkbox.checked = false;
+      for (const checkbox of this.#rows.querySelectorAll("[data-model-share]")) checkbox.checked = false;
     }
   }
   window.addEventListener("tix-chat-reset", () => {

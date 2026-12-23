@@ -62,7 +62,9 @@ links left the finalized bytes available.
 
 In an open chat, use **CLI attachment access** to choose your own account
 key or the dedicated public key that owns the selected agent. Personal
-chats permit your account key. Set a duration of up to five minutes.
+chats permit your account key. For a project conversation, the issuer
+needs write access to the conversation branch, or append access if the
+conversation is on a history branch. Set a duration of up to five minutes.
 Select individual attachments above the grant controls if the recipient
 should also see those existing attachments. Eligible attachments include inert
 URL references and validated, non-sensitive PNG, JPEG, WAV, and MP4 files.
