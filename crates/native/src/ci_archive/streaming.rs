@@ -1,7 +1,6 @@
 use rusqlite::Connection;
 use std::path::Path;
 use tixology_domain::{Request, workspace_uploads as uploads};
-use tixology_ticket_archive::objects::ObjectStore;
 
 use super::{Archive, VERSION, ready};
 use crate::store::{Store, StoreResult};
@@ -76,7 +75,42 @@ impl Archive {
         })
     }
 
-    pub(crate) fn delete_upload(&self, key: &str) -> bool {
-        ready(self.directory.uploads().delete(key)).is_ok_and(|result| result.is_ok())
+    pub(crate) fn fence_upload(&self, key: &str) -> bool {
+        self.directory.uploads().fence(key).is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, os::unix::fs::PermissionsExt};
+    use tixology_ticket_archive::{
+        ArchiveError, ArchiveRecord,
+        objects::{put_verified, read_object},
+    };
+
+    #[test]
+    fn retired_marker_fences_late_put_and_is_not_an_empty_archive() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("database");
+        let directory = root.path().join("archive");
+        fs::create_dir(&database).unwrap();
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let archive = Archive::open(&directory, &database).unwrap();
+        let store = archive.directory.uploads();
+        let record = ArchiveRecord::new("fixture", "retired/empty", 1, b"").unwrap();
+        let pointer = ready(put_verified(&store, &archive.keys, &record, b""))
+            .unwrap()
+            .unwrap();
+        assert!(archive.fence_upload(&pointer.key));
+        assert_eq!(
+            ready(put_verified(&store, &archive.keys, &record, b"")).unwrap(),
+            Err(ArchiveError::Integrity)
+        );
+        assert_eq!(
+            ready(read_object(&store, &archive.keys, &record, &pointer, 0)).unwrap(),
+            Err(ArchiveError::Integrity)
+        );
     }
 }

@@ -779,6 +779,11 @@ impl DurableObject for Project {
             .await;
         }
         #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "POST" && input.route == "/_upload-marker-probe" {
+            return workspace_uploads::probe_marker(&self.env, &input.project, &input.event_id)
+                .await;
+        }
+        #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "POST" && input.route == "/_ci-log-probe" {
             return archive::write_ci_log_fixture(&self.env, &input.project, &input.body).await;
         }

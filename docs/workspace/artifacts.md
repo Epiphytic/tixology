@@ -111,8 +111,9 @@ upload operations.
 | `TIXOLOGY_ARTIFACT_UPLOAD_TTL_SECONDS` | 3,600 | 1 to 86,400 |
 
 A project can hold up to 32 active upload reservations. The streaming quota counts
-published files and unexpired reservations. It is independent of legacy
-single-envelope registrations. Declared lengths exceeding the chunk limit are
+published files and all reservations until their payload is cleaned up,
+including expired and aborted uploads. It is independent of legacy single-envelope
+registrations. Declared lengths exceeding the chunk limit are
 rejected before transfer when available. The hosts also count bytes as they
 arrive. The worker forwards the bounded chunk as raw bytes to the project
 object. Project storage records the reservation and opaque chunk pointer.
@@ -125,11 +126,13 @@ rechecks authority before publishing. Each download rechecks authority after
 authenticating its chunk and before returning bytes.
 
 The native maintenance timer and worker alarms retire expired sessions and
-remove their encrypted objects. A durable retired generation cannot publish.
-Cleanup periodically rechecks its reserved keys, including after a provider
-write could complete following a timeout. The catalog retains these cleanup
-records. Storage reclamation follows the cleanup schedule and available storage
-backend.
+replace their encrypted objects with zero-byte markers at the same opaque
+keys. Conditional writes cannot replace these markers, including a provider put
+that completes after a timeout. After the backend confirms all markers, the
+catalog removes the chunk rows and releases the byte reservation. It retains
+a retired identifier and one zero-byte storage marker per reserved chunk. The
+markers consume storage object metadata and carry no payload. Completed
+cleanup does not schedule further alarms.
 
 Run `uv run qa/workspace_uploads.py` for SQLite or
 `uv run qa/workspace_uploads.py --workerd` for workerd and local R2.

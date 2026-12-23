@@ -140,9 +140,12 @@ def restart_check(origin, signer, expected):
 
 
 @contextmanager
-def workerd_config(extra_vars=None):
+def workerd_config(extra_vars=None, *, storage_probe=False):
     directory = ROOT / "crates/worker"
-    subprocess.run(["worker-build", "--release", "--locked"], cwd=directory, check=True)
+    command = ["worker-build", "--release", "--locked"]
+    if storage_probe:
+        command.extend(["--features", "storage-probe"])
+    subprocess.run(command, cwd=directory, check=True)
     config = (directory / "wrangler.toml").read_text().replace(
         '[build]\ncommand = "worker-build --release --locked"\n', "",
     )

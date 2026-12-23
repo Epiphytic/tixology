@@ -195,6 +195,22 @@ async fn read_envelope(bucket: &Bucket, key: &str, limit: usize) -> Result<Vec<u
 pub struct UploadBucket<'a>(pub &'a Bucket);
 
 impl UploadBucket<'_> {
+    /// Atomically replace a retired object with an empty marker. Conditional
+    /// puts can no longer place payload at this key even after a client timeout.
+    pub async fn fence(&self, key: &str) -> Result<(), ArchiveError> {
+        let key = Self::key(key)?;
+        self.0
+            .put(&key, Vec::<u8>::new())
+            .execute()
+            .await
+            .map_err(|_| ArchiveError::Storage)?;
+        let marker = self.0.head(&key).await.map_err(|_| ArchiveError::Storage)?;
+        if !marker.is_some_and(|object| object.size() == 0) {
+            return Err(ArchiveError::Integrity);
+        }
+        Ok(())
+    }
+
     fn key(key: &str) -> Result<String, ArchiveError> {
         let Some(digest) = key.strip_prefix("v1/") else {
             return Err(ArchiveError::Invalid);

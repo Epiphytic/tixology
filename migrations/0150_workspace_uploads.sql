@@ -12,7 +12,8 @@ CREATE TABLE workspace_uploads (
     media_type TEXT NOT NULL,
     provenance TEXT NOT NULL,
     retention_policy TEXT NOT NULL,
-    key_version INTEGER NOT NULL CHECK (key_version > 0)
+    key_version INTEGER NOT NULL CHECK (key_version > 0),
+    cleanup_attempts INTEGER NOT NULL DEFAULT 0 CHECK (cleanup_attempts >= 0)
 ) STRICT;
 CREATE INDEX workspace_upload_cleanup ON workspace_uploads (state, cleanup_at, expires_at);
 

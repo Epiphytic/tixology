@@ -202,9 +202,12 @@ if __name__ == "__main__":
     signer = build_signer()
     with TemporaryDirectory() as state:
         if sys.argv[1:] == ["--workerd"]:
-            with workerd_config(LIMITS) as config:
+            with workerd_config(LIMITS, storage_probe=True) as config:
                 with worker(Path(state), config=config) as origin:
                     exercise(origin, signer)
+                    assert signed(origin, signer, "POST", PROJECT + "/_upload-marker-probe", {}) == {
+                        "late_put_denied": True, "marker_denied": True,
+                    }
                 corrupt_storage(state)
                 with worker(Path(state), config=config) as origin:
                     check_corruption(origin, signer)

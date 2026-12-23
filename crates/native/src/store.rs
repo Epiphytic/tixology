@@ -877,7 +877,7 @@ fn maintain_workspace_uploads(
         uploads::retire_due(&Sqlite(&transaction), now).map_err(|error| error.body.to_string())?;
     transaction.commit()?;
     for (generation, keys) in due {
-        let complete = keys.iter().all(|key| archive.delete_upload(key));
+        let complete = keys.iter().all(|key| archive.fence_upload(key));
         uploads::cleanup_checked(&Sqlite(&connection), &generation, now, complete)
             .map_err(|error| error.body.to_string())?;
     }

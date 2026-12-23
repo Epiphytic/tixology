@@ -197,7 +197,7 @@ pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) 
         let complete = if let Some(bucket) = &bucket {
             let store = UploadBucket(bucket);
             deadline(async {
-                let results = stream::iter(keys.iter().map(|key| store.delete(key)))
+                let results = stream::iter(keys.iter().map(|key| store.fence(key)))
                     .buffer_unordered(8)
                     .collect::<Vec<_>>()
                     .await;
@@ -216,4 +216,37 @@ pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) 
     }
     let _order = project.transaction_order.lock().await;
     project.refresh_archive_alarm().await;
+}
+
+#[cfg(feature = "storage-probe")]
+pub(super) async fn probe_marker(
+    env: &worker::Env,
+    project: &str,
+    event_id: &str,
+) -> Result<Response> {
+    use tixology_ticket_archive::{
+        ArchiveRecord,
+        objects::{put_verified, read_object},
+    };
+    let invalid = |_| worker::Error::RustError("artifact retirement fixture failed".into());
+    let Some(keys) = archive::ci_upload_version(env)
+        .and_then(|version| archive::artifact_upload_keys(env, version))
+    else {
+        return error_response("fixture archive unavailable", 503);
+    };
+    let bucket = env.bucket(archive::BUCKET)?;
+    let store = UploadBucket(&bucket);
+    let object = format!("artifact-marker-fixture/{event_id}");
+    let record = ArchiveRecord::new(project, &object, 1, b"").map_err(invalid)?;
+    let pointer = put_verified(&store, &keys, &record, b"")
+        .await
+        .map_err(invalid)?;
+    store.fence(&pointer.key).await.map_err(invalid)?;
+    let late = put_verified(&store, &keys, &record, b"").await;
+    let read = read_object(&store, &keys, &record, &pointer, 0).await;
+    store.delete(&pointer.key).await.map_err(invalid)?;
+    Response::from_json(&serde_json::json!({
+        "late_put_denied": matches!(late, Err(ArchiveError::Integrity)),
+        "marker_denied": matches!(read, Err(ArchiveError::Integrity)),
+    }))
 }
