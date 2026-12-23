@@ -52,6 +52,7 @@ pub(crate) fn execute(
 }
 
 fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Result<Record> {
+    let _admission = prepared.lock_admission()?;
     let mut current = read_result(broker, operation)?;
     if prepared.recover {
         if !matches!(
@@ -69,7 +70,7 @@ fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Re
                 "broker state does not permit starting the executor",
             ));
         }
-        if !prepared.allows_choice(&current.payload) {
+        if !prepared.allows_choice(&broker.policy, &current.payload) {
             return advance(
                 broker,
                 &current,
@@ -95,7 +96,7 @@ fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Re
     }
 
     let mut fence_record = current.clone();
-    let completed = prepared.run(&current, || {
+    let completed = prepared.run(&broker.policy, &current, || {
         // Any failed read or invalid transition breaks the local execution fence.
         let Ok(record) = refresh(broker, &fence_record) else {
             return Fence::Lost;
@@ -159,6 +160,11 @@ fn complete(broker: &Broker, current: Record, outcome: Outcome) -> Result<Record
             "broker state does not permit recording an executor result",
         ));
     }
+    let outcome = if current.state == State::CancelRequested {
+        Outcome::Failed
+    } else {
+        outcome
+    };
     let (state, detail, success) = match outcome {
         Outcome::Succeeded => (State::Succeeded, "executor succeeded", true),
         Outcome::Failed => (State::Failed, "executor failed", false),

@@ -39,3 +39,27 @@ outcome. Review usage in [ChatGPT Settings](https://chatgpt.com/#settings/Usage)
 See the OpenAI documentation for [registration](https://developers.openai.com/siwc/token-sharing-open-source/sign-in),
 [account management](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions),
 and [Codex app-server](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server).
+
+## Run a build separately
+
+Keep the subscription registration on the local Codex host. Use the
+managed command broker to send a signed build choice to a separate
+Linux executor. Give the target a grant for the build command only.
+Use a private executor state directory and a trusted definition that
+pins the image, Cargo command, and named argument choices.
+
+Set `isolated_build` to `true` in the executor bridge policy. Set
+`executor_definition_sha256` to the SHA-256 digest of the exact
+definition file. Put the same digest in `definition_sha256` in the
+signed command payload with the selected `choice`. Use an approved
+absolute Cargo path with the `build`, `check`, or `test` subcommand.
+
+The executor starts with a cleared environment and an offline container.
+The target returns a signed command outcome through the broker. The
+result contains a fixed status message. Build output and subscription
+credentials stay outside the broker result.
+
+Resolve outstanding commands before upgrading the executor bridge.
+The bridge uses a scope-specific name for new executor journal records.
+For recovery of commands started before the upgrade, use the original
+executor invocation and operation identifier.

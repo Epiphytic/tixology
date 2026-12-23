@@ -106,6 +106,7 @@ fn run() -> Result<()> {
     let runtime = Podman::open(uid, ledger.hooks(uid)?)?;
     let mut stdout = io::stdout().lock();
     let result = if args.recover {
+        definition.check_recovery_binding(&request)?;
         supervisor::recover(&runtime, &ledger, &request, uid)?
     } else {
         let cancelled = Arc::new(AtomicBool::new(false));

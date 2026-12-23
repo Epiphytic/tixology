@@ -111,6 +111,7 @@ esac
             command: "probe".into(),
             generation: GENERATION.into(),
             executor_definition_sha256: Some(digest(DEFINITION)),
+            isolated_build: false,
         };
         let binding = executor::definition_binding(&policy, DEFINITION.as_bytes()).unwrap();
         let definition = dir.join("definition.json");
@@ -181,7 +182,7 @@ printf '%s\n' '{"event":"progress","phase":"reserved"}' '{"event":"result","outc
     let input: Value = serde_json::from_slice(&raw).unwrap();
     assert_eq!(
         input,
-        json!({"command":"probe","operation":"operation","digest":digest(PAYLOAD),"payload":PAYLOAD})
+        json!({"command":"probe","operation":executor::scoped_operation(&f.broker.policy, &serde_json::from_value(record("running", 3, None)).unwrap()),"digest":digest(PAYLOAD),"payload":PAYLOAD})
     );
 }
 
@@ -278,7 +279,7 @@ fn cancellation_closes_stdin_and_finish_uses_cancel_version() {
 printf '%s\n' '{"event":"progress","phase":"created"}'
 if read -r cancel; then exit 1; fi
 printf '%s\n' 'cancelled' >"$4/cancelled"
-printf '%s\n' '{"event":"result","outcome":"failed","detail":"private-child-log"}'
+printf '%s\n' '{"event":"result","outcome":"succeeded","detail":"private-child-log"}'
 "#,
         &[
             record("accepted", 2, None),
@@ -399,4 +400,122 @@ printf '%s\n' "$input" >"$4/cleanup-attempt"
         assert!(f.prepared.state.join("cleanup-attempt").exists());
         assert_eq!(f.requests(), "GET /tasks/task/managed-commands/operation\n");
     }
+}
+
+#[test]
+fn executor_operation_namespace_fences_project_lease_and_definition_reuse() {
+    let mut fixture = Fixture::new("exit 1", &[], false);
+    let mut record: Record = serde_json::from_value(record("running", 3, None)).unwrap();
+    let original = executor::scoped_operation(&fixture.broker.policy, &record);
+    assert_eq!(original.len(), 64);
+    fixture.broker.policy.project = "another".into();
+    assert_ne!(
+        executor::scoped_operation(&fixture.broker.policy, &record),
+        original
+    );
+    fixture.broker.policy.project = "fleet".into();
+    record.expires_at += 1;
+    assert_ne!(
+        executor::scoped_operation(&fixture.broker.policy, &record),
+        original
+    );
+    record.expires_at -= 1;
+    record.generation = "b".repeat(64);
+    assert_ne!(
+        executor::scoped_operation(&fixture.broker.policy, &record),
+        original
+    );
+    record.generation = GENERATION.into();
+    fixture.broker.policy.executor_definition_sha256 = Some("b".repeat(64));
+    assert_ne!(
+        executor::scoped_operation(&fixture.broker.policy, &record),
+        original
+    );
+}
+
+#[test]
+fn busy_executor_does_not_change_broker_state() {
+    let fixture = Fixture::new("exit 1", &[], false);
+    let _admission = fixture.prepared.lock_admission().unwrap();
+    let error = fixture.run().unwrap_err();
+    assert!(error.to_string().contains("executor is busy"));
+    assert!(fixture.requests().is_empty());
+}
+
+#[test]
+fn isolated_build_requires_pinned_cargo_entrypoint_and_signed_digest() {
+    let mut fixture = Fixture::new("exit 1", &[], false);
+    let policy = &mut fixture.broker.policy;
+    policy.isolated_build = true;
+    assert!(executor::definition_binding(policy, DEFINITION.as_bytes()).is_err());
+    let build = DEFINITION.replace("\"/app/tool\",\"fixed\"", "\"/usr/bin/cargo\",\"test\"");
+    let pinned = digest(&build);
+    policy.executor_definition_sha256 = Some(pinned.clone());
+    assert!(executor::definition_binding(policy, build.as_bytes()).is_ok());
+    assert!(!fixture.prepared.allows_choice(policy, PAYLOAD));
+    assert!(fixture.prepared.allows_choice(
+        policy,
+        &json!({"choice":"quick","definition_sha256":pinned}).to_string()
+    ));
+    assert!(!fixture.prepared.allows_choice(
+        policy,
+        &json!({"choice":"quick","definition_sha256":"a".repeat(64)}).to_string()
+    ));
+    for binary in ["/usr/bin/env", "/usr/bin/busybox", "/usr/bin/python"] {
+        let altered = build.replace("/usr/bin/cargo", binary);
+        policy.executor_definition_sha256 = Some(digest(&altered));
+        assert!(executor::definition_binding(policy, altered.as_bytes()).is_err());
+    }
+}
+
+#[test]
+fn isolated_build_child_inherits_no_subscription_environment_or_raw_result() {
+    const INNER: &str = "TIX_TEST_ISOLATED_BUILD_ENV";
+    if std::env::var_os(INNER).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "bridge::tests::isolated_build_child_inherits_no_subscription_environment_or_raw_result"])
+            .env(INNER, "1")
+            .env("CHATGPT_ACCESS_TOKEN", "synthetic-chatgpt-marker")
+            .env("OPENAI_API_KEY", "synthetic-api-marker")
+            .env("CODEX_HOME", "/synthetic-subscription-home")
+            .env("TIXOLOGY_SESSION_SOCKET", "/synthetic-signing-endpoint")
+            .output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let mut fixture = Fixture::new(
+        r#"read -r input
+test -z "${CHATGPT_ACCESS_TOKEN-}${OPENAI_API_KEY-}${CODEX_HOME-}${TIXOLOGY_SESSION_SOCKET-}" || exit 1
+printf '%s\n' '{"event":"progress","phase":"running"}'
+printf '%s\n' '{"event":"result","outcome":"succeeded","detail":"private-child-log"}'
+"#,
+        &[],
+        false,
+    );
+    let build = DEFINITION.replace("\"/app/tool\",\"fixed\"", "\"/usr/bin/cargo\",\"test\"");
+    let pinned = digest(&build);
+    fixture.broker.policy.isolated_build = true;
+    fixture.broker.policy.executor_definition_sha256 = Some(pinned.clone());
+    let payload = json!({"choice":"quick","definition_sha256":pinned}).to_string();
+    for (index, (state, version, result)) in [
+        ("accepted", 2, None),
+        ("running", 3, None),
+        ("running", 3, None),
+        ("running", 3, None),
+        ("succeeded", 4, Some("executor succeeded")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        write(
+            &fixture.prepared.state.join(format!("reply-{}", index + 1)),
+            &serde_json::to_vec(&record_for(state, version, result, &payload)).unwrap(),
+            0o600,
+        );
+    }
+    let result = fixture.run().unwrap();
+    assert_eq!(result.state, State::Succeeded);
+    let proof: Value =
+        serde_json::from_slice(&fs::read(fixture.prepared.state.join("body-5")).unwrap()).unwrap();
+    assert_eq!(proof["result"], "executor succeeded");
 }
