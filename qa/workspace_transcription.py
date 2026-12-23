@@ -179,8 +179,12 @@ def exercise(origin, signer, cli=None):
     if cli:
         env = {**os.environ, "TIXOLOGY_ORIGIN":origin, "TIXOLOGY_PROJECT":"transcription",
                "TIXOLOGY_SECRET_KEY":f"{1:064x}"}
+        cli = cli.resolve()
         def command(*words):
-            return subprocess.check_output([str(cli), "transcription", *words], env=env, text=True).strip()
+            with TemporaryDirectory() as directory:
+                return subprocess.check_output(
+                    [str(cli), "transcription", *words], cwd=directory, env=env, text=True,
+                ).strip()
 
         policy(12, command("fixture-digest"))
         fixture = "5"*32
