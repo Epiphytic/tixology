@@ -62,6 +62,11 @@ struct Reference {
 impl Reference {
     fn validate(&self) -> Result<(), Failure> {
         absolute(&self.target, "target")?;
+        if self.target.starts_with("urn:tixology:artifact:") {
+            return Err(Failure::bad_request(
+                "attach catalog artifacts through the artifact links API",
+            ));
+        }
         nonempty(&self.label, "label")?;
         if let Some(version_uri) = &self.version_uri {
             absolute(version_uri, "versionUri")?;

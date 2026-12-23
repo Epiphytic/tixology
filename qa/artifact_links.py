@@ -1,0 +1,259 @@
+"""Signed artifact link authority on disposable SQLite and workerd hosts."""
+import argparse
+import base64
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from run import native, suite_worker
+from rdf_revision_index import manifest, validate
+from signing import OPERATOR, build_signer, authorize
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+import json
+from time import perf_counter
+import subprocess
+import os
+
+
+def exercise(origin, signer, profile, cli, browser):
+    def send(method, path, data=None, status=200, actor=1):
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode() if data is not None else None
+        token = authorize(signer, origin, method, path, raw, f"{actor:064x}")
+        req = Request(origin + path, raw, {"Authorization": token, "Content-Type": "application/json"},
+                      method=method)
+        try:
+            response = urlopen(req, timeout=15)
+        except HTTPError as error:
+            response = error
+        with response:
+            body = json.load(response)
+            assert response.status == status, (path, response.status, body)
+            return body
+
+    with urlopen(origin + "/v1/artifact-links", timeout=15) as page:
+        assert b"artifact-links.js" in page.read()
+        assert "default-src 'none'" in page.headers["Content-Security-Policy"]
+
+    def key(actor):
+        return subprocess.check_output([signer, "pubkey"], env={**os.environ, "TIXOLOGY_SECRET_KEY": f"{actor:064x}"}, text=True).strip()
+
+    source = "/projects/source"
+    dest = "/projects/destination"
+    for project in (source, dest):
+        send("POST", project + "/bootstrap", {"recipient": OPERATOR}, 201)
+    artifact = "1" * 32
+    send("PUT", source + "/artifacts/" + artifact,
+         {"url": "https://example.invalid/report", "provenance": "qa"})
+    assert send("GET", source + "/artifacts")["artifacts"][0]["id"] == artifact
+    send("GET", source + "/artifacts", actor=2, status=404)
+    send("POST", dest + "/nodes", {"id": "ticket", "path": "/task/ticket/", "title": "Ticket"}, 201)
+    link = dest + "/nodes/ticket/artifact-links/exhibit"
+    intent = {"source_project": "source", "artifact": artifact, "relation": "cites"}
+    send("PUT", link, intent, status=201)
+    assert send("PUT", link, intent)["id"] == "exhibit"
+    assert send("GET", link)["artifact"]["id"] == artifact
+    send("PUT", link, {**intent, "relation": "references"}, status=409)
+    reverse = source + "/artifacts/" + artifact + "/reverse-links/destination"
+    assert [entry["id"] for entry in send("GET", reverse)["links"]] == ["exhibit"]
+    send("GET", dest + "/_artifact-links/node/ticket/exhibit", status=404)
+    send("PUT", dest + "/nodes/ticket/artifact-links/missing",
+         {**intent, "source_project": "unknown"}, status=404)
+    send("POST", dest + "/nodes", {
+        "id": "forgery", "path": "/task/forgery/", "title": "Forgery",
+        "document": {"externalReferences": [{"label": "Reference", "relation": "cites",
+            "target": send("GET", link)["artifact"]["iri"]}]},
+    }, status=400)
+
+    def grant(project, id, actions, actor=2):
+        send("POST", project + "/grants", {
+            "id": id, "parent_id": "root-task", "recipient": key(actor),
+            "branch": "/task/", "actions": actions,
+        }, status=201)
+
+    grant(source, "read", ["read"])
+    assert send("GET", reverse, actor=2) == {"links": []}
+    send("GET", link, actor=2, status=404)
+    second = dest + "/nodes/ticket/artifact-links/second"
+    grant(dest, "write", ["read", "write"])
+    send("PUT", second, intent, actor=2, status=404)
+    grant(source, "link", ["write"])
+    send("PUT", second, intent, actor=2, status=201)
+    assert send("GET", second, actor=2)["link"]["owner"] == key(2)
+    send("POST", source + "/grants/read/revoke", {})
+    send("GET", second, actor=2, status=404)
+    send("GET", reverse, actor=2, status=404)
+    send("DELETE", second, actor=2, status=404)
+    send("DELETE", second)
+    send("DELETE", second)
+    send("GET", second, status=404)
+
+
+    graph = {"destination": "/spec/links/", "graph_source": "research", "graph_version": 1}
+    graph_path = dest + "/ontology-artifact-links/evidence"
+    graph_intent = {"artifact_link": intent, "graph": graph}
+    send("PUT", graph_path, graph_intent, status=404)
+    send("POST", dest + "/grants", {
+        "id": "ontology-author", "parent_id": "root-spec", "recipient": key(3),
+        "branch": graph["destination"], "actions": ["read", "write", "suggest"],
+    }, status=201)
+    grant(source, "graph-artifact", ["read", "write"], actor=3)
+    patch = {
+        "kind": "ontology_patch", "destination": graph["destination"], "source": graph["graph_source"],
+        "expected_version": 0, "add": '<urn:research> <urn:result> "standalone".', "retract": "",
+    }
+    proposal = send("POST", dest + "/proposals", patch, status=201, actor=3)["id"]
+    send("PUT", graph_path, graph_intent, status=404, actor=3)
+    send("POST", dest + f"/proposals/{proposal}/approve", {}, status=403, actor=3)
+    approved = send("POST", dest + f"/proposals/{proposal}/approve", {})
+    assert approved["outcome"] == "approved"
+    send("GET", dest + "/nodes/research", status=404)
+    send("PUT", graph_path, graph_intent, status=201, actor=3)
+    assert send("PUT", graph_path, graph_intent, actor=3)["graph_version"] == 1
+    assert send("GET", graph_path, actor=3)["link"]["owner"] == key(3)
+    assert send("GET", reverse, actor=3)["links"][0]["graph_version"] == 1
+    send("GET", graph_path, actor=2, status=404)
+    send("POST", dest + "/grants/ontology-author/revoke", {})
+    send("GET", graph_path, actor=3, status=404)
+    assert send("GET", reverse, actor=3) == {"links": []}
+    send("DELETE", graph_path)
+    send("GET", graph_path, status=404)
+
+
+    def post_stage(path, data, status=200):
+        return send("POST", dest + path, data, status=status)
+
+    stage_route = "/imports/rdf-stage"
+    for prior_version in (0, 1):
+        rdf = f'<urn:subject> <urn:version> "{prior_version + 1}" .\n'.encode()
+        stage = post_stage(stage_route, {
+            "destination": graph["destination"], "source": "published", "expected_version": prior_version,
+            "policy": "trust_import", "manifest": manifest([rdf]),
+        })["id"]
+        path = stage_route + "/" + stage
+        post_stage(path + "/parts/0", rdf)
+        validate(post_stage, path + "/commit")
+        assert post_stage(path + "/commit", {})["version"] == prior_version + 1
+    retained_paths = []
+    for version in (1, 2):
+        retained = dest + f"/ontology-artifact-links/version-{version}"
+        send("PUT", retained, {
+            "artifact_link": intent,
+            "graph": {**graph, "graph_source": "published", "graph_version": version},
+        }, status=201)
+        assert send("GET", retained)["link"]["graph_version"] == version
+        retained_paths.append(retained)
+    assert [row["graph_version"] for row in send("GET", reverse)["links"] if "graph_version" in row] == [1, 2]
+    for retained in retained_paths:
+        send("DELETE", retained)
+
+
+    resolution = dest + "/tasks/ticket/resolve"
+    ticket = dest + "/nodes/ticket"
+    evidence = {"reason": "Link lifecycle fixture", "evidence": ["fixture"]}
+    rejected = send("POST", resolution, {
+        **evidence, "outcome": "rejected", "expected_version": send("GET", ticket)["version"],
+    })
+    send("POST", resolution, {
+        **evidence, "outcome": "reopened", "expected_version": send("GET", ticket)["version"],
+        "expected_resolution": rejected["current"]["event_id"],
+    })
+    assert send("GET", link)["link"]["id"] == "exhibit"
+
+    if cli:
+        env = {**os.environ, "TIXOLOGY_SECRET_KEY": f"{1:064x}"}
+        def run(project, *args):
+            with TemporaryDirectory() as cwd:
+                return json.loads(subprocess.check_output(
+                    [cli.resolve(), "--origin", origin, "--project", project, "artifact", *args],
+                    env=env, cwd=cwd, timeout=15,
+                ))
+        assert run("source", "list")["artifacts"][0]["id"] == artifact
+        assert run("source", "inspect", artifact)["id"] == artifact
+        run("destination", "attach", "ticket", "cli", "source", artifact)
+        assert run("destination", "resolve", "ticket", "cli")["link"]["id"] == "cli"
+        run("destination", "detach", "ticket", "cli")
+        run("destination", "attach-graph", "cli-graph", "source", artifact, "/spec/links/", "research", "1")
+        assert run("destination", "resolve-graph", "cli-graph")["link"]["graph_version"] == 1
+        run("destination", "detach-graph", "cli-graph")
+    if profile:
+        send("POST", dest + "/nodes", {"id": "profile", "path": "/task/profile/", "title": "Profile"}, 201)
+        directory = dest + "/nodes/profile/artifact-links/"
+        start = perf_counter()
+        for i in range(64):
+            send("PUT", directory + f"profile-{i}", intent, status=201)
+        send("PUT", directory + "overflow", intent, status=409)
+        attach_time = perf_counter() - start
+        start = perf_counter()
+        for i in range(32):
+            send("GET", directory + f"profile-{i}")
+        for _ in range(8):
+            assert len(send("GET", reverse)["links"]) == 65
+        print(f"64 attachments and overflow in {attach_time:.3f}s, 40 signed reads in {perf_counter() - start:.3f}s")
+
+    if browser:
+        exercise_browser(origin, signer)
+
+
+def exercise_browser(origin, signer):
+    from playwright.sync_api import expect, sync_playwright
+
+    def sign_event(method, url, body):
+        assert url.startswith(origin + "/projects/")
+        raw = body.encode() if body is not None else None
+        header = authorize(signer, origin, method, url.removeprefix(origin), raw)
+        return json.loads(base64.b64decode(header.split()[1]))
+
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as chromium:
+        page = chromium.new_page()
+        page.expose_function("fixtureSignArtifact", sign_event)
+        page.add_init_script("""
+        (() => {
+          const digest = crypto.subtle.digest.bind(crypto.subtle);
+          const bodies = new Map();
+          crypto.subtle.digest = async (algorithm, bytes) => {
+            const result = await digest(algorithm, bytes);
+            const hash = Array.from(new Uint8Array(result), byte => byte.toString(16).padStart(2, "0")).join("");
+            bodies.set(hash, new TextDecoder().decode(bytes));
+            return result;
+          };
+          window.nostr = {
+            getPublicKey: async () => ACCOUNT,
+            signEvent: async event => {
+              const tags = Object.fromEntries(event.tags);
+              return fixtureSignArtifact(tags.method, tags.u, bodies.get(tags.payload) ?? null);
+            },
+          };
+        })();
+        """.replace("ACCOUNT", json.dumps(OPERATOR)))
+        assert page.goto(origin + "/v1/artifact-links").ok
+        page.get_by_label("Source project").fill("source")
+        page.get_by_label("Artifact ID").fill("f" * 32)
+        page.get_by_label("HTTPS URL").fill("https://example.invalid/browser")
+        page.get_by_label("Provenance").fill("Browser fixture")
+        page.get_by_label("Project", exact=True).fill("destination")
+        page.get_by_label("Node ID").fill("ticket")
+        page.get_by_label("Link ID").fill("browser")
+        for operation in ("Create artifact", "Inspect artifact", "Attach", "Resolve", "Detach"):
+            page.get_by_role("button", name=operation, exact=True).click()
+            expect(page.get_by_role("status")).to_have_text("Request completed.")
+        page.get_by_role("button", name="Resolve", exact=True).click()
+        expect(page.get_by_role("status")).to_have_text("artifact or link not found")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", choices=["sqlite", "workerd"], default="sqlite")
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--browser", action="store_true")
+    args = parser.parse_args()
+    signer = build_signer()
+    with TemporaryDirectory() as state:
+        launch = native if args.host == "sqlite" else suite_worker()
+        kwargs = {"executable": args.native} if args.native else {}
+        if args.worker_config:
+            kwargs["config"] = args.worker_config
+        with launch(Path(state), **kwargs) as origin:
+            exercise(origin, signer, args.profile, args.cli, args.browser)

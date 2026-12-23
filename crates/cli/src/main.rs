@@ -4,6 +4,7 @@ mod action_commands;
 mod activity_watch_files;
 mod agent;
 mod agent_cli;
+mod artifact_links;
 mod auth;
 mod bounded_process;
 mod chatgpt;
@@ -402,6 +403,9 @@ enum Command {
     Priority(task_commands::Priority),
     /// Manage scoped Tix agents and the local listener service.
     Agent(agent_cli::Agent),
+    /// Create, inspect, attach and resolve artifacts
+    #[command(subcommand)]
+    Artifact(artifact_links::Command),
     /// Diagnose CLI, plugin, signing session, and service compatibility
     Doctor(doctor::OptionsDoctor),
     /// Check the current role, revision and local readiness without taking work
@@ -1181,6 +1185,7 @@ impl Command {
                 unreachable!("task command uses a signed dispatcher")
             }
             Self::Accept(args) => args.request()?,
+            Self::Artifact(command) => command.request()?,
             Self::Phase(PhaseCommand::List { after, .. }) => {
                 let route = if let Some(after) = after {
                     validate_id(&after)?;

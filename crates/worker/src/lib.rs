@@ -187,7 +187,7 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             body.extend(chunk);
         }
     }
-    if root.is_some()
+    if (root.is_some() || tixology_domain::iam_browser::artifact_target(&target))
         && method == "GET"
         && let Some((content_type, asset)) = tixology_domain::iam_browser::asset(&target)
     {
@@ -423,6 +423,61 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         operator,
         upgrade,
     };
+    use tixology_domain::artifact_links;
+    if !deployment && artifact_links::private_route(&payload.route) {
+        return error_response("route not found", 404);
+    }
+    if !deployment && artifact_links::route(&payload.route) {
+        if mechanism != CredentialMechanism::Nostr {
+            return error_response("permission denied", 403);
+        }
+        let request = payload.to_domain(now);
+        let result = artifact_links::coordinate(&request, project, |step| {
+            let mut envelope = payload.clone();
+            envelope.project = step.project;
+            envelope.project_url = format!("{origin}/projects/{}", envelope.project);
+            envelope.method = step.method.into();
+            envelope.route = step.route;
+            envelope.body = step.body;
+            let env = &env;
+            async move {
+                let result: Result<(u16, serde_json::Value)> = async {
+                    let mut init = RequestInit::new();
+                    init.with_method(Method::Post)
+                        .with_body(Some(JsValue::from_str(&serde_json::to_string(&envelope)?)));
+                    let internal = Request::new_with_init("https://project.internal/", &init)?;
+                    let mut response = env
+                        .durable_object("PROJECTS")?
+                        .id_from_name(&envelope.project)?
+                        .get_stub()?
+                        .fetch_with_request(internal)
+                        .await?;
+                    Ok((response.status_code(), response.json().await?))
+                }
+                .await;
+                match result {
+                    Ok((status, body)) if status < 400 => {
+                        Ok(tixology_domain::Reply { status, body })
+                    }
+                    Ok((status, body)) => Err(Failure { status, body }),
+                    Err(_) => Err(Failure {
+                        status: 503,
+                        body: serde_json::json!({"error": "artifact link project unavailable"}),
+                    }),
+                }
+            }
+        })
+        .await;
+        let (status, body) = match result {
+            Ok(reply) => (reply.status, reply.body),
+            Err(failure) => (failure.status, failure.body),
+        };
+        let response = Response::from_json(&body)?.with_status(status);
+        response
+            .headers()
+            .set("Cache-Control", "private, no-store")?;
+        return Ok(response);
+    }
     let mut init = RequestInit::new();
     let payload = serde_json::to_string(&payload)?;
     if upgrade {

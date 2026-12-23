@@ -15,6 +15,25 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             "text/css; charset=utf-8",
             include_str!("../assets/access-request.css"),
         )),
+        "/v1/artifact-links.css" => Some((
+            "text/css; charset=utf-8",
+            include_str!("../assets/access-request.css"),
+        )),
+        "/v1/artifact-links" => Some((
+            "text/html; charset=utf-8",
+            include_str!("../assets/artifact-links.html"),
+        )),
+        "/v1/artifact-links.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/artifact-links.js"),
+        )),
         _ => None,
     }
+}
+
+pub fn artifact_target(path: &str) -> bool {
+    matches!(
+        path,
+        "/v1/artifact-links" | "/v1/artifact-links.js" | "/v1/artifact-links.css"
+    )
 }
