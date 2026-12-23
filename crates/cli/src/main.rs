@@ -47,6 +47,7 @@ mod task_commands;
 mod ticket_lint;
 mod trace_report;
 mod trace_store;
+mod transcription;
 mod watch_runtime;
 mod worker_selection;
 #[cfg(feature = "workflow-role-preview")]
@@ -407,6 +408,9 @@ enum Command {
     /// Create, inspect, attach and resolve artifacts
     #[command(subcommand)]
     Artifact(artifact_links::Command),
+    /// Coordinate transcription with a local-only adapter
+    #[command(subcommand)]
+    Transcription(transcription::Command),
     /// Diagnose CLI, plugin, signing session, and service compatibility
     Doctor(doctor::OptionsDoctor),
     /// Check the current role, revision and local readiness without taking work
@@ -1229,6 +1233,7 @@ impl Command {
             }
             Self::Accept(args) => args.request()?,
             Self::Artifact(command) => command.request()?,
+            Self::Transcription(_) => unreachable!("transcription dispatches locally"),
             Self::Phase(PhaseCommand::List { after, .. }) => {
                 let route = if let Some(after) = after {
                     validate_id(&after)?;
@@ -2685,6 +2690,13 @@ fn run(
     explicit_signer: bool,
     explicit_site: bool,
 ) -> std::result::Result<(), CliError> {
+    if matches!(
+        options.command,
+        Command::Transcription(transcription::Command::FixtureDigest)
+    ) {
+        return writeln!(io::stdout().lock(), "{}", transcription::fixture_digest())
+            .map_err(failure);
+    }
     let invitation_delivery = if let Command::DashboardInvite(command) = &options.command {
         command.prepare(options.debug)?
     } else {
@@ -3127,6 +3139,9 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Transcription(command) = options.command {
+        return transcription::run(command, &origin, &project, &credentials);
+    }
     if let Command::Ci(ci_sign::Action::Project(action)) = options.command {
         return action.run(&origin, &project, &credentials);
     }

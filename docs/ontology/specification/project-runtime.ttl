@@ -1345,6 +1345,7 @@ tx:workspaceArtifactUploads a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_uploads.py> .
 
 tx:workspaceMedia a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_transcription.py> ;
     rdfs:label "Inspect uploaded media and control access to sensitive originals" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#media-inspection-and-location-controls> ;
@@ -1355,3 +1356,15 @@ tx:workspaceMedia a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0152_workspace_media.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_media.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py> .
+
+tx:workspaceTranscription a tx:Capability ;
+    rdfs:label "Transcribe consented workspace media with a local adapter" ;
+    tx:partOf tx:workspaceMedia ;
+    rdfs:seeAlso tx:workspaceArtifacts, tx:workspaceArtifactUploads, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#local-transcription> ;
+    rdfs:comment "Require an enabled project policy, explicit owner consent and current access to inspected WAV or MP4. Reserve source bytes and rounded-up seconds against project limits, including published jobs. Identify jobs by source ID and digest, engine digest, consent revision and normalized language. Budget and lease edits invalidate earlier attempts but preserve published transcripts and job reuse. Limit sources to 8 MiB and each cycle to three leased attempts. Restart failed, cancelled or superseded jobs only with current consent, engine and available capacity. Run only on explicit request. The CLI verifies source bytes and runs a private copy of the adapter checked against the engine digest. Ctrl-C during execution stops the adapter and reports failure for retry when attempts remain. The synthetic adapter supplies fixed test text. Reject stale generations and overlapping or out-of-range segments. Publish at most 1,000 segments in a JSON artifact of at most 128 KiB with source ID and digest, engine digest, language and the source retention label. Recheck policy, source access and consent before publication and on transcript reads. An owner with read access can withdraw consent after losing write access. Withdrawal, loss of source access, a disabled policy or an engine mismatch blocks delivery, including through attachments, without removing the original." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0154_workspace_transcription.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_transcription.py> .
