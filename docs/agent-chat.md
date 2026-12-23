@@ -1,0 +1,35 @@
+# Agent chat in the workspace
+
+Start your trusted local coding listener and open its pairing link in the
+browser. Tix removes the one-time pairing material from the address bar.
+Compare the displayed code with your listener before confirming it. Sign in
+with a passkey and connect a browser Nostr signer for the same account.
+
+Open **Agent chat** and select an eligible agent, permission level and scope.
+The personal option uses your private home. Choose **Specific project** to
+limit the session to one project, or **All discovered projects** to review all
+eligible projects that fit in one session. An all-project session still asks for
+one project and branch per conversation. Local listener placement is available
+in this workflow.
+
+The browser shows the exact project branches and mode before starting the
+session. Administrative access requires a separate acknowledgement. Approval
+lets the browser finish signing the reviewed session with the paired listener.
+Use **Stop chat** to decline an outstanding review or end an active session.
+
+Messages go to the conversation in the selected scope. The workspace polls for
+ordered events and shows replies as they are published. Reloading the tab
+requires reconnecting the same account’s browser signer. A stop, expiry or sign
+out closes access. For a new scope, stop the current chat and pair a new worker.
+The existing project access form is available when permission is denied.
+
+## Local browser fixture
+
+```sh
+export PYTHONPATH="$PWD/crates/native/scripts"
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_chat_browser.py --host sqlite
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_chat_browser.py --host workerd
+```
+
+The fixture exercises the small-screen workspace and keyboard activation in
+Chrome.
