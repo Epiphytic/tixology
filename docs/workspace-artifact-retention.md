@@ -46,3 +46,19 @@ uv run --script qa/workspace_artifacts.py
 uv run --script qa/workspace_artifacts.py --workerd
 cargo test --locked --manifest-path crates/domain/Cargo.toml --lib workspace_retention::tests
 ```
+
+A local run issued 30 signed dry-run reads against one artifact after its ticket
+was detached. Native SQLite took 1,079 ms, and local workerd took 267 ms
+with the local storage-probe build. The build-evidence source-hold regression
+processed a signed 65-chunk, 326,611-byte CI receipt. It verified that releasing
+the final hold after the evidence deadline left the published file and its
+chunk records intact. That fixture took 26.61 seconds on native SQLite and
+26.71 seconds on local workerd for the restart and deadline phase, including
+deliberate waits.
+
+```sh
+TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run --script qa/ticket_ci_receipts.py --sqlite
+TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run --script qa/ticket_ci_receipts.py
+uv run --script qa/workspace_media.py
+uv run --script qa/workspace_media.py --workerd
+```
