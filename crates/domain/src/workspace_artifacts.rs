@@ -1,0 +1,424 @@
+//! Project artifact catalog. Only verified archive pointers enter the catalog.
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tixology_ticket_archive::{ArchiveRecord, MAX_PAYLOAD, ObjectReference};
+use url::{Host, Url};
+
+use crate::{
+    Db, Failure, Operation, Reply, Request,
+    authority::{READ, WRITE},
+};
+
+pub const MAX_BODY: usize = (MAX_PAYLOAD + 2) / 3 * 4 + 4096;
+const SCOPE: &str = "/task/";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Metadata {
+    id: String,
+    owner: String,
+    origin: String,
+    created_at: i64,
+    provenance: String,
+    url: Option<String>,
+    media_type: Option<String>,
+    size: Option<usize>,
+    sha256: Option<String>,
+    retention_policy: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExternalInput {
+    url: String,
+    provenance: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UploadInput {
+    data: String,
+    media_type: String,
+    provenance: String,
+    retention_policy: String,
+}
+
+#[derive(Deserialize)]
+struct Stored {
+    #[serde(flatten)]
+    metadata: Metadata,
+    object_key: Option<String>,
+    key_version: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Read {
+    project: String,
+    id: String,
+    digest: [u8; 32],
+    size: usize,
+    pub reference: ObjectReference,
+}
+
+pub struct Write {
+    project: String,
+    metadata: Metadata,
+    pub bytes: Vec<u8>,
+}
+
+pub enum Prepared {
+    Reply(Reply),
+    Read(Read),
+    Write(Write),
+}
+
+fn id_valid(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+impl Metadata {
+    fn iri(&self) -> String {
+        format!(
+            "urn:tixology:artifact:{}:{}",
+            hex::encode(&self.origin),
+            self.id
+        )
+    }
+}
+
+fn archive_id(id: &str) -> String {
+    format!("workspace-artifact/{id}")
+}
+
+pub fn unavailable() -> Failure {
+    Failure::new(503, "artifact archive unavailable")
+}
+
+fn missing() -> Failure {
+    Failure::new(404, "artifact not found")
+}
+
+fn invalid() -> Failure {
+    Failure::bad_request("invalid artifact metadata")
+}
+
+fn mismatch() -> Failure {
+    Failure::new(409, "artifact identifier already registered")
+}
+
+enum Route {
+    Register,
+    Metadata,
+    Bytes,
+    Link,
+}
+
+fn route<'a>(method: &str, target: &'a str) -> Option<(Route, &'a str)> {
+    let path = target.strip_prefix("/artifacts/")?;
+    match (method, path.split_once('/')) {
+        ("PUT", None) => Some((Route::Register, path)),
+        ("GET", None) => Some((Route::Metadata, path)),
+        ("GET", Some((id, "bytes"))) => Some((Route::Bytes, id)),
+        ("POST", Some((id, "link"))) => Some((Route::Link, id)),
+        _ => None,
+    }
+}
+
+pub fn matches(method: &str, target: &str) -> bool {
+    route(method, target).is_some()
+}
+
+pub fn archive_route(method: &str, target: &str) -> bool {
+    matches!(
+        route(method, target),
+        Some((Route::Register | Route::Bytes, _))
+    )
+}
+
+fn bounded(text: &str, max: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+}
+
+fn public_url(input: &str) -> Result<String, Failure> {
+    let invalid = || Failure::bad_request("invalid external artifact URL");
+    let authority = input
+        .strip_prefix("https://")
+        .ok_or_else(invalid)?
+        .split('/')
+        .next()
+        .ok_or_else(invalid)?;
+    if authority.is_empty()
+        || !bounded(input, 2048)
+        || input.chars().any(char::is_whitespace)
+        || input.contains(['\\', '?', '#'])
+        || authority.contains(['@', '%'])
+    {
+        return Err(invalid());
+    }
+    let url = Url::parse(input).map_err(|_| invalid())?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(invalid());
+    }
+    let Some(Host::Domain(domain)) = url.host() else {
+        return Err(invalid());
+    };
+    let domain = domain.trim_end_matches('.');
+    if !domain.contains('.')
+        || domain.split('.').any(str::is_empty)
+        || [
+            "localhost",
+            "local",
+            "internal",
+            "lan",
+            "home.arpa",
+            "onion",
+        ]
+        .iter()
+        .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
+    {
+        return Err(invalid());
+    }
+    Ok(url.into())
+}
+
+fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
+    operation
+        .query(
+            "SELECT * FROM workspace_artifacts WHERE id = ?1",
+            &[json!(id)],
+        )?
+        .into_iter()
+        .next()
+        .map(|row| serde_json::from_value(row).map_err(|_| Failure::internal()))
+        .transpose()
+}
+
+fn metadata_reply(metadata: &Metadata) -> Reply {
+    let mut body = json!(metadata);
+    body["iri"] = json!(metadata.iri());
+    body["kind"] = json!(if metadata.url.is_some() {
+        "external_url"
+    } else {
+        "archive_upload"
+    });
+    Reply { status: 200, body }
+}
+
+fn same_registration(current: &Metadata, requested: &Metadata) -> bool {
+    let mut requested = requested.clone();
+    requested.created_at = current.created_at;
+    requested.origin.clone_from(&current.origin);
+    *current == requested
+}
+
+fn insert(
+    operation: &Operation<'_>,
+    metadata: &Metadata,
+    pointer: Option<&ObjectReference>,
+) -> Result<Reply, Failure> {
+    operation.query(
+        "INSERT INTO workspace_artifacts
+         (id, owner, origin, created_at, provenance, url, media_type, size, sha256, retention_policy, object_key, key_version)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(id) DO NOTHING",
+        &[
+            json!(metadata.id), json!(metadata.owner), json!(metadata.created_at),
+            json!(metadata.provenance), json!(metadata.url), json!(metadata.media_type),
+            json!(metadata.size), json!(metadata.sha256), json!(metadata.retention_policy),
+            json!(pointer.map(|p| &p.key)), json!(pointer.map(|p| p.key_version)),
+        ],
+    )?;
+    let current = lookup(operation, &metadata.id)?.ok_or_else(Failure::internal)?;
+    if !same_registration(&current.metadata, metadata) {
+        return Err(mismatch());
+    }
+    Ok(metadata_reply(&current.metadata))
+}
+
+fn authorize(operation: &Operation<'_>, action: u8) -> Result<(), Failure> {
+    if operation.check_permission("task", SCOPE, action, false)? {
+        return Ok(());
+    }
+    Err(if action == READ {
+        missing()
+    } else {
+        Failure::forbidden()
+    })
+}
+
+fn operation<'a>(
+    db: &'a dyn Db,
+    req: &'a Request,
+    project: &'a str,
+    now_micros: i64,
+    credential_expires_at: Option<i64>,
+) -> Result<Operation<'a>, Failure> {
+    if req.body.len() > super::project_body_limit(&req.method, &req.route) {
+        return Err(Failure::new(413, "request body too large"));
+    }
+    if req.now > req.valid_until || credential_expires_at.is_some_and(|expires| req.now >= expires)
+    {
+        return Err(Failure::new(401, "authentication event expired"));
+    }
+    let operation = Operation::new(db, req, project, now_micros);
+    if req.principal.starts_with("pool:") || operation.key_revoked(&req.principal)? {
+        return Err(Failure::forbidden());
+    }
+    Ok(operation)
+}
+
+pub fn prepare(
+    db: &dyn Db,
+    req: &Request,
+    project: &str,
+    project_url: &str,
+    now_micros: i64,
+    expiry: Option<i64>,
+) -> Result<Prepared, Failure> {
+    let operation = operation(db, req, project, now_micros, expiry)?;
+    let (action, id) = route(&req.method, &req.route).ok_or_else(missing)?;
+    authorize(
+        &operation,
+        if matches!(action, Route::Metadata | Route::Bytes) {
+            READ
+        } else {
+            WRITE
+        },
+    )?;
+    if !id_valid(id) {
+        return Err(missing());
+    }
+
+    if matches!(action, Route::Register) {
+        return register(&operation, id, project_url);
+    }
+    let stored = lookup(&operation, id)?.ok_or_else(missing)?;
+    match action {
+        Route::Link => Ok(Prepared::Reply(Reply {
+            status: 200,
+            body: json!({"iri": stored.metadata.iri()}),
+        })),
+        Route::Metadata => Ok(Prepared::Reply(metadata_reply(&stored.metadata))),
+        Route::Register => unreachable!("registration already returned"),
+        Route::Bytes => {
+            let (Some(object_key), Some(key_version), Some(sha256), Some(size)) = (
+                stored.object_key,
+                stored.key_version,
+                stored.metadata.sha256,
+                stored.metadata.size,
+            ) else {
+                return Err(missing());
+            };
+            let mut digest = [0; 32];
+            hex::decode_to_slice(sha256, &mut digest).map_err(|_| Failure::internal())?;
+            Ok(Prepared::Read(Read {
+                project: stored.metadata.origin,
+                id: id.into(),
+                digest,
+                size,
+                reference: ObjectReference {
+                    key: object_key,
+                    key_version,
+                },
+            }))
+        }
+    }
+}
+
+fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Prepared, Failure> {
+    let body: Value = serde_json::from_slice(&operation.req.body).map_err(|_| invalid())?;
+    let mut metadata = Metadata {
+        id: id.into(),
+        owner: operation.req.principal.clone(),
+        origin: project_url.into(),
+        created_at: operation.req.now,
+        provenance: String::new(),
+        url: None,
+        media_type: None,
+        size: None,
+        sha256: None,
+        retention_policy: None,
+    };
+    if body.get("url").is_some() {
+        let input: ExternalInput = serde_json::from_value(body).map_err(|_| invalid())?;
+        if !bounded(&input.provenance, 512) {
+            return Err(invalid());
+        }
+        metadata.provenance = input.provenance;
+        metadata.url = Some(public_url(&input.url)?);
+        return Ok(Prepared::Reply(insert(operation, &metadata, None)?));
+    }
+    let input: UploadInput = serde_json::from_value(body).map_err(|_| invalid())?;
+    if !bounded(&input.provenance, 512)
+        || !bounded(&input.media_type, 255)
+        || !bounded(&input.retention_policy, 128)
+    {
+        return Err(invalid());
+    }
+    let bytes = STANDARD.decode(input.data).map_err(|_| invalid())?;
+    if bytes.len() > MAX_PAYLOAD {
+        return Err(Failure::new(413, "artifact payload too large"));
+    }
+    metadata.size = Some(bytes.len());
+    metadata.sha256 = Some(hex::encode(Sha256::digest(&bytes)));
+    metadata.provenance = input.provenance;
+    metadata.media_type = Some(input.media_type);
+    metadata.retention_policy = Some(input.retention_policy);
+    if let Some(current) = lookup(operation, id)? {
+        if same_registration(&current.metadata, &metadata) {
+            return Ok(Prepared::Reply(metadata_reply(&current.metadata)));
+        }
+        return Err(mismatch());
+    }
+    Ok(Prepared::Write(Write {
+        project: operation.project.into(),
+        metadata,
+        bytes,
+    }))
+}
+
+impl Write {
+    pub fn record(&self) -> Result<ArchiveRecord, Failure> {
+        ArchiveRecord::new(
+            &self.metadata.origin,
+            &archive_id(&self.metadata.id),
+            1,
+            &self.bytes,
+        )
+        .map_err(|_| unavailable())
+    }
+
+    pub fn commit(
+        self,
+        db: &dyn Db,
+        req: &Request,
+        now_micros: i64,
+        expiry: Option<i64>,
+        reference: &ObjectReference,
+    ) -> Result<Reply, Failure> {
+        let operation = operation(db, req, &self.project, now_micros, expiry)?;
+        authorize(&operation, WRITE)?;
+        insert(&operation, &self.metadata, Some(reference))
+    }
+}
+
+impl Read {
+    pub fn record(&self) -> Result<ArchiveRecord, Failure> {
+        ArchiveRecord::from_digest(&self.project, &archive_id(&self.id), 1, self.digest)
+            .map_err(|_| unavailable())
+    }
+
+    pub fn reply(&self, bytes: Vec<u8>) -> Result<Reply, Failure> {
+        if bytes.len() != self.size {
+            return Err(unavailable());
+        }
+        Ok(Reply {
+            status: 200,
+            body: json!({"data": STANDARD.encode(bytes)}),
+        })
+    }
+}
