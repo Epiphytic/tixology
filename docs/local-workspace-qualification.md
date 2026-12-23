@@ -106,3 +106,43 @@ membership and an inherited run identifier. A child that detaches before
 the first sample can escape detection if it clears the identifier or the OS
 hides it. If a run is interrupted, check for remaining fixture processes
 before removing storage. Preserve any unresolved worker state for review.
+
+## Local measurements
+
+The December 23 qualification used Chrome on macOS with virtual passkeys,
+synthetic audio and a test camera. These are individual observations from
+the command above. Timing starts at the operation named in each row.
+
+| Operation | SQLite | Local workerd |
+| --- | ---: | ---: |
+| Personal pairing through first reply | 18.616 s | 17.610 s |
+| Simulated cold coding turn | 485.4 ms | 523.1 ms |
+| Simulated warm coding turn | 382.2 ms | 446.4 ms |
+| Chat upload of 1,048,620 bytes | 1.030 s | 0.216 s |
+| Chat download of the same file | 0.369 s | 0.143 s |
+| Verified project download of 1,048,613 bytes | 0.252 s | 0.084 s |
+| Audio and video capture | 40,786 bytes in 2.382 s | 40,735 bytes in 1.661 s |
+| Signed grace audit | 155.6 ms | 57.0 ms |
+| URL collection | 284.9 ms | 83.6 ms |
+| Collection through quota release for 1,048,580 bytes | 0.645 s | 0.995 s |
+
+Recording stops at 60 seconds. Clips over 8 MiB fail. File exchanges use streamed
+chunks. [Attachment guidance](workspace-attachments.md) covers consent and
+the separate limits for including text in a message. The placement simulator
+measures local behavior only. Live cloud dispatch still requires separate
+qualification.
+
+All eight stages passed on each host. Total fixture time excludes the
+initial builds. The final stage used the storage-probe Worker variant.
+Signed evidence remained protected through a deadline and restart in
+26.47 seconds on SQLite and 26.39 seconds on local workerd.
+
+| Host | Fixture time | Highest sampled RSS | Largest sampled scratch directory |
+| --- | ---: | ---: | ---: |
+| SQLite | 366.133 s | 1,572,528 KiB | 34,951,631 bytes |
+| Local workerd | 372.369 s | 2,832,576 KiB | 82,718,505 bytes |
+
+The combined run used the supervisor at `5df08f6b`. Separate fault-injection
+tests covered subsequent changes to cleanup when process inspection fails.
+Reproduce them from the repository root with
+`(cd qa && python3 -B -m unittest test_hac17_qualification)`.
