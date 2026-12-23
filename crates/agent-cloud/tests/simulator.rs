@@ -248,6 +248,10 @@ fn signed_create_and_enrollment_survive_lost_reply_and_reopen() {
         f.ledger.provision(&auth, NOW, &mut cloud),
         Err(Error::Unknown)
     ));
+    assert!(matches!(
+        f.budget.retire_undispatched_owner(&create.owner, NOW),
+        Err(tixology_agent_cloud::budget::BudgetError::Conflict)
+    ));
     assert_eq!(f.budget.status(NOW).unwrap().active, 1);
     drop(cloud);
     let mut sim = f.open();
