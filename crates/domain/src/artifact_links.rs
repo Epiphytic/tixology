@@ -318,6 +318,7 @@ where
             )
             .await;
         }
+        reply.body = json!({"id":id,"detached":reply.body["detached"]});
         return Ok(reply);
     }
     let lookup = dispatch(Step::new(destination, "GET", internal)).await?;

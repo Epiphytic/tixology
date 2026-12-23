@@ -788,12 +788,12 @@ fn evidence_schema(db: &dyn Db) -> Result<bool, Failure> {
 fn evidence_collectible(db: &dyn Db) -> Result<&'static str, Failure> {
     if query(
         db,
-        "SELECT 1 FROM sqlite_schema WHERE name='artifact_source_holds'",
+        "SELECT 1 FROM sqlite_schema WHERE name IN ('artifact_source_holds','artifact_legacy_holds')",
         &[],
     )?
-    .is_empty()
+    .len() != 2
     {
-        return Ok("1=1");
+        return Ok("0=1");
     }
     Ok("NOT EXISTS (SELECT 1 FROM artifact_source_holds hold
                    WHERE hold.artifact=e.id AND hold.state!='released')

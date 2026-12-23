@@ -1712,6 +1712,44 @@ mod scheduler_tests {
     }
 
     #[test]
+    fn startup_maintenance_preserves_dormant_build_files_before_hold_migration() {
+        let project = tempfile::tempdir().unwrap();
+        let archive = tempfile::Builder::new()
+            .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let archive = crate::ci_archive::Archive::open(archive.path(), project.path()).unwrap();
+        let path = project
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("dormant.sqlite3");
+        let connection = Connection::open(&path).unwrap();
+        connection.execute_batch(concat!(
+            "PRAGMA foreign_keys=OFF; PRAGMA user_version=155;",
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            "INSERT INTO workspace_uploads VALUES
+             ('legacy','generation','owner','origin',1,10,'published',NULL,1,'digest','media','fixture','retain',1,0);
+             INSERT INTO build_evidence VALUES
+             ('legacy','run','owner','upload','iri','digest',1,'fixture','proof',1,10);",
+        )).unwrap();
+        assert_eq!(
+            maintain_workspace_uploads(&path, &archive, 20).unwrap(),
+            None
+        );
+        let state: String = connection
+            .query_row(
+                "SELECT state FROM workspace_uploads WHERE id='legacy'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "published");
+        assert_eq!(schema_version(&connection).unwrap(), 155);
+    }
+
+    #[test]
     fn schema_25_upgrade_preserves_legacy_artifact_and_guards_attempt_state() {
         let mut connection = Connection::open_in_memory().unwrap();
         connection

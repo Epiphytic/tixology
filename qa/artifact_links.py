@@ -82,7 +82,7 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
     send("POST", source + "/grants/read/revoke", {})
     send("GET", second, actor=2, status=404)
     send("GET", reverse, actor=2, status=404)
-    assert send("DELETE", second, actor=2)["detached"] == 1
+    assert send("DELETE", second, actor=2) == {"id":"second","detached":1}
     send("DELETE", second)
     send("DELETE", second)
     send("GET", second, status=404)

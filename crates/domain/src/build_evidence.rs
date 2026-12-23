@@ -676,6 +676,7 @@ mod tests {
             "CREATE TABLE ticket_ci_runs(run_id TEXT PRIMARY KEY);",
             include_str!("../../../migrations/0150_workspace_uploads.sql"),
             include_str!("../../../migrations/0153_build_evidence.sql"),
+            include_str!("../../../migrations/0156_artifact_source_holds.sql"),
             "INSERT INTO ticket_ci_runs VALUES ('run');
              INSERT INTO workspace_uploads VALUES
               ('item','generation','owner','origin',1,5,'published',NULL,1,'digest','media','fixture','retain',1,0);
