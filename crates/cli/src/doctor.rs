@@ -135,17 +135,24 @@ fn private_json_file(path: &Path) -> Result<Value, ()> {
 }
 
 fn read_file(path: &Path, private: bool) -> Result<Value, ()> {
+    let bytes = bounded_file(path, |metadata| {
+        // SAFETY: geteuid has no pointer arguments and does not change process state.
+        !private || (metadata.mode() & 0o077 == 0 && metadata.uid() == unsafe { libc::geteuid() })
+    })?;
+    serde_json::from_slice(&bytes).map_err(|_| ())
+}
+
+fn bounded_file(
+    path: &Path,
+    accept: impl FnOnce(&fs::Metadata) -> bool,
+) -> Result<zeroize::Zeroizing<Vec<u8>>, ()> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(|_| ())?;
     let metadata = file.metadata().map_err(|_| ())?;
-    // SAFETY: geteuid has no pointer arguments and does not change process state.
-    if !metadata.is_file()
-        || metadata.len() > MAX_FILE
-        || private && (metadata.mode() & 0o077 != 0 || metadata.uid() != unsafe { libc::geteuid() })
-    {
+    if !metadata.is_file() || metadata.len() > MAX_FILE || !accept(&metadata) {
         return Err(());
     }
     let mut bytes = zeroize::Zeroizing::new(Vec::new());
@@ -155,7 +162,7 @@ fn read_file(path: &Path, private: bool) -> Result<Value, ()> {
     if bytes.len() as u64 > MAX_FILE {
         return Err(());
     }
-    serde_json::from_slice(&bytes).map_err(|_| ())
+    Ok(bytes)
 }
 
 fn executable(path: &Path) -> Option<fs::Metadata> {
@@ -360,6 +367,9 @@ fn collect(
 ) -> Report {
     let mut report = Report::empty();
     local_executables(&mut report.checks);
+    if args.offline && args.plugin_dir.is_none() && args.plugin_version.is_none() {
+        plugin::check_codex_marketplace(&mut report.checks);
+    }
     report.selected_plugin_version = plugin::inspect(
         args.plugin_dir,
         args.plugin_version.as_deref(),

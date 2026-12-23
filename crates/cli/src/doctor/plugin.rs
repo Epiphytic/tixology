@@ -1,11 +1,12 @@
 use std::{
     env, fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
 use serde_json::Value;
 
-use super::{Check, json_file};
+use super::{Check, bounded_file, json_file};
 
 const MAX_CACHE_ENTRIES: usize = 32;
 const ROOT: &str = "plugins/cache/tixology/agent-turn";
@@ -45,11 +46,7 @@ fn select(directory: Option<PathBuf>, pin: Option<&str>) -> Selection {
             Selection::Invalid
         };
     }
-    let Some(home) = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
-        .filter(|home| home.is_absolute())
-    else {
+    let Some(home) = codex_home() else {
         return Selection::Missing;
     };
     let root = home.join(ROOT);
@@ -80,6 +77,62 @@ fn select(directory: Option<PathBuf>, pin: Option<&str>) -> Selection {
         }
     }
     candidate.map_or(Selection::Missing, Selection::Selected)
+}
+
+fn codex_home() -> Option<PathBuf> {
+    env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+        .filter(|home| home.is_absolute())
+}
+
+pub(super) fn check_codex_marketplace(checks: &mut Vec<Check>) {
+    if [
+        "CLAUDE_PLUGIN_ROOT",
+        "TIXOLOGY_CODEX_RELEASE_PIN",
+        "TIXOLOGY_CODEX_RELEASE_HOOK_SOURCE",
+    ]
+    .iter()
+    .any(|key| env::var_os(key).is_some())
+    {
+        return;
+    }
+    let Some(home) = codex_home() else {
+        return;
+    };
+    let Ok(bytes) = bounded_file(&home.join("config.toml"), |metadata| {
+        // SAFETY: geteuid has no pointer arguments and does not change process state.
+        metadata.mode() & 0o022 == 0 && metadata.uid() == unsafe { libc::geteuid() }
+    }) else {
+        return;
+    };
+    let Some(config) = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+    else {
+        return;
+    };
+    let enabled = config
+        .get("plugins")
+        .and_then(|plugins| plugins.get("agent-turn@tixology"))
+        .and_then(|plugin| plugin.get("enabled"))
+        .and_then(toml_edit::Item::as_bool);
+    let canonical = config
+        .get("marketplaces")
+        .and_then(|markets| markets.get("tixology"))
+        .and_then(toml_edit::Item::as_table_like)
+        .is_some_and(|source| {
+            source.len() == 2
+                && source.get("source_type").and_then(toml_edit::Item::as_str) == Some("git")
+                && source.get("source").and_then(toml_edit::Item::as_str)
+                    == Some("https://github.com/Epiphytic/tixology.git")
+        });
+    if enabled == Some(true) && canonical {
+        checks.push(Check::warning(
+            "codex_hook_marketplace_unprotected",
+            "Codex can refresh the enabled agent-turn Git marketplace. Close all Codex sessions, then run bash setup.sh --protect-codex-hooks in a verified Tixology checkout.",
+        ));
+    }
 }
 
 const HOOKS: &str = include_str!("../../../../integrations/agent-turn/hooks/hooks.json");
