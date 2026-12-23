@@ -1397,3 +1397,23 @@ tx:workspaceRetentionPreview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs> .
+
+tx:workspaceRetentionPreview tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py> .
+
+tx:artifactRetentionAudit a tx:Capability ;
+    rdfs:label "Record a signed artifact retention audit and seven-day notice" ;
+    tx:partOf tx:workspaceRetentionPreview ;
+    rdfs:seeAlso tx:conversationAttachments, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md#administrative-audit-and-notice> ;
+    rdfs:comment "Require a project administrator with catalog read access. For a signed POST to /artifact-retention/{id}/audit, recheck the source family, match active holds to confirmed finished ticket links and query chat protection independently. Block incomplete inventory, active graph or chat references, pending preparations, build evidence and unmatched holds. Limit checks to 128 family members, 128 holds and 16 projects including the source. Reject a changed source snapshot or replayed signing event with HTTP 409." ;
+    rdfs:comment "Record the decision against the signing event. Report coarse blockers, a UTC day-rounded projected deadline and notice times. Begin seven days of notice only after the deadline with no blockers. Require matching protection revisions and deadline to report elapsed grace. Policy edits invalidate project notices. Pin, use and reference changes invalidate affected families. Preserve notices across unrelated uploads. No audit state authorizes deletion." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0159_artifact_retention_audits.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py> .

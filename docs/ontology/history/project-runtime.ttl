@@ -2028,7 +2028,9 @@ tx:workspaceStorageFencesChange a tx:PullRequest ;
 tx:history tx:includes tx:projectReferenceAttestationsChange .
 
 tx:projectReferenceAttestationsChange a tx:PullRequest ;
-    tx:number 726 ; tx:state "open" ;
+    tx:number 726 ; tx:state "merged" ;
+    tx:mergeCommit commit:84dd003c38db6173f15fff10b1e529c178aa23e5 ;
+    tx:mergedAt "2026-12-23T10:42:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/726> ;
     rdfs:label "feat(retention): include private project observations in archive previews" ;
     tx:workItem "HAC-16" ;
@@ -2045,3 +2047,26 @@ tx:projectReferenceAttestationsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/qa/artifact_links.py>,
         <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/docs/workspace-artifact-retention.md#project-reference-observations> .
+
+tx:history tx:includes tx:artifactRetentionAuditChange .
+
+tx:artifactRetentionAuditChange a tx:Change ;
+    rdfs:label "Record signed retention audits and scoped grace notices" ;
+    tx:workItem "HAC-16" ;
+    tx:follows tx:projectReferenceAttestationsChange, tx:conversationSourceProtectionChange ;
+    tx:affects tx:artifactRetentionAudit, tx:workspaceRetentionPreview, tx:conversationAttachments, tx:repositoryOntologies ;
+    rdfs:comment "Separate the project named conversations from deployment chat. Bind notices to the policy and affected reference revisions to detect intervening changes. A pending destination preparation can precede the source reservation, so any future retirement requires a separate check that first prevents new reservations and reuse of old holds. Keep published collection paused. Record the merge of PR 726. Remove 24 redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Signed qa/artifact_retention_audit.py passed on native SQLite and local workerd. With one unreferenced artifact and a backdated notice, the grace recheck after restart took 179.1 ms and 58.2 ms respectively. Both hosts exercised administrator denial, replay rejection, a remote ticket in the conversations project, an unrelated upload and notice reset after pinning. The documented SPARQL query preserved all 3,079 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/migrations/0159_artifact_retention_audits.sql>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/docs/workspace-artifact-retention.md#administrative-audit-and-notice>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/docs/ontology/README.md#find-child-capabilities> .
