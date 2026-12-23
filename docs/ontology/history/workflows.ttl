@@ -963,10 +963,11 @@ tx:prReviewEvidenceChange a tx:PullRequest ;
     tx:workItem "PR-03" ;
     tx:follows tx:reservedPrReviewChange, tx:ciCommandDriverChange ;
     tx:affects tx:reservedPrReview, tx:prReviewEvidence, tx:ciCommandDriver, tx:repositoryOntologies ;
-    rdfs:comment "Reuse the command listener archive and receipt path for dedicated review slots. Keep PR state checks, test receipt trust and credential custody with an operator-supplied broker. Bound the public event stream and check its terminal result against the observed model and decision. Record the merge of PR 683." ;
-    tx:verification "The full agentd suite including synthetic review-run tests and 41 Python tests passed. The rebased local exercise took 0.921 seconds. Local workerd admitted a signed Podman and agentd command receipt before a simulated native reviewer used that evidence. The fixture used disposable keys and did not call a live review provider." ;
+    rdfs:comment "Reuse the command listener archive and receipt path for dedicated review slots. Keep PR state checks, test receipt trust and credential custody with an operator-supplied broker. Bound the public event stream and check its terminal result against the observed model and decision. Account for broker latency when scheduling refreshes, tolerate one atomic replacement during a liveness read and count Unicode summary characters. Record the merge of PR 683." ;
+    tx:verification "The full agentd suite including synthetic review-run tests and 41 Python tests passed. The rebased local exercise took 0.921 seconds. After the fixes, 42 Python tests and three Rust liveness tests passed and the local exercise took 1.009 seconds. Local workerd admitted a signed Podman and agentd command receipt before a simulated native reviewer used that evidence. The fixture used disposable keys and did not call a live review provider." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/684>,
-        <https://github.com/Epiphytic/tixology/blob/584932b7c8fe0e82747853af70017a5e969ae1bf/.devcontainer/tix-ci/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/584932b7c8fe0e82747853af70017a5e969ae1bf/crates/agentd/src/ci_review/supervise.rs>,
-        <https://github.com/Epiphytic/tixology/blob/584932b7c8fe0e82747853af70017a5e969ae1bf/.devcontainer/tix-ci/review.py>,
-        <https://github.com/Epiphytic/tixology/blob/584932b7c8fe0e82747853af70017a5e969ae1bf/qa/ci_driver_fixture.py> .
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/crates/agentd/src/ci_review/supervise.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/.devcontainer/tix-ci/review.py>,
+        <https://github.com/Epiphytic/tixology/blob/8774ccbee65155312c52773ccb5dbf7a4316648d/qa/ci_driver_fixture.py> .
