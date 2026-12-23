@@ -1,8 +1,23 @@
-"""Run both access clients against a disposable server and a private Linux keyring."""
+"""Run both access clients against a disposable server and a private Linux keyring.
+
+In the offline Linux CI guest after building tix and tixology-native, run from
+the repository root with IAM_BIN pointing at their common output directory.
+
+    export HOME="$(mktemp -d)"
+    export XDG_RUNTIME_DIR="$HOME/run" PYTHONPATH=crates/native/scripts
+    mkdir -m700 "$XDG_RUNTIME_DIR"
+    dbus-run-session -- sh -ec '
+      printf disposable | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+      TIX_QA_PRIVATE_SESSION=1 python3 -B qa/iam_admin_cli.py
+    '
+
+Destroy the isolated guest and its temporary home after the test.
+"""
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -99,7 +114,8 @@ def exercise(root, binaries):
 
 
 if __name__ == "__main__":
-    if os.environ.get("TIX_QA_PRIVATE_SESSION") != "1":
+    if (sys.platform != "linux" or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+            or os.environ.get("TIX_QA_PRIVATE_SESSION") != "1"):
         raise SystemExit("requires isolated guest with a disposable Secret Service")
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp), Path(os.environ["IAM_BIN"]).resolve())
