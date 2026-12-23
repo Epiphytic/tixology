@@ -721,14 +721,17 @@ tx:browserPasskeyIdentityChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ownerSigningDevicesChange .
 
-tx:ownerSigningDevicesChange a tx:Change ;
-    rdfs:label "Enroll and revoke durable-owner signing devices" ;
+tx:ownerSigningDevicesChange a tx:PullRequest ;
+    tx:number 698 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/698> ;
+    rdfs:label "feat(iam): bind signing devices to durable owners and revoke selectively" ;
     tx:workItem "IAM-09" ;
     tx:follows tx:browserPasskeyIdentityChange, tx:accessRequestDecisionChange ;
     tx:affects tx:deploymentAuthority, tx:ownerSigningDevices, tx:browserPasskeyIdentity, tx:accessRequestDecision, tx:repositoryOntologies ;
     rdfs:comment "Require device proof and separate owner authorization. Preserve owner attribution through rotation to prevent related signers from reviewing their own requests. Expose passkey inventory and replace account-wide session invalidation on passkey removal with credential-specific revocation. Continue invalidating legacy sessions without attribution. Record the merge of PR 696 and consolidate adjacent specification comments to recover 29 statements while preserving paragraphs and links." ;
     tx:verification "Two Rust tests passed including legacy session handling. Signed device lifecycle, revocation and rotation checks passed. Chrome virtual passkey checks passed in 1.991 seconds on SQLite and 1.586 seconds on workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/docs/iam-devices.md>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/698>,
+        <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/docs/iam-devices.md>,
         <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/crates/domain/src/iam_devices.rs>,
         <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/crates/domain/src/iam_device_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/crates/domain/src/passkeys.rs>,
