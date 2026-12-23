@@ -19,6 +19,13 @@ pub(crate) enum Operation {
         #[command(subcommand)]
         credential: Credential,
     },
+    /// Retire one binding and keep the agent
+    Unbind {
+        id: String,
+        generation: u64,
+        #[command(subcommand)]
+        credential: Credential,
+    },
     /// Stop local use of the agent and retain its binding history
     Retire { id: String, generation: u64 },
     /// Show all local agents for this origin and project
@@ -66,6 +73,8 @@ struct Agent {
 struct Binding {
     generation: u64,
     activated_at: i64,
+    retired_at: Option<i64>,
+    retired_generation: Option<u64>,
     credential: Credential,
 }
 
@@ -90,20 +99,37 @@ impl Registry {
                 || !agent.id.bytes().all(|b| b.is_ascii_hexdigit())
                 || !ids.insert(&agent.id)
                 || agent.bindings.is_empty()
-                || agent.generation
-                    != agent.bindings.len() as u64 + u64::from(agent.retired_at.is_some())
             {
                 return Err(input_error("invalid agent record"));
             }
-            for (index, binding) in agent.bindings.iter().enumerate() {
+            let mut events = HashSet::new();
+            if agent.retired_at.is_some() {
+                events.insert(agent.generation);
+            }
+            for binding in &agent.bindings {
                 binding.credential.validate()?;
-                if binding.generation != index as u64 + 1
+                if !events.insert(binding.generation)
+                    || binding.generation == 0
+                    || binding.generation > agent.generation
                     || !credentials.insert(&binding.credential)
                 {
                     return Err(input_error(
                         "credential already bound or invalid binding generation",
                     ));
                 }
+                match (binding.retired_generation, binding.retired_at) {
+                    (None, None) if agent.retired_at.is_none() => {}
+                    (Some(g), Some(at))
+                        if g == agent.generation
+                            && agent.retired_at == Some(at)
+                            && g > binding.generation => {}
+                    (Some(g), Some(_))
+                        if g > binding.generation && g <= agent.generation && events.insert(g) => {}
+                    _ => return Err(input_error("invalid binding retirement")),
+                }
+            }
+            if events.len() as u64 != agent.generation {
+                return Err(input_error("missing agent generation"));
             }
         }
         Ok(())
@@ -126,6 +152,8 @@ impl Registry {
                     bindings: vec![Binding {
                         generation: 1,
                         activated_at: now(),
+                        retired_at: None,
+                        retired_generation: None,
                         credential,
                     }],
                     retired_at: None,
@@ -142,14 +170,36 @@ impl Registry {
                 agent.bindings.push(Binding {
                     generation: agent.generation,
                     activated_at: now(),
+                    retired_at: None,
+                    retired_generation: None,
                     credential,
                 });
+                agent
+            }
+            Operation::Unbind {
+                id,
+                generation,
+                credential,
+            } => {
+                let agent = self.current(&id, generation)?;
+                let binding = agent
+                    .bindings
+                    .iter_mut()
+                    .find(|b| b.credential == credential && b.retired_at.is_none())
+                    .ok_or_else(|| input_error("no active binding for that credential"))?;
+                agent.generation += 1;
+                binding.retired_at = Some(now());
+                binding.retired_generation = Some(agent.generation);
                 agent
             }
             Operation::Retire { id, generation } => {
                 let agent = self.current(&id, generation)?;
                 agent.generation += 1;
                 agent.retired_at = Some(now());
+                for binding in agent.bindings.iter_mut().filter(|b| b.retired_at.is_none()) {
+                    binding.retired_at = agent.retired_at;
+                    binding.retired_generation = Some(agent.generation);
+                }
                 agent
             }
         };
@@ -232,6 +282,9 @@ pub(crate) struct Daemon {
     pub(super) count: Option<u32>,
     #[arg(long, default_value_t = 1000, value_parser=clap::value_parser!(u64).range(0..=86400000))]
     pub(super) interval_ms: u64,
+    /// Permit another launch after worker exit 75 (temporary failure)
+    #[arg(long)]
+    pub(super) restart_on_tempfail: bool,
     #[arg(last = true, required = true)]
     pub(super) command: Vec<OsString>,
 }
@@ -247,11 +300,10 @@ impl Daemon {
         let guard = lock(&path)?;
         let mut registry = read(&path, target)?;
         let agent = registry.current(&self.id, self.generation)?;
-        if !agent
-            .bindings
-            .iter()
-            .any(|b| matches!(&b.credential,Credential::Nostr{public_key} if public_key==key))
-        {
+        if !agent.bindings.iter().any(|b| {
+            b.retired_at.is_none()
+                && matches!(&b.credential, Credential::Nostr { public_key } if public_key == key)
+        }) {
             return Err(input_error("agent does not match the selected Nostr key"));
         }
         Ok(guard)
@@ -269,18 +321,21 @@ impl Daemon {
         let mut remaining = self.count;
         loop {
             self.check(&launch.target, &key)?;
-            run_broker(
+            let outcome = run_broker(
                 &self.command,
                 launch.clone(),
                 credentials,
                 false,
                 Some(self),
-            )?;
+            );
             if let Some(n) = &mut remaining {
                 *n -= 1;
                 if *n == 0 {
-                    return Ok(());
+                    return outcome;
                 }
+            }
+            if !self.restart_on_tempfail || !matches!(outcome, Err((75, _))) {
+                outcome?;
             }
 
             let start = Instant::now();

@@ -3160,6 +3160,9 @@ fn run(
     execution_trace::identity(identity_clock, &selected, options.project.as_deref());
     let credentials = selected?;
     if let Some(target) = session_target {
+        if matches!(options.command, Command::Session(session::Control::Check)) {
+            return session::check(&target, &credentials);
+        }
         if let Some(pointer) = pointer
             && credentials.public_key().map_err(input_error)? != pointer.public_key
         {
@@ -3189,9 +3192,6 @@ fn run(
             ),
         };
         let command = match options.command {
-            Command::Session(session::Control::Check) => {
-                return session::check(&launch.target, &credentials);
-            }
             Command::Session(session::Control::Run { command, .. }) => command,
             Command::Session(session::Control::Daemon(daemon)) => {
                 return daemon.run(launch, &credentials);

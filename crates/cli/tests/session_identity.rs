@@ -69,3 +69,26 @@ fn bindings_are_exact_scoped_and_preserved_after_retirement() {
     assert_ne!(created["id"], replacement["id"]);
     assert_eq!(ok(run(&["list"]))[0], retired);
 }
+
+#[test]
+fn rotation_preserves_independent_binding_history() {
+    let home = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| call(home.path(), "project", args);
+    let old = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+    let new = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
+    let created = ok(run(&["create", "nostr", &old]));
+    let id = created["id"].as_str().unwrap();
+    ok(run(&["bind", id, "1", "oidc", ISSUER, SUBJECT]));
+    let unbound = ok(run(&["unbind", id, "2", "nostr", &old]));
+    assert_eq!(unbound["bindings"][0]["retired_generation"], 3);
+    assert!(unbound["bindings"][0]["retired_at"].is_number());
+    assert!(unbound["bindings"][1]["retired_at"].is_null());
+    assert!(!run(&["create", "nostr", &old]).status.success());
+    ok(run(&["bind", id, "3", "nostr", &new]));
+    let rotated = ok(run(&["unbind", id, "4", "oidc", ISSUER, SUBJECT]));
+    assert_eq!(rotated["id"], id);
+    assert_eq!(rotated["generation"], 5);
+    assert!(rotated["bindings"][2]["retired_at"].is_null());
+    assert_eq!(rotated["bindings"][1]["retired_generation"], 5);
+    assert!(!run(&["unbind", id, "5", "nostr", &old]).status.success());
+}

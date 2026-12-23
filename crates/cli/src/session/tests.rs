@@ -1243,18 +1243,35 @@ fn identity_daemon_fixture() {
     };
     let target = Target::new(Some("https://example.com"), Some("project")).unwrap();
     let profile = "fixture";
-    let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+    let store = PathBuf::from(env::var_os("TIX_TEST_WORKER_STORE").unwrap()).join(profile);
+    fs::write(&store, hex::decode(format!("{:064x}", 1)).unwrap()).unwrap();
+    let credentials = Credentials::from_env(Some(profile)).unwrap();
+    fs::remove_file(store).unwrap();
+    assert!(Credentials::from_env(Some(profile)).is_err());
     let public_key = credentials.public_key().unwrap();
-    let id=fs::read_to_string("id").unwrap_or_else(|_| {
+    let id = fs::read_to_string("id").unwrap_or_else(|_| {
         if env::var_os("NO_INVENTORY").is_none() {
-            let path=lifecycle::inventory_path().unwrap();
+            let path = lifecycle::inventory_path().unwrap();
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            let worker=json!({"origin":target.origin,"project":target.project,"operation":"fixture","public_key":public_key,"created":1,"processes":{}});
-            fs::write(&path,json!({"workers":{profile:worker},"leases":{}}).to_string()).unwrap();
+            let worker = json!({
+                "origin":target.origin, "project":target.project, "operation":"fixture",
+                "public_key":public_key, "created":1, "processes":{}
+            });
+            fs::write(
+                &path,
+                json!({"workers":{profile:worker},"leases":{}}).to_string(),
+            )
+            .unwrap();
         }
-        let created=identity::apply(&target,identity::Operation::Create{credential:identity::Credential::Nostr{public_key}}).unwrap();
-        let id=created["id"].as_str().unwrap();
-        fs::write("id",id).unwrap();
+        let created = identity::apply(
+            &target,
+            identity::Operation::Create {
+                credential: identity::Credential::Nostr { public_key },
+            },
+        )
+        .unwrap();
+        let id = created["id"].as_str().unwrap();
+        fs::write("id", id).unwrap();
         id.into()
     });
     let launch = Launch {
@@ -1270,6 +1287,7 @@ fn identity_daemon_fixture() {
         id,
         generation: 1,
         count: Some(10),
+        restart_on_tempfail: true,
         interval_ms: if env::var_os("IDLE").is_some() {
             5000
         } else {
@@ -1291,6 +1309,7 @@ fn identity_daemon_repeats_and_fails_closed() {
             .current_dir(home.path())
             .env_clear()
             .env("HOME", home.path())
+            .env("TIX_TEST_WORKER_STORE", home.path())
             .env("DAEMON_SCRIPT", script)
             .args(["--exact", "session::tests::identity_daemon_fixture"])
             .spawn()
@@ -1309,11 +1328,22 @@ fn identity_daemon_repeats_and_fails_closed() {
             .len(),
         10
     );
+    let mut retry =
+        spawn("if [ ! -f retry ]; then echo retry > retry; exit 75; fi; echo recovered >> retry");
+    assert!(retry.wait().unwrap().success());
+    assert_eq!(
+        fs::read_to_string(home.path().join("retry"))
+            .unwrap()
+            .lines()
+            .count(),
+        10
+    );
     let other = tempfile::tempdir().unwrap();
     let mut failure = Process::new(env::current_exe().unwrap())
         .current_dir(other.path())
         .env_clear()
         .env("HOME", other.path())
+        .env("TIX_TEST_WORKER_STORE", other.path())
         .env("DAEMON_SCRIPT", "echo failed >> result; exit 17")
         .args(["--exact", "session::tests::identity_daemon_fixture"])
         .spawn()
@@ -1333,6 +1363,7 @@ fn identity_daemon_stops_active_worker() {
             .current_dir(home.path())
             .env_clear()
             .env("HOME", home.path())
+            .env("TIX_TEST_WORKER_STORE", home.path())
             .envs(idle.then_some(("IDLE", "1")))
             .env(
                 "DAEMON_SCRIPT",
@@ -1357,6 +1388,7 @@ fn identity_daemon_stops_active_worker() {
             .current_dir(home.path())
             .env_clear()
             .env("HOME", home.path())
+            .env("TIX_TEST_WORKER_STORE", home.path())
             .env("DAEMON_SCRIPT", "/usr/bin/touch second; exit 4")
             .args(["--exact", "session::tests::identity_daemon_fixture"])
             .output()
@@ -1367,6 +1399,7 @@ fn identity_daemon_stops_active_worker() {
             let output = Process::new(env::current_exe().unwrap())
                 .env_clear()
                 .env("HOME", home.path())
+                .env("TIX_TEST_WORKER_STORE", home.path())
                 .env("RETIRE_AGENT", id)
                 .args(["--exact", "session::tests::identity_retire_fixture"])
                 .output()
@@ -1389,13 +1422,51 @@ fn identity_daemon_stops_active_worker() {
 fn identity_retire_fixture() {
     if let Ok(id) = env::var("RETIRE_AGENT") {
         let target = Target::new(Some("https://example.com"), Some("project")).unwrap();
+        // Queue a valid signing request before retirement. The handle path must
+        // still reject it after retirement, regardless of the outer poll loop.
+        let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+        let daemon = identity::Daemon {
+            id: id.clone(),
+            generation: 1,
+            count: Some(1),
+            interval_ms: 0,
+            restart_on_tempfail: false,
+            command: vec!["/bin/true".into()],
+        };
+        let mut broker =
+            Broker::new(&credentials, "fixture", "cap", target.clone(), false).unwrap();
+        let (client, server) = UnixStream::pair().unwrap();
+        let action = Action::Sign {
+            url: target.url.to_string(),
+            method: "GET".into(),
+            body: vec![],
+        };
+        write_frame(
+            &client,
+            Instant::now() + Duration::from_secs(1),
+            &Outbound {
+                capability: "cap",
+                profile: Some("fixture"),
+                action: &action,
+            },
+        )
+        .unwrap();
+        daemon.check(&target, &broker.public_key).unwrap();
         identity::apply(&target, identity::Operation::Retire { id, generation: 1 }).unwrap();
+        assert!(
+            broker
+                .handle(server, Some(&daemon))
+                .unwrap_err()
+                .1
+                .to_string()
+                .contains("retired")
+        );
     }
 }
 
 #[test]
 fn identity_daemon_worker() {
-    if !Path::new("id").exists() {
+    if !Path::new("id").exists() || !active() {
         return;
     }
     assert!(env::var_os("DAEMON_SCRIPT").is_none());
@@ -1425,6 +1496,7 @@ fn identity_daemon_requires_inventory() {
         .current_dir(home.path())
         .env_clear()
         .env("HOME", home.path())
+        .env("TIX_TEST_WORKER_STORE", home.path())
         .env("NO_INVENTORY", "1")
         .env("DAEMON_SCRIPT", "/usr/bin/touch ran")
         .args(["--exact", "session::tests::identity_daemon_fixture"])
