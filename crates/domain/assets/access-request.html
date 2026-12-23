@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Project access · Tix</title>
+<script>
+var accessFragment = /^#access=([0-9a-f]{64})$/.exec(location.hash)?.[1];
+if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
+</script>
+<link rel="stylesheet" href="/v1/deployment/request.css">
+<script src="/v1/deployment/request.js" defer></script>
+</head>
+<body>
+<main>
+<header>
+  <h1>Project access</h1>
+  <p id="origin"></p>
+</header>
+<section aria-labelledby="identity-heading" class="identity">
+  <h2 id="identity-heading">Choose your account</h2>
+  <label for="account">Nostr public key</label>
+  <input id="account" placeholder="npub… or 64 hexadecimal characters" autocomplete="off" spellcheck="false">
+  <div class="actions">
+    <button id="connect" type="button">Connect browser signer</button>
+    <button id="passkey" type="button">Sign in with a passkey</button>
+    <button id="logout" type="button" hidden>Sign out</button>
+  </div>
+  <p id="session"></p>
+</section>
+<nav aria-label="Project access">
+  <button id="show-create" type="button" aria-controls="create">Request access</button>
+  <button id="show-review" type="button" aria-controls="review">Review a request</button>
+</nav>
+<p id="message" role="status" aria-live="polite"></p>
+<section id="create" aria-labelledby="create-heading">
+  <h2 id="create-heading">Request access</h2>
+  <form id="request-form">
+    <div class="pair">
+      <label>Project<input name="project" required maxlength="128"></label>
+      <label>Request type<select name="kind"><option value="enrollment">New access</option><option value="elevation">More access</option></select></label>
+    </div>
+    <label>Scope<input name="scope" required placeholder="/task/example/"></label>
+    <label>Permissions<input name="permissions" required placeholder="read, claim"></label>
+    <label>Grant duration in seconds<input name="duration" type="number" required min="1" max="604800" value="3600"></label>
+    <label class="check"><input name="delegable" type="checkbox">Allow this grant to be delegated</label>
+    <label>Reason<textarea name="reason" required maxlength="1024" rows="3"></textarea></label>
+    <div class="pair">
+      <label>Ticket (optional)<input name="ticket" maxlength="128"></label>
+      <label>Agent name (optional)<input name="agent" maxlength="128"></label>
+    </div>
+    <button class="primary" type="submit">Send request</button>
+  </form>
+  <section id="sent" hidden aria-labelledby="sent-heading">
+    <h3 id="sent-heading">Request status</h3>
+    <p id="request-state"></p>
+    <div id="handoff" hidden>
+      <div class="transfer">
+        <div>
+          <p>Share either the link or device code with your reviewer.</p>
+          <a id="approval-link">Open approval link</a>
+          <button id="copy-link" type="button">Copy approval link</button>
+          <p>Device code <output id="device-code"></output></p>
+        </div>
+        <canvas id="request-qr" role="img" aria-label="QR code for the approval link" hidden></canvas>
+      </div>
+    </div>
+    <button id="check-status" type="button">Check status</button>
+  </section>
+</section>
+<section id="review" hidden aria-labelledby="review-heading">
+  <h2 id="review-heading">Review access request</h2>
+  <form id="lookup-form">
+    <p id="link-ready" hidden>Approval link ready.</p>
+    <label for="code">Device code</label>
+    <input id="code" placeholder="0000-0000-0000-0000-0000" maxlength="24" autocomplete="off" spellcheck="false">
+    <button class="primary" type="submit">Load request</button>
+  </form>
+  <div id="review-detail" hidden class="pair review">
+    <div>
+      <h3>Requested access</h3>
+      <dl id="request-info"></dl>
+      <h3>Current access</h3>
+      <ul id="current-access"></ul>
+    </div>
+    <div>
+      <h3>Proposed grant</h3>
+      <form id="proposal-form">
+        <label>Delegating grant<select id="parent" name="parent" required aria-describedby="parent-expiry"></select></label>
+        <p id="parent-expiry"></p>
+        <label>Scope<input name="scope" required></label>
+        <label>Permissions<input name="permissions" required></label>
+        <label>Grant duration in seconds<input name="duration" type="number" min="1" max="604800" required></label>
+        <label class="check"><input name="delegable" type="checkbox">Allow this grant to be delegated</label>
+        <button type="submit">Preview grant</button>
+      </form>
+      <section id="confirmation" hidden aria-labelledby="confirmation-heading">
+        <h4 id="confirmation-heading">Confirm decision</h4>
+        <dl id="proposal-info"></dl>
+        <p id="denial-note" hidden>Choose a parent grant that covers the full request to deny it.</p>
+        <div class="actions">
+          <button id="approve" class="primary" type="button">Grant access</button>
+          <button id="deny" class="danger" type="button">Deny request</button>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>
+<section id="manual" hidden aria-labelledby="manual-heading">
+  <h2 id="manual-heading">Sign with a local key</h2>
+  <p>Sign this exact request with your local Nostr signer and paste its authorization header.</p>
+  <p id="manual-target"></p>
+  <label for="manual-body">Request body</label>
+  <textarea id="manual-body" rows="5" readonly></textarea>
+  <form id="manual-form">
+    <label for="manual-header">Signed authorization header</label>
+    <input id="manual-header" required autocomplete="off" spellcheck="false">
+    <div class="actions">
+      <button class="primary" type="submit">Send signed request</button>
+      <button id="manual-cancel" type="button">Cancel signing</button>
+    </div>
+  </form>
+</section>
+</main>
+</body>
+</html>

@@ -886,3 +886,25 @@ tx:accessRequestDecisionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/docs/iam-requests.md>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/qa/iam_requests.py> .
+
+tx:history tx:includes tx:browserAccessRequestsChange .
+
+tx:browserAccessRequestsChange a tx:PullRequest ;
+    tx:number 700 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/700> ;
+    rdfs:label "feat(iam): request and review scoped access in the browser" ;
+    tx:workItem "IAM-08" ;
+    tx:follows tx:accessRequestDecisionChange, tx:browserPasskeyIdentityChange ;
+    tx:affects tx:deploymentAccessRequests, tx:browserAccessRequests, tx:accessRequestDecision, tx:repositoryOntologies ;
+    rdfs:comment "Use the same signed request and decision endpoints in the browser. Keep account identification separate from Nostr signing authority and avoid sending approval links to a QR service. Base grant expiry on server time to tolerate browser clock skew and keep proposals within the selected parent lifetime. Restore the original requested duration before applying a different parent limit. Invalidate stale reviews when rights change so confirmation reflects the latest permissions. Record the merges of PRs 696 and 697 and consolidate adjacent specification comments to recover 29 statements while preserving paragraphs and links." ;
+    tx:verification "Chrome signed request and review checks passed in 3.070 seconds on SQLite and 3.046 seconds on workerd. The read-only invitation regression, three IAM action tests and eight split QA tests passed. Clock skew and parent expiry regressions failed before the fix and passed on SQLite afterward. The content security policy bootstrap hash stayed unchanged. Chrome checks on SQLite and workerd restored 600 seconds when switching to the longer-lived parent. A signed access change blocked confirmation until reload showed only claim still needed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/700>,
+        <https://github.com/Epiphytic/tixology/blob/9fc132848538f2e0903f6cc792224743ef65c045/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/9fc132848538f2e0903f6cc792224743ef65c045/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/e7bf2821f619ac474bfea5a5dd940d73430d3797/crates/domain/src/iam_decisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e7bf2821f619ac474bfea5a5dd940d73430d3797/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/e7bf2821f619ac474bfea5a5dd940d73430d3797/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/docs/iam-requests.md#use-the-browser-request-page>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/qa/iam_browser.py> .

@@ -1,3 +1,4 @@
+mod access_request;
 mod action_commands;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod activity_watch_files;
@@ -549,6 +550,11 @@ produce draft JSON. Use tix add to create a task."#)]
     Signup(human_identity::Signup),
     /// Print public identity information for the selected Nostr signer
     Whoami,
+    /// Create or reuse a local identity and request access to a deployment
+    Join(access_request::Submit),
+    /// Request, track, or administer access to a deployment
+    #[command(subcommand)]
+    Access(access_request::Command),
     /// Confirm a browser passkey registration with a local Nostr signing profile
     #[command(subcommand)]
     Passkey(passkey::Command),
@@ -1380,6 +1386,8 @@ impl Command {
             | Self::Pubkey
             | Self::Signup(_)
             | Self::Whoami
+            | Self::Join(_)
+            | Self::Access(_)
             | Self::Passkey(_)
             | Self::Key(_)
             | Self::Login
@@ -2257,6 +2265,7 @@ fn main() -> ExitCode {
     let origin_explicit = given("origin");
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
+    let access_target_explicit = given("origin") && given("project");
     let explicit_agent_scope_override =
         explicit_signer || explicit_site || given("origin") || given("project");
     let mut command = Vec::new();
@@ -2270,6 +2279,26 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    let access = match &options.command {
+        Command::Join(submit) => Some(access_request::Action::Join(submit)),
+        Command::Access(command) => Some(access_request::Action::Access(command)),
+        _ => None,
+    };
+    if let Some(access) = access {
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match access.run(
+            &options,
+            access_target_explicit && ci_profile_explicit,
+            access_target_explicit,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
     if let Command::Passkey(action) = &options.command {
         let explicit_origin = options.origin.as_deref().filter(|_| origin_explicit);
         let explicit_profile = options.profile.as_deref().filter(|_| ci_profile_explicit);

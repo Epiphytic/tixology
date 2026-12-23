@@ -56,6 +56,7 @@ enum Outcome {
 #[serde(deny_unknown_fields)]
 struct Decide {
     operation_id: String,
+    project: Option<String>,
     review_digest: String,
     decision: Outcome,
     proof: Option<Proof>,
@@ -97,7 +98,7 @@ fn permission_names(mask: u8) -> Vec<&'static str> {
         .collect()
 }
 
-fn grant_view(grant: &DeploymentGrant) -> Value {
+pub(super) fn grant_view(grant: &DeploymentGrant) -> Value {
     json!({
         "id": grant.id, "parent_id": grant.parent_id, "generation": grant.generation,
         "issuer": grant.issuer, "recipient": grant.recipient, "project": grant.project,
@@ -106,7 +107,7 @@ fn grant_view(grant: &DeploymentGrant) -> Value {
     })
 }
 
-fn digest(value: &Value) -> Result<String, Failure> {
+pub(super) fn digest(value: &Value) -> Result<String, Failure> {
     Ok(format!(
         "{:x}",
         Sha256::digest(canonical_json(value)?.as_bytes())
@@ -174,6 +175,7 @@ impl Ledger<'_> {
         let mut body = json!({
             "request": request,
             "requester": requested.principal,
+            "server_time": op.req.now,
             "current_access": access.iter().map(grant_view).collect::<Vec<_>>(),
             "requested_delta": {
                 "scope": requested.scope,
@@ -247,6 +249,9 @@ impl Ledger<'_> {
     fn decide(&self, input: Decide) -> Result<Reply, Failure> {
         let op = self.operation;
         validate_id(&input.operation_id)?;
+        if let Some(project) = &input.project {
+            validate_id(project)?;
+        }
         let conflict = || Failure::new(409, "access review is unavailable or changed");
         let submitted_proposal = input
             .proposal
@@ -259,7 +264,7 @@ impl Ledger<'_> {
         }))).transpose()?;
         if let Some(row) = op
             .query(
-                "SELECT decision,review_digest,proposal,proof_sha256,receipt FROM deployment_iam_decisions
+                "SELECT decision,review_digest,proposal,proof_sha256,receipt,project FROM deployment_iam_decisions
              WHERE origin=?1 AND actor=?2 AND operation_id=?3",
                 &[
                     json!(self.origin),
@@ -271,6 +276,7 @@ impl Ledger<'_> {
         {
             if row["review_digest"] != input.review_digest
                 || row["decision"] != json!(input.decision)
+                || input.project.as_deref().is_some_and(|project| row["project"] != project)
                 || submitted_proposal.as_ref().is_some_and(|proposal| {
                     Some(proposal.as_str()) != row["proposal"].as_str()
                 })
@@ -293,7 +299,12 @@ impl Ledger<'_> {
                 error
             }
         })?;
-        if review.body["review_digest"] != input.review_digest {
+        if review.body["review_digest"] != input.review_digest
+            || input
+                .project
+                .as_deref()
+                .is_some_and(|project| review.body["request"]["request"]["project"] != project)
+        {
             return Err(conflict());
         }
         if input.decision == Outcome::Denied && !review.can_deny {

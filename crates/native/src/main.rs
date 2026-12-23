@@ -171,7 +171,7 @@ async fn handle(State(server): State<Server>, request: Request) -> axum::respons
         .uri()
         .path()
         .strip_prefix("/v1/deployment")
-        .is_some_and(tixology_domain::iam_requests::is_route)
+        .is_some_and(tixology_domain::iam_requests::is_private_route)
     {
         let mut response = handle_request(server, request).await;
         response.headers_mut().insert(
@@ -255,6 +255,22 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
     };
     let now = unix_seconds();
+    if server.cold_mode
+        && parts.method == axum::http::Method::GET
+        && let Some((content_type, asset)) = tixology_domain::iam_browser::asset(target.as_str())
+    {
+        return (
+            [
+                ("content-type", content_type),
+                ("content-security-policy", tixology_domain::iam_browser::CSP),
+                ("cache-control", "private, no-store"),
+                ("referrer-policy", "no-referrer"),
+                ("x-content-type-options", "nosniff"),
+            ],
+            asset,
+        )
+            .into_response();
+    }
     if target.as_str() == "/passkeys" && parts.method == axum::http::Method::GET {
         return (
             [

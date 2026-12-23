@@ -123,6 +123,21 @@ pub(super) fn response(row: &Value, now: i64, handoff: bool) -> Result<Value, Fa
             .join("-");
         let link = format!("{origin}/v1/deployment/request#access={token}");
         reply["handoff"] = json!({"link":link,"code":code,"qr_payload":link});
+        if let Ok(qr) = qrcode::QrCode::new(link.as_bytes()) {
+            let modules: Vec<String> = qr
+                .to_colors()
+                .chunks(qr.width())
+                .map(|row| {
+                    row.iter()
+                        .map(|color| match color {
+                            qrcode::Color::Dark => '1',
+                            qrcode::Color::Light => '0',
+                        })
+                        .collect()
+                })
+                .collect();
+            reply["handoff"]["qr_modules"] = json!(modules);
+        }
     }
     Ok(reply)
 }
@@ -134,6 +149,11 @@ pub fn is_route(route: &str) -> bool {
 
 pub fn dispatch(db: &dyn Db, req: &Request, origin: &str) -> Result<Reply, Failure> {
     dispatch_from(db, req, origin, None)
+}
+
+/// Access requests and administrator grant reviews contain private data.
+pub fn is_private_route(route: &str) -> bool {
+    is_route(route) || matches!(route, "/grants/list" | "/grants/preview" | "/grants/commit")
 }
 
 /// Source attributes are taken from transport metadata by the host.

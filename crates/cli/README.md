@@ -949,7 +949,102 @@ recipes and local worker sessions.
 For environment bundles, pass `--env NAME` once for each variable the
 consumer expects. Scalar bundles are delivered on standard input.
 
-### Browser passkeys
+## Request deployment access
+
+Use `join` to create or reuse a named local Nostr profile and request enrollment
+on a deployment. Use `access request` to submit with a profile you already have.
+Add `--elevation` to `access request` when you need additional rights.
+
+```sh
+tix --origin https://tix.example.org --project demo --profile operator join \
+  --state ./demo-access.json --scope /task/demo/ --permission read \
+  --reason "Review work in the demo project"
+tix access status --state ./demo-access.json
+tix access wait --state ./demo-access.json --timeout-seconds 60
+tix access cancel --state ./demo-access.json
+```
+
+Each submission requires an explicit origin, project, and profile. The private
+state file pins the signer and request, including its operation ID, before the
+first network request. Keep that file to resume after a lost response or a new
+terminal. Repeat the original command with that same file and unchanged inputs
+to recover a pending handoff. Give each recovered handoff a fresh
+`--handoff-file` path. Use a new state file for a new request. The
+pending request defaults to 900 seconds and the requested grant defaults to
+3,600 seconds. Both can be changed at submission.
+
+The CLI writes the approval URL, human code, and locally rendered QR to a
+direct foreground terminal. To save them, use `--handoff-file FILE` with a
+new filename. That private JSON file contains the URL, code, QR, expiry, and
+request fingerprint. Treat the URL, code, and QR as private and share them
+only with the intended reviewer. They are omitted from redirected stdout
+and from the restart state file.
+
+Stdout JSON includes `request_id`, `request_sha256`, `expires_at`, `state`,
+and `access_verified`. Pending, expired, denied, and cancelled receipts
+never assert effective access. After approval, the CLI checks that a live
+grant covers the requested scope and permissions for the pinned signer.
+If coverage cannot be established, it reports `approved_unverified` or an
+endpoint error. The wait command returns success only when access is verified.
+
+## Administer deployment access
+
+Select the deployment with explicit `--origin` and `--project` options.
+Use a local Nostr profile or an identity pointer file outside a project
+signing session.
+List the active grants visible to your signer with `access list`. List the
+pending requests that your signer can review with `access pending`. Pass
+`--after` with a returned `next_after` value to read the next page.
+
+Read a link, human code, or request ID from a private text file with
+`--proof-file`. Put one value on one line. Give the file permissions
+`0600`. Use `--proof-stdin` to redirect the value from a private source.
+An approval link must match the selected origin.
+
+Use `access inspect` to see the requester, current access, requested rights,
+reason, ticket, and agent identity. Add the proposal options to review the
+exact grant. Set `EXPIRY` to the intended expiration in Unix seconds.
+
+```sh
+tix --origin https://tix.example.org --project demo --profile admin access pending
+tix --origin https://tix.example.org --project demo --profile admin access inspect \
+  --proof-file ./demo-proof --parent admin-grant --scope /task/demo/ \
+  --permission read --expires-at "$EXPIRY"
+tix --origin https://tix.example.org --project demo --profile admin access approve \
+  --proof-file ./demo-proof --parent admin-grant --scope /task/demo/ \
+  --permission read --expires-at "$EXPIRY" --operation-id demo-review-1 \
+  --confirm-digest "$REVIEW_DIGEST"
+```
+
+Check the proposal and its expiration before you approve it. Set
+`REVIEW_DIGEST` to the `review_digest` from the inspection. Use `access deny`
+with the same proposal options to deny a request. To confirm interactively,
+omit `--confirm-digest` and type the word shown after the review. The CLI
+shows the operation ID and digest before it submits the decision. Keep
+these values. If the response is lost, repeat the same decision with those
+values and the same proof and proposal to read its receipt. A changed
+review requires a new inspection.
+
+Use `access grant --preview` to review a direct grant. Use `access revoke
+GRANT_ID --preview` to review removal of an active grant. Repeat the same
+command with `--confirm-digest` and the new review digest in place of
+`--preview` to apply it.
+
+```sh
+tix --origin https://tix.example.org --project demo --profile admin access grant \
+  --id demo-reader --parent admin-grant --recipient "$NOSTR_PUBKEY" \
+  --scope /task/demo/ --permission read --expires-at "$EXPIRY" --preview
+tix --origin https://tix.example.org --project demo --profile admin access revoke \
+  demo-reader --preview
+```
+
+Use `--delegable` to give a scoped grant permission to delegate. To delegate
+the permanent deployment superuser role, use `--deployment-superuser` in
+place of the scope, permission, and expiration options. Select a named
+deployment superuser grant as the parent. For bootstrap with the cold root
+identity, omit the parent. The role applies to all projects.
+
+## Browser passkeys
 
 Open `/passkeys` at your Tix site and enter the hexadecimal `public_key` from
 `tix --profile NAME whoami`. Choose **Add a passkey** and download the public

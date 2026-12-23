@@ -92,3 +92,39 @@ returning a grant. A revoked signing key cannot call this endpoint.
 
 To manage individual signing devices after enrollment, see
 [device enrollment and recovery](iam-devices.md).
+
+
+## Use the browser request page
+
+Open `/v1/deployment/request` on the intended deployment. Enter the Nostr
+public key as an `npub` or lowercase hex. Connect a NIP-07 browser signer
+or sign the displayed method, URL and exact body with a local Nostr
+signer and paste its NIP-98 authorization header. A registered passkey
+can sign you into the page and identify the account. The account's Nostr
+key authorizes each signed request and decision.
+
+Enter the project, scope, permissions, duration and reason to send a
+request. A pending request provides an approval link, a device code and
+a QR code for that link. Share one with the intended reviewer and use
+**Check status** to follow the request. The signed creation response
+includes `qr_modules` in the handoff when the link can be encoded.
+Each row is a string of dark (`1`) and light (`0`) modules. The browser
+renders that matrix locally.
+
+A reviewer can open the approval link or enter the device code under
+**Review a request**. Sign-in takes place on the same page, which clears
+the link fragment at startup and retains the proof temporarily in
+memory. The request preview shows the original requester key and its
+SHA-256 fingerprint prefix, project, scope, reported requester type and
+ticket, reason, current access and requested change. Choose a live
+delegating grant and preview the proposed scope, permissions, expiry
+and delegation before signing **Grant access** or **Deny request**.
+The proposal uses the deployment clock and caps the duration at the
+selected parent grant's displayed expiry.
+Denial is available when the selected parent covers the entire request.
+
+Run the disposable Chrome conformance fixture against both local hosts.
+
+```sh
+PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B qa/iam_browser.py
+```
