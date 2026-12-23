@@ -998,7 +998,9 @@ tx:liveAgentIssuerAuthority a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/af90f56f57f242c89b417c0551d6cc544b3f1d02/crates/domain/src/iam_agents.rs> .
 
 tx:liveAgentIssuerChange a tx:PullRequest ;
-    tx:number 709 ; tx:state "open" ;
+    tx:number 709 ; tx:state "merged" ;
+    tx:mergeCommit commit:6adacecb41d36a5a642bc7fc3f56ce2510202a63 ;
+    tx:mergedAt "2026-12-23T06:36:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/709> ;
     rdfs:label "fix(iam): require live directory authority for agent grant issuers" ;
     tx:workItem "HAC-02a" ;
