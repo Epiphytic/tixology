@@ -948,3 +948,23 @@ recipes and local worker sessions.
 
 For environment bundles, pass `--env NAME` once for each variable the
 consumer expects. Scalar bundles are delivered on standard input.
+
+### Browser passkeys
+
+Open `/passkeys` at your Tix site and enter the hexadecimal `public_key` from
+`tix --profile NAME whoami`. Choose **Add a passkey** and download the public
+registration handoff. Before confirming, check that the origin, account, and
+credential fingerprint in the terminal match the site, your account, and the
+fingerprint shown by the browser.
+
+```sh
+tix --profile NAME --origin https://tix.example.org passkey register-finish tix-passkey-registration.json
+```
+
+Type `yes` in the terminal to authorize the registration. Keep the handoff
+file as downloaded and use it before the browser challenge expires. The CLI
+signs the file's exact bytes for the site's registration endpoint. It reads the
+Nostr key through the selected local profile. The browser receives no signing
+key. Repeat the process to add a second passkey. Use **Sign in with a passkey**
+and **Sign out** on the page to start and end the site's identity session.
+That session does not authorize signed Tix operations.
