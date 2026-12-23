@@ -4784,7 +4784,9 @@ tx:localChatGptConversationChange a tx:PullRequest ;
 tx:history tx:includes tx:isolatedCargoBuildChange .
 
 tx:isolatedCargoBuildChange a tx:PullRequest ;
-    tx:number 686 ; tx:state "open" ;
+    tx:number 686 ; tx:state "merged" ;
+    tx:mergeCommit commit:6cf5c6375a562385fdb743295e026e04bd165dee ;
+    tx:mergedAt "2026-12-23T00:22:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/686> ;
     rdfs:label "feat(agents): isolate signed Cargo jobs from local subscription sessions" ;
     tx:workItem "AUTH-07" ;

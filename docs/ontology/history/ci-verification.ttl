@@ -1215,7 +1215,9 @@ tx:reservedPrReviewChange a tx:PullRequest ;
 tx:history tx:includes tx:ticketCiSurfaceChange .
 
 tx:ticketCiSurfaceChange a tx:PullRequest ;
-    tx:number 685 ; tx:state "open" ;
+    tx:number 685 ; tx:state "merged" ;
+    tx:mergeCommit commit:59f1daa87a25c73bcb1050f8710922196de812a3 ;
+    tx:mergedAt "2026-12-23T00:22:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/685> ;
     rdfs:label "feat(ci): inspect and control ticket checks in the CLI and dashboard" ;
     tx:workItem "CI-11" ;
@@ -1231,3 +1233,17 @@ tx:ticketCiSurfaceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/qa/ci_commands.py>,
         <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/qa/dashboard_ci.mjs> .
+
+tx:history tx:includes tx:profiledMergeGateChange .
+
+tx:profiledMergeGateChange a tx:Change ;
+    rdfs:label "Require fresh CI and exact review evidence before profiled merges" ;
+    tx:workItem "PR-04" ;
+    tx:follows tx:prReviewEvidenceChange, tx:ticketCiSurfaceChange ;
+    tx:affects tx:cliWorkflowConditionalMerge, tx:profiledMergeGate, tx:ticketCheckContract, tx:repositoryOntologies ;
+    rdfs:comment "Read the latest request and prior profile requirement together. Verify signed evidence against independent operator pins and refresh the merge candidate and authority before recording intent. Keep conditional head protection and the existing recovery path. Record the merges of PRs 684, 685 and 686." ;
+    tx:verification "Four focused gate cases, 25 workflow-role-preview integration tests and two domain tests passed. All seven native merge scenarios passed. Local workerd passed ci-after-preflight and base-race. The signed workerd fixture accepted matching evidence and rejected altered trust with a simulated provider." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/0f0de2a3833b0b5d46a35ca86c81f6dcac57e1e3/docs/checks/cli.md>,
+        <https://github.com/Epiphytic/tixology/blob/0f0de2a3833b0b5d46a35ca86c81f6dcac57e1e3/crates/cli/src/workflow_integration/merge/ci_gate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/0f0de2a3833b0b5d46a35ca86c81f6dcac57e1e3/qa/ci_merge_gate.py>,
+        <https://github.com/Epiphytic/tixology/blob/0f0de2a3833b0b5d46a35ca86c81f6dcac57e1e3/qa/workflow_conditional_merge.py> .
