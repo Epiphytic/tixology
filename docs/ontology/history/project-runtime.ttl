@@ -2004,14 +2004,17 @@ tx:workspaceRetentionPreviewChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workspaceStorageFencesChange .
 
-tx:workspaceStorageFencesChange a tx:Change ;
-    rdfs:label "Fence individual workspace keys in their exact storage namespace" ;
+tx:workspaceStorageFencesChange a tx:PullRequest ;
+    tx:number 724 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/724> ;
+    rdfs:label "feat(archive): fence individual objects in the correct storage namespace" ;
     tx:workItem "HAC-16" ;
     tx:follows tx:workspaceRetentionPreviewChange ;
     tx:affects tx:ticketArchiveObjects, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
     rdfs:comment "Route each fence to the artifact or upload partition so equal keys cannot retire each other. Keep the collector restricted to authorized upload cleanup. Published evidence collection remains paused. Preserve navigation from archive objects to workspace artifacts through inverse partOf. Record the merge of PR 723." ;
     tx:verification "Native tests raced writes against fences on eight keys per namespace and checked persistence after reopening. At da4ca9e6 the signed qa/workspace_uploads.py fixture exercised 1,048,580 bytes on native SQLite and local workerd. At fbb82ea9 the signed workerd probe took 27 ms, checked raw and prefixed keys and raced a fresh raw key. Freshly signed restart checks rejected late writes to all three markers." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/native/src/ci_archive/streaming.rs>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/724>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/native/src/ci_archive/streaming.rs>,
         <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/native/src/ci_archive/storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/ticket-archive/src/objects.rs>,
         <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/ticket-archive/src/r2.rs>,
