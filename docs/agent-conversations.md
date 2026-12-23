@@ -34,8 +34,9 @@ open operations purge content for up to eight expired threads, including event
 bodies, intent bodies and replay receipts. They preserve private tombstones.
 The inventory allows 64 active threads and up to 128 retained threads,
 including cancelled threads. Expiry and deletion reclaim retained slots. The
-owner can still cancel, prune or delete after losing access to the project.
-Pruning in that case returns only an acknowledgement. Each thread permits
+account signer can still cancel, prune or delete after losing access to the
+project. An enrolled device must retain read access to the conversation's
+project branch. Pruning after access loss returns only an acknowledgement. Each thread permits
 4,096 events and 64 typed action intents. Event pages contain up to 64 events
 and each visible message is up to 8 KiB within the 16 KiB request envelope.
 
@@ -61,6 +62,26 @@ and message in the same deployment transaction as the prompt read or reply
 append. The event records the worker, run and epoch. Send only user-visible,
 final replies through this endpoint. The API has no field for private
 reasoning, environment variables, tool transcripts or secret inputs.
+
+## Local listener delivery
+
+Prepare and approve the local worker as described in the
+[listener setup](human-listener.md). Use the reviewed project or the private
+home for a personal thread. Supply the stable IDs from the human message
+submission.
+
+```sh
+tix human-listener --root "$listener" run --worker "$worker" --session "$session" \
+  --project "$project" --request "$request" --conversation "$thread" --message "$message"
+```
+
+The listener dispatches the reserved run and fetches the authorized prompt
+with the worker key. Its sandboxed adapter receives the prompt on standard
+input. For conversation runs, the adapter writes a single JSON object with a
+`text` field containing the final visible reply. The listener publishes that
+reply under the exact run and message binding, then reports the run outcome.
+The command returns the reply event ID and sequence. Exact retries reuse the
+confirmed local receipt, which contains only the event reference.
 
 ## Typed project actions
 
@@ -93,6 +114,11 @@ export TIX_CONVERSATIONS=1
 uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py --host sqlite --profile
 uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py --host workerd --profile
 ```
+
+Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`.
+Add `--conversation-cli /absolute/path/to/target/debug/tix` to either fixture
+command to run the signed prompt through the local sandbox and verify reply
+delivery, an exact retry, and removal of temporary prompt and reply files.
 
 The signed fixture writes 31 follow-up messages and checks paging, pruning,
 ownership isolation, grant withdrawal, logout and reconnect. It also checks
