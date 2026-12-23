@@ -1597,7 +1597,9 @@ tx:memoryCheckpointScanChange a tx:PullRequest ;
 tx:history tx:includes tx:ticketInspectionChange .
 
 tx:ticketInspectionChange a tx:PullRequest ;
-    tx:number 689 ; tx:state "open" ;
+    tx:number 689 ; tx:state "merged" ;
+    tx:mergeCommit commit:ea956d8eb698026c6c336817956850e399621364 ;
+    tx:mergedAt "2026-12-23T01:07:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/689> ;
     rdfs:label "fix(cli): clarify ticket dependency status and accept explicit JSON inspection" ;
     tx:affects tx:watches, tx:cli, tx:crossHostUpgradeMatrix, tx:phaseAcceptanceGates, tx:dispatchEligibilityExplanation, tx:repositoryOntologies ;
