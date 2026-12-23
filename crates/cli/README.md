@@ -978,7 +978,9 @@ direct foreground terminal. To save them, use `--handoff-file FILE` with a
 new filename. That private JSON file contains the URL, code, QR, expiry, and
 request fingerprint. Treat the URL, code, and QR as private and share them
 only with the intended reviewer. They are omitted from redirected stdout
-and from the restart state file.
+and from the restart state file. Without a foreground terminal or handoff
+file, stderr tells you how to recover the handoff. Repeat the request with
+the same inputs and state file. Add `--handoff-file` with a new filename.
 
 Stdout JSON includes `request_id`, `request_sha256`, `expires_at`, `state`,
 and `access_verified`. Pending, expired, denied, and cancelled receipts
