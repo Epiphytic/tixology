@@ -1457,8 +1457,10 @@ tx:dependencyResumeGuidanceChange a tx:PullRequest ;
     tx:follows tx:cliRoleHelpChange, tx:scopedAgentQueueGuidanceChange ;
     tx:affects tx:cli, tx:cliRoleHelp, tx:queue, tx:scopedAgentQueueGuidance, tx:repositoryOntologies ;
     rdfs:comment "Direct bare resume attempts to inspect the hold before the designated owner requeues work. Explain claim conflicts, phase locks, readiness and revision-bound graph pagination. Preserve visibility and truncation in the blocker example so an empty scoped page does not imply readiness. Register agent-turn 0.35.3 in both plugin manifests and remove a duplicate installation comparison. Record the merges of PRs 698 and 701." ;
-    tx:verification "New resume, help and dependency guidance regressions initially failed. Passing suites covered 19 CLI UX tests, two role unit tests, four role integration tests, five queue guidance tests, nine plugin discovery tests and seven assignment telemetry tests. All five guidance tests passed again with assertions for visibility, truncation and hidden blockers." ;
+    tx:verification "New resume, help and dependency guidance regressions initially failed. Passing suites covered 19 CLI UX tests, two role unit tests, four role integration tests, five queue guidance tests, nine plugin discovery tests and seven assignment telemetry tests. All five guidance tests passed again after correcting the pagination guidance. They check visibility and hidden blockers, cursor exhaustion and incomplete results after a truncated scan." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/703>,
+        <https://github.com/Epiphytic/tixology/blob/c3b00809399c96fc0da594b3e637c7c6de220341/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/c3b00809399c96fc0da594b3e637c7c6de220341/qa/test_agent_queue_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/bafe152594f467ef1ce2354540434ae2e042ce67/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/bafe152594f467ef1ce2354540434ae2e042ce67/qa/test_agent_queue_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/src/main.rs>,
