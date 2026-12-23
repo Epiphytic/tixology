@@ -716,22 +716,9 @@ pub fn retire_due(db: &dyn Db, now: i64) -> Result<Vec<(String, Vec<String>)>, F
         "UPDATE workspace_uploads SET state='retired', cleanup_at=?1 WHERE state='active' AND expires_at<=?1",
         &[json!(now)],
     )?;
-    if evidence_schema(db)? {
-        query(
-            db,
-            &format!(
-                "UPDATE workspace_uploads SET state='retired', cleanup_at=?1
-                 WHERE id IN (SELECT e.id FROM build_evidence e JOIN workspace_uploads u ON u.id=e.id
-                   WHERE u.state='published' AND e.kind!='ci_log' AND {} AND {}<=?1 ORDER BY e.id LIMIT 8)",
-                evidence_collectible(db)?,
-                crate::build_evidence::upload_deadline_sql()
-            ),
-            &[json!(now)],
-        )?;
-    }
     query(db,
-        "SELECT generation FROM workspace_uploads WHERE state='retired' AND cleanup_at<=?1
-         ORDER BY cleanup_attempts, cleanup_at, generation LIMIT 8",
+        &format!("SELECT generation FROM workspace_uploads u WHERE state='retired' AND cleanup_at<=?1 AND {}
+         ORDER BY cleanup_attempts, cleanup_at, generation LIMIT 8", unpublished(db)?),
         &[json!(now)])?.into_iter().map(|row| {
         let generation = row["generation"].as_str().ok_or_else(Failure::internal)?.to_owned();
         let keys = query(db, "SELECT object_key FROM workspace_upload_chunks WHERE generation=?1 ORDER BY position LIMIT 8",
@@ -752,6 +739,19 @@ pub fn cleanup_checked(
     fenced: &[String],
     failed: bool,
 ) -> Result<(), Failure> {
+    if query(
+        db,
+        &format!(
+            "SELECT 1 FROM workspace_uploads u
+        WHERE generation=?1 AND state='retired' AND {}",
+            unpublished(db)?
+        ),
+        &[json!(generation)],
+    )?
+    .is_empty()
+    {
+        return Ok(());
+    }
     // Delete only positively fenced pointers. A crash here retains the full
     // reservation until the final key has been fenced and removed.
     query(
@@ -789,41 +789,29 @@ fn evidence_schema(db: &dyn Db) -> Result<bool, Failure> {
     .is_empty())
 }
 
-fn evidence_collectible(db: &dyn Db) -> Result<&'static str, Failure> {
-    if query(
-        db,
-        "SELECT 1 FROM sqlite_schema WHERE name IN ('artifact_source_holds','artifact_legacy_holds')",
-        &[],
-    )?
-    .len() != 2
-    {
-        return Ok("0=1");
-    }
-    Ok("NOT EXISTS (SELECT 1 FROM artifact_source_holds hold
-                   WHERE hold.artifact=e.id AND hold.state!='released')
-        AND NOT EXISTS (SELECT 1 FROM artifact_legacy_holds legacy WHERE legacy.artifact=e.id)")
+// Previous releases could retire published evidence before qualifying all
+// references. Keep those pending generations charged and out of storage I/O.
+// The upload reaper handles only uploads that never entered the evidence catalog.
+fn unpublished(db: &dyn Db) -> Result<&'static str, Failure> {
+    Ok(if evidence_schema(db)? {
+        "NOT EXISTS (SELECT 1 FROM build_evidence e WHERE e.id=u.id)"
+    } else {
+        "1=1"
+    })
 }
 
 pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
-    let base = query(
+    Ok(query(
         db,
-        "SELECT min(CASE state WHEN 'active' THEN expires_at ELSE cleanup_at END) AS deadline
-         FROM workspace_uploads WHERE state IN ('active','retired')",
+        &format!(
+            "SELECT min(CASE state WHEN 'active' THEN expires_at ELSE cleanup_at END) AS deadline
+         FROM workspace_uploads u WHERE state IN ('active','retired') AND {}",
+            unpublished(db)?
+        ),
         &[],
     )?
     .first()
-    .and_then(|row| row["deadline"].as_i64());
-    if !evidence_schema(db)? {
-        return Ok(base);
-    }
-    let evidence = query(
-        db,
-        &format!("SELECT min({}) AS deadline FROM build_evidence e
-                  JOIN workspace_uploads u ON u.id=e.id WHERE u.state='published' AND e.kind!='ci_log' AND {}",
-                 crate::build_evidence::upload_deadline_sql(), evidence_collectible(db)?),
-        &[],
-    )?.first().and_then(|row| row["deadline"].as_i64());
-    Ok(base.into_iter().chain(evidence).min())
+    .and_then(|row| row["deadline"].as_i64()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1023,7 +1011,7 @@ mod tests {
     }
 
     #[test]
-    fn evidence_retires_only_after_the_last_source_hold() {
+    fn published_evidence_requires_the_retention_coordinator_even_after_last_release() {
         let db = Sqlite(Connection::open_in_memory().unwrap());
         db.0.execute_batch(concat!(
             "PRAGMA foreign_keys=OFF;",
@@ -1050,9 +1038,19 @@ mod tests {
             [],
         )
         .unwrap();
+        assert!(retire_due(&db, 12).unwrap().is_empty());
+        assert_eq!(next_deadline(&db).unwrap(), None);
+        db.0.execute(
+            "UPDATE workspace_uploads SET state='retired',cleanup_at=12",
+            [],
+        )
+        .unwrap();
+        assert!(retire_due(&db, 12).unwrap().is_empty());
+        assert_eq!(next_deadline(&db).unwrap(), None);
+        cleanup_checked(&db, "generation", 12, &["v1/key".into()], false).unwrap();
         assert_eq!(
-            retire_due(&db, 12).unwrap(),
-            vec![("generation".into(), vec!["v1/key".into()])]
+            query(&db, "SELECT size FROM workspace_uploads", &[]).unwrap(),
+            vec![json!({"size":1})]
         );
     }
 
