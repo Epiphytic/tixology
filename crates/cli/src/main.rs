@@ -352,7 +352,7 @@ enum PhaseCommand {
         #[arg(long)]
         after: Option<String>,
     },
-    /// Create one task in an existing phase. Acceptance is a separate operation.
+    /// Create one task in an existing phase. An authorized acceptor then runs tix accept ID before claim.
     Append(task_commands::Append),
     /// Register a task path as a workflow phase
     Register(phase_register::Register),
@@ -374,7 +374,8 @@ enum PhaseCommand {
         after_help = r#"Find the registered phase ID and match the phase path to the ticket's canonical path.
   tix phase list --json | jq -r '.items[] | [.id, .path] | @tsv'
   tix list --phase PHASE --json --include-completed
-  tix phase status PHASE --json | jq '.stages.build.ready'
+  tix phase status PHASE --json | jq '[.visibility, .reason, .stages.build.ready]'
+  Stages are keyed by build, review and integration. Null readiness means the state is unknown.
   tix read TASK
   tix graph dependencies --task TASK"#
     )]
@@ -418,6 +419,9 @@ enum Command {
     /// Check the current role, revision and local readiness without taking work
     Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
+    ///
+    /// A creation receipt records capture. An authorized acceptor runs tix accept ID before claim.
+    /// For a proposal receipt, have an authorized writer run tix approve PROPOSAL first.
     #[command(visible_aliases = ["report", "finding"])]
     Add(agent::add::CaptureArgs),
     /// Record or reopen a ticket resolution
@@ -561,6 +565,10 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Create or reuse a local Nostr identity in an explicit named profile
     Signup(human_identity::Signup),
     /// Print public identity information for the selected Nostr signer
+    ///
+    /// Use tix --profile NAME whoami to select a profile explicitly. Check tix --version
+    /// and tix whoami --help before using this command in scripts. On v1.49.2 use tix pubkey
+    /// and tix credentials workspace for the public key and checkout binding.
     Whoami,
     /// Create or reuse a local identity and request access to a deployment
     Join(access_request::Submit),
@@ -2244,6 +2252,16 @@ fn parse_hint(error: &clap::Error) -> Option<&'static str> {
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "worktree" => {
             Some(
                 "Run tix credentials workspace in the linked Git worktree to inspect its binding. To enroll it for a task, run tix init --worktree --task ID there from an operator shell outside a signing session. See tix init --help for other scopes.",
+            )
+        }
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "admin" => {
+            Some(
+                "Use the profile authorized for the administrator operation with tix --profile NAME COMMAND. Inspect the current binding with tix credentials workspace.",
+            )
+        }
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "profile" => {
+            Some(
+                "Select a signer with tix --profile NAME COMMAND. Inspect the checkout enrollment with tix credentials workspace.",
             )
         }
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "resume" => {

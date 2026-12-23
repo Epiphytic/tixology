@@ -392,3 +392,29 @@ fn graph_and_resume_help_describe_eligibility() {
         }
     }
 }
+
+#[test]
+fn ux_help_names_the_next_authorized_action() {
+    for (args, hint) in [
+        (
+            &["phase", "status"][..],
+            "[.visibility, .reason, .stages.build.ready]",
+        ),
+        (&["phase", "append"][..], "tix accept ID"),
+        (&["add"][..], "tix accept ID"),
+        (&["graph", "suggest"][..], "tix revise"),
+        (&["review", "resume"][..], "reassignment"),
+        (&["agent", "list"][..], "tix-agentd"),
+    ] {
+        let help = Options::try_parse_from(
+            ["tix"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(["--help"]),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(help.contains(hint), "{args:?}: {help}");
+    }
+}

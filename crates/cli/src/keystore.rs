@@ -71,11 +71,11 @@ pub(crate) fn load_in(name: &str, keychain: Option<&Path>) -> Result<Zeroizing<S
     find(name, keychain)?.ok_or_else(|| {
         if name == DEFAULT_PROFILE {
             input_error(
-                "default signing key not found. Run tixology key generate or tixology key import, or omit --profile and set TIXOLOGY_SECRET_KEY or TIXOLOGY_ACCESS_TOKEN",
+                "default signing key not found. For an enrolled checkout, inspect tix credentials workspace and restore the original signer. For a new identity, use tix --profile NAME signup",
             )
         } else {
             input_error(format!(
-                "signing profile {name} not found. Run tixology --profile {name} key generate or tixology --profile {name} key import"
+                "signing profile {name} not found. For an enrolled checkout, inspect tix credentials workspace and restore the original signer matching its public key or contact the enrollment operator. For a new identity, use tix --profile {name} signup"
             ))
         }
     })

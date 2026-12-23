@@ -482,6 +482,30 @@ fn operator_hint(
             }
         }
         StatusCode::CONFLICT
+            if response.is_some_and(|body| body["error"] == "lease is no longer current") =>
+        {
+            Some(
+                "Run tix context and compare .environment.principal with .claimant from tix status ID. Check the current lease generation and expiry, then retry from the originating enrolled checkout with its current lease.",
+            )
+        }
+        StatusCode::CONFLICT
+            if route == "/proposals"
+                && body().is_some_and(|body| body["kind"] == "dependency_edit") =>
+        {
+            Some(
+                "Check the ticket status and refresh the graph preview. Graph suggest requires an eligible unclaimed ordinary task. For an authorized lease-aware ticket revision, see tix revise --help.",
+            )
+        }
+        StatusCode::CONFLICT
+            if request.method == Method::PATCH
+                && route.starts_with("/nodes/")
+                && body().is_some_and(|body| body["revision"].is_u64()) =>
+        {
+            Some(
+                "Reread the ticket revision and status. For a claimed ticket, use the originating enrolled checkout and the current lease under its signer.",
+            )
+        }
+        StatusCode::CONFLICT
             if phase_plan
                 && response.is_some_and(|body| {
                     body["error"] == "phase plan destination is unavailable"
@@ -1003,5 +1027,33 @@ fn dispatch_route_diagnostic_requires_exact_missing_route_and_read() {
     assert!(
         !diagnostic(Method::GET, "/workflow/dispatch/other", "route not found")
             .contains("workflow-role-preview")
+    );
+}
+
+#[test]
+fn conflict_hints_respect_the_command_and_lease_failure() {
+    let graph = Request::post("/proposals", serde_json::json!({"kind":"dependency_edit"}));
+    let revise = Request::new(
+        Method::PATCH,
+        "/nodes/demo",
+        Some(br#"{"revision":1,"title":"new"}"#.to_vec()),
+    );
+    let other = Request::post("/proposals", serde_json::json!({"kind":"finding"}));
+    assert!(
+        operator_hint(&graph, StatusCode::CONFLICT, None)
+            .unwrap()
+            .contains("Graph suggest")
+    );
+    assert!(
+        operator_hint(&revise, StatusCode::CONFLICT, None)
+            .unwrap()
+            .contains("Reread the ticket revision")
+    );
+    assert!(operator_hint(&other, StatusCode::CONFLICT, None).is_none());
+    let stale = serde_json::json!({"error":"lease is no longer current"});
+    assert!(
+        operator_hint(&revise, StatusCode::CONFLICT, Some(&stale))
+            .unwrap()
+            .contains(".claimant")
     );
 }

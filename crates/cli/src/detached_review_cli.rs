@@ -24,7 +24,8 @@ pub(crate) enum Command {
     ///
     /// Inspect the hold with tix review inspect ID. The designated next_owner
     /// submits the hold's handoff_operation_id and a new operation ID. This
-    /// requeues the ticket for a new claim.
+    /// requeues the ticket for a new claim. If next_owner no longer has read and
+    /// write access to the ticket, use a signer with reassignment authority.
     Resume(ResumeArgs),
     /// Independently authorize retirement with a completed ticket or exact Git replacement
     RetireAuthorize {

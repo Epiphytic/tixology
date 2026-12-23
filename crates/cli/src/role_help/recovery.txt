@@ -18,9 +18,14 @@ Read recovery evidence
 Check the lease or read back a write
   tix session check
   tix status demo-17
+  tix context
+  tix credentials workspace
   tix learn receipt replay-observation 3 --json
 
-  Check the inherited signing session and its bound lease before resuming.
+  Compare the context principal with the ticket claimant, then check the
+  lease generation and expiry. Resume from the originating enrolled
+  checkout. Recover the original signer matching the workspace public key
+  if its profile is missing. A new identity requires a new enrollment.
   Use the authorized identity for state and receipt reads. Exit status 3
   means the command could not determine the outcome of a write. Compare
   the receipt with the attempted operation before you retry. If the

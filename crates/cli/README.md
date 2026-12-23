@@ -198,8 +198,12 @@ authority on the subtree.
 
 ```sh
 tix phase register delivery --path /task/delivery/
-tix phase status delivery
+tix phase status delivery --json | jq '{visibility, reason, ready: .stages.build.ready}'
 ```
+
+The `.stages` object contains `build`, `review`, and `integration` when visible.
+If visibility is incomplete, read `.reason` and `.next_action`. A null readiness
+value leaves readiness unknown.
 
 If registration stops before you get the result, check the phase status
 before another request.
@@ -222,6 +226,12 @@ uncertain, use the same signer to inspect the receipt before any retry.
 
 ## Diagnose compatibility
 
+Check `tix --version` and the command’s `--help` before scripting a new command.
+For example, v1.49.2 predates `tix whoami`. Use `tix pubkey` and
+`tix credentials workspace` on that release. To test an unreleased command,
+build from its checkout with `cargo build --locked --manifest-path
+crates/cli/Cargo.toml --bin tix` and invoke the resulting binary by path.
+
 Run `tix doctor` to check the running CLI, selected agent-turn version,
 local hook files, inherited signing session, and service protocols.
 Use `--offline` to skip service requests and `--json` for automation.
@@ -238,6 +248,27 @@ again before you prepare a replacement.
 
 Use `tix add "Finding title"` in a bound turn or supply `--parent ID`.
 The aliases `tix finding` and `tix report` accept the same arguments.
+A creation receipt records capture. An authorized acceptor runs `tix accept ID`
+before claim. The same acceptance step applies to `tix phase append`. If
+capture returns a proposal, an authorized writer first runs
+`tix approve PROPOSAL_ID`. For dependencies on an ordinary unclaimed task,
+preview with `tix graph check --proposed FILE --json` and submit with
+`tix graph suggest`. A 409 on graph suggest can indicate that the task is
+claimed or otherwise ineligible. For authorized title or document changes
+to a claimed ticket, read its current revision and use `tix revise --help`
+with the originating signer and lease.
+
+For a phase task, a signer authorized to write the dependency edge can
+record it after append and verify it before acceptance.
+
+```sh
+printf '%s' '{"from_id":"TASK","to_id":"PREREQ","kind":"depends_on"}' | tix request POST /edges --json -
+tix graph dependencies --task TASK --depth 1 --include-completed
+tix accept TASK
+```
+
+Use the pinned workflow acceptance command when the task requires one.
+
 Use `--dry-run` to check whether the service can create a tix or submit a
 follow-up proposal. [Finding capture reference](../../docs/workflow/add-finding.md).
 
@@ -427,7 +458,23 @@ Do not delete a replacement
 identity or a retained worker's key by hand.
 
 `tix credentials workspace` reports the origin, project, profile and public
-key of the explicit checkout binding. Use `tix pubkey` to check that the
+key of the explicit checkout binding. Run `tix context` for the effective
+origin, project and signer. Select a profile explicitly with
+`tix --profile NAME COMMAND`. Administrator access is a property of the
+selected signer. Use the ordinary command for the operation.
+
+When an enrolled profile is missing, recover the original signer matching
+the enrollment public key or contact the enrollment operator. A fresh
+profile requires a new enrollment. On a stale lease, compare
+`tix context`’s `.environment.principal` with `.claimant` from `tix status ID`,
+check the current lease generation and expiry, and return to the originating
+enrolled checkout.
+
+To inspect a local daemon, run `tix agent list --root /absolute/private/root`
+with `tix-agentd` adjacent to the CLI binary. Managed pools have separate
+status and enrollment.
+
+Use `tix pubkey` to check that the
 local signer is available. The
 [agent-turn plugin](../../integrations/agent-turn/README.md#configure-a-worktree)
 exposes the same setup through a skill and uses the bound identity to

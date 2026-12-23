@@ -44,6 +44,9 @@ pub(crate) struct Create {
 }
 
 #[derive(Args)]
+#[command(
+    after_long_help = "When authorized to write a dependency edge, use tix request POST /edges --json - and verify with tix graph dependencies --task TASK --depth 1 --include-completed before acceptance. For a pinned task use tix workflow accept --help."
+)]
 pub(crate) struct Append {
     /// ID of the existing readable phase
     phase: String,
@@ -209,7 +212,15 @@ fn append_with(exchange: &Exchange<'_>, phase: String, draft: NewTask) -> Output
     validate_id(&draft.id).map_err(input_error)?;
     let response = exchange.json(Request::new(Method::GET, format!("/phases/{phase}"), None))?;
     let path = phase_child_path(&response, &phase, &draft.id)?;
-    exchange.send(draft.request(path)?)
+    let id = draft.id.clone();
+    exchange.send(draft.request(path)?)?;
+    if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Next, use the authorized acceptor profile to run tix accept {id} before claim."
+        );
+    }
+    Ok(())
 }
 
 fn phase_child_path(response: &Value, phase: &str, child: &str) -> Output<String> {

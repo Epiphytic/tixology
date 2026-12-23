@@ -68,7 +68,7 @@ pub(super) fn run(client: &Client<'_>, args: Args) -> Output<()> {
                 .is_some_and(|supplied| supplied != generation)
         {
             return Err(input_error(
-                "turn binding does not match the ticket and generation",
+                "turn binding does not match the ticket and generation. Check tix status ID and resume from the originating enrolled checkout",
             ));
         }
         (

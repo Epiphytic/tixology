@@ -37,7 +37,9 @@ Release a held detached review
   Check next_owner on the hold. The designated next_owner uses the hold's
   handoff_operation_id and a new operation ID to release it. This requeues
   the ticket for a new claim. Keep the new operation ID to read the receipt
-  as the signer that submitted the resume.
+  as the signer that submitted the resume. If next_owner loses read or write
+  access, use the assigning signer with current ticket write access or a
+  signer with write access on the direct parent.
 
 Record a review decision
   tix workflow review demo-17 ontology \
