@@ -1,4 +1,5 @@
 use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 
 const API: &str = "/v1/passkeys/listener-pairings";
 
@@ -37,116 +38,171 @@ pub(super) fn pair(
         draining: AtomicBool::new(false),
         clients: AtomicUsize::new(0),
     };
+    reap_expired(&local.root)?;
     let secret = Zeroizing::new(random()?);
     let pairing = tixology_identity::public_key(&secret)?;
     let code = Zeroizing::new(random()?[..32].to_owned());
     let compare = hex::encode(sha2::Sha256::digest(code.as_bytes()));
     let post = |verb: &str, mut body: Value| {
         body["pairing"] = json!(pairing);
-        signed_post(&origin, &secret, &format!("{API}/{verb}"), &body)
+        let url = format!("{API}/{verb}");
+        let mut result = signed_post(&origin, &secret, &url, &body);
+        for _ in 0..2 {
+            if result.is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(250));
+            result = signed_post(&origin, &secret, &url, &body);
+        }
+        result
     };
-    post("register", json!({"compare_digest":compare}))?;
-    let link = format!(
-        "{origin}/v1/deployment/request#listener={pairing}&code={}",
-        code.as_str()
-    );
-    println!("{link}");
-    std::io::stdout().flush()?;
-    if !print_url {
+    let until = now()? + 600;
+    let offer = json!({"pairing":pairing,"compare_digest":compare,"expires_at":until});
+    let offer_proof = tixology_identity::sign(
+        &secret,
+        &format!("{origin}{API}/ticket"),
+        "POST",
+        &serde_json::to_vec(&offer)?,
+        now()?,
+        &random()?,
+    )?;
+    let ticket = URL_SAFE_NO_PAD.encode(serde_json::to_vec(
+        &json!({"offer":offer,"proof":offer_proof}),
+    )?);
+    let link = format!("{origin}/v1/deployment/request#listener={pairing}&ticket={ticket}");
+    if print_url {
+        println!("{link}&code={}", code.as_str());
+        std::io::stdout().flush()?;
+    } else {
+        eprintln!("Listener comparison code: {}", code.as_str());
         #[cfg(target_os = "macos")]
         let opener = "open";
         #[cfg(target_os = "linux")]
         let opener = "xdg-open";
-        let _ = Command::new(opener).arg(&link).status();
-    }
-    let until = now()? + 600;
-    let mut worker = None;
-    while now()? < until {
-        let poll = post("poll", json!({}))?;
-        match poll["state"].as_str() {
-            Some("stopped") => break,
-            Some("pending") if worker.is_none() => {
-                let intent = &poll["intent"];
-                let allowed = match intent["mode"].as_str() {
-                    Some("read-only") => true,
-                    Some("read-write") => allow_write,
-                    Some("admin") => allow_admin,
-                    _ => false,
-                };
-                if !allowed {
-                    post("reject", json!({}))?;
-                    break;
-                }
-                let secret = Zeroizing::new(random()?);
-                let key = tixology_identity::public_key(&secret)?;
-                let expires = poll["expires_at"]
-                    .as_i64()
-                    .ok_or_else(|| why("invalid pairing expiry"))?;
-                let manifest = json!({
-                    "origin":origin,"human":poll["human"],"device":poll["device"],"worker":key,
-                    "agent":intent["agent"],"mode":intent["mode"],"projects":intent["projects"],
-                    "nonce":random()?, "expires_at":expires,
-                });
-                let location = private_dir(&local.root.join("keys").join(&key), true)?;
-                write_private(&location.join("key"), secret.as_bytes())?;
-                write_private(
-                    &location.join("manifest.json"),
-                    &serde_json::to_vec(&manifest)?,
-                )?;
-                post("offer", json!({"manifest":manifest}))?;
-                worker = Some(key);
-            }
-            Some("review") if poll["canonical_manifest"].is_string() => {
-                let key = worker
-                    .as_deref()
-                    .ok_or_else(|| why("listener has no prepared worker"))?;
-                let (expected, secret) = prepared(&local.root, key)?;
-                let raw = field(&poll, "canonical_manifest")?;
-                if serde_json::from_str::<Value>(raw)? != expected {
-                    return Err(why("review changed the prepared manifest"));
-                }
-                let url = format!("{origin}/v1/passkeys/agent-sessions/proof");
-                let worker_proof = tixology_identity::sign(
-                    &secret,
-                    &url,
-                    "POST",
-                    raw.as_bytes(),
-                    now()?,
-                    &random()?,
-                )?;
-                post("proof", json!({"worker_proof":worker_proof}))?;
-            }
-            Some("ready") if poll["session"].is_string() => {
-                let key = worker
-                    .as_deref()
-                    .ok_or_else(|| why("listener has no prepared worker"))?;
-                let next = post("pickup", json!({}))?;
-                if let Some(job) = next["job"].as_object() {
-                    let job = Value::Object(job.clone());
-                    let request = field(&job, "request")?;
-                    let message = ConversationMessage {
-                        conversation: field(&job, "conversation")?.into(),
-                        message: field(&job, "message")?.into(),
-                    };
-                    let result = run(
-                        &local,
-                        key,
-                        field(&job, "session")?,
-                        field(&job, "project")?,
-                        request,
-                        RunInput::Conversation(&message),
-                    );
-                    let state = if result.is_ok_and(|receipt| receipt["outcome"] == "succeeded") {
-                        "done"
-                    } else {
-                        "held"
-                    };
-                    post("complete", json!({"request":request,"state":state}))?;
-                }
-            }
-            _ => {}
+        if !Command::new(opener)
+            .arg(&link)
+            .status()
+            .is_ok_and(|status| status.success())
+        {
+            eprintln!("Open {link} and compare the listener code.");
         }
-        thread::sleep(Duration::from_millis(500));
     }
-    Ok(())
+    let mut worker = None;
+    let run_pairing = (|| -> crate::Result<()> {
+        let claim_expiry = now()? + 60;
+        let mut following = false;
+        let mut cleanup_at = Instant::now() + Duration::from_secs(5);
+        while now()? < until {
+            if Instant::now() >= cleanup_at {
+                let _ = reap_expired(&local.root);
+                cleanup_at = Instant::now() + Duration::from_secs(5);
+            }
+            let poll = post("poll", json!({}))?;
+            let state = poll["state"].as_str();
+            if state == Some("waiting") && (following || now()? >= claim_expiry) {
+                break;
+            }
+            following |= state != Some("waiting");
+            match state {
+                Some("stopped") => break,
+                Some("pending") if worker.is_none() => {
+                    let intent = &poll["intent"];
+                    let allowed = match intent["mode"].as_str() {
+                        Some("read-only") => true,
+                        Some("read-write") => allow_write,
+                        Some("admin") => allow_admin,
+                        _ => false,
+                    };
+                    if !allowed {
+                        post("reject", json!({}))?;
+                        break;
+                    }
+                    let secret = Zeroizing::new(random()?);
+                    let key = tixology_identity::public_key(&secret)?;
+                    let expires = poll["expires_at"]
+                        .as_i64()
+                        .ok_or_else(|| why("invalid pairing expiry"))?;
+                    let manifest = json!({
+                        "origin":origin,"human":poll["human"],"device":poll["device"],"worker":key,
+                        "agent":intent["agent"],"mode":intent["mode"],"projects":intent["projects"],
+                        "nonce":random()?, "expires_at":expires,
+                    });
+                    let location = private_dir(&local.root.join("keys").join(&key), true)?;
+                    write_private(
+                        &location.join("manifest.json"),
+                        &serde_json::to_vec(&manifest)?,
+                    )?;
+                    write_private(&location.join("key"), secret.as_bytes())?;
+                    worker = Some(key);
+                    post("offer", json!({"manifest":manifest}))?;
+                }
+                Some("review") if poll["canonical_manifest"].is_string() => {
+                    let key = worker
+                        .as_deref()
+                        .ok_or_else(|| why("listener has no prepared worker"))?;
+                    let (expected, secret) = prepared(&local.root, key)?;
+                    let raw = field(&poll, "canonical_manifest")?;
+                    if serde_json::from_str::<Value>(raw)? != expected {
+                        return Err(why("review changed the prepared manifest"));
+                    }
+                    let url = format!("{origin}/v1/passkeys/agent-sessions/proof");
+                    let worker_proof = tixology_identity::sign(
+                        &secret,
+                        &url,
+                        "POST",
+                        raw.as_bytes(),
+                        now()?,
+                        &random()?,
+                    )?;
+                    post("proof", json!({"worker_proof":worker_proof}))?;
+                }
+                Some("ready") if poll["session"].is_string() => {
+                    let key = worker
+                        .as_deref()
+                        .ok_or_else(|| why("listener has no prepared worker"))?;
+                    let next = post("pickup", json!({}))?;
+                    if let Some(job) = next["job"].as_object() {
+                        let job = Value::Object(job.clone());
+                        let request = field(&job, "request")?;
+                        let message = ConversationMessage {
+                            conversation: field(&job, "conversation")?.into(),
+                            message: field(&job, "message")?.into(),
+                        };
+                        let result = run(
+                            &local,
+                            key,
+                            field(&job, "session")?,
+                            field(&job, "project")?,
+                            request,
+                            RunInput::Conversation(&message),
+                        );
+                        let state = if result.is_ok_and(|receipt| receipt["outcome"] == "succeeded")
+                        {
+                            "done"
+                        } else {
+                            "held"
+                        };
+                        post("complete", json!({"request":request,"state":state}))?;
+                    }
+                }
+                _ => {}
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        Ok(())
+    })();
+    let remote_stopped = post("reject", json!({})).is_ok_and(|reply| reply["state"] == "stopped");
+    if remote_stopped || now()? >= until {
+        if let Some(worker) = worker {
+            let (_, secret) = prepared(&local.root, &worker)?;
+            let runs = local.root.join("runs").join(&worker);
+            if !runs.exists() || retire_requests(&runs, &origin, &secret, true)? {
+                if runs.exists() {
+                    fs::remove_dir_all(runs)?;
+                }
+                fs::remove_dir_all(key_dir(&local.root, &worker)?)?;
+            }
+        }
+    }
+    run_pairing
 }

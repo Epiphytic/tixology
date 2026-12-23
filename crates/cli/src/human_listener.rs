@@ -836,7 +836,7 @@ fn run(
     let origin = manifest["origin"]
         .as_str()
         .ok_or_else(|| why("invalid local worker"))?;
-    let writable = manifest["mode"] == "read-write";
+    let writable = matches!(manifest["mode"].as_str(), Some("read-write" | "admin"));
     if manifest["projects"].get(project).is_none() {
         return Err(why("project outside the prepared manifest"));
     }

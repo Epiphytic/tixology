@@ -34,7 +34,7 @@ pub(crate) fn control(
     }
     let local = matches!(
         verb,
-        "register" | "poll" | "offer" | "proof" | "pickup" | "complete" | "reject"
+        "poll" | "offer" | "proof" | "pickup" | "complete" | "reject"
     );
     let (request, human, generation) = if local {
         let header = req
@@ -57,67 +57,109 @@ pub(crate) fn control(
         return Err(Failure::forbidden());
     }
     let reply = |body| Ok(PasskeyResponse { body, cookie: None });
-    if verb == "register" {
-        let compare = text(&input, "compare_digest")?;
-        if compare.len() != 64 || !compare.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(Failure::bad_request("invalid comparison digest"));
+    let login = req.session.as_deref().map(digest);
+    if verb == "claim" {
+        let code = text(&input, "code")?;
+        let bytes = passkey_verify::from_base64url(text(&input, "ticket")?)
+            .map_err(|_| Failure::forbidden())?;
+        let ticket: Value = serde_json::from_slice(&bytes).map_err(|_| Failure::forbidden())?;
+        let offer = &ticket["offer"];
+        let canonical = serde_json::to_vec(offer).map_err(|_| Failure::internal())?;
+        let signed = proof(
+            req,
+            text(&ticket, "proof")?,
+            "/listener-pairings/ticket",
+            &canonical,
+        )?;
+        if signed.principal != pairing
+            || offer["pairing"] != pairing
+            || code.len() != 32
+            || offer["compare_digest"] != digest(code)
+            || revoked(db, pairing)?
+            || !query(
+                db,
+                "SELECT 1 FROM deployment_grants WHERE issuer=?1 OR recipient=?1
+                UNION SELECT 1 FROM deployment_devices WHERE owner=?1 OR device=?1 LIMIT 1",
+                &[json!(pairing)],
+            )?
+            .is_empty()
+        {
+            return Err(crate::forest::not_found());
         }
+        let (_, login_expiry) = live_login(
+            db,
+            login.as_deref().ok_or_else(Failure::forbidden)?,
+            &req.origin,
+            req.now,
+        )?;
+        let deadline = offer["expires_at"]
+            .as_i64()
+            .ok_or_else(Failure::forbidden)?;
+        if deadline <= req.now || deadline > req.now + PAIRING_SECONDS {
+            return Err(Failure::forbidden());
+        }
+        let expires = deadline.min(login_expiry);
         operation.consume_event()?;
         query(
             db,
-            "DELETE FROM deployment_listener_pairings WHERE expires_at<=?1",
+            "DELETE FROM deployment_listener_pairings WHERE id IN (
+           SELECT id FROM deployment_listener_pairings WHERE expires_at<=?1 LIMIT 32)",
             &[json!(req.now)],
         )?;
-        if query(
+        let claimed = query(
             db,
-            "INSERT INTO deployment_listener_pairings(id,origin,compare_digest,expires_at)
-            SELECT ?1,?2,?3,?4 WHERE (SELECT count(*) FROM deployment_listener_pairings)<1024
+            "INSERT INTO deployment_listener_pairings
+            (id,origin,expires_at,login,human,device,generation)
+            SELECT ?1,?2,?3,?4,?5,?6,?7
+            WHERE (SELECT count(*) FROM deployment_listener_pairings WHERE expires_at>?8)<1024
+            AND (SELECT count(*) FROM deployment_listener_pairings
+                WHERE human=?5 AND expires_at>?8 AND stopped=0)<4
             ON CONFLICT DO NOTHING RETURNING id",
             &[
                 json!(pairing),
                 json!(req.origin),
-                json!(compare),
-                json!(req.now + PAIRING_SECONDS),
-            ],
-        )?
-        .is_empty()
-        {
-            return Err(Failure::new(409, "listener pairing unavailable"));
-        }
-        return reply(json!({"state":"waiting"}));
-    }
-    let row = query(
-        db,
-        "SELECT * FROM deployment_listener_pairings WHERE id=?1 AND origin=?2 AND expires_at>?3",
-        &[json!(pairing), json!(req.origin), json!(req.now)],
-    )?
-    .pop()
-    .ok_or_else(crate::forest::not_found)?;
-    let login = req.session.as_deref().map(digest);
-    if verb == "claim" && row["login"].is_null() && row["stopped"] == 0 {
-        let code = text(&input, "code")?;
-        if code.len() != 32 || row["compare_digest"] != digest(code) {
-            return Err(crate::forest::not_found());
-        }
-        operation.consume_event()?;
-        query(
-            db,
-            "UPDATE deployment_listener_pairings SET login=?2,human=?3,device=?4,generation=?5,
-            compare_digest='' WHERE id=?1 AND login IS NULL",
-            &[
-                json!(pairing),
+                json!(expires),
                 json!(login),
                 json!(human),
                 json!(request.principal),
                 json!(generation),
+                json!(req.now),
             ],
         )?;
-        return reply(json!({"state":"paired","placement":"local","expires_at":row["expires_at"]}));
+        if claimed.is_empty() {
+            let existing = query(db,"SELECT stopped,expires_at FROM deployment_listener_pairings
+                WHERE id=?1 AND origin=?2 AND login=?3 AND device=?4 AND generation=?5 AND expires_at>?6",
+                &[json!(pairing),json!(req.origin),json!(login),json!(request.principal),json!(generation),json!(req.now)])?
+                .pop().ok_or_else(|| Failure::new(409,"listener pairing unavailable"))?;
+            return reply(
+                json!({"state":if existing["stopped"] == 0 {"paired"} else {"stopped"},
+                "placement":"local","expires_at":existing["expires_at"]}),
+            );
+        }
+        let ticket_request = domain_request(req, signed);
+        Operation::new(db, &ticket_request, "", 0).consume_event()?;
+        return reply(json!({"state":"paired","placement":"local","expires_at":expires}));
+    }
+    let selected = query(
+        db,
+        "SELECT * FROM deployment_listener_pairings WHERE id=?1 AND origin=?2",
+        &[json!(pairing), json!(req.origin)],
+    )?
+    .pop();
+    let Some(row) = selected else {
+        return if verb == "poll" {
+            reply(json!({"state":"waiting"}))
+        } else {
+            Err(crate::forest::not_found())
+        };
+    };
+    if row["expires_at"]
+        .as_i64()
+        .is_none_or(|expires| expires <= req.now)
+    {
+        return Err(Failure::new(410, "listener pairing expired"));
     }
     if local {
-        if row["login"].is_null() && verb == "poll" {
-            return reply(json!({"state":"waiting"}));
-        }
         let (account, _) = live_login(db, text(&row, "login")?, &req.origin, req.now)?;
         if row["human"] != account || row["generation"] != generation {
             return Err(Failure::forbidden());
@@ -134,7 +176,7 @@ pub(crate) fn control(
         return reply(json!({"state":"stopped"}));
     }
     match verb {
-        "claim" | "poll" | "status" => (),
+        "poll" | "status" => (),
         "stop" | "reject" => {
             operation.consume_event()?;
             query(
@@ -183,25 +225,52 @@ pub(crate) fn control(
             return reply(json!({"state":"pending","placement":"local"}));
         }
         "options" => {
-            let project = input["project"].as_str();
             let mut actor = request.clone();
             actor.principal = human.clone();
+            let mut projects = vec![input["project"].as_str().map(str::to_owned)];
+            if projects[0].is_none() {
+                projects.extend(
+                    query(
+                        db,
+                        &format!(
+                            "{LIVE_DEPLOYMENT}
+                    SELECT project FROM live WHERE project IS NOT NULL AND recipient IN (?4,?5)
+                    UNION SELECT project FROM deployment_human_homes WHERE owner=?4
+                    ORDER BY project LIMIT 64"
+                        ),
+                        &[
+                            json!(generation),
+                            Value::Null,
+                            json!(req.now),
+                            json!(human),
+                            json!(request.principal),
+                        ],
+                    )?
+                    .into_iter()
+                    .map(|row| row["project"].as_str().map(str::to_owned)),
+                );
+            }
             let mut agents = Vec::new();
             for agent in query(
                 db,
                 "SELECT id,name FROM deployment_agents WHERE generation=?1 ORDER BY id",
                 &[json!(generation)],
             )? {
-                match super::require_agent_conversation(
-                    db,
-                    &actor,
-                    cold,
-                    text(&agent, "id")?,
-                    project,
-                ) {
-                    Ok(()) => agents.push(agent),
-                    Err(failure) if matches!(failure.status, 403 | 404) => {}
-                    Err(failure) => return Err(failure),
+                for project in &projects {
+                    match super::require_agent_conversation(
+                        db,
+                        &actor,
+                        cold,
+                        text(&agent, "id")?,
+                        project.as_deref(),
+                    ) {
+                        Ok(()) => {
+                            agents.push(agent);
+                            break;
+                        }
+                        Err(failure) if matches!(failure.status, 403 | 404) => {}
+                        Err(failure) => return Err(failure),
+                    }
                 }
             }
             return reply(json!({"agents":agents}));
@@ -226,17 +295,18 @@ pub(crate) fn control(
             let manifest = parsed(&row, "manifest")?;
             let scopes: Vec<String> = serde_json::from_value(manifest["projects"][project].clone())
                 .map_err(|_| Failure::forbidden())?;
-            super::iam_conversations::require_queued_message(
+            super::iam_conversations::require_run_message(
                 db,
-                conversation,
-                message,
+                cold,
                 &req.origin,
+                generation,
                 &human,
                 text(&manifest, "agent")?,
-                Some(project),
+                project,
                 &scopes,
-                generation,
-                req.now,
+                conversation,
+                message,
+                &request,
             )?;
             operation.consume_event()?;
             if let Some(job) = query(
@@ -270,10 +340,26 @@ pub(crate) fn control(
             return reply(job);
         }
         "pickup" => {
-            operation.consume_event()?;
+            if let Some(job) = query(
+                db,
+                "SELECT request,session,project,conversation,message
+                FROM deployment_listener_jobs WHERE pairing=?1 AND state='picked'",
+                &[json!(pairing)],
+            )?
+            .pop()
+            {
+                return reply(json!({"job":job}));
+            }
             let job = query(db,"UPDATE deployment_listener_jobs SET state='picked'
-              WHERE pairing=?1 AND state='queued' RETURNING request,session,project,conversation,message",
-              &[json!(pairing)])?.pop();
+              WHERE pairing=?1 AND state='queued' AND EXISTS (
+                SELECT 1 FROM deployment_agent_sessions s WHERE s.id=deployment_listener_jobs.session
+                  AND s.expires_at>?2 AND NOT EXISTS (
+                    SELECT 1 FROM deployment_agent_session_cancellations c WHERE c.session=s.id))
+              RETURNING request,session,project,conversation,message",
+              &[json!(pairing),json!(req.now)])?.pop();
+            if job.is_some() {
+                operation.consume_event()?;
+            }
             return reply(json!({"job":job}));
         }
         "complete" => {
@@ -290,9 +376,15 @@ pub(crate) fn control(
             )?;
             return reply(json!({"state":state}));
         }
-        "offer" if row["manifest"].is_null() && row["intent"].is_string() => {
+        "offer" if row["intent"].is_string() => {
             let manifest = &input["manifest"];
             let intent = parsed(&row, "intent")?;
+            if row["manifest"].is_string() {
+                if parsed(&row, "manifest")? == *manifest {
+                    return reply(json!({"state":"review"}));
+                }
+                return Err(Failure::forbidden());
+            }
             let expires = manifest["expires_at"]
                 .as_i64()
                 .ok_or_else(Failure::forbidden)?;
@@ -350,7 +442,10 @@ pub(crate) fn control(
             )?;
             return reply(json!({"state":"review"}));
         }
-        "proof" if row["review"].is_string() && row["worker_proof"].is_null() => {
+        "proof" if row["review"].is_string() => {
+            if row["worker_proof"].is_string() {
+                return reply(json!({"state":"ready"}));
+            }
             let review = query(
                 db,
                 "SELECT manifest FROM deployment_agent_session_reviews

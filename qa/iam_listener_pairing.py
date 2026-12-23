@@ -1,0 +1,113 @@
+"""Exercise the real outbound listener through signed SQLite and workerd hosts."""
+import argparse
+from functools import partial
+import json
+from pathlib import Path
+import selectors
+import subprocess
+from tempfile import TemporaryDirectory
+from time import monotonic, sleep
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import sync_playwright
+
+from iam_agent_sessions import SESSION, exercise
+from iam_passkeys import local_origin
+from run import native, suite_worker, worker
+from signing import build_signer
+
+PAIR = "/v1/passkeys/listener-pairings"
+CONVERSATION = "/v1/passkeys/conversations"
+
+
+def pair_fixture(send, _session, origin, _signer, _open, cli, profile):
+    with TemporaryDirectory() as temp:
+        root = Path(temp).resolve()
+        engine = root / "adapter"
+        engine.write_text("""#!/bin/sh
+IFS= read -r prompt || test -n "$prompt" || exit 1
+test "$prompt" = "paired prompt" || exit 2
+printf '%s\\n' '{"text":"paired response"}'
+""")
+        engine.chmod(0o700)
+        command = [str(cli.resolve()), "--origin", origin, "human-listener", "--root", str(root / "listener")]
+        subprocess.run([*command, "init", "--engine", str(engine)], check=True, timeout=10)
+        with subprocess.Popen([*command, "pair", "--print-url"], text=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as process:
+            try:
+                with selectors.DefaultSelector() as reader:
+                    reader.register(process.stdout, selectors.EVENT_READ)
+                    assert reader.select(timeout=8)
+                    link = urlsplit(process.stdout.readline().strip())
+                assert link.path == "/v1/deployment/request"
+                fragment = parse_qs(link.fragment)
+                pairing, code, ticket = (fragment[k][0] for k in ("listener","code","ticket"))
+
+                def call(verb, fields=None, status=200, actor=2):
+                    return send("POST", PAIR + "/" + verb, {"pairing":pairing, **(fields or {})},
+                                actor=actor, status=status)
+
+                def until(predicate):
+                    deadline = monotonic() + 12
+                    while monotonic() < deadline:
+                        outcome = predicate()
+                        if outcome:
+                            return outcome
+                        sleep(0.12)
+                    assert False, "pairing did not reach expected state"
+
+                call("claim", {"code":"0" * 32,"ticket":ticket}, status=404)
+                assert call("claim", {"code":code,"ticket":ticket})["state"] == "paired"
+                assert call("claim", {"code":code,"ticket":ticket})["state"] == "paired"
+                call("status", actor=3, status=403)
+                assert call("options", {"project":"work"})["agents"] == [{"id":"assistant","name":"Assistant"}]
+                intent = {"agent":"assistant","mode":"read-only","projects":{"work":["/task/allowed/"]}}
+                call("intent", {**intent,"placement":"cloud"}, status=403)
+                assert call("intent", intent)["state"] == "pending"
+                def expected(state):
+                    candidate = call("status")
+                    return candidate if candidate["state"] == state else None
+                offer = until(lambda: expected("review"))
+                review = send("POST", SESSION + "/review", offer["manifest"])
+                assert call("confirm", {"review":review["review"]})["state"] == "review"
+                ready = until(lambda: expected("ready"))
+                opened = send("POST", SESSION + "/open", {"review":review["review"],"worker_proof":ready["worker_proof"]})
+                session = opened["session"]
+                assert call("status")["session"] == session
+                send("POST", CONVERSATION + "/open",
+                     {"id":"paired","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3600})
+                send("POST", CONVERSATION + "/paired/messages", {"id":"first","text":"paired prompt"})
+                job = {"session":session,"project":"work","conversation":"paired","message":"first"}
+                first = call("enqueue", job)
+                assert call("enqueue", job)["request"] == first["request"]
+                until(lambda: (call("status")["job"] or {}).get("state") == "done")
+                assert "paired response" in json.dumps(send("POST", CONVERSATION + "/paired/events", {"after":0}))
+                if profile:
+                    start = monotonic()
+                    for _ in range(30):
+                        call("status")
+                    print(f"30 signed pairing status polls: {monotonic() - start:.3f}s", flush=True)
+                assert call("stop")["state"] == "stopped"
+                assert process.wait(timeout=8) == 0, process.stderr.read()
+                assert not list((root / "listener" / "keys").iterdir())
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", choices=["sqlite","workerd"], required=True)
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--cli", type=Path, required=True)
+    parser.add_argument("--profile", action="store_true")
+    args = parser.parse_args()
+    host = partial(native, executable=args.native) if args.host == "sqlite" else (
+        partial(worker, config=args.worker_config) if args.worker_config else suite_worker())
+    signer = build_signer()
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
+        with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
+            exercise(browser, origin, listener, signer, run_fixture=partial(pair_fixture, cli=args.cli, profile=args.profile))
+    print(f"{args.host}: outbound signed listener pairing passed")
