@@ -911,10 +911,25 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/crates/domain/src/iam_requests.rs>,
         <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/qa/iam_browser.py> .
 
+tx:history tx:includes tx:humanHomeProjectChange .
+
+tx:humanHomeProjectChange a tx:Change ;
+    rdfs:label "feat(iam): open private human home projects" ;
+    tx:workItem "HAC-01" ;
+    tx:affects tx:privateHumanWorkspace, tx:humanHomeProject, tx:deploymentAuthority, tx:repositoryOntologies ;
+    rdfs:comment "Persist the project ID by owner so the same account can return after restart or from an approved device. Check the original device grant to prevent an independent grant from restoring revoked home access. Keep optional mount references on the device and recheck them at the issuing origin. Record the merges of PRs 702 and 703." ;
+    tx:verification "The signed fixture checks 16 opens with eight concurrent callers, owner isolation, device approval and revocation across restart, flat self references and a revoked remote subtree mount. The browser fixture checks passkey eligibility, signed opening and bootstrap, clearing on account change and recovery of the original project." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/crates/domain/src/iam_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/qa/iam_home.py>,
+        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/docs/human-home.md> .
+
 tx:history tx:includes tx:crossClientAccessQualificationChange .
 
 tx:crossClientAccessQualificationChange a tx:PullRequest ;
-    tx:number 702 ; tx:state "open" ;
+    tx:number 702 ; tx:state "merged" ;
+    tx:mergeCommit commit:2db6572cdd199144eacc57f3f8c95d4bf27f0cde ;
+    tx:mergedAt "2026-12-23T02:53:07Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/702> ;
     rdfs:label "fix(iam): verify scoped access across browser and CLI clients" ;
     tx:workItem "IAM-11" ;

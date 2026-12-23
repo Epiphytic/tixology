@@ -228,6 +228,22 @@ tx:registryManifestEvidence a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_checkpoint.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .
 
+tx:privateHumanWorkspace rdfs:seeAlso tx:humanHomeProject .
+
+tx:humanHomeProject a tx:Capability ;
+    rdfs:label "Open a durable private project for a human account" ;
+    tx:partOf tx:privateHumanWorkspace ;
+    rdfs:seeAlso tx:ownerSigningDevices, <https://github.com/Epiphytic/tixology/blob/main/docs/human-home.md> ;
+    rdfs:comment "Require live deployment enrollment and ownership verified by passkey registration or the cold authority. Concurrent signed opens and later reopens return one opaque project ID per owner. Sign bootstrap separately. An approved device needs both its original live enrollment grant and the owner's live enrollment. Return 404 on unauthorized project access even to outside deployment administrators. Clear the displayed home on account change. The CLI returns the owner, signer, origin, project, scope and optional local mounts. Verify the exact read grant at each target origin before attaching or returning a mount. Omit inaccessible mounts and never follow remote manifests." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/deployment.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_home.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py> .
+
 tx:privateHumanWorkspace a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
         tx:privateHouseholdOffers ;
