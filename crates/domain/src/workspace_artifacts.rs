@@ -30,6 +30,14 @@ pub(super) struct Metadata {
     media: Option<String>,
     #[serde(skip_serializing)]
     media_options: Option<String>,
+    #[serde(skip_serializing)]
+    transcript_job: Option<String>,
+    #[serde(skip_serializing)]
+    transcript_generation: Option<i64>,
+    #[serde(skip_serializing)]
+    transcript_source: Option<String>,
+    #[serde(skip_serializing)]
+    transcript_source_digest: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +55,7 @@ struct UploadInput {
     provenance: String,
     retention_policy: String,
     media_options: Option<crate::workspace_media::Options>,
+    transcription: Option<crate::workspace_transcription::Proof>,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +79,7 @@ pub struct Read {
 pub struct Write {
     project: String,
     metadata: Metadata,
+    proof: Option<crate::workspace_transcription::Proof>,
     pub bytes: Vec<u8>,
 }
 
@@ -212,10 +222,10 @@ fn public_url(input: &str) -> Result<String, Failure> {
 pub(super) fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
     operation
         .query(
-            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,object_key,key_version,media,media_options
+            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,object_key,key_version,media,media_options,transcript_job,transcript_generation,transcript_source,transcript_source_digest
              FROM workspace_artifacts WHERE id=?1
              UNION ALL
-             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,NULL,NULL,media,media_options
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,NULL,NULL,media,media_options,NULL,NULL,NULL,NULL
              FROM workspace_uploads WHERE id=?1 AND state='published'",
             &[json!(id)],
         )?
@@ -238,6 +248,10 @@ pub(super) fn metadata_reply(metadata: &Metadata) -> Reply {
         && let Some(source_id) = options.source_id
     {
         body["source"] = json!({"id":source_id,"sha256":options.source_sha256});
+    }
+    if let Some(source) = &metadata.transcript_source {
+        body["transcript_of"] =
+            json!({"source_id":source,"sha256":metadata.transcript_source_digest});
     }
     body["iri"] = json!(metadata.iri());
     body["kind"] = json!(if metadata.url.is_some() {
@@ -266,7 +280,10 @@ fn insert(
     metadata: &Metadata,
     pointer: Option<&ObjectReference>,
 ) -> Result<Reply, Failure> {
-    if crate::workspace_uploads::claimed(operation.db, &metadata.id)? {
+    if crate::workspace_uploads::claimed(operation.db, &metadata.id)?
+        || metadata.transcript_job.is_none()
+            && crate::workspace_transcription::reserved(operation, &metadata.id)?
+    {
         return Err(mismatch());
     }
     if let Some(current) = lookup(operation, &metadata.id)? {
@@ -277,14 +294,15 @@ fn insert(
     }
     operation.query(
         "INSERT INTO workspace_artifacts
-         (id, owner, origin, created_at, provenance, url, media_type, size, sha256, retention_policy, object_key, key_version, media, media_options)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+         (id, owner, origin, created_at, provenance, url, media_type, size, sha256, retention_policy, object_key, key_version, media, media_options, transcript_job, transcript_generation, transcript_source, transcript_source_digest)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
          ON CONFLICT(id) DO NOTHING",
         &[
             json!(metadata.id), json!(metadata.owner), json!(metadata.origin), json!(metadata.created_at),
             json!(metadata.provenance), json!(metadata.url), json!(metadata.media_type),
             json!(metadata.size), json!(metadata.sha256), json!(metadata.retention_policy),
             json!(pointer.map(|p| &p.key)), json!(pointer.map(|p| p.key_version)), json!(metadata.media), json!(metadata.media_options),
+            json!(metadata.transcript_job),json!(metadata.transcript_generation),json!(metadata.transcript_source),json!(metadata.transcript_source_digest),
         ],
     )?;
     let current = lookup(operation, &metadata.id)?.ok_or_else(Failure::internal)?;
@@ -366,27 +384,33 @@ pub fn prepare(
             return Err(Failure::bad_request("invalid artifact cursor"));
         }
         let mut rows = operation.query(
-            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,media,media_options
+            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,media,media_options,transcript_job,transcript_generation,transcript_source,transcript_source_digest
              FROM workspace_artifacts WHERE id>?1
              UNION ALL
-             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,media,media_options
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,media,media_options,NULL,NULL,NULL,NULL
              FROM workspace_uploads WHERE id>?1 AND state='published'
              ORDER BY id LIMIT 101",
             &[json!(id)],
         )?;
         let more = rows.len() > 100;
         rows.truncate(100);
+        let next = more
+            .then(|| {
+                rows.last()
+                    .and_then(|row| row["id"].as_str())
+                    .map(str::to_owned)
+            })
+            .flatten();
         let mut items = Vec::new();
         for row in rows {
             let metadata: Metadata =
                 serde_json::from_value(row).map_err(|_| Failure::internal())?;
-            items.push(metadata_reply(&metadata).body);
+            match authorize_transcript(&operation, &metadata) {
+                Ok(()) => items.push(metadata_reply(&metadata).body),
+                Err(error) if error.status == 404 => {}
+                Err(error) => return Err(error),
+            }
         }
-        let next = if more {
-            items.last().map(|row| &row["id"])
-        } else {
-            None
-        };
         return Ok(Prepared::Reply(Reply {
             status: 200,
             body: json!({"artifacts":items,"after":next}),
@@ -400,6 +424,7 @@ pub fn prepare(
         return register(&operation, id, project_url);
     }
     let stored = lookup(&operation, id)?.ok_or_else(missing)?;
+    authorize_transcript(&operation, &stored.metadata)?;
     match action {
         Route::Link => Ok(Prepared::Reply(Reply {
             status: 200,
@@ -472,8 +497,15 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
         retention_policy: None,
         media: None,
         media_options: None,
+        transcript_job: None,
+        transcript_generation: None,
+        transcript_source: None,
+        transcript_source_digest: None,
     };
     if body.get("url").is_some() {
+        if crate::workspace_transcription::reserved(operation, id)? {
+            return Err(mismatch());
+        }
         let input: ExternalInput = serde_json::from_value(body).map_err(|_| invalid())?;
         if !bounded(&input.provenance, 512) {
             return Err(invalid());
@@ -493,21 +525,42 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
     if bytes.len() > MAX_PAYLOAD {
         return Err(Failure::new(413, "artifact payload too large"));
     }
-    let mut inspection = crate::workspace_media::inspect(&input.media_type, &bytes)?;
-    let options = input.media_options.unwrap_or_default();
-    options.validate()?;
-    options.permit(&inspection)?;
-    if !options.capture_time {
-        inspection.capture_time = None;
-    }
+    metadata.provenance = input.provenance;
+    metadata.media_type = Some(input.media_type.clone());
+    metadata.retention_policy = Some(input.retention_policy);
+    let (bytes, options, inspection) = if let Some(proof) = &input.transcription {
+        if input.media_options.is_some() || input.media_type != "application/json" {
+            return Err(invalid());
+        }
+        let publication =
+            crate::workspace_transcription::prepare_publication(operation, id, proof, &bytes)?;
+        metadata.transcript_job = Some(publication.job);
+        metadata.transcript_generation = Some(publication.generation);
+        metadata.transcript_source = Some(publication.source_id);
+        metadata.transcript_source_digest = Some(publication.source_digest);
+        metadata.provenance = "local-transcription".into();
+        metadata.retention_policy = Some(publication.retention);
+        let inspection =
+            serde_json::from_str(&publication.media).map_err(|_| Failure::internal())?;
+        (publication.bytes, publication.options, inspection)
+    } else {
+        if crate::workspace_transcription::reserved(operation, id)? {
+            return Err(mismatch());
+        }
+        let mut inspection = crate::workspace_media::inspect(&input.media_type, &bytes)?;
+        let options = input.media_options.unwrap_or_default();
+        options.validate()?;
+        options.permit(&inspection)?;
+        if !options.capture_time {
+            inspection.capture_time = None;
+        }
+        (bytes, options, inspection)
+    };
     metadata.media = Some(serde_json::to_string(&inspection).map_err(|_| Failure::internal())?);
     metadata.media_options =
         Some(serde_json::to_string(&options).map_err(|_| Failure::internal())?);
     metadata.size = Some(bytes.len());
     metadata.sha256 = Some(hex::encode(Sha256::digest(&bytes)));
-    metadata.provenance = input.provenance;
-    metadata.media_type = Some(input.media_type);
-    metadata.retention_policy = Some(input.retention_policy);
     validate_derivative(operation, &metadata, &options, &inspection)?;
     if options.source_id.is_some() {
         preview_capacity(operation, &metadata.id, bytes.len())?;
@@ -521,6 +574,7 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
     Ok(Prepared::Write(Write {
         project: operation.project.into(),
         metadata,
+        proof: input.transcription,
         bytes,
     }))
 }
@@ -546,6 +600,13 @@ impl Write {
     ) -> Result<Reply, Failure> {
         let operation = operation(db, req, &self.project, now_micros, expiry)?;
         authorize(&operation, WRITE)?;
+        if let Some(proof) = &self.proof {
+            crate::workspace_transcription::publication_current(
+                &operation,
+                &self.metadata.id,
+                proof,
+            )?;
+        }
         let options = media_options(&self.metadata)?;
         let inspection = inspection(&self.metadata)?.ok_or_else(Failure::internal)?;
         validate_derivative(&operation, &self.metadata, &options, &inspection)?;
@@ -641,6 +702,68 @@ fn validate_derivative(
         return Err(invalid());
     }
     Ok(())
+}
+
+fn authorize_transcript(operation: &Operation<'_>, metadata: &Metadata) -> Result<(), Failure> {
+    if let Some(job) = &metadata.transcript_job {
+        crate::workspace_transcription::authorize_read(operation, job, &metadata.id)?;
+    }
+    Ok(())
+}
+
+pub(super) struct TranscriptionSource {
+    pub owner: String,
+    pub sha256: String,
+    pub size: u64,
+    pub duration_ms: u64,
+    pub format: String,
+    pub retention: String,
+    pub options: crate::workspace_media::Options,
+    pub sensitive: bool,
+}
+
+fn transcription_source_metadata(stored: &Stored) -> Result<TranscriptionSource, Failure> {
+    let metadata = &stored.metadata;
+    let media = inspection(metadata)?.ok_or_else(missing)?;
+    if metadata.transcript_job.is_some()
+        || !matches!(media.format.as_str(), "audio/wav" | "video/mp4")
+    {
+        return Err(Failure::bad_request(
+            "transcription requires inspected WAV or MP4",
+        ));
+    }
+    Ok(TranscriptionSource {
+        owner: metadata.owner.clone(),
+        sha256: metadata.sha256.clone().ok_or_else(missing)?,
+        size: metadata.size.ok_or_else(missing)? as u64,
+        duration_ms: media
+            .duration_ms
+            .filter(|duration| *duration > 0)
+            .ok_or_else(missing)?,
+        format: media.format,
+        retention: metadata.retention_policy.clone().ok_or_else(missing)?,
+        options: media_options(metadata)?,
+        sensitive: media.sensitive,
+    })
+}
+
+pub(super) fn transcription_source(
+    operation: &Operation<'_>,
+    id: &str,
+) -> Result<TranscriptionSource, Failure> {
+    authorize(operation, READ)?;
+    transcription_source_metadata(&lookup(operation, id)?.ok_or_else(missing)?)
+}
+
+pub(super) fn transcription_source_access(
+    operation: &Operation<'_>,
+    id: &str,
+) -> Result<TranscriptionSource, Failure> {
+    authorize(operation, READ)?;
+    let stored = lookup(operation, id)?.ok_or_else(missing)?;
+    let source = transcription_source_metadata(&stored)?;
+    check_media_read(operation, &stored)?;
+    Ok(source)
 }
 
 pub(super) fn classified(stored: &Stored) -> bool {
