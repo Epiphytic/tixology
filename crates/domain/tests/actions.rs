@@ -925,6 +925,29 @@ fn signed_status_identifies_dependencies_without_replacing_open() {
     assert_eq!(status["dependency_blocked"], true);
     assert_ne!(status["status"], "blocked");
     assert!(!status.to_string().contains("Prerequisite"));
+    // Model the view after the retained review's replacement has completed.
+    host.conn
+        .execute_batch(
+            "DROP VIEW task_retained_review_satisfied;
+             CREATE VIEW task_retained_review_satisfied AS SELECT 'dep' AS task_id;",
+        )
+        .unwrap();
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["dependency_blocked"],
+        false
+    );
+    host.conn
+        .execute_batch(
+            "INSERT INTO workflow_packages(digest,workflow_id,version,turtle)
+             VALUES ('dependency-fixture','urn:fixture:workflow','1','');
+             INSERT INTO task_workflow_pins(task_id,digest,state)
+             VALUES ('consumer','dependency-fixture','fixture');",
+        )
+        .unwrap();
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["dependency_blocked"],
+        true
+    );
 }
 
 #[test]

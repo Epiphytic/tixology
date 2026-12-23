@@ -752,8 +752,11 @@ impl Operation<'_> {
                              WHEN w.ordinary_status = 'claimed' AND w.expires_at <= ?2 THEN 'open'
                              ELSE w.ordinary_status END AS status,
                         (n.task_open = 1 AND NOT (",
+                    "CASE WHEN EXISTS (SELECT 1 FROM task_workflow_pins pin WHERE pin.task_id = n.id) THEN ",
+                    graph_task_dependency_gate!(strict),
+                    " ELSE ",
                     graph_task_dependency_gate!(),
-                    " AND ",
+                    " END AND ",
                     phase_dependency_gate!(),
                     ")) AS dependency_blocked
                     FROM task_watch_state w JOIN nodes n ON n.id = w.id WHERE w.id = ?1"
