@@ -647,6 +647,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pairing_keys_cannot_receive_delegations_with_direct_converse_grants() {
+        let db = crate::authority::rdf_validation_tests::Sqlite(
+            rusqlite::Connection::open_in_memory().unwrap(),
+        );
+        db.0.execute_batch(crate::DEPLOYMENT_MIGRATION).unwrap();
+        let key = |actor| tixology_identity::public_key(&format!("{actor:064x}")).unwrap();
+        let cold = key(1);
+        let human = key(2);
+        let pairing = key(3);
+        let worker = key(4);
+        configure(&db, &cold, 100).unwrap();
+        db.0.execute(
+            "INSERT INTO deployment_agents VALUES (1,'agent','Agent',?1)",
+            [&cold],
+        )
+        .unwrap();
+        for recipient in [&pairing, &worker] {
+            db.0.execute(
+                "INSERT INTO deployment_agent_grants
+                 (generation,agent,id,principal,actions,issuer,issued_at)
+                 VALUES (1,'agent',?1,?1,2,?2,100)",
+                [recipient, &cold],
+            )
+            .unwrap();
+        }
+        let req = Request {
+            method: "POST".into(),
+            route: String::new(),
+            body: vec![],
+            principal: human.clone(),
+            event_id: String::new(),
+            valid_until: 160,
+            now: 100,
+            operator: cold.clone(),
+        };
+        let op = Operation::new(&db, &req, "", 0);
+        for recipient in [&pairing, &worker] {
+            recipient_allowed(&op, &cold, &human, recipient, "agent").unwrap();
+        }
+        db.0.execute(
+            "INSERT INTO deployment_listener_pairings
+             (id,origin,expires_at,login,human,device,generation,worker)
+             VALUES (?1,'https://example.invalid',160,'login',?3,?3,1,?2)",
+            [&pairing, &worker, &human],
+        )
+        .unwrap();
+        for recipient in [&pairing, &worker] {
+            assert_eq!(
+                recipient_allowed(&op, &cold, &human, recipient, "agent")
+                    .unwrap_err()
+                    .status,
+                404
+            );
+        }
+    }
+
+    #[test]
     fn storage_failure_remains_distinct_from_denial() {
         assert_eq!(conceal(Failure::internal()).status, 500);
         assert_eq!(conceal(Failure::forbidden()).status, 404);
