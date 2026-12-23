@@ -390,6 +390,7 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
             preview = send("GET", f"/artifact-retention/{artifact}")
             assert preview["eligible_at"] is None and "unverified_inventory" in preview["blockers"]
             assert "source_hold" not in preview["blockers"]
+            print("HAC17: evidence source holds", flush=True)
             raw("GET", read_path, actor=3, status=404)
         send("DELETE", grant)
         raw("GET", read_path, actor=3, status=404)

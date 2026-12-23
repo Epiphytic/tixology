@@ -33,7 +33,7 @@ def suspend_response(page, endpoint, body):
     }""", {"endpoint": endpoint, "body": body})
 
 
-def exercise_signed_chat(browser, origin, cli, fixture_root, profile):
+def exercise_signed_chat(browser, origin, cli, fixture_root, profile, qualification=False):
     signer = build_signer()
     with browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True) as context:
         page = context.new_page()
@@ -41,6 +41,13 @@ def exercise_signed_chat(browser, origin, cli, fixture_root, profile):
         human = principal(signer, origin, 2)
         owner = principal(signer, origin, 3)
         deployment = "/v1/deployment"
+        leaked = []
+        def check_wire(request):
+            material = request.url + (request.post_data or "") + str(request.headers)
+            if f"{2:064x}" in material or f"{4:064x}" in material:
+                leaked.append(request.method)
+        if qualification:
+            page.on("request", check_wire)
 
         def post(path, data=None, actor=2, code=200):
             return fetch(context, signer, origin, "POST", path, data, actor=actor, status=code)
@@ -153,6 +160,35 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     expect(composer).to_have_value("Fixture prompt")
                 page.get_by_role("button", name="Send message").click()
                 expect(page.get_by_role("log")).to_contain_text("Signed adapter response", timeout=20000)
+                if scope == "personal" and qualification:
+                    other = principal(signer, origin, 4)
+                    post(deployment + "/agents/assistant/grants", {
+                        "id":"concurrent-human","principal":other,"actions":["converse"],
+                    }, 3, 201)
+                    post(deployment + "/roles", {
+                        "id":"concurrent-viewer","parent_id":"directory","recipient":other,
+                        "role":"viewer","project":"work",
+                    }, 3, 201)
+                    first = page.evaluate("JSON.parse(sessionStorage.getItem('tix-agent-chat')).thread")
+                    assert first
+                    with browser.new_context() as second:
+                        visitor = second.new_page()
+                        visitor.on("request", check_wire)
+                        register_passkey(visitor, second, signer, origin, other, actor=4)
+                        assert visitor.goto(origin + "/v1/deployment/request").ok
+                        visitor.locator("#account").fill(other)
+                        visitor.get_by_role("button",name="Sign in with a passkey").click()
+                        expect(visitor.locator("#session")).to_contain_text(other)
+                        base = "/v1/passkeys/conversations"
+                        opened = fetch(second, signer, origin, "POST", base + "/open", {
+                            "id":first,"agent":"assistant","retention_seconds":3600,
+                        }, actor=4)
+                        assert opened["id"] == first
+                        events = fetch(second, signer, origin, "POST", f"{base}/{first}/events", {"after":0}, actor=4)
+                        assert not events["events"]
+                        expect(page.get_by_role("log")).to_contain_text("Signed adapter response")
+                    assert not leaked, "private fixture key left the browser signer"
+                    print("HAC17: concurrent humans and signer wire isolation", flush=True)
                 if scope == "simulated-warm":
                     assert warm_owner.read_bytes() == known_warm
                 if profile:
@@ -246,7 +282,10 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--qualification", action="store_true")
     args = parser.parse_args()
+    if args.qualification and (args.cli is None):
+        parser.error("qualification requires --cli")
     host = partial(native, executable=args.native) if args.host == "sqlite" else (
         partial(worker, config=args.worker_config) if args.worker_config else suite_worker())
     with TemporaryDirectory() as state, local_origin(host, Path(state)) as origin:
@@ -262,4 +301,7 @@ if __name__ == "__main__":
             expect(page.get_by_role("button", name="Sign in with a passkey")).to_be_visible()
             if args.cli:
                 with TemporaryDirectory() as fixture:
-                    exercise_signed_chat(browser, origin, args.cli, Path(fixture).resolve(), args.profile)
+                    exercise_signed_chat(browser, origin, args.cli, Path(fixture).resolve(), args.profile, args.qualification)
+
+    if args.qualification:
+        print("HAC17: paired chat", flush=True)

@@ -16,6 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from iam_browser import fetch, install_browser_signer, principal, register_passkey
 from iam_chat_browser import suspend_response
+from iam_browser_recording import SYNTHETIC_DEVICES
 from iam_passkeys import local_origin
 from run import native, worker
 from signing import build_signer
@@ -132,10 +133,12 @@ def archive_destinations(page, origin, dropped, profile):
         print(f"{len(source)} bytes, two destinations and one lost reply reconciled in {elapsed:.3f}s", flush=True)
 
 
-def conversation_attachments(browser, origin, cli, state, broker=None):
+def conversation_attachments(browser, origin, cli, state, broker=None, qualification=False):
     signer = build_signer()
     with browser.new_context() as context:
         page = context.new_page()
+        if qualification:
+            page.add_init_script("(" + SYNTHETIC_DEVICES + ")()")
         page.set_default_timeout(15000)
         human = principal(signer, origin, 2)
 
@@ -214,6 +217,29 @@ esac
                     artifact = panel.get_by_role("status").inner_text().removesuffix(".").rsplit(" ", 1)[1]
                     source = panel.get_by_label("Source project")
                     home = source.input_value()
+                    if qualification:
+                        panel.get_by_label("Source type").select_option("recording")
+                        panel.get_by_role("button",name="Start recording").click()
+                        expect(panel.locator("[data-record-status]")).to_contain_text("Recording microphone")
+                        page.wait_for_timeout(1200)
+                        panel.get_by_role("button",name="Stop recording").click()
+                        expect(panel.locator("video")).to_be_visible()
+                        panel.get_by_label("Keep the original",exact=False).check()
+                        panel.get_by_role("button",name="Attach object").click()
+                        progress = panel.locator("[data-progress]")
+                        expect(progress).to_contain_text("Attached archive object",timeout=25000)
+                        clip = progress.inner_text().removesuffix(".").rsplit(" ",1)[1]
+                        assert clip != artifact
+                        expect(panel.get_by_role("list",name="Attachment previews")).to_contain_text(clip)
+                        metadata = request("GET",f"/projects/{home}/artifacts/{clip}")
+                        assert metadata["media"]["format"] == "video/mp4" and 0 < metadata["size"] <= 8*1024*1024
+                        request("GET",f"/projects/{home}/artifacts/{clip}/chunks/0",actor=3,status=404)
+                        page.wait_for_function("window.captureTracks.every(track => track.readyState === 'ended')")
+                        panel.get_by_label("Source type").select_option("file")
+                        clip_row = panel.get_by_role("listitem").filter(has_text=clip)
+                        clip_row.get_by_role("button",name="Remove attachment").click()
+                        expect(clip_row).to_have_count(0)
+                        print("HAC17: paired recording",flush=True)
                     access = panel.get_by_role("group", name="CLI attachment access")
                     expect(access).to_be_visible()
                     expect(panel.get_by_label("Share this attachment with the CLI recipient")).to_have_count(0)
@@ -384,7 +410,10 @@ if __name__ == "__main__":
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--broker", type=Path)
     parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--qualification", action="store_true")
     args = parser.parse_args()
+    if args.qualification and (args.cli is None or args.broker is None):
+        parser.error("qualification requires --cli and --broker")
     with TemporaryDirectory() as state, TemporaryDirectory() as archive:
         config = nullcontext(args.worker_config) if args.host == "sqlite" or args.worker_config else workerd_config()
         with config as settings:
@@ -409,4 +438,7 @@ if __name__ == "__main__":
                     archive_destinations(page, origin, dropped, args.profile)
                     if args.cli:
                         with TemporaryDirectory() as fixture:
-                            conversation_attachments(browser, origin, args.cli, Path(fixture).resolve(), args.broker)
+                            conversation_attachments(browser, origin, args.cli, Path(fixture).resolve(), args.broker, args.qualification)
+
+    if args.qualification:
+        print("HAC17: broker chat exchange", flush=True)

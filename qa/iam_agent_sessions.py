@@ -229,6 +229,7 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                     assert (abandoned / "provider-released").exists()
                     with closing(sqlite3.connect(instances)) as db:
                         assert db.execute("SELECT count(*) FROM warm_loans").fetchone()[0] == 0
+            print("HAC17: interrupted conversation restart and rollback", flush=True)
         finally:
             if (data / "control.sock").exists():
                 command("drain")
@@ -375,6 +376,7 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                         sleep(.05)
                     send("POST", expiring_thread + "/attachments/list", {}, status=410)
                     assert send("GET", artifact_path)["url"] == public_url
+                    print("HAC17: conversation attachment timer", flush=True)
                 send("POST", DEPLOYMENT + "/grants/attachment-viewer-role/revoke", {}, actor=3)
                 if os.environ.get("TIX_ATTACHMENT_DELEGATIONS"):
                     grants = thread + "/attachment-delegations"
@@ -466,6 +468,7 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                         recipient_api("list",{})
                         sleep(max(0, expires - time() + .1))
                         recipient_api("list",{},status=404)
+                    print("HAC17: signed conversation attachment delegation", flush=True)
                 thread = ordinary_thread
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:
