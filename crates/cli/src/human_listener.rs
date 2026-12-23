@@ -353,7 +353,7 @@ impl Args {
                 crate::nostr_public_key(device)?;
                 identifier(agent)?;
                 let mut projects = BTreeMap::<String, Vec<String>>::new();
-                for pair in scopes.chunks_exact(2) {
+                for pair in scopes.as_chunks::<2>().0 {
                     identifier(&pair[0])?;
                     tixology::validate_path(&pair[1])?;
                     projects
