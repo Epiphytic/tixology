@@ -145,3 +145,25 @@ At activation, acquire the source-family lock before rechecking both project
 and chat revisions and reference results. Check those revisions again while the
 lock remains held immediately before committing retirement. Any changed or
 unavailable revision must prevent the commit.
+
+## Verify source retirement across restarts
+
+Migration 0160 adds a temporary family lock and a durable record of the
+archive keys that need cleanup. Only a source can retire a family. While
+locked, access to that object returns 409. Once retired, it returns 404.
+A ticket listing skips the affected attachment and keeps unrelated entries
+visible. Quota remains charged until storage acknowledges every key,
+including keys from earlier write attempts.
+
+Run the signed fixture on disposable storage. It stages the lock and
+retirement directly between restarts to test these states independently
+of the collection endpoint.
+
+```sh
+uv run --script qa/workspace_retirement.py
+uv run --script qa/workspace_retirement.py --workerd
+```
+
+Two concurrent identical 1 MiB uploads returned the same catalog entry on
+each host. For a separate 24-byte chunk, the two restarts and 11 requests
+per state took 1.51 seconds on SQLite and 5.33 seconds on local workerd.
