@@ -2027,14 +2027,17 @@ tx:workspaceStorageFencesChange a tx:PullRequest ;
 
 tx:history tx:includes tx:projectReferenceAttestationsChange .
 
-tx:projectReferenceAttestationsChange a tx:Change ;
-    rdfs:label "Include private destination observations in artifact retention previews" ;
+tx:projectReferenceAttestationsChange a tx:PullRequest ;
+    tx:number 726 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/726> ;
+    rdfs:label "feat(retention): include private project observations in archive previews" ;
     tx:workItem "HAC-16" ;
     tx:follows tx:workspaceRetentionPreviewChange, tx:conversationSourceProtectionChange ;
     tx:affects tx:workspaceRetentionPreview, tx:workspaceArtifacts, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
     rdfs:comment "Use database observation time so old imported timestamps cannot shorten the retention window. Limit remote disclosure to coarse protection flags and day-rounded deadline contributions. A project named conversations may overlap a legacy chat reservation. Leave inventory unverified and deletion disabled. Record the merge of PR 725." ;
     tx:verification "Four focused tests passed. Signed qa/artifact_links.py checks on SQLite and local workerd covered private routing, filtered results, remote closure, reopening and null eligibility. Thirty signed previews took 3.53 seconds on SQLite and 323 ms on local workerd. In the same runs 64 attachments and a rejected overflow took 27.65 and 1.31 seconds respectively." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/crates/domain/src/artifact_links.rs>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/726>,
+        <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/crates/domain/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/crates/domain/src/artifact_reference_attestation.rs>,
         <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/crates/domain/src/workspace_retention.rs>,
         <https://github.com/Epiphytic/tixology/blob/f583cafa1ab76cddb10db66dddb2fb8790dece83/migrations/0158_artifact_reference_attestations.sql>,
