@@ -68,7 +68,9 @@ uv run --script qa/workspace_media.py --workerd
 A signed project preview can consult known destination projects through
 private host dispatch. It combines the latest observed terminal time and
 coarse protection flags across the source family. Responses omit destination
-identities and link records. A scan covers up to 128 family members and 16
+identities and link records. Remote deadline contributions round upward to
+a UTC day boundary. Pending preparations and active links to non-task nodes
+remain protected. A scan covers up to 128 family members and 16
 known destination projects. Unavailable or ambiguous observations leave
 inventory unverified. A legacy chat reservation can share the literal name
 `conversations` with a project, so a project observation never establishes

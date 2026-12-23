@@ -29,3 +29,10 @@ WHEN NEW.task_open IS NOT 0 OR substr(NEW.path,1,6)!='/task/'
 BEGIN
     DELETE FROM artifact_reference_ticket_completion WHERE id=NEW.id;
 END;
+
+CREATE INDEX artifact_reference_preparations_source ON artifact_link_preparations(source_project,artifact);
+CREATE VIEW artifact_reference_pending_preparations AS
+SELECT p.source_project,p.artifact FROM artifact_link_preparations p
+WHERE NOT EXISTS (SELECT 1 FROM artifact_link_tombstones t WHERE t.key=p.key)
+  AND NOT EXISTS (SELECT 1 FROM artifact_link_outbox o
+      WHERE o.key=p.key AND o.source_project=p.source_project AND o.artifact=p.artifact);

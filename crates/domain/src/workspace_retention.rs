@@ -240,6 +240,11 @@ fn preview(
                     AS source_hold,
                 (EXISTS(SELECT 1 FROM artifact_retention_legacy_inventory WHERE artifact IN family)
                  OR EXISTS(SELECT 1 FROM artifact_legacy_holds WHERE artifact IN family)) AS legacy_inventory,
+                EXISTS(SELECT 1 FROM artifact_reference_pending_preparations p
+                    WHERE p.source_project=?1 AND p.artifact IN family) AS pending_reference,
+                EXISTS(SELECT 1 FROM artifact_links l JOIN nodes n ON n.id=l.node
+                    WHERE l.source_project=?1 AND l.artifact IN family AND l.detached=0
+                      AND substr(n.path,1,6)!='/task/') AS non_task_reference,
                 (SELECT last_used_at FROM artifact_retention_usage WHERE artifact=?2) AS last_use_at,
                 (SELECT max({}) FROM build_evidence e WHERE e.id IN family AND e.kind!='ci_log') AS evidence_deadline
          FROM terminal", crate::build_evidence::upload_deadline_sql()),
@@ -275,6 +280,8 @@ fn preview(
         (facts["legacy_inventory"] == 1, "legacy_inventory"),
         (facts["source_hold"] == 1, "source_hold"),
         (facts["unfinished"] == 1, "unfinished_ticket"),
+        (facts["pending_reference"] == 1, "pending_reference"),
+        (facts["non_task_reference"] == 1, "non_task_reference"),
         (overrides.pinned, "pinned"),
     ] {
         if active {

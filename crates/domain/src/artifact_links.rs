@@ -1009,6 +1009,8 @@ where
     let mut unavailable = baseline["limited"] == true;
     let mut unfinished = false;
     let mut active_graph = false;
+    let mut pending_reference = false;
+    let mut non_task_reference = false;
     let policy_days = report["policy"]["finished_days"].as_i64();
     let mut deadline = report["projected_deadline"].as_i64();
     if let (Some(days), Some(current)) = (policy_days, deadline.as_mut()) {
@@ -1032,8 +1034,14 @@ where
                 Ok(attested) => {
                     unfinished |= attested.unfinished_ticket;
                     active_graph |= attested.active_graph;
+                    pending_reference |= attested.pending_reference;
+                    non_task_reference |= attested.non_task_reference;
                     if let Some(finished) = attested.latest_finished_at {
-                        *current = (*current).max(finished.saturating_add(days * 86_400));
+                        *current = (*current).max(
+                            crate::artifact_reference_attestation::public_remote_deadline(
+                                finished, days,
+                            ),
+                        );
                     }
                 }
                 Err(_) => unavailable = true,
@@ -1050,6 +1058,8 @@ where
     for (applies, label) in [
         (unfinished, "unfinished_ticket"),
         (active_graph, "source_hold"),
+        (pending_reference, "pending_reference"),
+        (non_task_reference, "non_task_reference"),
         (unavailable, "unavailable_inventory"),
     ] {
         if applies && !blockers.iter().any(|blocker| *blocker == label) {
@@ -1389,5 +1399,57 @@ mod coordination_tests {
             assert_eq!(acked, turn == 1);
         }
         assert_eq!(attempts, 2);
+    }
+}
+
+#[cfg(test)]
+mod retention_transport_tests {
+    use super::*;
+
+    fn preview_with(limited: bool, change_on_recheck: bool) -> Result<Reply, Failure> {
+        let requested = "/artifact-retention/11111111111111111111111111111111";
+        let mut scans = 0;
+        let mut dispatch = |step: Step| {
+            std::future::ready(if step.project == "missing" {
+                Err(Failure::new(503, "reference inventory unavailable"))
+            } else {
+                scans += 1;
+                Ok(Reply {
+                    status: 200,
+                    body: json!({
+                        "report":{"policy":{"finished_days":7},"blockers":["unverified_inventory"],
+                            "projected_deadline":if change_on_recheck && scans==2 {2} else {1}},
+                        "family":["11111111111111111111111111111111"],
+                        "projects":if limited {vec![]} else {vec!["missing"]},
+                        "limited":limited,
+                    }),
+                })
+            })
+        };
+        let mut future = std::pin::pin!(retention_preview("archive", requested, &mut dispatch));
+        match future
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => panic!("immediate fixture must finish synchronously"),
+        }
+    }
+
+    #[test]
+    fn limited_or_unavailable_remote_inventory_reports_only_a_coarse_blocker() {
+        for limited in [false, true] {
+            let reply = preview_with(limited, false).unwrap();
+            assert_eq!(
+                reply.body["blockers"],
+                json!(["unverified_inventory", "unavailable_inventory"])
+            );
+            assert!(!reply.body.to_string().contains("missing"));
+        }
+    }
+
+    #[test]
+    fn changed_source_snapshot_rejects_remote_results() {
+        assert_eq!(preview_with(false, true).unwrap_err().status, 409);
     }
 }
