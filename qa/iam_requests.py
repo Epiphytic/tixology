@@ -17,7 +17,7 @@ import json
 ORIGIN = "http://iam-fixture.test"
 
 
-def signed(listener, signer, method, target, body=None, *, actor=1, expect=200):
+def signed(listener, signer, method, target, body=None, *, actor=1, expect=200, with_status=False):
     encoded = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
     headers = {"Authorization": authorize(signer, ORIGIN, method, target, encoded, f"{actor:064x}")}
     headers["CF-Connecting-IP"] = f"192.0.2.{actor}"
@@ -32,7 +32,7 @@ def signed(listener, signer, method, target, body=None, *, actor=1, expect=200):
         if target.startswith("/v1/deployment/requests") and response.status < 400:
             assert response.getheader("Cache-Control") == "private, no-store"
         assert response.status in (expect if isinstance(expect, tuple) else (expect,)), (target, response.status, reply)
-        return reply
+        return (response.status, reply) if with_status else reply
 
 COLD = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
 REQUESTER = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
@@ -192,6 +192,237 @@ def check_terminal_projections(origin, signer, decided):
         signed(origin, signer, "POST", route + "/cancel", {}, expect=409)
 
 
+def check_decision_audit(state, signer):
+    for database in Path(state).rglob("*"):
+        if database.suffix not in (".sqlite", ".sqlite3"):
+            continue
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='deployment_iam_decisions'").fetchone():
+                continue
+            audit = db.execute(
+                """SELECT a.operation_id,a.decision,a.actor,a.parent_id,a.recipient,
+                          a.project,a.scope,a.event_id,a.grant_id,a.receipt,
+                          r.link_secret,r.human_code
+                   FROM deployment_iam_decisions a JOIN deployment_iam_requests r USING(request_id)
+                   ORDER BY a.operation_id"""
+            ).fetchall()
+            assert [(row[0], row[1]) for row in audit] == [
+                ("collision", "denied"), ("decision-approval", "approved"),
+                ("deny", "denied"), ("deny-partial-scope", "approved"),
+            ]
+            assert len({row[7] for row in audit}) == 4
+            partial_reviewer = fixture_principal(signer, 4)
+            for operation, result, actor, parent, recipient, project, scope, _, grant, receipt, link, code in audit:
+                expected = ((partial_reviewer, "partial-scope") if operation == "deny-partial-scope"
+                            else (OPERATOR, "fixture-epoch"))
+                assert (actor, parent) == expected
+                assert (recipient, project, scope) == (REQUESTER, "iam-fixture", "/task/example/child/")
+                assert (grant is not None) == (result == "approved")
+                assert link is None and code is None
+                assert "handoff" not in json.loads(receipt)["request"]
+            try:
+                db.execute("DELETE FROM deployment_iam_decisions")
+            except sqlite3.IntegrityError as error:
+                assert "immutable" in str(error)
+            else:
+                raise AssertionError("decision audit accepted deletion")
+            return
+    raise AssertionError("deployment decision ledger not found")
+
+
+def exercise_decisions(listener, signer):
+    path = "/v1/deployment/requests"
+    authority = "/v1/deployment"
+    signed(listener, signer, "POST", authority + "/epochs", {
+        "id": "fixture-epoch", "recipient": OPERATOR,
+    }, actor=3, expect=201)
+
+    def create(operation_id, **options):
+        return signed(listener, signer, "POST", path, {
+            "operation_id": operation_id, "kind": "elevation", "origin": ORIGIN,
+            "project": "iam-fixture", "principal": REQUESTER, "scope": "/task/example/",
+            "permissions": ["read", "claim"], "duration_seconds": 600, "delegable": False,
+            "reason": "Exercise reviewed access", **options,
+        }, actor=2, expect=201)
+
+    def preview(proof, proposal=None, *, actor=1, expect=200):
+        body = {"proof": proof}
+        if proposal is not None:
+            body["proposal"] = proposal
+        return signed(listener, signer, "POST", path + "/preview", body, actor=actor, expect=expect)
+
+    def decision(proof, operation_id, outcome="approved"):
+        review = preview(proof, proposal)
+        return {"proof": proof, "proposal": proposal, "review_digest": review["review_digest"],
+                "decision": outcome, "operation_id": operation_id}
+
+    def decide(command, *, expect=201, with_status=False):
+        return signed(listener, signer, "POST", path + "/decisions", command,
+                      expect=expect, with_status=with_status)
+
+    def status(created):
+        return signed(listener, signer, "GET", f"{path}/{created['request_id']}", actor=2)["state"]
+
+    def handoff(created):
+        return {"kind": "code", "value": created["handoff"]["code"]}
+
+    def effective(created, *, actor=2, expect=200):
+        return signed(listener, signer, "GET", f"{path}/{created['request_id']}/effective",
+                      actor=actor, expect=expect)
+
+    created = create("decision-request")
+    proof = handoff(created)
+    listed = signed(listener, signer, "POST", path + "/pending", {"project": "iam-fixture"})
+    assert listed["requests"] == [{k: v for k, v in created.items() if k != "handoff"}]
+    assert listed["next_after"] is None
+    signed(listener, signer, "POST", path + "/pending", {"project": "iam-fixture"}, actor=2, expect=404)
+    by_id = {"kind": "request_id", "value": created["request_id"]}
+    assert preview(by_id)["request"] == listed["requests"][0]
+    preview(by_id, actor=4, expect=404)
+    preview(proof, actor=2, expect=404)
+    discovery = preview(proof)
+    assert discovery["request"]["request_id"] == created["request_id"]
+    assert discovery["current_access"] == []
+    assert discovery["requested_delta"]["permissions"] == ["read", "claim"]
+    assert [parent["id"] for parent in discovery["eligible_parents"]] == ["fixture-epoch"]
+    proposal = {"parent_id": "fixture-epoch", "scope": "/task/example/child/",
+                "permissions": ["read"], "expires_at": int(time()) + 300, "delegable": False}
+    preview(proof, {**proposal, "scope": "/task/"}, expect=400)
+    preview(proof, {**proposal, "permissions": ["write"]}, expect=400)
+    preview(proof, {**proposal, "delegable": True}, expect=400)
+    preview(proof, {**proposal, "expires_at": int(time()) + 900}, expect=400)
+    wrong_tree = create("request-wrong-tree", scope="/history/example/")
+    preview(handoff(wrong_tree), {
+        **proposal, "scope": "/history/example/", "permissions": ["claim"],
+    }, expect=400)
+    signed(listener, signer, "POST", f"{path}/{wrong_tree['request_id']}/cancel", {}, actor=2)
+    command = decision(proof, "decision-approval")
+    decide({**command, "review_digest": "0" * 64}, expect=409)
+    assert status(created) == "pending"
+    with ThreadPoolExecutor(4) as pool:
+        receipts = list(pool.map(lambda _: decide(command, expect=(200, 201), with_status=True), range(4)))
+    assert sorted(status_code for status_code, _ in receipts) == [200, 200, 200, 201]
+    winner = receipts[0][1]
+    assert all(receipt == winner for _, receipt in receipts)
+    assert winner["request"]["state"] == "approved"
+    assert decide(command, expect=200) == winner
+    replay = {k: v for k, v in command.items() if k not in ("proof", "proposal")}
+    assert decide(replay, expect=200) == winner
+    decide({**command, "decision": "denied"}, expect=409)
+    decide({**command, "proof": by_id}, expect=409)
+    decide({**command, "operation_id": "second-decision"}, expect=409)
+    preview(proof, expect=404)
+    assert status(created) == "approved"
+    assert effective(created)["grant"] == winner["grant"]
+    effective(created, actor=4, expect=404)
+    covered = create("request-covered", scope="/task/example/child/", duration_seconds=60)
+    delta = preview(handoff(covered))["requested_delta"]
+    assert delta["permissions"] == ["claim"]
+    signed(listener, signer, "POST", f"{path}/{covered['request_id']}/cancel", {}, actor=2)
+    grant_id = winner["grant"]["id"]
+    signed(listener, signer, "POST", f"{authority}/grants/{grant_id}/revoke", {}, actor=3)
+    assert effective(created)["grant"] is None
+
+    for parent, branch, actions in [
+        ("partial-scope", "/task/example/child/", ["read", "claim"]),
+        ("partial-permissions", "/task/example/", ["read"]),
+    ]:
+        signed(listener, signer, "POST", authority + "/grants", {
+            "id": parent, "parent_id": "fixture-epoch", "recipient": fixture_principal(signer, 4),
+            "project": "iam-fixture", "branch": branch, "actions": actions, "delegable": True,
+        }, expect=201)
+        pending = create("request-" + parent)
+        partial_proof = handoff(pending)
+        partial_proposal = {**proposal, "parent_id": parent}
+        review = preview(partial_proof, partial_proposal, actor=4)
+        assert review["can_deny"] is False
+        partial_decision = {
+            "proof": partial_proof, "proposal": partial_proposal, "decision": "denied",
+            "operation_id": "deny-" + parent, "review_digest": review["review_digest"],
+        }
+        signed(listener, signer, "POST", path + "/decisions", partial_decision, actor=4, expect=403)
+        assert status(pending) == "pending"
+        preview(partial_proof)
+        if parent == "partial-scope":
+            approved = signed(listener, signer, "POST", path + "/decisions", {
+                **partial_decision, "decision": "approved",
+            }, actor=4, expect=201)
+            assert approved["grant"]["scope"] == partial_proposal["scope"]
+            assert approved["grant"]["permissions"] == ["read"]
+            signed(listener, signer, "POST", f"{authority}/grants/{approved['grant']['id']}/revoke", {}, actor=3)
+        else:
+            signed(listener, signer, "POST", f"{path}/{pending['request_id']}/cancel", {}, actor=2)
+
+    denied = create("request-denied")
+    assert decide(decision({"kind": "request_id", "value": denied["request_id"]}, "deny", "denied"))["grant"] is None
+    assert status(denied) == "denied"
+
+    collision = create("request-collision")
+    collision_id = "iam-" + collision["request_id"]
+    common = {"id": collision_id, "parent_id": "fixture-epoch", "recipient": REQUESTER,
+              "project": "iam-fixture", "branch": "/task/example/child/", "actions": ["read"],
+              "expires_at": proposal["expires_at"], "delegable": False}
+    signed(listener, signer, "POST", authority + "/grants", common, expect=400)
+    signed(listener, signer, "POST", authority + "/roles", {**common, "role": "custom"}, expect=400)
+    signed(listener, signer, "POST", authority + "/roles", {
+        "id": collision_id, "recipient": REQUESTER, "role": "deployment-superuser",
+    }, actor=3, expect=400)
+    signed(listener, signer, "POST", authority + "/epochs", {
+        "id": collision_id, "recipient": REQUESTER,
+    }, actor=3, expect=400)
+    expires = create("request-expires", request_ttl_seconds=3)
+    expired_command = decision(handoff(expires), "expiry")
+    sleep(3.1)
+    decide(expired_command, expect=409)
+    assert status(expires) == "expired"
+
+    stale = create("request-stale")
+    stale_command = decision(handoff(stale), "stale")
+    return collision, proposal, stale, stale_command
+
+
+def seed_reserved_collision(state, collision):
+    for database in Path(state).rglob("*"):
+        if database.suffix not in (".sqlite", ".sqlite3"):
+            continue
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as db, db:
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='deployment_iam_decisions'").fetchone():
+                continue
+            # Simulate a legacy row in the now-reserved namespace. The host is stopped.
+            inserted = db.execute(
+                """INSERT INTO deployment_grants
+                   (generation,id,token,parent_id,issuer,recipient,project,branch,actions,delegable,depth)
+                   SELECT generation,?,lower(hex(randomblob(32))),id,recipient,recipient,
+                          'iam-fixture','/task/example/child/',1,0,depth+1
+                   FROM deployment_grants WHERE id='fixture-epoch'""",
+                ("iam-" + collision["request_id"],),
+            )
+            assert inserted.rowcount == 1
+            return
+    raise AssertionError("deployment decision ledger not found")
+
+
+def check_rollback_and_revocation(listener, signer, collision, proposal, stale, stale_command):
+    path = "/v1/deployment/requests"
+    proof = {"kind": "code", "value": collision["handoff"]["code"]}
+    preview = {"proof": proof, "proposal": proposal}
+    review = signed(listener, signer, "POST", path + "/preview", preview)
+    command = {**preview, "review_digest": review["review_digest"],
+               "decision": "approved", "operation_id": "collision"}
+    signed(listener, signer, "POST", path + "/decisions", command, expect=409)
+    resource = f"{path}/{collision['request_id']}"
+    assert signed(listener, signer, "GET", resource, actor=2)["state"] == "pending"
+    signed(listener, signer, "POST", path + "/preview", preview)
+    assert signed(listener, signer, "GET", resource + "/effective", actor=2)["grant"] is None
+    # A successful denial under the same operation ID proves the failed approval left no audit entry.
+    replacement = signed(listener, signer, "POST", path + "/decisions", {**command, "decision": "denied"}, expect=201)
+    assert replacement["request"]["state"] == "denied"
+    signed(listener, signer, "POST", "/v1/deployment/grants/fixture-epoch/revoke", {}, actor=3)
+    signed(listener, signer, "POST", path + "/decisions", stale_command, expect=409)
+    assert signed(listener, signer, "GET", f"{path}/{stale['request_id']}", actor=2)["state"] == "pending"
+    signed(listener, signer, "POST", path + "/preview", {"proof": stale_command["proof"]}, expect=404)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"])
@@ -201,11 +432,23 @@ if __name__ == "__main__":
         if not args.host or args.host == name:
             with tempfile.TemporaryDirectory() as directory:
                 state = Path(directory)
+                with launch(state, cold_root=COLD, advertised_origin=ORIGIN) as listener:
+                    collision, proposal, stale, stale_command = exercise_decisions(listener, signer)
+                seed_reserved_collision(state, collision)
+                with launch(state, cold_root=COLD, advertised_origin=ORIGIN) as listener:
+                    check_rollback_and_revocation(listener, signer, collision, proposal, stale, stale_command)
+                check_decision_audit(state, signer)
+            with tempfile.TemporaryDirectory() as directory:
+                state = Path(directory)
                 fixed_origin = ORIGIN
                 with launch(state, cold_root=COLD, advertised_origin=fixed_origin) as listener:
                     print(name, flush=True)
                     # The actual transport connects to the ephemeral loopback address
                     # while the fixture signature binds the stable advertised origin.
+                    # Fixed-hour source quota must run within one fixture hour.
+                    remaining = 3600 - time() % 3600
+                    if remaining < 15:
+                        sleep(remaining + 0.1)
                     decided = exercise(listener, signer)
                 seed_terminal_projections(state, decided)
                 with launch(state, cold_root=REQUESTER, advertised_origin=fixed_origin) as listener:
