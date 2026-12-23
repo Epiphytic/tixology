@@ -726,18 +726,20 @@ tx:prReviewEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_driver_fixture.py> .
 
 tx:ciReceiptAdmission rdfs:seeAlso tx:localCiQualification ;
-    rdfs:comment "Use shared upload validation for the Worker and the optional local SQLite archive. Keep archive bytes outside the ticket database." .
+    rdfs:comment "Use shared upload validation for the Worker and the optional local SQLite archive. Keep archive bytes outside the ticket database. Omit unverified legacy receipts from run pages and return 404 for individual lookups." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs> .
 
 tx:localCiQualification a tx:Capability ;
     rdfs:label "Qualify signed CI with local archives and frozen offline builds" ;
     tx:partOf tx:ciReceiptAdmission ;
-    rdfs:comment "For local testing set TIXOLOGY_LOCAL_CI_ARCHIVE_DIR to an absolute private 0700 directory separate from SQLite and use HTTP on localhost or 127.0.0.1. Require loopback bind addresses for HTTP and any X.509 listener. Reject damaged sealed logs before returning bytes. Keep generated keys with the encrypted objects. Access to the entire directory exposes both. Disabling the adapter preserves admitted metadata and blocks new receipts and log retrieval. Verify the approved image, source revision and lock before building the CLI with frozen Cargo in a fresh offline guest." ;
+    rdfs:comment "For local testing set TIXOLOGY_LOCAL_CI_ARCHIVE_DIR to an absolute private 0700 directory separate from SQLite and use HTTP on localhost or 127.0.0.1. Require loopback bind addresses for HTTP and any X.509 listener. Reject damaged sealed logs before returning bytes. Keep generated keys with the encrypted objects. Access to the entire directory exposes both. Disabling the adapter preserves admitted metadata and blocks new receipts and log retrieval. Include agent path dependencies from the pinned revision in the build snapshot. Verify the approved image, source revision and lock before building the CLI with frozen Cargo in a fresh offline guest." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/x509.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/upload.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/storage.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_driver_fixture.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
