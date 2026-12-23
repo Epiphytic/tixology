@@ -1,0 +1,140 @@
+"""Run Chrome virtual passkeys against disposable native and workerd hosts.
+
+PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B qa/iam_passkeys.py
+"""
+import argparse
+from hashlib import sha256
+from base64 import urlsafe_b64decode
+from contextlib import closing, contextmanager
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from time import monotonic
+from urllib.parse import urlsplit
+import json
+
+from playwright.sync_api import sync_playwright
+from run import native, suite_worker
+from signing import OPERATOR, authorize, build_signer
+
+
+@contextmanager
+def local_origin(launch, root):
+    # Keep the advertised origin fixed across startup and all browser requests.
+    class Bridge(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            assert self.headers["Host"] == origin.removeprefix("http://")
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            with closing(HTTPConnection(target.hostname, target.port, timeout=10)) as conn:
+                conn.request(self.command, self.path, body, dict(self.headers))
+                reply = conn.getresponse()
+                data = reply.read()
+                self.send_response(reply.status)
+                for name, value in reply.getheaders():
+                    if name.lower() not in {"connection", "transfer-encoding", "content-length"}:
+                        self.send_header(name, value)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        do_POST = do_GET
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as proxy:
+        origin = f"http://localhost:{proxy.server_port}"
+        with launch(root, cold_root=OPERATOR, advertised_origin=origin) as address:
+            target = urlsplit(address)
+            thread = Thread(target=proxy.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield origin
+            finally:
+                proxy.shutdown()
+                thread.join()
+
+
+def exercise(browser, origin, signer):
+    context = browser.new_context()
+    try:
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        cdp = context.new_cdp_session(page)
+        cdp.send("WebAuthn.enable")
+        cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
+            "protocol": "ctap2", "transport": "internal", "hasResidentKey": True,
+            "hasUserVerification": True, "isUserVerified": True,
+            "automaticPresenceSimulation": True,
+        }})
+        assert page.goto(origin + "/passkeys").ok
+        path = "/v1/passkeys/register/finish"
+        api = context.request
+
+        def register(body, actor=1):
+            signature = authorize(signer, origin, "POST", path, body, f"{actor:064x}")
+            return api.post(origin + path, data=body, headers={
+                "Authorization": signature, "Content-Type": "application/json", "Origin": origin,
+            }, max_redirects=0)
+
+        ids = set()
+        for _ in range(2):
+            page.locator("#account").fill(OPERATOR)
+            page.locator("#register").click()
+            page.locator("#handoff").wait_for(state="visible")
+            body = page.locator("#handoff").input_value().encode()
+            registration = json.loads(body)
+            assert registration["account"] == OPERATOR
+            raw = urlsafe_b64decode(registration["credential"]["rawId"] + "==")
+            assert page.locator("#fingerprint").inner_text() == sha256(raw).hexdigest()
+            assert raw not in ids
+            ids.add(raw)
+            assert api.post(origin + path, data=body,
+                            headers={"Origin": "https://other.invalid"}).status == 403
+            assert 400 <= register(body, actor=2).status < 500
+            assert register(body).ok
+            assert 400 <= register(body).status < 500
+            page.reload()
+
+        session = origin + "/v1/passkeys/session"
+        assert not api.get(session).ok
+        page.locator("#account").fill(OPERATOR)
+        with page.expect_response(origin + "/v1/passkeys/login/finish") as response:
+            page.locator("#login").click()
+        assert response.value.ok
+        replay = api.post(response.value.url, data=response.value.request.post_data_buffer,
+                          headers={"Content-Type": "application/json"})
+        assert replay.status == 403
+        assert api.get(session).json()["account"] == OPERATOR
+        cookie, = [c for c in context.cookies() if c["name"] == "tix_passkey"]
+        assert cookie["httpOnly"] and cookie["sameSite"] == "Strict"
+        # Even an explicit copy of the cookie cannot authorize a project write.
+        denied = api.post(origin + "/projects/passkey-test/bootstrap",
+                          headers={"Cookie": "tix_passkey=" + cookie["value"]},
+                          data={"recipient": OPERATOR}, max_redirects=0)
+        assert denied.status in (401, 403, 404), denied.status
+        with page.expect_response(origin + "/v1/passkeys/logout") as logout:
+            page.locator("#logout").click()
+        assert logout.value.ok
+        assert not api.get(session).ok
+        context.add_cookies([cookie])
+        assert not api.get(session).ok
+    finally:
+        context.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", choices=["sqlite", "workerd"])
+    args = parser.parse_args()
+    signer = build_signer()
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
+        for name, host in [("sqlite", native), ("workerd", suite_worker())]:
+            if args.host and args.host != name:
+                continue
+            with TemporaryDirectory() as tmp, local_origin(host, Path(tmp)) as origin:
+                start = monotonic()
+                exercise(browser, origin, signer)
+                print(name, "two registrations, login and logout", round(monotonic()-start, 3), flush=True)
