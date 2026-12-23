@@ -109,7 +109,14 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_visible(timeout=20000)
                 if scope == "all":
                     page.locator("#chat-target").select_option("second")
-                page.get_by_role("textbox", name="Message", exact=True).fill("Fixture prompt")
+                composer = page.get_by_role("textbox", name="Message", exact=True)
+                composer.fill("Fixture prompt")
+                if scope == "personal":
+                    page.route("**/conversations/*/messages",
+                               lambda route: route.fulfill(status=503), times=1)
+                    page.get_by_role("button", name="Send message").click()
+                    expect(page.get_by_role("alert")).to_contain_text("503")
+                    expect(composer).to_have_value("Fixture prompt")
                 page.get_by_role("button", name="Send message").click()
                 expect(page.get_by_role("log")).to_contain_text("Signed adapter response", timeout=20000)
                 if profile:
@@ -123,6 +130,18 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     page.locator("#account").fill(human)
                     page.get_by_role("button", name="Sign in with a passkey").click()
                     expect(page.locator("#session")).to_contain_text(human)
+                elif scope == "personal":
+                    stalled = []
+                    page.route("**/listener-pairings/enqueue", lambda route: stalled.append(route), times=1)
+                    composer.fill("This queued send is stalled")
+                    with page.expect_request("**/listener-pairings/enqueue"):
+                        page.get_by_role("button", name="Send message").click()
+                    stop.click()
+                    expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+                    assert stalled
+                    stalled[0].fulfill(status=200, json={"state":"queued"})
+                    expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
+                    assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
                 else:
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
@@ -130,6 +149,24 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 if process.poll() is None:
                     process.terminate()
                 process.communicate(timeout=10)
+
+        # Browser response fencing is verified independently of backend admission.
+        page.get_by_role("button", name="Connect browser signer").click()
+        page.evaluate("location.hash = 'listener=' + 'a'.repeat(64) + '&ticket=fixture&code=' + 'b'.repeat(32)")
+        expect(page.get_by_role("textbox", name="Listener code")).to_have_value("b" * 32)
+        delayed_claim = []
+        page.route("**/listener-pairings/claim", lambda route: delayed_claim.append(route), times=1)
+        with page.expect_request("**/listener-pairings/claim"):
+            page.get_by_role("button", name="Confirm matching code").click()
+        page.route("**/passkeys/logout", lambda route: route.fulfill(status=503), times=1)
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("textbox", name="Listener code")).to_be_hidden()
+        assert delayed_claim
+        delayed_claim[0].fulfill(status=200, json={"state":"paired","expires_at":4102444800})
+        expect(page.get_by_role("button", name="Stop chat")).to_be_hidden()
+        assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.locator("#session")).not_to_contain_text(human)
 
 
 if __name__ == "__main__":
