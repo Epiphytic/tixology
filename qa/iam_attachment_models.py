@@ -112,6 +112,36 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
         exercise_listener(cli,send,origin,signer,principal(signer,origin,2),thread,file_id,digest)
 
 
+def exercise_stalled_supervisor(command, directory, engine):
+    engine.write_text("""#!/bin/sh
+printf 'running' > "$HOME/in-flight"
+while :; do :; done
+""")
+    directory.mkdir(mode=0o700)
+    for child in ("workspace","home"):
+        (directory / child).mkdir(mode=0o700)
+    framed = json.dumps({"version":1,"prompt":"\0" * (16*1024),
+         "untrusted_attachments":[{"text":"\0" * 4096} for _ in range(4)]}).encode()
+    assert len(framed) > 128 * 1024
+    with subprocess.Popen([*command,"supervise",str(directory)],stdin=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as process:
+        try:
+            process.stdin.write(len(framed).to_bytes(4,"big"))
+            process.stdin.write(framed)
+            process.stdin.flush()
+            until = monotonic() + 5
+            while not (directory / "home" / "in-flight").exists() and process.poll() is None and monotonic() < until:
+                sleep(0.025)
+            assert (directory / "home" / "in-flight").exists()
+            process.stdin.close()
+            assert process.wait(timeout=8) != 0
+            assert (directory / "supervisor-stopped").is_file()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
 def exercise_listener(cli, send, origin, signer, human, thread, file_id, digest):
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
@@ -199,6 +229,7 @@ while :; do :; done
                 while (data / "control.sock").exists() and monotonic() < until:
                     sleep(0.025)
                 assert not (data / "control.sock").exists()
+        exercise_stalled_supervisor(command,data / "runs" / "bounded-supervisor-fixture",engine)
 
 
 if __name__ == "__main__":
