@@ -586,7 +586,7 @@ tx:ciLogArchive a tx:Capability ;
     rdfs:label "Archive and verify scoped CI logs" ;
     tx:partOf tx:ticketArchiveObjects ;
     rdfs:seeAlso tx:ticketCheckContract ;
-    rdfs:comment "Redact supplied secret literals across input boundaries before storing output, tool and diagnostic streams. Bind the manifest to project, task revision, run, attempt, policy and retention deadline. Require caller authorization and an unexpired effective deadline before retrieval. Build evidence can extend access while retaining the original authenticated scope. Complete verification requires the completion marker and successful validation of every ordered chunk. Receipt admission remains separate." ;
+    rdfs:comment "Reject partial fixed-width index entries and indexes exceeding the chunk limit before reading the requested range. Use the number of complete entries to calculate the next page.\n\nRedact supplied secret literals across input boundaries before storing output, tool and diagnostic streams. Bind the manifest to project, task revision, run, attempt, policy and retention deadline. Require caller authorization and an unexpired effective deadline before retrieval. Build evidence can extend access while retaining the original authenticated scope. Complete verification requires the completion marker and successful validation of every ordered chunk. Receipt admission remains separate." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/r2.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,

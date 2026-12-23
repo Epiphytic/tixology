@@ -4969,7 +4969,13 @@ tx:history tx:includes tx:phaseRelease1500 .
 
 tx:phaseRelease1500 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
-    tx:number 738 ; tx:state "open" ;
+    tx:number 738 ; tx:state "merged" ;
+    tx:mergeCommit commit:60c81508bfcef823f68bed0c7fc6a7cdc103b3b5 ;
+    tx:mergedAt "2026-12-23T19:40:27Z"^^xsd:dateTime ;
+    tx:verification "The Linux ARM64 lint job in Release CLI run 51421462627 failed at the merge commit. The Rust 1.100.1 CI toolchain treated Clippy chunks_exact_to_as_chunks in crates/ticket-archive/src/ci_log.rs at line 781 as an error. The unit job also reported one failure and three errors among 16 schema replay tests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158891550581>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158891550673>,
+        <https://github.com/Epiphytic/tixology/blob/60c81508bfcef823f68bed0c7fc6a7cdc103b3b5/crates/ticket-archive/src/ci_log.rs#L781> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/738> ;
     tx:workItem "release-35a1a556" ;
     tx:follows tx:phaseRelease1492, tx:managedSigningIdentityChange ;
@@ -4979,3 +4985,16 @@ tx:phaseRelease1500 a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51420404011>,
         <https://github.com/Epiphytic/tixology/blob/fb22203cbbd843b551593ec0bc7ccfd59e16bf41/releases/v1.50.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.2...35a1a556d106f0cbc43666591a9d4c343693b398> .
+
+tx:history tx:includes tx:release1500LintAndReplayChange .
+
+tx:release1500LintAndReplayChange a tx:Change ;
+    rdfs:label "Repair Rust 1.100 lint and schema replay for the v1.50.0 candidate" ;
+    tx:follows tx:phaseRelease1500 ;
+    tx:affects tx:release, tx:verification, tx:migrations, tx:ciLogArchive, tx:ciListenerAdmission, tx:modelAccessGrants, tx:humanCodingRuns, tx:scopedAgentConversations, tx:conversationAttachments, tx:workspaceMedia, tx:buildEvidence, tx:repositoryOntologies ;
+    rdfs:comment "Keep strict lint checks. Use fixed-width records for CI log entries, media metadata and listener scopes, preserve checked atomic grant ID increments and reduce the size of large enum variants. Rewind later workspace and artifact objects before replay so migrations can recreate them. Record the merge of PR 738 and the two failed release checks." ;
+    tx:verification "Local passes include 17 archive tests, 27 agent-session tests, 9 CI listener tests, 10 human listener tests and all 16 schema tests from python3 -B -m unittest discover -s qa -p test_workflow_working_role_schema.py." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158891550581>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158891550673>,
+        <https://github.com/Epiphytic/tixology/compare/60c81508bfcef823f68bed0c7fc6a7cdc103b3b5...71ec25cf592e878f551284a0e64d8fc8ba034778>,
+        <https://github.com/Epiphytic/tixology/blob/71ec25cf592e878f551284a0e64d8fc8ba034778/qa/test_workflow_working_role_schema.py> .
