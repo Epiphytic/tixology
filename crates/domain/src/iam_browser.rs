@@ -19,6 +19,10 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             "text/css; charset=utf-8",
             include_str!("../assets/access-request.css"),
         )),
+        "/v1/workspace-attachments.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/workspace-attachments.js"),
+        )),
         "/v1/artifact-links.css" => Some((
             "text/css; charset=utf-8",
             include_str!("../assets/access-request.css"),

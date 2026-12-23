@@ -46,3 +46,8 @@ a { color: #184c91; }
 }
 
 #agent-chat { overflow-wrap: anywhere; }
+
+workspace-attachments { display: block; margin-block: 1rem; overflow-wrap: anywhere; }
+workspace-attachments fieldset { min-width: 0; }
+workspace-attachments button + button { margin-inline-start: .5rem; }
+workspace-attachments pre { white-space: pre-wrap; }
