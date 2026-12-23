@@ -29,6 +29,8 @@ pub(crate) enum Role {
 
 #[derive(clap::Subcommand)]
 pub(crate) enum Action {
+    #[command(flatten)]
+    Project(crate::ci_commands::Action),
     /// Sign a typed CI assignment as its enrolled issuer or listener
     SignAssignment {
         #[arg(long)]
@@ -258,6 +260,7 @@ impl Action {
         }
         let profile = explicit_profile.ok_or_else(rejected)?;
         let enrollment = match self {
+            Self::Project(_) => return Err(rejected()),
             Self::SignAssignment { enrollment, .. } | Self::SignReceipt { enrollment } => {
                 enrollment
             }
@@ -265,6 +268,7 @@ impl Action {
         let config: Enrollment = parse(enrollment_file(enrollment)?)?;
         let input = io::stdin().lock();
         let bytes = match self {
+            Self::Project(_) => return Err(rejected()),
             Self::SignAssignment { role, .. } => {
                 let assignment = parse(input)?;
                 let key = crate::keystore::load(profile)?;
