@@ -154,3 +154,51 @@ verified that partial fencing of a 16-key upload leaves its full reservation
 charged until the last batch completes. Each backend's marker fixture
 attempted a delayed conditional write and verified that the marker could
 not be authenticated as an empty archive.
+
+## Media inspection and location controls
+
+Single-envelope registration and streaming finalization inspect uploaded media
+before publication. Recognized PNG, JPEG, PCM WAV, and MP4 files require a
+matching MIME type or `application/octet-stream`. Inspection verifies container
+structure and reads scalar properties without decoding, inflating, executing,
+or fetching file content. PNG inspection checks chunk CRCs and processes bytes
+across archive chunk boundaries. JPEG, WAV, and MP4 structural inspection
+buffers at most 8 MiB. Images and video dimensions are capped at 8,192 per side
+and 33,554,432 pixels. MP4 nesting is capped at eight levels. PNG, JPEG, WAV,
+and MP4 each limit structural operations to 4,096 chunks, segments, or boxes.
+
+The artifact metadata includes detected format, width, height, aspect ratio,
+orientation from supported JPEG EXIF records where present, and available
+container duration for PCM WAV and MP4. Unknown generic payloads report
+`unverified`. Unrecognized image, audio, and video MIME types, common
+unsupported media signatures, malformed containers, and MIME mismatches are
+rejected. Capture timestamps and coordinates are never extracted for display.
+The service does not verify pixel, sample, or codec-level correctness.
+
+Media containing ancillary PNG metadata, optional JPEG metadata, extra WAV
+chunks, or an MP4 container is treated as potentially sensitive. Set
+`media_options.retain_location` to true to opt into storing a sensitive
+original. Without this option a registration or finalization fails. An
+unpublished streaming reservation remains encrypted until abort or expiry
+cleans it up. Set both `retain_location` and `display_location` to true to
+download the sensitive original as its owner with a current catalog read
+grant. Other readers can see the scalar inspection results. Location values
+remain inside opted-in originals and are never returned in catalog metadata
+or link replies. An artifact registered before inspection was introduced is
+inspected at single-envelope read time. Older streamed originals without a
+classification require a new upload to enable download.
+
+For a PNG preview, remove all chunks except IHDR, PLTE, IDAT, and IEND and
+submit the resulting valid PNG as a single-envelope upload with
+`media_options.source_id` and `media_options.source_sha256` set to the
+source's ID and byte digest. The service accepts the preview only if its
+digest matches the validated source's own metadata-free PNG digest. Preview
+bytes live in the archive. Reads require current catalog access and an exact
+source binding. Preview registration also requires permission to read the
+source catalog and uses a separate per-project 32 MiB quota. The preview omits
+all ancillary PNG metadata, including EXIF/GPS and text. Omitted ancillary
+rendering hints, such as transparency or color profiles, can change its
+appearance. JPEG, WAV, and MP4 preview generation is unsupported.
+
+Run `uv run qa/workspace_media.py` for SQLite or
+`uv run qa/workspace_media.py --workerd` for workerd with local R2.

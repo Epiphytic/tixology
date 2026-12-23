@@ -136,6 +136,17 @@ struct Manifest {
     retention_policy: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Begin {
+    size: usize,
+    sha256: String,
+    media_type: String,
+    provenance: String,
+    retention_policy: String,
+    media_options: Option<crate::workspace_media::Options>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Session {
     pub id: String,
@@ -145,6 +156,7 @@ pub struct Session {
     pub created_at: i64,
     pub expires_at: i64,
     state: String,
+    media_options: Option<String>,
     #[serde(flatten)]
     expected: Manifest,
     pub key_version: u32,
@@ -261,8 +273,23 @@ impl<'a> Context<'a> {
     }
 
     pub fn begin(&self, id: &str, limits: Limits, key_version: u32) -> Result<Value, Failure> {
-        let manifest: Manifest = serde_json::from_slice(&self.operation.req.body)
+        let input: Begin = serde_json::from_slice(&self.operation.req.body)
             .map_err(|_| Failure::bad_request("invalid artifact upload manifest"))?;
+        let options = input.media_options.unwrap_or_default();
+        options.validate()?;
+        if options.source_id.is_some() {
+            return Err(Failure::bad_request(
+                "previews require single-object uploads",
+            ));
+        }
+        let options = serde_json::to_string(&options).map_err(|_| Failure::internal())?;
+        let manifest = Manifest {
+            size: input.size,
+            sha256: input.sha256,
+            media_type: input.media_type,
+            provenance: input.provenance,
+            retention_policy: input.retention_policy,
+        };
         if manifest.size > limits.file {
             return Err(Failure::new(
                 413,
@@ -283,6 +310,7 @@ impl<'a> Context<'a> {
         if let Some(existing) = self.entry(id)? {
             if existing.owner == self.operation.req.principal
                 && existing.expected == manifest
+                && existing.media_options.as_deref().unwrap_or(&options) == options
                 && (existing.active(self.operation.req.now) || existing.published())
             {
                 return Ok(existing.progress());
@@ -308,8 +336,8 @@ impl<'a> Context<'a> {
         self.operation.query(
             "INSERT INTO workspace_uploads
              (id, generation, owner, origin, created_at, expires_at, state, size, sha256,
-              media_type, provenance, retention_policy, key_version)
-             VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?8,?9,?10,?11,?12)",
+              media_type, provenance, retention_policy, key_version, media_options)
+             VALUES (?1,?2,?3,?4,?5,?6,'active',?7,?8,?9,?10,?11,?12,?13)",
             &[
                 json!(id),
                 json!(hex::encode(generation)),
@@ -323,6 +351,7 @@ impl<'a> Context<'a> {
                 json!(manifest.provenance),
                 json!(manifest.retention_policy),
                 json!(key_version),
+                json!(options),
             ],
         )?;
         Ok(self.own(id)?.progress())
@@ -454,12 +483,13 @@ impl<'a> Context<'a> {
         Ok(Some(artifacts::metadata_reply(&lookup.metadata).body))
     }
 
-    pub fn publish(
+    fn publish(
         &self,
         session: &Session,
         chunks: &[Chunk],
         size: usize,
         digest: String,
+        media: crate::workspace_media::Inspection,
     ) -> Result<Value, Failure> {
         let current = self.own(&session.id)?;
         if let Some(reply) = self.published_reply(&current)? {
@@ -471,12 +501,19 @@ impl<'a> Context<'a> {
         if size != session.expected.size || digest != session.expected.sha256 {
             return Err(conflict("artifact upload does not match size or digest"));
         }
+        let options: crate::workspace_media::Options = session
+            .media_options
+            .as_deref()
+            .map(|raw| serde_json::from_str(raw).map_err(|_| Failure::internal()))
+            .transpose()?
+            .unwrap_or_default();
+        options.permit(&media)?;
         if artifacts::lookup(&self.operation, &session.id)?.is_some() {
             return Err(conflict("artifact identifier already registered"));
         }
         self.operation.query(
-            "UPDATE workspace_uploads SET state='published' WHERE id=?1 AND generation=?2",
-            &[json!(session.id), json!(session.generation)],
+            "UPDATE workspace_uploads SET state='published', media=?3 WHERE id=?1 AND generation=?2",
+            &[json!(session.id), json!(session.generation), json!(serde_json::to_string(&media).map_err(|_| Failure::internal())?)],
         )?;
         self.published_reply(&self.own(&session.id)?)?
             .ok_or_else(Failure::internal)
@@ -487,6 +524,11 @@ impl<'a> Context<'a> {
             .entry(id)?
             .filter(Session::published)
             .ok_or_else(missing)?;
+        let stored = artifacts::lookup(&self.operation, id)?.ok_or_else(missing)?;
+        if !artifacts::classified(&stored) {
+            return Err(missing());
+        }
+        artifacts::check_media_read(&self.operation, &stored)?;
         let chunk = self
             .at(&session, index)?
             .filter(|chunk| chunk.stored == 1)
@@ -613,7 +655,13 @@ impl Prepared {
 
 pub enum Archived {
     Stored(Session, Chunk),
-    Verified(Session, Vec<Chunk>, usize, String),
+    Verified(
+        Session,
+        Vec<Chunk>,
+        usize,
+        String,
+        crate::workspace_media::Inspection,
+    ),
     Read(Session, Chunk, Vec<u8>),
 }
 
@@ -688,9 +736,12 @@ pub async fn archive(
         Prepared::Verify(session, chunks) => {
             let mut hash = Sha256::new();
             let mut size = 0;
+            let mut inspector =
+                crate::workspace_media::Inspector::new(&session.expected.media_type);
             for chunk in &chunks {
                 let bytes = archive_chunk(store, keys, &session, chunk).await?;
                 size += bytes.len();
+                inspector.push(&bytes)?;
                 hash.update(bytes);
             }
             Ok(Archived::Verified(
@@ -698,6 +749,7 @@ pub async fn archive(
                 chunks,
                 size,
                 hex::encode(hash.finalize()),
+                inspector.finish()?,
             ))
         }
     }
@@ -729,8 +781,8 @@ pub fn finish(context: &Context<'_>, archived: Archived) -> Result<Output, Failu
         Archived::Stored(session, chunk) => {
             context.commit_chunk(&session, &chunk).map(Output::Metadata)
         }
-        Archived::Verified(session, chunks, size, digest) => context
-            .publish(&session, &chunks, size, digest)
+        Archived::Verified(session, chunks, size, digest, media) => context
+            .publish(&session, &chunks, size, digest, media)
             .map(Output::Metadata),
         Archived::Read(session, chunk, bytes) => {
             if context.read(&session.id, chunk.position)? != (session, chunk) {
