@@ -1,6 +1,7 @@
 """Exercise the Rust Worker through HTTP against a restarted local workerd."""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 import hashlib
 import http.client
@@ -151,6 +152,7 @@ def main():
                 check(port, "POST", "/projects/legacy/bootstrap", 503,
                       {"recipient": OPERATOR}, signer=signer)
         check_cold_pagination(test_config.name, signer)
+        check_deployment_roles(test_config.name, signer)
         with running(test_config.name, state, enabled=False) as port:
             check(port, "POST", "/projects/demo/bootstrap", 401, {"recipient": OPERATOR}, signer=signer)
         with running(test_config.name, state, enabled=True, jwt_config=jwt_config) as port:
@@ -294,6 +296,55 @@ def check_cold_revocation_releases_lease(port, state, signer):
             ).fetchone() == (0,)
             return
     raise AssertionError("cold project database missing")
+
+
+def check_deployment_roles(config, signer):
+    admin, peer, viewer = (f"{key:064x}" for key in (2, 3, 4))
+
+    def public(secret):
+        return subprocess.check_output(
+            [signer, "pubkey"], env={**os.environ, "TIXOLOGY_SECRET_KEY": secret}
+        ).decode().strip()
+
+    root = "/v1/deployment"
+    red = "/projects/red"
+    blue = "/projects/blue"
+    node = {"id": "some-task", "path": "/task/some-task/", "title": "A task"}
+    with tempfile.TemporaryDirectory(prefix="tixology-roles-") as state:
+        with running(config, state, enabled=True, cold_root=OPERATOR) as port:
+            def grant(id, role, recipient, **args):
+                return {"id": id, "role": role, "recipient": public(recipient), **args}
+
+            check(port, "POST", f"{root}/roles", 201,
+                  grant("primary", "deployment-superuser", admin), signer=signer)
+            check(port, "POST", f"{root}/roles", 201,
+                  grant("recovery", "deployment-superuser", peer), signer=signer)
+            check(port, "POST", f"{root}/roles", 201,
+                  grant("viewer", "viewer", viewer, project="red", parent_id="primary"),
+                  signer=signer, secret=admin)
+            for project in [red, blue]:
+                check(port, "POST", f"{project}/bootstrap", 201, signer=signer, secret=admin)
+                check(port, "POST", f"{project}/nodes", 201, node, signer=signer, secret=admin)
+            check(port, "GET", f"{red}/nodes/some-task", 200, signer=signer, secret=viewer)
+            check(port, "GET", f"{blue}/nodes/some-task", 404, signer=signer, secret=viewer)
+            check(port, "POST", f"{red}/nodes", 403, node, signer=signer, secret=viewer)
+            check(port, "POST", f"{root}/grants/viewer/revoke", 200, signer=signer, secret=admin)
+            check(port, "GET", f"{red}/nodes/some-task", 404, signer=signer, secret=viewer)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                attempts = [
+                    pool.submit(request, port, "POST", f"{root}/grants/{id}/revoke",
+                                {}, signer)
+                    for id in ("primary", "recovery")
+                ]
+                assert sorted(attempt.result()[0] for attempt in attempts) == [200, 409]
+        for database in Path(state).rglob("*.sqlite"):
+            with closing(sqlite3.connect(database)) as db:
+                if db.execute("SELECT 1 FROM sqlite_schema WHERE name='deployment_role_audit'").fetchone():
+                    assert db.execute(
+                        "SELECT action FROM deployment_role_audit ORDER BY rowid"
+                    ).fetchall() == [("bootstrap",), ("recover",), ("enroll",)]
+                    return
+        raise AssertionError("role audit ledger missing")
 
 
 def check_cold_pagination(config, signer):

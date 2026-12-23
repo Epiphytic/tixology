@@ -24,6 +24,27 @@ The native authority ledger is `deployment-authority.sqlite3` in the server's da
 
 See the [deployment setup](operations.md) and [CLI reference](../crates/cli/README.md) for key creation and signing commands.
 
+## Deployment roles
+
+Sign `POST /v1/deployment/roles` with the configured cold root to enroll the first deployment superuser. Supply an `id`, the `deployment-superuser` role, and the new operator's lowercase hexadecimal Nostr public key as `recipient`. The recipient retains custody of their signing key. The cold root can use the same operation to enroll an independent recovery superuser without the previous operator's key.
+
+A working superuser signs role enrollments with their live grant ID in `parent_id`. The same endpoint accepts the following roles.
+
+| Role | Scope and rights | Delegation |
+| --- | --- | --- |
+| `viewer` | Read all trees within one project | No |
+| `contributor` | Viewer plus write, claim and suggest where supported | No |
+| `maintainer` | Contributor plus approve and append where supported | No |
+| `project-administrator` | All actions supported by the project's trees | Defaults to yes |
+| `deployment-superuser` | All projects and deployment role administration | Required |
+| `custom` | Explicit `project`, `branch` and `actions` | Defaults to no |
+
+All project roles require a `project`. Only a custom grant can supply a branch and action list. The ledger checks the parent holder, remaining depth, project, branch, action mask, expiry and delegation rights before accepting the grant. A child inherits its parent's expiry when omitted and can specify an earlier `expires_at` as a Unix timestamp in seconds. A deployment superuser has no expiry and can delegate that role only from another deployment superuser grant. Existing working epochs and raw grants keep their existing authority.
+
+Sign `POST /v1/deployment/grants/{id}/revoke` to remove one grant and its descendants. The cold root, a live deployment superuser, or the holder of the target's live delegable parent can revoke it. Other grants to the same recipient remain usable. After the first superuser enrollment in the current cold-root generation, the ledger rejects any key or grant revocation that would leave the generation without a live, permanent deployment superuser. It checks the surviving lineages in the revocation transaction. Enroll an independent replacement with the cold root before retiring a superuser whose descendants also hold the role.
+
+The ledger records role enrollments in `deployment_role_audit` and individual grant revocations in `deployment_grant_revocations`. The entries contain public grant and actor identifiers, signed event IDs and timestamps. The role audit records bootstrap, recovery and ordinary enrollment.
+
 ## Project-only operator mode
 
 For a deployment configured with `TIXOLOGY_OPERATOR` alone, each project has its own grant tree in its SQLite database. A Nostr key identifies an agent. The operator sets the trusted public key with `TIXOLOGY_OPERATOR`. Configure the endpoint's external origin with `TIXOLOGY_ORIGIN` when serving requests under a public URL. The client signs the exact absolute URL, method, and request body.

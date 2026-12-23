@@ -861,3 +861,84 @@ fn ledger_secret_designation_uses_live_deployment_ancestry() {
         200,
     );
 }
+
+#[test]
+fn deployment_roles_follow_scope_and_keep_a_recoverable_superuser() {
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let mut send = |actor, route, body, id, status| {
+        command(
+            &mut ledger,
+            OP,
+            &deployment_req(actor, route, body, id),
+            status,
+        )
+    };
+    send(
+        OP,
+        "/roles",
+        json!({"id":"primary","role":"deployment-superuser","recipient":ROOT}),
+        101,
+        201,
+    );
+    send(
+        ROOT,
+        "/roles",
+        json!({"id":"secondary","role":"deployment-superuser","recipient":CHILD,"parent_id":"primary"}),
+        102,
+        201,
+    );
+    send(
+        ROOT,
+        "/roles",
+        json!({"id":"project-admin","role":"project-administrator","recipient":GRANDCHILD,"parent_id":"primary","project":"red","expires_at":20}),
+        103,
+        201,
+    );
+    send(
+        GRANDCHILD,
+        "/roles",
+        json!({"id":"cross-project","role":"viewer","recipient":ROOT,"parent_id":"project-admin","project":"blue"}),
+        104,
+        403,
+    );
+    send(
+        GRANDCHILD,
+        "/roles",
+        json!({"id":"self-escalation","role":"deployment-superuser","recipient":GRANDCHILD,"parent_id":"project-admin"}),
+        105,
+        403,
+    );
+    send(
+        GRANDCHILD,
+        "/roles",
+        json!({"id":"overlong","role":"viewer","recipient":ROOT,"parent_id":"project-admin","project":"red","expires_at":21}),
+        106,
+        403,
+    );
+    send(OP, "/grants/primary/revoke", json!({}), 107, 409);
+    send(
+        OP,
+        "/roles",
+        json!({"id":"recovery","role":"deployment-superuser","recipient":CHILD}),
+        108,
+        201,
+    );
+    send(CHILD, "/grants/primary/revoke", json!({}), 109, 200);
+    send(
+        GRANDCHILD,
+        "/roles",
+        json!({"id":"revoked-parent","role":"viewer","recipient":ROOT,"parent_id":"project-admin","project":"red"}),
+        110,
+        403,
+    );
+    send(OP, &format!("/keys/{CHILD}/revoke"), json!({}), 111, 409);
+    let action: String = ledger
+        .query_row(
+            "SELECT action FROM deployment_role_audit WHERE grant_id='recovery'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(action, "recover");
+}

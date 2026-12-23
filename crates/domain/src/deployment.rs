@@ -28,11 +28,15 @@ WITH RECURSIVE live AS (
     WHERE generation = ?1 AND parent_id IS NULL AND (expires_at IS NULL OR expires_at > ?3)
       AND NOT EXISTS (SELECT 1 FROM deployment_anchors WHERE generation = ?1 AND revoked_at IS NOT NULL)
       AND recipient NOT IN (SELECT principal FROM deployment_revocations)
+      AND NOT EXISTS (SELECT 1 FROM deployment_grant_revocations r
+                      WHERE r.generation = ?1 AND r.grant_id = deployment_grants.id)
     UNION ALL
     SELECT g.* FROM live p
     CROSS JOIN deployment_grants g INDEXED BY deployment_grants_parent ON g.generation = ?1 AND g.parent_id = p.id
     WHERE (g.expires_at IS NULL OR g.expires_at > ?3)
       AND g.recipient NOT IN (SELECT principal FROM deployment_revocations)
+      AND NOT EXISTS (SELECT 1 FROM deployment_grant_revocations r
+                      WHERE r.generation = ?1 AND r.grant_id = g.id)
       AND (?2 IS NULL OR g.project IS NULL OR g.project = ?2)
 )
 ";
@@ -51,6 +55,44 @@ struct GrantRequest {
     id: String,
     parent_id: String,
     recipient: String,
+    project: Option<String>,
+    branch: Option<String>,
+    actions: Option<Vec<String>>,
+    expires_at: Option<i64>,
+    delegable: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Role {
+    Viewer,
+    Contributor,
+    Maintainer,
+    ProjectAdministrator,
+    DeploymentSuperuser,
+    Custom,
+}
+
+impl Role {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Contributor => "contributor",
+            Self::Maintainer => "maintainer",
+            Self::ProjectAdministrator => "project-administrator",
+            Self::DeploymentSuperuser => "deployment-superuser",
+            Self::Custom => "custom",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleRequest {
+    id: String,
+    parent_id: Option<String>,
+    recipient: String,
+    role: Role,
     project: Option<String>,
     branch: Option<String>,
     actions: Option<Vec<String>>,
@@ -81,6 +123,10 @@ impl DeploymentGrant {
             if !branch.starts_with(root) {
                 return None;
             }
+            let actions = self.actions.map_or(actions, |mask| mask & actions);
+            if actions == 0 {
+                return None;
+            }
             Some(ProjectGrant {
                 id: format!("{PREFIX}{}-{tree}", self.token),
                 parent_id: None,
@@ -88,7 +134,7 @@ impl DeploymentGrant {
                 recipient: self.recipient.clone(),
                 tree: tree.into(),
                 branch: branch.into(),
-                actions: self.actions.unwrap_or(actions),
+                actions,
                 expires_at: self.expires_at,
                 delegable: self.delegable,
                 depth: self.depth,
@@ -372,15 +418,13 @@ fn delegate(
     generation: i64,
     cold: &str,
 ) -> Result<DeploymentGrant, Failure> {
-    let req = operation.req;
     let input: GrantRequest = operation.parse()?;
-    validate_id(&input.id)?;
-    validate_id(&input.parent_id)?;
-    validate_principal(&input.recipient)?;
-    if let Some(project) = &input.project {
-        validate_id(project)?;
-    }
-    let actions = match (&input.project, &input.branch, &input.actions) {
+    let actions = branch_actions(&input)?;
+    delegate_grant(operation, generation, cold, input, actions)
+}
+
+fn branch_actions(input: &GrantRequest) -> Result<Option<u8>, Failure> {
+    match (&input.project, &input.branch, &input.actions) {
         (Some(_), Some(branch), Some(actions)) => {
             tixology::validate_path(branch)
                 .map_err(|error| Failure::bad_request(error.to_string()))?;
@@ -391,15 +435,29 @@ fn delegate(
             if !supported {
                 return Err(Failure::bad_request("grant actions do not match its tree"));
             }
-            Some(mask)
+            Ok(Some(mask))
         }
-        (_, None, None) => None,
-        _ => {
-            return Err(Failure::bad_request(
-                "branch grants require a project, branch and actions",
-            ));
-        }
-    };
+        (_, None, None) => Ok(None),
+        _ => Err(Failure::bad_request(
+            "branch grants require a project, branch and actions",
+        )),
+    }
+}
+
+fn delegate_grant(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    input: GrantRequest,
+    actions: Option<u8>,
+) -> Result<DeploymentGrant, Failure> {
+    let req = operation.req;
+    validate_id(&input.id)?;
+    validate_id(&input.parent_id)?;
+    validate_principal(&input.recipient)?;
+    if let Some(project) = &input.project {
+        validate_id(project)?;
+    }
     let parent: DeploymentGrant = operation
         .query(
             &format!(
@@ -459,6 +517,195 @@ fn delegate(
     })
 }
 
+// A legacy unrestricted delegate can act across projects, but cannot
+// administer deployment authority. Only named administrators can do both.
+const SUPERUSER: &str = "project IS NULL AND branch IS NULL AND actions IS NULL
+    AND expires_at IS NULL AND delegable = 1 AND EXISTS (
+        SELECT 1 FROM deployment_role_audit a WHERE a.generation = live.generation
+            AND a.grant_id = live.id AND a.role = 'deployment-superuser'
+    )";
+
+fn ensure_superuser(operation: &Operation<'_>, generation: i64) -> Result<(), Failure> {
+    let missing = operation.query(
+        &format!(
+            "{LIVE_DEPLOYMENT}
+         SELECT 1 WHERE EXISTS (
+             SELECT 1 FROM deployment_role_audit
+             WHERE generation = ?1 AND role = 'deployment-superuser'
+         ) AND NOT EXISTS (SELECT 1 FROM live WHERE {SUPERUSER})"
+        ),
+        &[json!(generation), Value::Null, json!(operation.req.now)],
+    )?;
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            409,
+            "cannot remove the last permanent deployment superuser",
+        ))
+    }
+}
+
+fn enroll_role(operation: &Operation<'_>, generation: i64, cold: &str) -> Result<Reply, Failure> {
+    let input: RoleRequest = operation.parse()?;
+    let req = operation.req;
+    if !is_nostr_principal(&input.recipient) {
+        return Err(Failure::bad_request(
+            "expected a lowercase hex Nostr public key",
+        ));
+    }
+    let superuser = matches!(input.role, Role::DeploymentSuperuser);
+    let custom = matches!(input.role, Role::Custom);
+    if superuser == input.project.is_some()
+        || (custom && (input.branch.is_none() || input.actions.is_none()))
+        || (!custom && (input.branch.is_some() || input.actions.is_some()))
+        || (superuser && (input.expires_at.is_some() || input.delegable == Some(false)))
+    {
+        return Err(Failure::bad_request(
+            "invalid scope, rights or duration for role",
+        ));
+    }
+    let role_delegates = matches!(
+        input.role,
+        Role::ProjectAdministrator | Role::DeploymentSuperuser | Role::Custom
+    );
+    if !role_delegates && input.delegable == Some(true) {
+        return Err(Failure::bad_request("role does not permit delegation"));
+    }
+    let (mut grant, action) = if let Some(parent_id) = input.parent_id {
+        let grant_input = GrantRequest {
+            id: input.id,
+            parent_id,
+            recipient: input.recipient,
+            project: input.project,
+            branch: input.branch,
+            actions: input.actions,
+            expires_at: input.expires_at,
+            delegable: Some(input.delegable.unwrap_or(role_delegates && !custom)),
+        };
+        let actions = match input.role {
+            Role::Viewer => Some(READ),
+            Role::Contributor => Some(READ | WRITE | CLAIM | SUGGEST),
+            Role::Maintainer => Some(READ | WRITE | CLAIM | SUGGEST | APPROVE | APPEND),
+            Role::ProjectAdministrator => {
+                Some(READ | WRITE | CLAIM | SUGGEST | APPROVE | APPEND | SECRETS_MANAGE)
+            }
+            Role::DeploymentSuperuser => None,
+            Role::Custom => branch_actions(&grant_input)?,
+        };
+        let grant = delegate_grant(operation, generation, cold, grant_input, actions)?;
+        if superuser
+            && operation
+                .query(
+                    &format!(
+                        "{LIVE_DEPLOYMENT} SELECT 1 FROM live WHERE id = ?4 AND ({SUPERUSER})"
+                    ),
+                    &[
+                        json!(generation),
+                        Value::Null,
+                        json!(req.now),
+                        json!(grant.parent_id),
+                    ],
+                )?
+                .is_empty()
+        {
+            return Err(Failure::forbidden());
+        }
+        (grant, "enroll")
+    } else {
+        if !superuser
+            || req.principal != cold
+            || input.recipient == cold
+            || revoked(operation.db, &input.recipient)?
+        {
+            return Err(Failure::forbidden());
+        }
+        validate_id(&input.id)?;
+        let previous = operation.query(
+            "SELECT 1 FROM deployment_role_audit WHERE role = 'deployment-superuser' LIMIT 1",
+            &[],
+        )?;
+        (
+            DeploymentGrant {
+                generation,
+                id: input.id,
+                token: String::new(),
+                parent_id: None,
+                issuer: cold.into(),
+                recipient: input.recipient,
+                project: None,
+                branch: None,
+                actions: None,
+                expires_at: None,
+                delegable: 1,
+                depth: 1,
+            },
+            if previous.is_empty() {
+                "bootstrap"
+            } else {
+                "recover"
+            },
+        )
+    };
+    insert(operation.db, &mut grant, req.now)?;
+    operation.query(
+        "INSERT INTO deployment_role_audit (generation, grant_id, role, action, actor, event_id, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        &[json!(generation), json!(grant.id), json!(input.role.name()), json!(action),
+          json!(req.principal), json!(req.event_id), json!(req.now)],
+    )?;
+    let mut body = grant.response();
+    body["role"] = json!(input.role.name());
+    Ok(Reply { status: 201, body })
+}
+
+fn revoke_grant(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    id: &str,
+) -> Result<Reply, Failure> {
+    operation.parse_empty()?;
+    validate_id(id)?;
+    let req = operation.req;
+    let permitted = operation.query(
+        &format!(
+            "{LIVE_DEPLOYMENT}
+         SELECT 1 FROM deployment_grants target
+         WHERE target.generation = ?1 AND target.id = ?4
+           AND (?5 = ?6 OR EXISTS (
+               SELECT 1 FROM live WHERE recipient = ?5 AND
+                   ((id = target.parent_id AND delegable = 1) OR ({SUPERUSER}))
+           ))"
+        ),
+        &[
+            json!(generation),
+            Value::Null,
+            json!(req.now),
+            json!(id),
+            json!(req.principal),
+            json!(cold),
+        ],
+    )?;
+    if permitted.is_empty() {
+        return Err(Failure::forbidden());
+    }
+    let inserted = operation.query(
+        "INSERT INTO deployment_grant_revocations (generation, grant_id, revoked_at, actor, event_id)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(generation, grant_id) DO NOTHING RETURNING grant_id",
+        &[json!(generation), json!(id), json!(req.now), json!(req.principal), json!(req.event_id)],
+    )?;
+    if !inserted.is_empty() {
+        ensure_superuser(operation, generation)?;
+        advance(operation.db)?;
+    }
+    Ok(Reply {
+        status: 200,
+        body: json!({"id": id, "revoked": true}),
+    })
+}
+
 fn revoke_key(
     operation: &Operation<'_>,
     generation: i64,
@@ -480,10 +727,17 @@ fn revoke_key(
             || epoch_key
             || operation
                 .query(
-                    "SELECT 1 FROM deployment_grants
-                     WHERE generation = ?1 AND parent_id IS NULL AND recipient = ?2
-                       AND (expires_at IS NULL OR expires_at > ?3) LIMIT 1",
-                    &[json!(generation), json!(req.principal), json!(req.now)],
+                    &format!(
+                        "{LIVE_DEPLOYMENT}
+                     SELECT 1 FROM live WHERE recipient = ?4 AND
+                       (parent_id IS NULL OR ({SUPERUSER})) LIMIT 1"
+                    ),
+                    &[
+                        json!(generation),
+                        Value::Null,
+                        json!(req.now),
+                        json!(req.principal),
+                    ],
                 )?
                 .is_empty()
         {
@@ -492,6 +746,7 @@ fn revoke_key(
     }
     if !revoked(operation.db, key)? {
         revoke(operation.db, generation, cold, key, req.now)?;
+        ensure_superuser(operation, generation)?;
     }
     Ok(json!({"principal": key, "revoked": true}))
 }
@@ -515,12 +770,12 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         } else {
             operation
                 .query(
-                    "SELECT id, recipient, expires_at FROM deployment_grants
-                 WHERE generation = ?1 AND parent_id IS NULL
-                   AND recipient NOT IN (SELECT principal FROM deployment_revocations)
-                   AND (expires_at IS NULL OR expires_at > ?2)
-                 ORDER BY sequence DESC LIMIT 1",
-                    &[json!(generation), json!(req.now)],
+                    &format!(
+                        "{LIVE_DEPLOYMENT}
+                 SELECT id, recipient, expires_at FROM live WHERE parent_id IS NULL
+                 ORDER BY sequence DESC LIMIT 1"
+                    ),
+                    &[json!(generation), Value::Null, json!(req.now)],
                 )?
                 .pop()
                 .unwrap_or(Value::Null)
@@ -554,6 +809,8 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         }
         ["epochs"] => issue_epoch(&operation, generation, cold)?,
         ["grants"] => delegate(&operation, generation, cold)?,
+        ["roles"] => return enroll_role(&operation, generation, cold),
+        ["grants", id, "revoke"] => return revoke_grant(&operation, generation, cold, id),
         ["keys", key, "revoke"] => {
             return revoke_key(&operation, generation, cold, key)
                 .map(|body| Reply { status: 200, body });
