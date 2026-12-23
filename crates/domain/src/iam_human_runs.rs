@@ -181,7 +181,7 @@ fn reserve(
             &access.scopes,
             thread,
             message,
-            request.now,
+            request,
         )?,
         (None, None) => {}
         _ => {
@@ -287,6 +287,30 @@ fn reserve(
         let record = row(db, record["run"].as_str().ok_or_else(Failure::internal)?)?;
         require_same_message(&record, &input)?;
         return Ok(json!(verified(&record)?));
+    }
+    if let (Some(thread), Some(message)) = (&input.conversation, &input.message) {
+        let delivered = query(
+            db,
+            "SELECT 1 FROM deployment_human_run_conversation_messages m
+             JOIN deployment_human_agent_run_requests q USING (run,request)
+             JOIN deployment_human_agent_runs r USING (run)
+             JOIN deployment_agent_sessions s ON s.id=r.session
+             WHERE m.conversation=?1 AND m.message=?2 AND r.generation=?3 AND r.human=?4
+               AND r.agent=?5 AND r.project=?6 AND s.origin=?7
+               AND q.outcome IN ('succeeded','uncertain') LIMIT 1",
+            &[
+                json!(thread),
+                json!(message),
+                scope[0].clone(),
+                scope[1].clone(),
+                scope[2].clone(),
+                scope[3].clone(),
+                json!(origin),
+            ],
+        )?;
+        if !delivered.is_empty() {
+            return Err(stale());
+        }
     }
     let record = query(
         db,
@@ -470,7 +494,7 @@ pub fn dispatch_human_run(
                 &access.scopes,
                 thread,
                 message,
-                req.now,
+                req,
             )?;
         }
     }

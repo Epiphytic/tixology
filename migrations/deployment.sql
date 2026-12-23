@@ -436,3 +436,6 @@ CREATE TABLE IF NOT EXISTS deployment_human_run_conversation_messages (
     PRIMARY KEY(run,request),
     FOREIGN KEY(run,request) REFERENCES deployment_human_agent_run_requests(run,request)
 ) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_run_conversation_message
+    ON deployment_human_run_conversation_messages (conversation,message);

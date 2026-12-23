@@ -105,7 +105,7 @@ fn live_login(db: &dyn Db, login: &str, origin: &str, now: i64) -> Result<(Strin
     ))
 }
 
-fn require_device(
+pub(super) fn require_device(
     db: &dyn Db,
     generation: i64,
     human: &str,

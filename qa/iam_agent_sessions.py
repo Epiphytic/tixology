@@ -112,6 +112,18 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
                     "id":"thread","agent":"assistant","retention_seconds":3600,
                 }, actor=3)["project"] is None
                 assert send("POST", thread + "/info", {})["project"] == "work"
+                if profile:
+                    for index in range(127):
+                        id = f"retained-{index}"
+                        fetch(outsider, signer, origin, "POST", conversation + "/open", {
+                            "id":id,"agent":"assistant","retention_seconds":3600,
+                        }, actor=3)
+                        fetch(outsider, signer, origin, "POST", f"{conversation}/{id}/cancel", {}, actor=3)
+                    extra = {"id":"over-limit","agent":"assistant","retention_seconds":3600}
+                    fetch(outsider, signer, origin, "POST", conversation + "/open", extra, actor=3, status=409)
+                    assert fetch(outsider, signer, origin, "POST", conversation + "/retained-0/delete",
+                                 {}, actor=3) == {"deleted":True}
+                    fetch(outsider, signer, origin, "POST", conversation + "/open", extra, actor=3)
 
             send("POST", conversation + "/open", {
                 "id":"personal","agent":"assistant","retention_seconds":3600,
@@ -280,6 +292,10 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
                 "id":"run-thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3600,
             })
             send("POST", run_thread + "/messages", {"id":"prompt","text":"Read record"})
+            send("POST", run_thread + "/messages", {"id":"other-prompt","text":"Not queued"})
+            outside_action = send("POST", run_thread + "/actions", {
+                "id":"outside","action":{"kind":"read_ticket","id":"outside"},
+            })
             read_action = send("POST", run_thread + "/actions", {
                 "id":"read","action":{"kind":"read_ticket","id":"record"},
             })
@@ -291,6 +307,7 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
                        "conversation":"run-thread","message":"prompt","write":True}
             admitted = send("POST", runs + "/reserve", reserve, actor=22)
             assert send("POST", runs + "/reserve", reserve, actor=22) == admitted
+            send("POST", runs + "/reserve", {**reserve,"message":"other-prompt"}, actor=22, status=409)
             binding = {key:admitted[key] for key in ("run","epoch","session","project")}
             delivery = {"binding":binding,"request":reserve["request"],"message":"prompt"}
             control = {"binding":binding,"request":reserve["request"],"listener":"qa"}
@@ -298,9 +315,24 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
             send("POST", runs + "/dispatch", control, actor=22)
             send("POST", run_thread + "/deliver", delivery, actor=21, status=403)
             send("POST", run_thread + "/deliver", {**delivery,"message":"missing"}, actor=22, status=404)
-            assert send("POST", run_thread + "/deliver", delivery, actor=22)["text"] == "Read record"
+            with browser.new_context() as worker_context:
+                assert fetch(worker_context, signer, origin, "POST", run_thread + "/deliver",
+                             delivery, actor=22)["text"] == "Read record"
             reply = {"delivery":delivery,"id":"reply","text":"Read complete"}
-            receipt = send("POST", run_thread + "/agent-events", reply, actor=22)
+            def concurrent_reply():
+                path = run_thread + "/agent-events"
+                raw = json.dumps(reply, separators=(",", ":")).encode()
+                headers = {
+                    "Authorization":signature(signer, origin, "POST", path, raw, 22),
+                    "Content-Type":"application/json","Origin":origin,
+                }
+                with urlopen(Request(origin + path, data=raw, headers=headers), timeout=5) as response:
+                    return json.load(response)
+            with ThreadPoolExecutor(max_workers=2) as simultaneous:
+                first = simultaneous.submit(concurrent_reply)
+                second_reply = simultaneous.submit(concurrent_reply)
+                receipt = first.result()
+                assert receipt == second_reply.result()
             assert send("POST", run_thread + "/agent-events", reply, actor=22) == receipt
             send("POST", run_thread + "/agent-events", {**reply,"text":"Changed"}, actor=22, status=409)
             events = send("POST", run_thread + "/events", {"after":0})["events"]
@@ -308,17 +340,106 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
             execute = f"/projects/work/agent-session/{write}/conversations/run-thread/actions/"
             read_input = {"delivery":delivery,"digest":read_action["digest"]}
             assert send("POST", execute + "read", read_input, actor=22)["result"]["title"] == "work"
+            denied = send("POST", execute + "outside",
+                 {"delivery":delivery,"digest":outside_action["digest"]}, actor=22, status=404)
+            unknown = send("POST", run_thread + "/actions", {
+                "id":"unknown","action":{"kind":"read_ticket","id":"missing"},
+            })
+            missing = send("POST", execute + "unknown",
+                 {"delivery":delivery,"digest":unknown["digest"]}, actor=22, status=404)
+            assert missing == denied
             edit_input = {"delivery":delivery,"digest":edit_action["digest"]}
             send("POST", execute + "edit", edit_input, actor=22, status=404)
             send("POST", run_thread + "/actions/edit/approve", {"digest":edit_action["digest"]})
             edited = send("POST", execute + "edit", edit_input, actor=22)
             assert send("POST", execute + "edit", edit_input, actor=22) == edited
             assert send("GET", "/projects/work/nodes/record", actor=3)["title"] == "Scoped edit"
+            approver = principal(signer, origin, 28)
+            send("POST", DEPLOYMENT + "/roles", {
+                "id":"approval-admin","parent_id":"directory","recipient":human,
+                "role":"project-administrator","project":"work",
+            }, 3, 201)
+            send("POST", DEPLOYMENT + "/devices/prepare", {"device":approver}, status=201)
+            send("POST", DEPLOYMENT + "/devices/prove", {"owner":human}, 28)
+            send("POST", DEPLOYMENT + "/devices/" + approver + "/enroll", {
+                "id":"approval-device","parent_id":"approval-admin","recipient":approver,
+                "project":"work","branch":"/task/allowed/","actions":["read","write"],
+            }, status=201)
+            revoked_approval = send("POST", run_thread + "/actions", {"id":"revoked-approval","action":{
+                "kind":"edit_ticket_title","id":"record","expected_version":2,"title":"Do not execute",
+            }})
+            send("POST", run_thread + "/actions/revoked-approval/approve",
+                 {"digest":revoked_approval["digest"]}, actor=28)
+            send("POST", DEPLOYMENT + f"/devices/{approver}/revoke", {})
+            send("POST", execute + "revoked-approval",
+                 {"delivery":delivery,"digest":revoked_approval["digest"]}, actor=22, status=403)
+            send("POST", DEPLOYMENT + "/grants/approval-admin/revoke", {}, actor=3)
             send("POST", run_thread + "/cancel", {})
             send("POST", run_thread + "/deliver", delivery, actor=22, status=404)
+            send("POST", runs + "/guard", control, actor=22, status=404)
             send("POST", run_thread + "/agent-events", reply, actor=22, status=404)
             send("POST", execute + "read", read_input, actor=22, status=404)
             send("POST", runs + "/result", {**control,"outcome":"succeeded"}, actor=22)
+            ontology_thread = conversation + "/ontology"
+            send("POST", conversation + "/open", {
+                "id":"ontology","agent":"assistant","project":"work","scope":"/spec/conversation/","retention_seconds":3600,
+            })
+            send("POST", "/projects/work/nodes", {
+                "id":"ontology-record","title":"Scoped ontology","path":"/spec/conversation/",
+            }, actor=3, status=201)
+            send("POST", ontology_thread + "/messages", {"id":"prompt","text":"Suggest a graph change"})
+            send("POST", ontology_thread + "/messages", {"id":"read-prompt","text":"Read the graph"})
+            read_ontology = send("POST", ontology_thread + "/actions", {
+                "id":"read","action":{"kind":"read_ontology","id":"ontology-record"},
+            })
+            patch = send("POST", ontology_thread + "/actions", {"id":"patch","action":{
+                "kind":"propose_ontology_patch","destination":"/spec/conversation/graph/","source":"local",
+                "expected_version":0,"add":'<urn:subject> <urn:predicate> "conversation" .',
+                "retract":"",
+            }})
+            send("POST", ontology_thread + "/actions/patch/approve", {"digest":patch["digest"]})
+            ontology_session = open_session(27, {"work":["/spec/conversation/"]}, "read-write")
+            ontology_reserve = {**reserve,"session":ontology_session,"conversation":"ontology"}
+            for writable in (False, True):
+                request = "ontology-write" if writable else "ontology-read"
+                message_id = "prompt" if writable else "read-prompt"
+                run = send("POST", runs + "/reserve",
+                           {**ontology_reserve,"request":request,"message":message_id,"write":writable}, actor=27)
+                binding = {key:run[key] for key in ("run","epoch","session","project")}
+                run_control = {"binding":binding,"request":request,"listener":"qa"}
+                send("POST", runs + "/dispatch", run_control, actor=27)
+                delivery = {"binding":binding,"request":request,"message":message_id}
+                route = f"/projects/work/agent-session/{ontology_session}/conversations/ontology/actions/"
+                response = send("POST", route + "read",
+                                {"delivery":delivery,"digest":read_ontology["digest"]}, actor=27)
+                assert response["result"]["title"] == "Scoped ontology"
+                payload = {"delivery":delivery,"digest":patch["digest"]}
+                response = send("POST", route + "patch", payload, actor=27, status=200 if writable else 403)
+                if writable:
+                    proposal = response["result"]["proposal"]
+                    assert send("POST", route + "patch", payload, actor=27) == response
+                    applied = send("POST", f"/projects/work/proposals/{proposal}/approve", {}, actor=3)
+                    assert applied["outcome"] == "approved"
+                send("POST", runs + "/result", {**run_control,"outcome":"succeeded"}, actor=27)
+            send("POST", runs + "/reserve", {**ontology_reserve,"request":"already-delivered"},
+                 actor=27, status=409)
+            home = send("POST", DEPLOYMENT + "/home")["project"]
+            home_session = open_session(29, {"work":["/task/allowed/"],home:["/task/"]})
+            personal = conversation + "/personal"
+            send("POST", personal + "/messages", {"id":"private","text":"Personal prompt"})
+            private_reserve = {**reserve,"session":home_session,"conversation":"personal",
+                               "request":"personal","message":"private","write":False}
+            send("POST", runs + "/reserve", private_reserve, actor=29, status=404)
+            private_run = send("POST", runs + "/reserve", {**private_reserve,"project":home}, actor=29)
+            binding = {key:private_run[key] for key in ("run","epoch","session","project")}
+            private_control = {"binding":binding,"request":"personal","listener":"qa"}
+            send("POST", runs + "/dispatch", private_control, actor=29)
+            private_delivery = {"binding":binding,"request":"personal","message":"private"}
+            assert send("POST", personal + "/deliver", private_delivery, actor=29)["text"] == "Personal prompt"
+            send("POST", runs + "/recover", private_control, actor=29)
+            send("POST", runs + "/retire", private_control, actor=29)
+            send("POST", runs + "/reserve",
+                 {**private_reserve,"project":home,"request":"personal-duplicate"}, actor=29, status=409)
         lane = f"/projects/work/agent-session/{write}"
         second = lane.replace("/work/", "/second/")
         one = {"path": "/task/allowed/new/", "title": "outside"}
@@ -421,15 +542,34 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
         }, 22, 409)
         assert blocked == {"error":"project policy requires human review before submission"}
 
+        if os.environ.get("TIX_CONVERSATIONS"):
+            logout_thread = conversation + "/logout"
+            send("POST", conversation + "/open", {
+                "id":"logout","agent":"assistant","project":"second","scope":"/task/allowed/","retention_seconds":3600,
+            })
+            send("POST", logout_thread + "/messages", {"id":"prompt","text":"Only while signed in"})
+            reserve = {"session":write,"project":"second","listener":"qa","request":"logout",
+                       "conversation":"logout","message":"prompt"}
+            run = send("POST", runs + "/reserve", reserve, actor=22)
+            binding = {key:run[key] for key in ("run","epoch","session","project")}
+            send("POST", runs + "/dispatch",
+                 {"binding":binding,"listener":"qa","request":"logout"}, actor=22)
+            logout_delivery = {"binding":binding,"request":"logout","message":"prompt"}
+            assert send("POST", logout_thread + "/deliver", logout_delivery, actor=22)["text"] == "Only while signed in"
         assert context.request.post(origin + "/v1/passkeys/logout").status == 200
         if os.environ.get("TIX_CONVERSATIONS"):
+            send("POST", logout_thread + "/deliver", logout_delivery, actor=22, status=403)
             send("POST", thread + "/events", {"after":1}, status=403)
             assert page.goto(origin + "/v1/deployment/request").ok
             page.locator("#account").fill(human)
             page.get_by_role("button", name="Sign in with a passkey").click()
             expect(page.locator("#session")).to_contain_text(human)
             send("POST", thread + "/info", {}, status=403)
+            assert send("POST", thread + "/cancel", {}) == {"cancelled":True}
+            assert send("POST", thread + "/prune", {"through":1}) == {"pruned":True}
             assert send("POST", conversation + "/personal/info", {})["project"] is None
+            assert send("POST", logout_thread + "/info", {})["id"] == "logout"
+            send("POST", logout_thread + "/deliver", logout_delivery, actor=22, status=403)
 
         send("GET", second + "/nodes/record", actor=22, status=403)
         return read, cancel_headers["Authorization"]

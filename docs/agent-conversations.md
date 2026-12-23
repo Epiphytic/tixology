@@ -20,6 +20,7 @@ the active passkey login cookie. Routes below are relative to
 | `/{thread}/events` | `after` and optional `limit`. Returns ordered events, a continuation cursor and `more`. Use `after: 0` to start polling. |
 | `/{thread}/prune` | `through`. Removes event bodies through that sequence. The response identifies the retained cursor. |
 | `/{thread}/cancel` | An empty object. Stops new messages, deliveries, replies and actions. Retained history remains readable until expiry. |
+| `/{thread}/delete` | An empty object. Erases conversation bodies and releases the retained slot. |
 | `/{thread}/actions` | `id` and a typed `action`. Returns the canonical action digest, expiry and approval state. |
 | `/{thread}/actions/{action}/approve` | `digest`. Confirms the exact pending intent before its expiry. |
 
@@ -31,9 +32,12 @@ its original sequence. A conflicting reuse returns HTTP 409.
 Retention can be set from one minute through thirty days. Successful thread
 open operations purge content for up to eight expired threads, including event
 bodies, intent bodies and replay receipts. They preserve private tombstones.
-The inventory allows 64 active threads and reclaims slots from cancelled or
-expired threads. Each thread permits 4,096 events and 64 typed action intents.
-Event pages contain up to 64 events and each visible message is up to 8 KiB.
+The inventory allows 64 active threads and up to 128 retained threads,
+including cancelled threads. Expiry and deletion reclaim retained slots. The
+owner can still cancel, prune or delete after losing access to the project.
+Pruning in that case returns only an acknowledgement. Each thread permits
+4,096 events and 64 typed action intents. Event pages contain up to 64 events
+and each visible message is up to 8 KiB within the 16 KiB request envelope.
 
 ## Worker API
 
@@ -42,6 +46,8 @@ Reserve a bounded worker run with `conversation` and `message` in
 also requires the exact reviewed worker session, project, listener and request
 ID. For a personal thread, the run's project must be the human's authorized
 private home. The queue persists only the opaque thread and message IDs.
+A successful or uncertain run prevents reserving the same message under a
+fresh request ID. Resolve uncertainty before submitting a new message.
 
 After dispatch the exact worker signs `POST /{thread}/deliver` with an object
 containing `binding`, `request` and `message`. The run binding contains
@@ -63,13 +69,16 @@ The supported action kinds are `read_ticket`, `read_ontology`,
 `id`. The title edit accepts a node `id`, `expected_version` and `title`.
 An ontology patch accepts `destination`, `source`, `expected_version`,
 `add` and `retract`. Mutations need an exact digest approval and a run
-reserved with `write: true`. The intent expires after at most ten minutes.
+reserved with `write: true`. The deployment rechecks the approving device
+and its current write scope before execution. The intent expires after at most
+ten minutes.
 
 The admitted worker signs
 `POST /projects/{project}/agent-session/{session}/conversations/{thread}/actions/{action}`
 with `delivery` and the action `digest`. The deployment checks the exact run,
 project, session, thread, branch, action digest and expiry. The project
 transaction checks the actual affected paths and current project authority.
+Results preserve source project, node ID and path or the ontology proposal ID.
 The mutation and its result receipt commit together. A permitted retry returns
 the original receipt after independently checking current permissions. An
 ontology patch enters the existing ontology proposal review workflow and
@@ -88,6 +97,8 @@ uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py
 The signed fixture writes 31 follow-up messages and checks paging, pruning,
 ownership isolation, grant withdrawal, logout and reconnect. It also checks
 delivery before dispatch, worker and message mismatches, reply replay, approved
-title edits with stable receipts, and cancellation. On the local development
+title edits with stable receipts, and cancellation. The fixture also covers the
+retained inventory limit, revoked approval devices, duplicate terminal
+requests and personal delivery bound to the private home. On the local development
 host, writing and paging the messages took 0.501 seconds on Native SQLite and
 0.384 seconds on workerd.

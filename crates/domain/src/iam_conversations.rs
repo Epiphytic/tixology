@@ -7,6 +7,7 @@ use super::iam_sessions::{conversation_scope, conversation_signer, domain_reques
 use crate::{Db, Failure, Operation, PasskeyRequest, PasskeyResponse, validate_id};
 
 const MAX_THREADS: i64 = 64;
+const MAX_RETAINED_THREADS: i64 = 128;
 const MAX_EVENTS: i64 = 4096;
 const MAX_ACTIONS: i64 = 64;
 
@@ -182,21 +183,29 @@ fn purge_expired(op: &Operation<'_>) -> Result<(), Failure> {
         &[json!(op.req.now)],
     )?;
     for entry in expired {
-        let key = entry["key"].clone();
-        op.query(
-            "DELETE FROM deployment_conversation_events WHERE thread=?1",
-            &[key.clone()],
-        )?;
-        op.query(
-            "DELETE FROM deployment_conversation_actions WHERE thread=?1",
-            &[key.clone()],
-        )?;
-        op.query(
-            "DELETE FROM deployment_conversation_receipts WHERE thread=?1",
-            &[key.clone()],
-        )?;
-        op.query("UPDATE deployment_conversations SET purged=1,pruned_through=last_sequence WHERE key=?1",&[key])?;
+        erase_content(op, &entry["key"])?;
     }
+    Ok(())
+}
+
+fn erase_content(op: &Operation<'_>, key: &Value) -> Result<(), Failure> {
+    let args = std::slice::from_ref(key);
+    op.query(
+        "DELETE FROM deployment_conversation_events WHERE thread=?1",
+        args,
+    )?;
+    op.query(
+        "DELETE FROM deployment_conversation_actions WHERE thread=?1",
+        args,
+    )?;
+    op.query(
+        "DELETE FROM deployment_conversation_receipts WHERE thread=?1",
+        args,
+    )?;
+    op.query(
+        "UPDATE deployment_conversations SET purged=1,cancelled=1,pruned_through=last_sequence WHERE key=?1",
+        args,
+    )?;
     Ok(())
 }
 
@@ -260,34 +269,45 @@ fn open(human: &Human<'_>) -> Result<Value, Failure> {
          SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10 WHERE (
             SELECT count(*) FROM deployment_conversations WHERE origin=?3 AND generation=?4 AND human=?5
                 AND cancelled=0 AND expires_at>?11
-         )<?12 RETURNING *",
+         )<?12 AND (
+            SELECT count(*) FROM deployment_conversations WHERE origin=?3 AND generation=?4 AND human=?5
+                AND purged=0 AND expires_at>?11
+         )<?13 RETURNING *",
         &[json!(key),json!(input.id),json!(human.origin),json!(human.generation),json!(human.owner),
           json!(input.agent),json!(input.project),json!(input.scope),json!(op.req.now+input.retention_seconds),
-          json!(input.retention_seconds),json!(op.req.now),json!(MAX_THREADS)],
+          json!(input.retention_seconds),json!(op.req.now),json!(MAX_THREADS),json!(MAX_RETAINED_THREADS)],
     )?.pop().ok_or_else(|| conflict("conversation inventory is full"))?;
     Ok(summary(&row))
 }
 
-fn thread(human: &Human<'_>, id: &str, write: bool) -> Result<Value, Failure> {
+fn owned_thread(human: &Human<'_>, id: &str) -> Result<Value, Failure> {
     validate_id(id)?;
-    let row = human.op.query(
+    human.op.query(
         "SELECT * FROM deployment_conversations WHERE key=?1 AND origin=?2 AND generation=?3 AND human=?4",
         &[json!(thread_key(human.origin,human.owner,human.generation,id)),json!(human.origin),json!(human.generation),json!(human.owner)],
-    )?.pop().ok_or_else(hidden)?;
+    )?.pop().ok_or_else(hidden)
+}
+
+fn thread_scope(human: &Human<'_>, row: &Value, write: bool) -> Result<(), Failure> {
     conversation_scope(
         &human.op,
         human.cold,
         human.owner,
         human.generation,
-        required_string(&row, "agent")?,
-        context(&row),
+        required_string(row, "agent")?,
+        context(row),
         write,
-    )?;
+    )
+}
+
+fn thread(human: &Human<'_>, id: &str, write: bool) -> Result<Value, Failure> {
+    let row = owned_thread(human, id)?;
+    thread_scope(human, &row, write)?;
     Ok(row)
 }
 
 fn retained(row: &Value, now: i64) -> Result<(), Failure> {
-    if number(row, "expires_at")? <= now {
+    if row["purged"] == 1 || number(row, "expires_at")? <= now {
         return Err(Failure::new(410, "conversation retention expired"));
     }
     Ok(())
@@ -384,12 +404,22 @@ fn page(op: &Operation<'_>, row: &Value) -> Result<Value, Failure> {
     Ok(json!({"events":events,"after":next,"more":more}))
 }
 
-fn prune(op: &Operation<'_>, row: &Value) -> Result<Value, Failure> {
+fn prune(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
+    let op = &human.op;
     let input: Prune = op.parse()?;
-    if input.through < 0 || input.through > number(row, "last_sequence")? {
+    let may_read = match thread_scope(human, row, false) {
+        Ok(()) => true,
+        Err(failure) if matches!(failure.status, 403 | 404) => false,
+        Err(failure) => return Err(failure),
+    };
+    let latest = number(row, "last_sequence")?;
+    if input.through < 0 || (may_read && input.through > latest) {
         return Err(Failure::bad_request("invalid conversation prune cursor"));
     }
-    let through = input.through.max(number(row, "pruned_through")?);
+    let through = input
+        .through
+        .min(latest)
+        .max(number(row, "pruned_through")?);
     op.consume_event()?;
     op.query(
         "DELETE FROM deployment_conversation_events WHERE thread=?1 AND seq<=?2",
@@ -405,7 +435,11 @@ fn prune(op: &Operation<'_>, row: &Value) -> Result<Value, Failure> {
         "UPDATE deployment_conversations SET pruned_through=?2 WHERE key=?1",
         &[row["key"].clone(), json!(through)],
     )?;
-    Ok(json!({"pruned_through":through}))
+    Ok(if may_read {
+        json!({"pruned_through":through})
+    } else {
+        json!({"pruned":true})
+    })
 }
 
 fn action(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
@@ -564,10 +598,19 @@ pub(crate) fn control(
             )?
         }
         ["", "conversations", id, "events"] => page(op, &thread(&human, id, false)?)?,
-        ["", "conversations", id, "prune"] => prune(op, &thread(&human, id, false)?)?,
+        ["", "conversations", id, "prune"] => prune(&human, &owned_thread(&human, id)?)?,
+        ["", "conversations", id, "delete"] => {
+            let _: Empty = op.parse()?;
+            let row = owned_thread(&human, id)?;
+            if row["purged"] != 1 {
+                op.consume_event()?;
+                erase_content(op, &row["key"])?;
+            }
+            json!({"deleted":true})
+        }
         ["", "conversations", id, "cancel"] => {
             let _: Empty = op.parse()?;
-            let row = thread(&human, id, false)?;
+            let row = owned_thread(&human, id)?;
             if row["cancelled"] != 1 {
                 op.consume_event()?;
                 op.query(
@@ -614,7 +657,7 @@ pub(super) fn require_run_message(
     scopes: &[String],
     thread: &str,
     message: &str,
-    now: i64,
+    req: &crate::Request,
 ) -> Result<(), Failure> {
     let key = thread_key(origin, human, generation, thread);
     let row = super::query(
@@ -625,13 +668,16 @@ pub(super) fn require_run_message(
     .pop()
     .ok_or_else(hidden)?;
     let project = if row["project"].is_null() {
-        super::authorize_human_home(db, cold, project, human, now).map_err(|_| hidden())?;
+        super::authorize_human_home(db, cold, project, human, req.now)?;
+        let mut request = req.clone();
+        request.principal = human.into();
+        super::require_agent_conversation(db, &request, cold, agent, None)?;
         None
     } else {
         Some(project)
     };
     require_queued_message(
-        db, thread, message, origin, human, agent, project, scopes, generation, now,
+        db, thread, message, origin, human, agent, project, scopes, generation, req.now,
     )
 }
 
@@ -674,7 +720,7 @@ fn running_delivery(
         &run.scopes,
         thread,
         &delivery.message,
-        op.req.now,
+        op.req,
     )?;
     let row = op
         .query(
@@ -788,8 +834,32 @@ pub(super) fn authorize_action(
     let intent: Action = serde_json::from_str(required_string(&action, "intent")?)
         .map_err(|_| Failure::internal())?;
     let write = intent.mutation();
-    if write && !run.writable {
-        return Err(Failure::forbidden());
+    if write {
+        if !run.writable {
+            return Err(Failure::forbidden());
+        }
+        let approver = action["approved_by"]
+            .as_str()
+            .ok_or_else(Failure::forbidden)?;
+        super::iam_sessions::require_device(
+            op.db,
+            run.generation,
+            &run.human,
+            approver,
+            op.req.now,
+        )?;
+        let mut approval_request = op.req.clone();
+        approval_request.principal = approver.into();
+        let approval = Operation::new(op.db, &approval_request, "", 0);
+        conversation_scope(
+            &approval,
+            cold,
+            &run.human,
+            run.generation,
+            &run.agent,
+            Some((project, scope)),
+            true,
+        )?;
     }
     Ok((
         ProjectAction {
@@ -898,6 +968,16 @@ fn require_path(
     })
 }
 
+fn require_action_node(op: &Operation<'_>, id: &str) -> Result<crate::forest::StoredNode, Failure> {
+    op.load_node(id).map_err(|failure| {
+        if matches!(failure.status, 403 | 404) {
+            hidden()
+        } else {
+            failure
+        }
+    })
+}
+
 pub(super) fn execute(
     op: &Operation<'_>,
     access: &super::iam_sessions::AgentSessionAccess,
@@ -926,6 +1006,21 @@ pub(super) fn execute(
         for path in paths {
             require_path(op, access, permit, &path.path, path.action)?;
         }
+        match &permit.intent {
+            Action::ReadTicket { id } | Action::ReadOntology { id } => {
+                require_path(op, access, permit, &require_action_node(op, id)?.path, READ)?;
+            }
+            Action::EditTicketTitle { id, .. } => {
+                require_path(
+                    op,
+                    access,
+                    permit,
+                    &require_action_node(op, id)?.path,
+                    READ | WRITE,
+                )?;
+            }
+            Action::ProposeOntologyPatch { .. } => {}
+        }
         let body = serde_json::from_str(required_string(&row, "response")?)
             .map_err(|_| Failure::internal())?;
         return Ok(crate::Reply { status: 200, body });
@@ -941,7 +1036,7 @@ pub(super) fn execute(
     };
     let result = match &permit.intent {
         Action::ReadTicket { id } | Action::ReadOntology { id } => {
-            let node = op.load_node(id)?;
+            let node = require_action_node(op, id)?;
             let tree = if matches!(permit.intent, Action::ReadTicket { .. }) {
                 "task"
             } else {
@@ -958,7 +1053,7 @@ pub(super) fn execute(
             expected_version,
             title,
         } => {
-            let node = op.load_node(id)?;
+            let node = require_action_node(op, id)?;
             if crate::forest::tree(&node.path) != "task" {
                 return Err(hidden());
             }
@@ -1006,7 +1101,7 @@ pub(super) fn execute(
         }
     };
     let body = json!({"thread":permit.public_thread,"id":permit.id,"digest":permit.digest,
-        "run":permit.run,"epoch":permit.epoch,"human":access.human,"worker":access.worker,"project":op.project,"result":result});
+        "project":op.project,"result":result});
     op.query(
         "INSERT INTO conversation_action_receipts
             (thread,action_id,digest,human,worker,run,epoch,required_paths,response,completed_at)
