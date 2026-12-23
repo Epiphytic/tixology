@@ -147,6 +147,9 @@ def exercise(origin, signer):
     private = send("GET", preview_report, actor=2)
     assert private == {"id":"3"*32,"kind":"archive_upload","eligible_at":None,
                        "blockers":["unverified_inventory","derivative"]}
+    derivative_audit = send("POST", preview_report + "/audit", {})
+    assert derivative_audit["status"] == "blocked"
+    assert derivative_audit["projected_deadline"] is None, derivative_audit
     send("POST", "/nodes", {"id":"preview-ticket","path":"/task/preview/","title":"Preview"}, expect=201)
     preview_link = "/nodes/preview-ticket/artifact-links/preview"
     send("PUT", preview_link, {"source_project":"media","artifact":"3"*32,"relation":"references"},

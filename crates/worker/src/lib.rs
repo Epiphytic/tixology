@@ -500,12 +500,18 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         }
         return conversation_attachments::dispatch_delegation(&env, &origin, &payload).await;
     }
-    use tixology_domain::artifact_links;
+    use tixology_domain::{
+        artifact_links,
+        artifact_retention_audit::{self, AuditStep},
+    };
+    let retention_audit =
+        artifact_retention_audit::route(&payload.method, &payload.route).is_some();
     if !deployment && artifact_links::private_route(&payload.route) {
         return error_response("route not found", 404);
     }
     if !deployment
-        && (artifact_links::route(&payload.route)
+        && (retention_audit
+            || artifact_links::route(&payload.route)
             || (mechanism == CredentialMechanism::Nostr
                 && artifact_links::retention_read(&payload.method, &payload.route)))
     {
@@ -513,15 +519,29 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             return error_response("permission denied", 403);
         }
         let request = payload.to_domain(now);
-        let result = artifact_links::coordinate(&request, project, |step| {
+        let dispatch = |step: AuditStep| {
             let mut envelope = payload.clone();
-            envelope.project = step.project;
-            envelope.project_url = format!("{origin}/projects/{}", envelope.project);
-            envelope.method = step.method.into();
-            envelope.route = step.route;
-            envelope.body = step.body;
             let env = &env;
+            let origin = &origin;
             async move {
+                let step = match step {
+                    AuditStep::Project(step) => step,
+                    AuditStep::Chat { project, artifact } => {
+                        return conversation_attachments::observe_source(
+                            env, &project, &artifact, now,
+                        )
+                        .await
+                        .map(|observation| tixology_domain::Reply {
+                            status: 200,
+                            body: serde_json::json!(observation),
+                        });
+                    }
+                };
+                envelope.project = step.project;
+                envelope.project_url = format!("{origin}/projects/{}", envelope.project);
+                envelope.method = step.method.into();
+                envelope.route = step.route;
+                envelope.body = step.body;
                 let result: Result<(u16, serde_json::Value)> = async {
                     let mut init = RequestInit::new();
                     init.with_method(Method::Post)
@@ -547,8 +567,13 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
                     }),
                 }
             }
-        })
-        .await;
+        };
+        let result = if retention_audit {
+            artifact_retention_audit::coordinate(&request, project, dispatch).await
+        } else {
+            artifact_links::coordinate(&request, project, |step| dispatch(AuditStep::Project(step)))
+                .await
+        };
         let (status, body) = match result {
             Ok(reply) => (reply.status, reply.body),
             Err(failure) => (failure.status, failure.body),

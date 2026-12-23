@@ -1006,7 +1006,7 @@ where
         .ok_or_else(Failure::internal)?;
     let artifacts: Vec<String> =
         serde_json::from_value(baseline["family"].clone()).map_err(|_| Failure::internal())?;
-    let mut unavailable = baseline["limited"] == true;
+    let mut unavailable = baseline["limited"] == true || baseline["ambiguous"] == true;
     let mut unfinished = false;
     let mut active_graph = false;
     let mut pending_reference = false;
@@ -1072,11 +1072,24 @@ where
     })
 }
 
+pub(super) fn retention_hold_key(node: &str, id: &str) -> String {
+    holds::key(Some(node), id)
+}
+
 pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure> {
     if op.req.now > op.req.valid_until {
         return Err(Failure::new(401, "authentication event expired"));
     }
     match (op.req.method.as_str(), parts) {
+        ("POST", ["_artifact-links", "audit-source", id]) => {
+            crate::artifact_retention_audit::source(op, id)
+        }
+        ("POST", ["_artifact-links", "audit-destination"]) => {
+            crate::artifact_retention_audit::destination(op, &op.parse()?)
+        }
+        ("POST", ["_artifact-links", "audit-commit", id]) => {
+            crate::artifact_retention_audit::commit(op, id)
+        }
         ("GET", ["_artifact-links", "retention-source", id]) => {
             crate::workspace_retention::destination_scan(op, id)
         }

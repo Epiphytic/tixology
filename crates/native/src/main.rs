@@ -646,24 +646,42 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             Err(failure) => domain_error(failure),
         };
     }
-    use tixology_domain::artifact_links;
+    use tixology_domain::{
+        artifact_links,
+        artifact_retention_audit::{self, AuditStep},
+    };
+    let retention_audit =
+        artifact_retention_audit::route(&request.method, &request.route).is_some();
     if !deployment && artifact_links::private_route(&request.route) {
         return error(StatusCode::NOT_FOUND, "route not found");
     }
     if !deployment
-        && (artifact_links::route(&request.route)
+        && (retention_audit
+            || artifact_links::route(&request.route)
             || (mechanism == CredentialMechanism::Nostr
                 && artifact_links::retention_read(&request.method, &request.route)))
     {
         if mechanism != CredentialMechanism::Nostr {
             return error(StatusCode::FORBIDDEN, "permission denied");
         }
-        let result = artifact_links::coordinate(&request, project, |step| {
+        let dispatch = |step: AuditStep| {
             let store = server.store.clone();
-            let target = step.project.clone();
-            let internal = step.request(&request);
+            let request = request.clone();
             async move {
                 tokio::task::spawn_blocking(move || {
+                    let step = match step {
+                        AuditStep::Project(step) => step,
+                        AuditStep::Chat { project, artifact } => {
+                            return Ok(store
+                                .observe_conversation_source(&project, &artifact, request.now)
+                                .map(|observation| tixology_domain::Reply {
+                                    status: 200,
+                                    body: serde_json::json!(observation),
+                                }));
+                        }
+                    };
+                    let target = step.project.clone();
+                    let internal = step.request(&request);
                     store.bound_request(
                         &target,
                         internal,
@@ -683,9 +701,13 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
                     })
                 })
             }
-        });
-        // Each project store independently reconciles current deployment authority.
-        let result = result.await;
+        };
+        let result = if retention_audit {
+            artifact_retention_audit::coordinate(&request, project, dispatch).await
+        } else {
+            artifact_links::coordinate(&request, project, |step| dispatch(AuditStep::Project(step)))
+                .await
+        };
         let (status, body) = match result {
             Ok(reply) => (reply.status, reply.body),
             Err(failure) => (failure.status, failure.body),

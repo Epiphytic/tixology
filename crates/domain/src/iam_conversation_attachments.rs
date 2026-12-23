@@ -371,6 +371,33 @@ pub fn protects_source(
     .is_empty())
 }
 
+#[derive(Serialize, Deserialize)]
+pub struct SourceObservation {
+    pub protected: bool,
+    pub revision: i64,
+}
+
+pub fn observe_source(
+    db: &dyn Db,
+    project: &str,
+    artifact: &str,
+    now: i64,
+) -> Result<SourceObservation, Failure> {
+    let protected = protects_source(db, project, artifact, now)?;
+    let revision = query(
+        db,
+        "SELECT revision FROM deployment_attachment_source_epochs WHERE project=?1 AND artifact=?2",
+        &[json!(project), json!(artifact)],
+    )?
+    .pop()
+    .and_then(|row| row["revision"].as_i64())
+    .unwrap_or(0);
+    Ok(SourceObservation {
+        protected,
+        revision,
+    })
+}
+
 pub fn due(db: &dyn Db, now: i64) -> Result<Vec<Release>, Failure> {
     query(db, "UPDATE deployment_conversation_attachments SET detached=1,revision=revision+1,prepared_until=NULL,
          release_at=CASE retained WHEN 1 THEN ?1 END WHERE (conversation,id) IN

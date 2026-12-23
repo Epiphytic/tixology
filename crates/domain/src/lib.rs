@@ -38,6 +38,7 @@ pub mod artifact_links;
 pub mod artifact_reference_attestation;
 mod build_evidence;
 pub use build_evidence::is_route as is_build_evidence_route;
+pub mod artifact_retention_audit;
 mod claim_eligibility;
 mod dispatch_explanation;
 mod eligibility_policy;
@@ -369,6 +370,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0156_artifact_source_holds.sql"),
     include_str!("../../../migrations/0157_artifact_retention_preview.sql"),
     include_str!("../../../migrations/0158_artifact_reference_attestations.sql"),
+    include_str!("../../../migrations/0159_artifact_retention_audits.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

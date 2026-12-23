@@ -535,3 +535,26 @@ CREATE TABLE IF NOT EXISTS deployment_delegation_shared_attachments (
     revision INTEGER NOT NULL,
     PRIMARY KEY (delegation,attachment)
 ) STRICT;
+
+
+CREATE TABLE IF NOT EXISTS deployment_attachment_source_epochs (
+    project TEXT NOT NULL,artifact TEXT NOT NULL,revision INTEGER NOT NULL,
+    PRIMARY KEY(project,artifact)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS deployment_attachment_source_epoch_insert AFTER INSERT ON deployment_conversation_attachments
+BEGIN
+    INSERT INTO deployment_attachment_source_epochs VALUES (NEW.source_project,NEW.artifact,1)
+    ON CONFLICT(project,artifact) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS deployment_attachment_source_epoch_delete AFTER DELETE ON deployment_conversation_attachments
+BEGIN
+    INSERT INTO deployment_attachment_source_epochs VALUES (OLD.source_project,OLD.artifact,1)
+    ON CONFLICT(project,artifact) DO UPDATE SET revision=revision+1;
+END;
+CREATE TRIGGER IF NOT EXISTS deployment_attachment_source_epoch_update AFTER UPDATE ON deployment_conversation_attachments
+BEGIN
+    INSERT INTO deployment_attachment_source_epochs VALUES (NEW.source_project,NEW.artifact,1)
+    ON CONFLICT(project,artifact) DO UPDATE SET revision=revision+1;
+    INSERT INTO deployment_attachment_source_epochs VALUES (OLD.source_project,OLD.artifact,1)
+    ON CONFLICT(project,artifact) DO UPDATE SET revision=revision+1;
+END;

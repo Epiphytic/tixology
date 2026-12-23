@@ -374,7 +374,7 @@ impl Store {
         }
     }
 
-    #[allow(dead_code, reason = "connected by the source retirement coordinator")]
+    #[cfg(test)]
     pub(crate) fn conversation_protects_source(
         &self,
         project: &str,
@@ -383,6 +383,25 @@ impl Store {
     ) -> Result<bool, Failure> {
         self.authority_transaction(|db| {
             tixology_domain::iam_conversation_attachments::protects_source(
+                db,
+                project,
+                artifact,
+                now.min(crate::unix_seconds()),
+            )
+        })
+    }
+
+    pub(crate) fn observe_conversation_source(
+        &self,
+        project: &str,
+        artifact: &str,
+        now: i64,
+    ) -> Result<tixology_domain::iam_conversation_attachments::SourceObservation, Failure> {
+        if self.cold_root.is_none() {
+            return Err(project_failure(503, "deployment authority unavailable"));
+        }
+        self.authority_transaction(|db| {
+            tixology_domain::iam_conversation_attachments::observe_source(
                 db,
                 project,
                 artifact,
@@ -1333,6 +1352,17 @@ mod scheduler_tests {
         let artifact = "12345678901234567890123456789012";
         let protected = |now| protects_source(&Sqlite(&db), "source", artifact, now).unwrap();
         assert!(!protected(50));
+        let observe = |id| {
+            tixology_domain::iam_conversation_attachments::observe_source(
+                &Sqlite(&db),
+                "source",
+                id,
+                50,
+            )
+            .unwrap()
+        };
+        let before = observe(artifact).revision;
+
         db.execute_batch(
             "INSERT INTO deployment_conversations
             (key,id,origin,generation,human,agent,expires_at,retention_seconds)
@@ -1346,6 +1376,9 @@ mod scheduler_tests {
             [artifact],
         )
         .unwrap();
+        let prepared = observe(artifact);
+        assert!(prepared.protected && prepared.revision > before);
+        assert_eq!(observe("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").revision, 0);
         assert!(protected(79));
         assert!(!protected(80));
         db.execute_batch(
@@ -1368,6 +1401,8 @@ mod scheduler_tests {
         )
         .unwrap();
         assert!(!protected(99));
+        let detached = observe(artifact);
+        assert!(!detached.protected && detached.revision > prepared.revision);
     }
 
     #[test]
