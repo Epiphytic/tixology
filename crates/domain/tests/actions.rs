@@ -905,6 +905,125 @@ fn ci_latest_request_does_not_depend_on_history_page_size() {
 }
 
 #[test]
+fn iam_handoffs_bind_reviewed_digest_and_consume_both_codes_without_grants() {
+    use tixology_domain::{DEPLOYMENT_MIGRATION, iam_requests as iam};
+
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let db = Sqlite(&connection);
+    let origin = "https://fixture.example";
+    for (ordinal, decision, terminal) in [
+        (1, iam::Decision::Approved, "approved"),
+        (2, iam::Decision::Denied, "denied"),
+        (3, iam::Decision::Approved, "expired"),
+    ] {
+        let create = Request {
+            method: "POST".into(),
+            route: "/requests".into(),
+            body: json!({
+                "operation_id": format!("new-{ordinal}"), "kind":"enrollment",
+                "origin":origin,"project":"example","principal":OPERATOR,"scope":"/task/fixture/",
+                "permissions":["read"],"duration_seconds":600,"delegable":false,"reason":"Fixture",
+                "request_ttl_seconds":5,
+            })
+            .to_string()
+            .into_bytes(),
+            principal: OPERATOR.into(),
+            event_id: format!("{ordinal:064x}"),
+            now: NOW,
+            valid_until: NOW + 60,
+            operator: String::new(),
+        };
+        let created = iam::dispatch(&db, &create, origin).unwrap().body;
+        let digest = created["request_sha256"].as_str().unwrap();
+        let token = created["handoff"]["link"]
+            .as_str()
+            .unwrap()
+            .split_once("#access=")
+            .unwrap()
+            .1;
+        let code = created["handoff"]["code"].as_str().unwrap();
+        assert_eq!(
+            iam::pending_handoff(&db, origin, iam::Handoff::Code(code), NOW).unwrap()["request_sha256"],
+            digest
+        );
+        let reviewer = "b".repeat(64);
+        assert!(
+            iam::record_decision(
+                &db,
+                origin,
+                iam::Handoff::Link(token),
+                OPERATOR,
+                digest,
+                decision,
+                NOW
+            )
+            .is_err()
+        );
+        assert!(
+            iam::record_decision(
+                &db,
+                origin,
+                iam::Handoff::Link(token),
+                &reviewer,
+                &"0".repeat(64),
+                decision,
+                NOW
+            )
+            .is_err()
+        );
+        let decide_at = if terminal == "expired" {
+            NOW + 5
+        } else {
+            NOW + 1
+        };
+        let verdict = iam::record_decision(
+            &db,
+            origin,
+            iam::Handoff::Link(token),
+            &reviewer,
+            digest,
+            decision,
+            decide_at,
+        );
+        if terminal == "expired" {
+            assert!(verdict.is_err());
+        } else {
+            assert_eq!(verdict.unwrap()["state"], terminal);
+        }
+        assert!(iam::pending_handoff(&db, origin, iam::Handoff::Link(token), decide_at).is_err());
+        assert!(
+            iam::record_decision(
+                &db,
+                origin,
+                iam::Handoff::Code(code),
+                &reviewer,
+                digest,
+                decision,
+                decide_at
+            )
+            .is_err()
+        );
+        let get = Request {
+            method: "GET".into(),
+            route: format!("/requests/{}", created["request_id"].as_str().unwrap()),
+            body: vec![],
+            now: decide_at,
+            ..create
+        };
+        let status = iam::dispatch(&db, &get, origin).unwrap().body;
+        assert_eq!(status["state"], terminal);
+        assert!(status.get("handoff").is_none());
+    }
+    let grants = connection
+        .query_row("SELECT count(*) FROM deployment_grants", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .unwrap();
+    assert_eq!(grants, 0);
+}
+
+#[test]
 fn signed_status_identifies_dependencies_without_replacing_open() {
     let (mut host, _) = Host::new();
     host.call(
@@ -1000,4 +1119,127 @@ fn workflow_pinned_ticket_cannot_use_ordinary_lease_release() {
             .unwrap(),
         token
     );
+}
+
+#[test]
+fn iam_revoked_anchor_cannot_request_or_participate_in_a_decision() {
+    use tixology_domain::{DEPLOYMENT_MIGRATION, iam_requests as iam};
+
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let db = Sqlite(&connection);
+    let origin = "https://fixture.example";
+    let alternate = "b".repeat(64);
+    let create =
+        |principal: &str, ordinal: u64| {
+            let request = Request {
+            method: "POST".into(),
+            route: "/requests".into(),
+            body: json!({
+                "operation_id":format!("replace-{ordinal}"),"kind":"enrollment",
+                "origin":origin,"project":"example","principal":principal,"scope":"/task/fixture/",
+                "permissions":["read"],"duration_seconds":600,"delegable":false,"reason":"Fixture",
+            }).to_string().into_bytes(),
+            principal: principal.into(),
+            event_id: format!("{ordinal:064x}"),
+            now: NOW,
+            valid_until: NOW + 60,
+            operator: String::new(),
+        };
+            iam::dispatch(&db, &request, origin)
+        };
+    let old_request = create(OPERATOR, 1).unwrap().body;
+    let current_request = create(&alternate, 2).unwrap().body;
+    connection
+        .execute(
+            "INSERT INTO deployment_anchors VALUES (1,?1,0,?2), (2,?3,1,NULL)",
+            (OPERATOR, NOW, &alternate),
+        )
+        .unwrap();
+
+    let new_request = create(OPERATOR, 3);
+    let decide = |request: &Value, actor: &str| {
+        let token = request["handoff"]["link"]
+            .as_str()
+            .unwrap()
+            .split_once("#access=")
+            .unwrap()
+            .1;
+        iam::record_decision(
+            &db,
+            origin,
+            iam::Handoff::Link(token),
+            actor,
+            request["request_sha256"].as_str().unwrap(),
+            iam::Decision::Approved,
+            NOW,
+        )
+    };
+    let revoked_actor = decide(&current_request, OPERATOR);
+    let revoked_requester = decide(&old_request, &alternate);
+
+    assert_eq!(
+        [
+            new_request.err().map(|e| e.status),
+            revoked_actor.err().map(|e| e.status),
+            revoked_requester.err().map(|e| e.status)
+        ],
+        [Some(403), Some(403), Some(403)]
+    );
+    for (result, owner) in [(&old_request, OPERATOR), (&current_request, &alternate)] {
+        let state: String = connection
+            .query_row(
+                "SELECT state FROM deployment_iam_requests WHERE request_id=?1 AND principal=?2",
+                (result["request_id"].as_str().unwrap(), owner),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "pending");
+    }
+}
+
+#[test]
+fn iam_source_quota_groups_ipv6_prefixes_and_mapped_ipv4() {
+    use tixology_domain::{DEPLOYMENT_MIGRATION, iam_requests as iam};
+
+    for (first, same, different) in [
+        ("2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:3::1"),
+        ("192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"),
+    ] {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+        let db = Sqlite(&connection);
+        let origin = "https://fixture.example";
+        let create = |ordinal: i64, peer: &str| {
+            let now = NOW.div_euclid(3600) * 3600 + ordinal * 2;
+            let request = Request {
+                method: "POST".into(),
+                route: "/requests".into(),
+                body: json!({
+                    "operation_id": format!("source-{ordinal}"), "kind": "enrollment",
+                    "origin": origin, "project": "example", "principal": OPERATOR,
+                    "scope": "/task/fixture/", "permissions": ["read"], "duration_seconds": 600,
+                    "delegable": false, "reason": "Fixture", "request_ttl_seconds": 1,
+                })
+                .to_string()
+                .into_bytes(),
+                principal: OPERATOR.into(),
+                event_id: format!("{ordinal:064x}"),
+                now,
+                valid_until: now + 60,
+                operator: String::new(),
+            };
+            iam::dispatch_from(
+                &db,
+                &request,
+                origin,
+                Some(iam::Source::Peer(peer.parse().unwrap())),
+            )
+        };
+        for ordinal in 1..=16 {
+            assert_eq!(create(ordinal, first).unwrap().status, 201);
+        }
+        assert_eq!(create(17, same).err().map(|error| error.status), Some(429));
+        assert_eq!(create(18, different).unwrap().status, 201);
+    }
 }

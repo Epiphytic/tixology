@@ -99,7 +99,7 @@ impl Listener {
 
     pub(crate) async fn serve(mut self, app: Router) -> std::io::Result<()> {
         loop {
-            let (socket, _) = axum::serve::Listener::accept(&mut self.socket).await;
+            let (socket, address) = axum::serve::Listener::accept(&mut self.socket).await;
             let acceptor = self.acceptor.clone();
             let app = app.clone();
             tokio::spawn(async move {
@@ -119,6 +119,9 @@ impl Listener {
                 let service =
                     service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
                         request.extensions_mut().insert(peer.clone());
+                        request
+                            .extensions_mut()
+                            .insert(axum::extract::ConnectInfo(address));
                         app.clone().oneshot(request.map(Body::new))
                     });
                 let _ = http1::Builder::new()

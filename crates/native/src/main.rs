@@ -137,11 +137,20 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if let Some(x509) = x509 {
         println!("TLS {}", x509.address()?);
         tokio::try_join!(
-            axum::serve(listener, app.clone()).into_future(),
+            axum::serve(
+                listener,
+                app.clone()
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>()
+            )
+            .into_future(),
             x509.serve(app)
         )?;
     } else {
-        axum::serve(listener, app).await?;
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -158,6 +167,19 @@ struct Server {
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
+    if request
+        .uri()
+        .path()
+        .strip_prefix("/v1/deployment")
+        .is_some_and(tixology_domain::iam_requests::is_route)
+    {
+        let mut response = handle_request(server, request).await;
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+        return response;
+    }
     if !tixology_domain::is_dashboard_web_target(request.uri().path()) {
         return handle_request(server, request).await;
     }
@@ -408,10 +430,16 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         )
         .await;
     }
+    let source = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|peer| peer.0.ip());
     let ci_archive_response = !deployment && ci_archive::Archive::matches(&request);
     match tokio::task::spawn_blocking(move || {
         if deployment {
-            server.store.deployment_request(request)
+            server
+                .store
+                .deployment_request(request, &server.origin, source)
         } else {
             server.store.bound_request(
                 &project_db,
