@@ -210,6 +210,31 @@ mod tests {
     }
 }
 
+pub(super) fn ci_upload_version(env: &Env) -> Option<u32> {
+    let version = env
+        .var("TIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION")
+        .ok()?
+        .to_string();
+    let version = version.parse::<u32>().ok()?;
+    (version != 0).then_some(version)
+}
+
+pub(super) fn ci_upload_storage(env: &Env, version: u32) -> Option<(Bucket, ArchiveKeyRing)> {
+    if ci_upload_version(env)? != version {
+        return None;
+    }
+    let keys = ArchiveKeys::new(
+        version,
+        key(env, "ENCRYPTION", version)?,
+        key(env, "NAMING", version)?,
+    )
+    .ok()?;
+    Some((
+        env.bucket(BUCKET).ok()?,
+        ArchiveKeyRing::new(Some(version), [keys]).ok()?,
+    ))
+}
+
 pub(super) async fn verify_ci_log(
     env: &Env,
     pending: &tixology_domain::ticket_ci_receipt::PendingReceipt,

@@ -13,6 +13,7 @@ storage-probe = ["tixology-domain/archive-projection-fixture"]
 workflow-role-preview = ["tixology-domain/workflow-role-preview"]
 
 [dependencies]
+base64 = "0.22"
 worker = "0.9.0"
 futures-util = "0.3"
 tixology = { path = "../.." }
