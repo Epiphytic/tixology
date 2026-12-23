@@ -1786,7 +1786,9 @@ tx:scopedDeploymentRolesChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceArtifactsChange .
 
 tx:workspaceArtifactsChange a tx:PullRequest ;
-    tx:number 704 ; tx:state "open" ;
+    tx:number 704 ; tx:state "merged" ;
+    tx:mergeCommit commit:af2e1c31a41002062250f3b7661aad1c0d0f7930 ;
+    tx:mergedAt "2026-12-23T05:59:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/704> ;
     rdfs:label "feat(archive): register reusable workspace artifacts and URL references" ;
     tx:workItem "HAC-09" ;

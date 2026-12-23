@@ -160,8 +160,7 @@ tx:delegation a tx:Capability ;
     rdfs:seeAlso tx:humanDeviceDelegation ;
     rdfs:label "Root grants, delegation and revocation" ;
     rdfs:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
-    rdfs:seeAlso tx:exactProjectGrantReplay,
-        tx:proposePoolReadGrants ;
+    rdfs:seeAlso tx:proposePoolReadGrants ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0002_authority.sql> ;
     tx:partOf tx:authority ;
@@ -175,8 +174,7 @@ tx:authority a tx:Capability ;
     rdfs:seeAlso tx:opaqueHumanCondition ;
     rdfs:label "Request authentication and delegated authority" ;
     rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr, JWT and SPIFFE principals. Credential validation alone conveys no grant. Claim session attestations supplement the current grants of the worker and session. An independent Nostr administrator attests the capabilities. Secret designation, checkout and readiness for required references use scoped Nostr authority. A readiness check grants no access. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
-    rdfs:seeAlso tx:workflowEvidence,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-04-federated-auth.md>,
         tx:proposeValidatedWorkflowPackages,
         tx:proposeWorkflowPackageConsent ;
@@ -229,8 +227,7 @@ tx:registryManifestEvidence a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/manifest_registry.py> .
 
 tx:privateHumanWorkspace a tx:Capability ;
-    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md>,
-        tx:privateHouseholdOffers ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md> ;
     rdfs:seeAlso tx:privateDependencyOverlay ;
     rdfs:label "Compose principal-scoped project mounts in a private human workspace" ;
     tx:partOf tx:cli ;
@@ -375,16 +372,12 @@ tx:privatePolicyEvaluation a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.test.mjs> .
 
-tx:secretDelivery rdfs:seeAlso tx:delegatedCredentialHelper .
-
 tx:cli rdfs:comment "Local signup and whoami return profile, public_key in canonical hexadecimal form and npub as JSON. Neither command grants project access or creates a server backup. With a known signer, whoami skips server defaults and project target lookup, so malformed inventory does not block inspection of an explicit profile inside or outside a checkout. Signup parse errors omit arguments while other commands retain diagnostics even for a ticket named signup." .
 
 tx:signingProfiles
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_identity.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_identity_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/human_identity.rs> .
-
-tx:deploymentAuthority rdfs:seeAlso tx:deploymentAccessRequests .
 
 tx:deploymentAccessRequests a tx:Capability ;
     rdfs:label "Submit and track signed requests for scoped project access" ;
@@ -399,8 +392,6 @@ tx:deploymentAccessRequests a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_split_qa.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_requests.py> .
-
-tx:deploymentAccessRequests rdfs:seeAlso tx:accessRequestDecision .
 
 tx:accessRequestDecision a tx:Capability ;
     rdfs:label "Review and decide scoped access requests" ;
@@ -425,8 +416,6 @@ tx:browserAccessRequests a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/access-request.js> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py> .
 
-tx:deploymentAccessRequests rdfs:seeAlso tx:crossClientAccessQualification .
-
 tx:crossClientAccessQualification a tx:Capability ;
     rdfs:label "Qualify signed browser and CLI access across hosts" ;
     tx:partOf tx:deploymentAccessRequests ;
@@ -437,8 +426,6 @@ tx:crossClientAccessQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_guest.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_devices.py> .
-
-tx:deploymentAuthority rdfs:seeAlso tx:agentDirectoryAccess .
 
 tx:agentDirectoryAccess a tx:Capability ;
     rdfs:label "Grant access to individual agents" ;

@@ -14,6 +14,18 @@ Read the project purpose at `urn:tixology:repo:projectPurpose`. At each claim, r
 
 Git holds the reviewed source files. Agents receive published data through the service. The [repository instructions](../../AGENTS.md) explain how to publish and verify each source. See the [intake assessment](../intent-at-intake.md) for current limits.
 
+## Find child capabilities
+
+Each child points to its parent with `tx:partOf`. Follow `^tx:partOf` from a parent to find all direct children. A query using only `rdfs:seeAlso` misses children whose parent has no separate backlink. To include related resources as well as children, use this query against the specification and its imports.
+
+```sparql
+PREFIX tx: <urn:tixology:repo:>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT DISTINCT ?parent ?resource WHERE {
+  ?parent (rdfs:seeAlso|^tx:partOf) ?resource .
+}
+```
+
 ## Query decisions
 
 Load each root and its imported modules into an RDF tool. Read the modules from the same Git revision as the root. The specification root imports files in `docs/ontology/specification/`. The history root imports files in `docs/ontology/history/`. Each import uses the repository file IRI with the `https://github.com/Epiphytic/tixology/blob/main/` prefix.
