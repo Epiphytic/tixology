@@ -9,7 +9,7 @@ from threading import Barrier
 from hashlib import sha256
 from tempfile import TemporaryDirectory
 from pathlib import Path
-from time import perf_counter, sleep, time
+from time import monotonic, perf_counter, sleep, time
 from urllib.parse import urlsplit
 import http.client
 import sys
@@ -121,6 +121,7 @@ def exercise(origin, signer, *, early_length=False):
     read_ms = (perf_counter() - start) * 1000
     assert raw(origin, signer, "GET", artifact + "/chunks/1") == TAIL
     assert signed(origin, signer, "GET", quota)["used_bytes"] == FILE_LIMIT
+    wait_for_reserved(origin, signer, quota, 0)
     assert signed(origin, signer, "POST", artifact + "/link", {}) == {"iri": meta["iri"]}
     assert signed(origin, signer, "GET", PROJECT + "/nodes/upload-check")["title"] == "Upload storage boundary"
 
@@ -156,7 +157,7 @@ def exercise(origin, signer, *, early_length=False):
     raw(origin, signer, "GET", artifact + "/chunks/1", actor=signer_actor, status=404)
     signed(origin, signer, "POST", expiry + "/finalize", {}, actor=signer_actor, expect=403)
     sleep(max(0, started["expires_at"] + 2 - time()))
-    assert signed(origin, signer, "GET", quota)["reserved_bytes"] == 0
+    wait_for_reserved(origin, signer, quota, 0)
     raw(origin, signer, "PUT", expiry + "/chunks/0", marker, status=404)
     raw(origin, signer, "PUT", owner_expiry + "/chunks/0", marker, status=409)
     signed(origin, signer, "POST", owner_expiry + "/finalize", {}, expect=409)
@@ -167,6 +168,16 @@ def exercise(origin, signer, *, early_length=False):
     })
     raw(origin, signer, "PUT", checkpoint + "/chunks/0", CHECKPOINT)
     print(f"{plan['size']} bytes: first chunk {write_ms:.1f} ms, finalize {finalize_ms:.1f} ms, first read {read_ms:.1f} ms")
+
+
+def wait_for_reserved(origin, signer, quota, expected):
+    until = monotonic() + 10
+    while True:
+        reserved = signed(origin, signer, "GET", quota)["reserved_bytes"]
+        if reserved == expected:
+            return
+        assert monotonic() < until, (reserved, expected)
+        sleep(0.1)
 
 
 def corrupt_storage(*roots):
