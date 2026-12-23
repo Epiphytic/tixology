@@ -1782,3 +1782,16 @@ tx:scopedDeploymentRolesChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/crates/worker/tests/local.py> .
+
+tx:history tx:includes tx:workspaceArtifactsChange .
+
+tx:workspaceArtifactsChange a tx:Change ;
+    rdfs:label "feat(archive): register reusable workspace artifacts" ;
+    tx:workItem "HAC-09" ;
+    tx:affects tx:ticketArchiveObjects, tx:workspaceArtifacts, tx:repositoryOntologies ;
+    rdfs:comment "Give artifacts a project catalog independent of tickets. Persist the project URL at registration so references survive restarts and distinguish identical IDs at different origins. Keep link issuance separate from read permission. Share conditional writes and authenticated reads with CI archives. Recheck authorization around object I/O even though an interrupted write can leave an unreferenced encrypted object. Record the merges of PRs 702 and 703." ;
+    tx:verification "The signed SQLite and local workerd fixture exercises 4 KiB and 1 MiB uploads, overflow, concurrent conflicts, authorization, restart and origin isolation. Native checks also scan for plaintext and corrupt an archived object. All 17 ticket archive tests and the native CI archive test passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/ticket-archive/src/objects.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/qa/workspace_artifacts.py>,
+        <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/docs/workspace/artifacts.md> .

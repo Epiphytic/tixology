@@ -1450,7 +1450,9 @@ tx:ownerLeaseReleaseChange a tx:PullRequest ;
 tx:history tx:includes tx:dependencyResumeGuidanceChange .
 
 tx:dependencyResumeGuidanceChange a tx:PullRequest ;
-    tx:number 703 ; tx:state "open" ;
+    tx:number 703 ; tx:state "merged" ;
+    tx:mergeCommit commit:bb07ba8f629b7c5e854d01be43554cd1406c1460 ;
+    tx:mergedAt "2026-12-23T05:40:18Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/703> ;
     rdfs:label "fix(cli): guide held review resumption and dependency checks" ;
     tx:workItem "UX-04" ;
