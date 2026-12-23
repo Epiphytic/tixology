@@ -703,3 +703,5 @@ tx:ciCommandDriver a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs> .
+
+tx:cliReleasePublication rdfs:comment "CLI release inputs include the manifests and sources of agentd, agent-host, agent-journal and agent-upgrade for CI signing." .

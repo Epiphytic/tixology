@@ -4760,7 +4760,9 @@ tx:credentialCleanupAuditChange a tx:PullRequest ;
 tx:history tx:includes tx:localChatGptConversationChange .
 
 tx:localChatGptConversationChange a tx:PullRequest ;
-    tx:number 681 ; tx:state "open" ;
+    tx:number 681 ; tx:state "merged" ;
+    tx:mergeCommit commit:3dde8f85c41b57929be8fd0768855fc59b47f498 ;
+    tx:mergedAt "2026-12-23T00:01:17Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/681> ;
     rdfs:label "feat(cli): support explicit local ChatGPT plan sign-in for Codex" ;
     tx:workItem "AUTH-04" ;
