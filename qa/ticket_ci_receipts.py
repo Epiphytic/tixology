@@ -247,6 +247,28 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None):
             send("DELETE", pin)
             assert send("GET", route)["effective_deadline"] == published["retain_until"]
             evidence_logs[run] = (route,predicate,published["retain_until"])
+            if complete and not failed:
+                alias = f"/artifacts/{id}"
+                assert send("GET", alias)["iri"] == predicate["artifact_iri"]
+                assert send("POST", alias + "/link", {}) == {"iri":predicate["artifact_iri"]}
+                send("GET", alias, actor=4, expect=404)
+                send("POST", "/nodes", {"id":"alias-check","path":"/task/alias-check/","title":"Alias test"}, expect=201)
+                alias_link = "/nodes/alias-check/artifact-links/evidence"
+                link_intent = {"source_project":project,"artifact":id,"relation":"references"}
+                reader = PrivateKey.from_int(4).public_key_xonly.format().hex()
+                send("POST", "/grants", {"id":"alias-destination","parent_id":"root-task","recipient":reader,
+                     "branch":"/task/alias-check/","actions":["read","write"]}, expect=201)
+                send("PUT", alias_link, link_intent, actor=4, expect=404)
+                send("PUT", alias_link, link_intent, expect=201)
+                send("GET", alias_link, actor=4, expect=404)
+                send("POST", "/grants", {"id":"alias-source-reader","parent_id":"root-task","recipient":reader,
+                     "branch":"/task/ticket/","actions":["read"]}, expect=201)
+                assert send("GET", alias_link, actor=4)["artifact"]["sha256"] == digest
+                send("PUT", alias_link + "-second", link_intent, actor=4, expect=(403,404))
+                send("POST", "/grants/alias-source-reader/revoke", {})
+                send("GET", alias_link, actor=4, expect=404)
+                evidence_logs[run] = (*evidence_logs[run], alias, alias_link)
+
         print(f"{outcome}: {chunks + 1} chunks, {chunks * 243 * len(b'ordinary test output' + bytes([10])) + 19} bytes, admission {ms:.1f} ms")
         return run
 
@@ -280,10 +302,12 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None):
         if not long_retention:
             sleep(retention + 1)
         origin = restart()
-        route, expected, deadline = evidence_logs[passed_run]
+        route, expected, deadline, alias, alias_link = evidence_logs[passed_run]
         assert send("GET", route)["predicate"] == expected
         assert send("GET", route)["effective_deadline"] == deadline
         assert send("GET", last_log + "?limit=1")["chunks"]
+        assert send("GET", alias)["sha256"] == expected["sha256"]
+        assert send("GET", alias_link)["artifact"]["logs"] == last_log
         send("GET", last_log, actor=3, expect=404)
         assert raw("GET", read_path, actor=3) == data
         send("DELETE", grant)

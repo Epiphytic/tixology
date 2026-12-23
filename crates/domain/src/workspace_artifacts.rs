@@ -285,6 +285,9 @@ pub(super) fn link_metadata(
     id: &str,
     linking: bool,
 ) -> Result<Reply, Failure> {
+    if let Some(alias) = crate::build_evidence::log_artifact(operation, id, linking)? {
+        return Ok(alias);
+    }
     authorize(operation, READ)?;
     if linking {
         authorize(operation, WRITE)?;
@@ -325,6 +328,20 @@ pub fn prepare(
 ) -> Result<Prepared, Failure> {
     let operation = operation(db, req, project, now_micros, expiry)?;
     let (action, id) = route(&req.method, &req.route).ok_or_else(missing)?;
+    if id_valid(id)
+        && matches!(action, Route::Metadata | Route::Link)
+        && let Some(alias) =
+            crate::build_evidence::log_artifact(&operation, id, matches!(action, Route::Link))?
+    {
+        return Ok(Prepared::Reply(if matches!(action, Route::Link) {
+            Reply {
+                status: 200,
+                body: json!({"iri":alias.body["iri"]}),
+            }
+        } else {
+            alias
+        }));
+    }
     authorize(
         &operation,
         if matches!(action, Route::List | Route::Metadata | Route::Bytes) {

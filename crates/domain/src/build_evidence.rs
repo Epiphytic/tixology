@@ -298,6 +298,48 @@ fn publish(op: &Operation<'_>, origin: &str, run: &str, id: &str) -> Result<Repl
     reply(&evidence(op, id)?.ok_or_else(Failure::internal)?, 201)
 }
 
+fn log_path(row: &Value, run: &str) -> Result<String, Failure> {
+    let request: Value =
+        serde_json::from_str(text(row, "request_document")?).map_err(|_| Failure::internal())?;
+    Ok(format!(
+        "/tasks/{}/ci/requests/{}/runs/{run}/logs",
+        text(row, "task_id")?,
+        text(&request, "request_id")?
+    ))
+}
+
+/// Resolve only the catalog alias. Log bytes remain in the run archive and
+/// the paginated log endpoint separately authorizes their retrieval.
+pub(super) fn log_artifact(
+    op: &Operation<'_>,
+    id: &str,
+    linking: bool,
+) -> Result<Option<Reply>, Failure> {
+    let Some(item) = evidence(op, id)?.filter(|item| item["kind"] == "ci_log") else {
+        return Ok(None);
+    };
+    let run = text(&item, "run_id")?;
+    let row = binding(op, run)?;
+    if !task_allowed(op, &row, READ)?
+        || item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now
+        || row["verified_outcome"].is_null()
+        || row["archive_sha256"] != item["sha256"]
+    {
+        return Err(hidden());
+    }
+    if linking && !task_allowed(op, &row, WRITE)? {
+        return Err(Failure::forbidden());
+    }
+    Ok(Some(Reply {
+        status: 200,
+        body: json!({
+            "id":item["id"],"iri":item["artifact_iri"],"kind":"ci_log",
+            "owner":item["producer"],"sha256":item["sha256"],"size":item["size"],
+            "created_at":item["published_at"],"logs":log_path(&row,run)?,
+        }),
+    }))
+}
+
 fn published_file(op: &Operation<'_>, item: &Value) -> Result<bool, Failure> {
     let Some(stored) = artifacts::lookup(op, text(item, "id")?)? else {
         return Ok(false);
@@ -478,13 +520,7 @@ pub(super) fn dispatch(op: &Operation<'_>, origin: &str, parts: &[&str]) -> Resu
             }
             let mut result = reply(&item, 200)?;
             if item["kind"] == "ci_log" {
-                let request: Value = serde_json::from_str(text(&row, "request_document")?)
-                    .map_err(|_| Failure::internal())?;
-                result.body["logs"] = json!(format!(
-                    "/tasks/{}/ci/requests/{}/runs/{run}/logs",
-                    text(&row, "task_id")?,
-                    text(&request, "request_id")?
-                ));
+                result.body["logs"] = json!(log_path(&row, run)?);
             } else {
                 result.body["chunks"] = json!(format!("/artifacts/{id}/chunks/"));
             }
