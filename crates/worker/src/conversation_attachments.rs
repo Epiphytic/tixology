@@ -1,4 +1,5 @@
 use super::*;
+use tixology_domain::iam_attachment_delegations as delegation;
 use tixology_domain::{
     PasskeyRequest, Reply, iam_attachment_models as model, iam_conversation_attachments as core,
 };
@@ -357,5 +358,101 @@ impl Project {
         )
         .await?;
         Response::from_json(&serde_json::json!({}))
+    }
+}
+
+pub(super) async fn dispatch_delegation(
+    env: &Env,
+    origin: &str,
+    payload: &AuthenticatedRequest,
+) -> Result<Response> {
+    let req = payload.to_domain(unix_seconds());
+    let result = delegation::coordinate(&req, |step| async move {
+        match step {
+            delegation::Step::Authority(phase) => {
+                let internal = request(
+                    "/attachment-delegation-operation",
+                    &(origin, payload, phase),
+                )
+                .map_err(|_| unavailable())?;
+                reply(
+                    deployment_fetch(env, internal)
+                        .await
+                        .map_err(|_| unavailable())?,
+                )
+                .await
+            }
+            delegation::Step::Project(request) => {
+                reply(source(env, origin, &payload.project, request).await?).await
+            }
+        }
+    })
+    .await;
+    let mut response = match result {
+        Ok(reply) => Response::from_json(&reply.body)?.with_status(reply.status),
+        Err(failure) => failure_response(failure)?,
+    };
+    response
+        .headers_mut()
+        .set("cache-control", "private, no-store")?;
+    Ok(response)
+}
+
+impl Project {
+    pub(super) async fn attachment_delegation_operation(
+        &self,
+        mut req: Request,
+    ) -> Result<Response> {
+        let Some(root) = cold_root(&self.env)? else {
+            return error_response("route not found", 404);
+        };
+        if self.state.id()
+            != self
+                .env
+                .durable_object("PROJECTS")?
+                .id_from_name(DEPLOYMENT_OBJECT)?
+        {
+            return error_response("route not found", 404);
+        }
+        let (origin, input, phase): (String, AuthenticatedRequest, delegation::Phase) =
+            req.json().await?;
+        if input.mechanism() != CredentialMechanism::Nostr {
+            return error_response("permission denied", 403);
+        }
+        let _order = self.transaction_order.lock().await;
+        let sql = self.storage.sql();
+        let outcome = std::cell::RefCell::new(None);
+        let deadline = std::cell::Cell::new(None);
+        let transaction = transaction_sync(&self.storage, || {
+            sql.exec(tixology_domain::DEPLOYMENT_MIGRATION, None)?;
+            let db = Sqlite(&sql);
+            let result = delegation::phase(
+                &db,
+                &input.to_domain(unix_seconds()),
+                &root,
+                &origin,
+                &input.project,
+                phase.clone(),
+            );
+            let accepted = result.is_ok();
+            outcome.replace(Some(result));
+            if !accepted {
+                return Err(Error::from("attachment delegation denied"));
+            }
+            deadline.set(core::deadline(&db).map_err(database_error)?);
+            Ok(())
+        });
+        match outcome.into_inner() {
+            Some(Ok(reply)) => {
+                transaction?;
+                rearm(&self.storage, deadline.get(), None, None).await?;
+                Response::from_json(&reply.body)
+            }
+            Some(Err(failure)) => failure_response(failure),
+            None => {
+                transaction?;
+                error_response("attachment storage unavailable", 503)
+            }
+        }
     }
 }

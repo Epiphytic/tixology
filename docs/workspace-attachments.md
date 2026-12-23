@@ -57,3 +57,46 @@ The archive-view transfer and destination reconciliation took 3.353 seconds
 on local SQLite and 0.297 seconds on a warm local workerd build. The browser
 reused the archive ID after reload and verified that removing destination
 links left the finalized bytes available.
+
+### Grant CLI access to a conversation
+
+In an open chat, use **CLI attachment access** to choose your own account
+key or a project signer. Verify the recipient's public key before sharing.
+A project signer must own the selected agent or have a direct, active
+converse grant for that agent. A project role alone is insufficient.
+The recipient can be an agent or a teammate. Personal
+chats permit your account key. For a project conversation, the issuer
+needs write access to the conversation branch, or append access if the
+conversation is on a history branch. Set a duration of up to five minutes.
+Select individual attachments above the grant controls if the recipient
+should also see those existing attachments. Eligible attachments include inert
+URL references and validated, non-sensitive PNG, JPEG, WAV, and MP4 files.
+The grant allows the recipient
+to add, list, and remove its own attachments for this conversation.
+The recipient still needs the underlying project permissions.
+
+Select **Grant CLI attachment access** and use the displayed grant ID
+with the recipient's signed project CLI. Use **Refresh conversation
+attachments** to see changes made by the CLI. To revoke access early,
+enter the grant ID in the same conversation and select **Revoke CLI
+attachment access**. Revocation leaves existing attachments in place.
+
+See [the signed CLI commands](headless-chat-attachments.md) for attaching,
+listing, and detaching with the grant.
+
+For the local browser and broker exchange fixture, build the native
+server and CLI with Cargo. Build the broker test binary with
+`cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tix --no-run`.
+Run the fixture once for each of `sqlite` and `workerd`:
+
+```sh
+PYTHONPATH=crates/native/scripts uv run --no-project --with playwright \
+  --with coincurve --with bech32 --with jsonschema \
+  python -B qa/iam_chat_attachments.py --host "$host" --profile \
+  --native crates/native/target/debug/tixology-native \
+  --cli crates/cli/target/debug/tix --broker "$broker_test_binary"
+```
+
+The fixture prints upload and verified download times for its generated
+1,048,620-byte PCM WAV. A separate human-signed WAV exercises sharing in
+the opposite direction.

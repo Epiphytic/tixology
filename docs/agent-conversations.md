@@ -171,3 +171,68 @@ expiring the conversation detaches every active attachment. The deployment
 timer retries release without deleting the shared source object or other
 links. If the attachment is already detached, repeating detach returns its
 recorded result.
+
+### Delegate attachment-only access to a project signer
+
+Send a signed request from the current passkey login to
+`POST /v1/passkeys/conversations/{thread}/attachment-delegations/issue`.
+
+```json
+{
+  "id": "0123456789abcdef0123456789abcdef",
+  "recipient": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "ttl_seconds": 120,
+  "attachments": ["report"]
+}
+```
+
+Use the human account's signer, the conversation agent's live owner key, or a
+separate signer explicitly named in a live `converse` grant for that exact
+agent. Project-role grants and `discover` grants cannot authorize a recipient.
+An independent recipient must use its own principal, separate from login
+devices, session workers, and listener pairings. A personal conversation only
+supports the owner's signer and
+resolves to that person's private home project. The recipient needs its own
+project catalog permissions. The response contains `id`,
+`project`, and `expires_at`. A delegation lasts at most five minutes and
+ends earlier when the issuing login or conversation expires. Sign out or
+call `POST /v1/passkeys/conversations/{thread}/attachment-delegations/{id}/revoke`
+with `{}` to close access. Closing a delegation leaves the conversation's
+attachments under the human owner's control.
+
+The recipient uses its ordinary project signer and supplies no passkey cookie.
+Sign these POST requests under `/projects/{project}/conversation-attachments/{id}`.
+
+| Operation | JSON body |
+| --- | --- |
+| `/attach` | `{"id":"new-report","artifact":"0123456789abcdef0123456789abcdef"}` |
+| `/list` | `{}` |
+| `/detach` | `{"id":"new-report"}` |
+
+The optional `attachments` array shares up to 16 existing references from
+the same project. List returns the recipient's attachments and the shared
+references that remain readable. Attach and detach require current project
+write access. Each delegation can create up to 16 attachment records over its
+lifetime, including detached records and abandoned preparations. Delegated
+records can occupy up to 384 of a conversation’s 512 historical slots,
+leaving at least 128 slots available for attachments made directly by its
+owner. The conversation still allows at most 64 live attachments.
+A delegation can detach only attachments it created. A
+recipient uses the ordinary project catalog API to inspect or download
+returned artifact IDs.
+
+Delegated attachments accept inert HTTPS references and inspected,
+nonsensitive PNG, JPEG, WAV, or MP4 files. This API exposes attachment
+references and metadata. It does not grant model access, conversation
+message access, or worker credentials.
+
+Run the signed delegation fixture against native SQLite and local workerd
+from the repository root.
+
+```sh
+for host in sqlite workerd; do
+  TIX_CONVERSATIONS=1 TIX_CONVERSATION_ATTACHMENTS=1 TIX_ATTACHMENT_DELEGATIONS=1 \
+    PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 \
+    python -B qa/iam_agent_sessions.py --host "$host" --profile
+done
+```

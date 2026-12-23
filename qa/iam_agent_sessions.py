@@ -316,6 +316,21 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                     "id":"attachment-viewer-role","parent_id":"directory","recipient":human,
                     "role":"viewer","project":viewer,
                 }, 3, 201)
+                if os.environ.get("TIX_ATTACHMENT_DELEGATIONS"):
+                    temporary_writer = "attachment-temporary-writer"
+                    send("POST", DEPLOYMENT + "/roles", {
+                        "id":temporary_writer,"parent_id":"directory","recipient":human,
+                        "role":"contributor","project":viewer,
+                    }, 3, 201)
+                    delegated_thread = conversation + "/attachment-read-only"
+                    send("POST", conversation + "/open", {
+                        "id":"attachment-read-only","agent":"assistant","project":viewer,
+                        "scope":"/task/allowed/","retention_seconds":3600,
+                    })
+                    send("POST", DEPLOYMENT + f"/grants/{temporary_writer}/revoke", {}, actor=3)
+                    assert send("POST", delegated_thread + "/info", {})["project"] == viewer
+                    send("POST", delegated_thread + "/attachment-delegations/issue",
+                         {"id":"9"*32,"recipient":human,"ttl_seconds":120}, status=403)
                 readonly = f"/projects/{viewer}/artifacts/{artifact}"
                 send("PUT", readonly, {"url":public_url,"provenance":"viewer fixture"}, actor=3)
                 send("PUT", readonly.replace(artifact,"b"*32), {"url":public_url,"provenance":"denied"},
@@ -361,6 +376,93 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                     send("POST", expiring_thread + "/attachments/list", {}, status=410)
                     assert send("GET", artifact_path)["url"] == public_url
                 send("POST", DEPLOYMENT + "/grants/attachment-viewer-role/revoke", {}, actor=3)
+                if os.environ.get("TIX_ATTACHMENT_DELEGATIONS"):
+                    grants = thread + "/attachment-delegations"
+                    send("POST", thread + "/attachments/attach", {
+                        "id":"shared","source_project":"work","artifact":artifact,
+                    })
+                    for key, recipient, actor in (("b",human,2),("c",directory,3)):
+                        delegation = key * 32
+                        active = send("POST", grants + "/issue",
+                                      {"id":delegation,"recipient":recipient,"ttl_seconds":120,"attachments":["shared"]})
+                        assert active["id"] == delegation
+                        base = f"/projects/work/conversation-attachments/{delegation}"
+                        with browser.new_context() as headless:
+                            def api(action, data, status=200, signer_actor=actor, route=base):
+                                return fetch(headless, signer, origin, "POST", route + "/" + action,
+                                             data, actor=signer_actor, status=status)
+                            assert [row["id"] for row in api("list",{})["attachments"]] == ["shared"]
+                            api("list",{},status=404,signer_actor=(3 if actor==2 else 2))
+                            api("list",{},status=404,route=base.replace("/work/","/second/"))
+                            row = api("attach",{"id":"delegated-"+key,"artifact":artifact})
+                            assert row["id"]=="delegated-"+key
+                            assert "message" not in row and "source_project" not in row
+                            assert [item["id"] for item in api("list",{})["attachments"]] == ["delegated-"+key,"shared"]
+                            api("detach",{"id":"shared"},status=404)
+                            assert api("detach",{"id":"delegated-"+key}) == {"id":"delegated-"+key,"detached":1}
+                            send("POST", grants + "/" + delegation + "/revoke", {})
+                            api("list",{},status=404)
+                    recipient = principal(signer, origin, 4)
+                    send("POST", DEPLOYMENT + "/roles", {
+                        "id":"delegated-reader","parent_id":"directory","recipient":recipient,
+                        "role":"viewer","project":"work",
+                    }, 3, 201)
+                    agent_grants = DEPLOYMENT + "/agents/assistant/grants"
+                    send("POST", agent_grants, {
+                        "id":"role-converse","project":"work","minimum_role":"viewer","actions":["converse"],
+                    }, 3, 201)
+                    send("POST", agent_grants, {
+                        "id":"discover-only","principal":recipient,"actions":["discover"],
+                    }, 3, 201)
+                    send("POST", DEPLOYMENT + "/agents", {"id":"other-agent","name":"Other"}, 3, 201)
+                    send("POST", DEPLOYMENT + "/agents/other-agent/grants", {
+                        "id":"different-agent","principal":recipient,"actions":["converse"],
+                    }, 3, 201)
+                    grant = {"id":"d"*32,"recipient":recipient,"ttl_seconds":120,"attachments":["shared"]}
+                    send("POST", grants + "/issue", grant, status=404)
+                    send("POST", agent_grants, {
+                        "id":"direct-recipient","principal":recipient,"actions":["converse"],
+                    }, 3, 201)
+                    send("POST", grants + "/issue", grant)
+                    base = f"/projects/work/conversation-attachments/{grant['id']}"
+                    with browser.new_context() as headless:
+                        def recipient_api(action, body, status=200):
+                            return fetch(headless, signer, origin, "POST", f"{base}/{action}",
+                                         body, actor=4, status=status)
+                        assert [item["id"] for item in recipient_api("list",{})["attachments"]] == ["shared"]
+                        attachment = {"id":"recipient-file","artifact":artifact}
+                        recipient_api("attach",attachment,status=404)
+                        send("POST", DEPLOYMENT + "/roles", {
+                            "id":"delegated-writer","parent_id":"directory","recipient":recipient,
+                            "role":"contributor","project":"work",
+                        }, 3, 201)
+                        assert recipient_api("attach",attachment)["id"] == attachment["id"]
+                        send("POST", DEPLOYMENT + "/grants/delegated-writer/revoke", {}, actor=3)
+                        assert {item["id"] for item in recipient_api("list",{})["attachments"]} == {
+                            "shared",attachment["id"],
+                        }
+                        recipient_api("detach",{"id":attachment["id"]},status=404)
+                        send("POST", agent_grants + "/direct-recipient/revoke", {}, actor=3)
+                        recipient_api("list",{},status=404)
+                        temporary_issuer = principal(signer, origin, 5)
+                        send("POST", DEPLOYMENT + "/epochs", {
+                            "id":"temporary-delegation-issuer","recipient":temporary_issuer,
+                        }, 1, 201)
+                        send("POST", agent_grants, {
+                            "id":"temporary-converse","principal":recipient,"actions":["converse"],
+                        }, 5, 201)
+                        recipient_api("list",{})
+                        send("POST", DEPLOYMENT + "/grants/temporary-delegation-issuer/revoke", {}, actor=1)
+                        recipient_api("list",{},status=404)
+
+                        expires = int(time()) + 3
+                        send("POST", agent_grants, {
+                            "id":"expiring-converse","principal":recipient,"actions":["converse"],
+                            "expires_at":expires,
+                        }, 3, 201)
+                        recipient_api("list",{})
+                        sleep(max(0, expires - time() + .1))
+                        recipient_api("list",{},status=404)
                 thread = ordinary_thread
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:
@@ -819,6 +921,21 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
         opened = send("POST", SESSION + "/open", {"review":review["review"], "worker_proof":device_proof}, 24)
         device_route = f"/projects/second/agent-session/{opened['session']}/nodes/record"
         send("GET", device_route, actor=25)
+        if os.environ.get("TIX_ATTACHMENT_DELEGATIONS"):
+            home = send("POST", DEPLOYMENT + "/home")["project"]
+            send("POST", f"/projects/{home}/bootstrap", status=201)
+            home_uri = f"/projects/{home}/artifacts/" + "d"*32
+            send("PUT",home_uri,{"url":"https://example.invalid/private","provenance":"fixture"})
+            grants = conversation + "/personal/attachment-delegations"
+            send("POST",grants+"/issue",{"id":"e"*32,"recipient":directory,"ttl_seconds":120},status=404)
+            send("POST", grants+"/issue", {"id":"e"*32,"recipient":human,"ttl_seconds":120}, actor=24, status=404)
+            personal = send("POST",grants+"/issue",{"id":"e"*32,"recipient":human,"ttl_seconds":120})
+            assert personal["project"] == home
+            home_route=f"/projects/{home}/conversation-attachments/"+"e"*32
+            assert send("POST",home_route+"/attach",{"id":"home","artifact":"d"*32})["id"]=="home"
+            send("POST", grants+"/issue", {"id":"f"*32,"recipient":human,"ttl_seconds":1})
+            sleep(1.1)
+            send("POST", f"/projects/{home}/conversation-attachments/"+"f"*32+"/list",{},status=404)
         send("POST", DEPLOYMENT + f"/devices/{device}/revoke", {})
         send("GET", device_route, actor=25, status=403)
 
@@ -852,6 +969,8 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
             logout_delivery = {"binding":binding,"request":"logout","message":"prompt"}
             assert send("POST", logout_thread + "/deliver", logout_delivery, actor=22)["text"] == "Only while signed in"
         assert context.request.post(origin + "/v1/passkeys/logout").status == 200
+        if os.environ.get("TIX_ATTACHMENT_DELEGATIONS"):
+            send("POST",home_route+"/list",{},status=404)
         if os.environ.get("TIX_CONVERSATIONS"):
             send("POST", logout_thread + "/deliver", logout_delivery, actor=22, status=403)
             send("POST", thread + "/events", {"after":1}, status=403)

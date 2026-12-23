@@ -34,6 +34,12 @@ the upload manifest before the client resumes at the committed position. Use
 `artifact abort-upload "$id"` to release an unfinished upload. Reusing a
 retired ID cannot restart it.
 
+A write that exits 3 may have committed. For example, a lost upload
+acknowledgment followed by a denial leaves the result uncertain. Keep the
+original ID and inspect it before retrying. A direct denial or quota
+rejection exits 1. Restore access or resolve the quota first. If the output
+stream itself failed after finalization, inspect the archive even on exit 1.
+
 Download reads the object's trusted metadata, uses its declared download
 transport, and verifies the exact byte count and SHA-256 before publishing.
 It creates a private temporary file beside the destination and atomically

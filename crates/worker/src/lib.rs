@@ -492,6 +492,12 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         operator,
         upgrade,
     };
+    if !deployment && tixology_domain::iam_attachment_delegations::route(&payload.route) {
+        if mechanism != CredentialMechanism::Nostr {
+            return error_response("permission denied", 403);
+        }
+        return conversation_attachments::dispatch_delegation(&env, &origin, &payload).await;
+    }
     use tixology_domain::artifact_links;
     if !deployment && artifact_links::private_route(&payload.route) {
         return error_response("route not found", 404);
@@ -708,6 +714,9 @@ impl DurableObject for Project {
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
         let path = request.path();
+        if path == "/attachment-delegation-operation" {
+            return self.attachment_delegation_operation(request).await;
+        }
         if path == "/attachment-operation" {
             return self.attachment_operation(request).await;
         }

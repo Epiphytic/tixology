@@ -615,6 +615,37 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         )
         .await;
     }
+    use tixology_domain::iam_attachment_delegations;
+    if !deployment && iam_attachment_delegations::route(&request.route) {
+        if mechanism != CredentialMechanism::Nostr {
+            return error(StatusCode::FORBIDDEN, "permission denied");
+        }
+        let result = iam_attachment_delegations::coordinate(&request, |step| {
+            let store = server.store.clone();
+            let origin = server.origin.clone();
+            let project = project_db.clone();
+            let request = request.clone();
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    store.attachment_delegation_step(&origin, &project, &request, step)
+                })
+                .await
+                .unwrap_or_else(|_| {
+                    Err(tixology_domain::Failure {
+                        status: 503,
+                        body: serde_json::json!({"error":"attachment storage unavailable"}),
+                    })
+                })
+            }
+        })
+        .await;
+        return match result {
+            Ok(reply) => {
+                ([("cache-control", "private, no-store")], Json(reply.body)).into_response()
+            }
+            Err(failure) => domain_error(failure),
+        };
+    }
     use tixology_domain::artifact_links;
     if !deployment && artifact_links::private_route(&request.route) {
         return error(StatusCode::NOT_FOUND, "route not found");

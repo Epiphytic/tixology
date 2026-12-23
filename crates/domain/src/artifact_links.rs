@@ -353,7 +353,8 @@ where
 }
 
 fn list_destination(op: &Operation<'_>, encoded: &str) -> Result<Reply, Failure> {
-    if encoded.len() > 4096 {
+    // JSON can double the bytes of an import source before base64 encoding.
+    if encoded.len() > 8192 {
         return Err(hidden());
     }
     let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| hidden())?;
@@ -1010,6 +1011,23 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
                 body: lookup(op, node, id)?.ok_or_else(hidden)?,
             })
         }
+        (
+            "GET",
+            [
+                "_artifact-links",
+                "conversation-catalog",
+                mode @ ("read" | "write"),
+            ],
+        ) => {
+            crate::workspace_artifacts::authorize(op, READ)?;
+            if *mode == "write" {
+                crate::workspace_artifacts::authorize(op, WRITE)?;
+            }
+            Ok(Reply {
+                status: 200,
+                body: json!({}),
+            })
+        }
         ("GET", ["_artifact-links", "source", artifact, "model"]) => {
             let mut reply = crate::workspace_artifacts::link_metadata(op, artifact, false)?;
             reply.body["streamed"] = json!(
@@ -1173,6 +1191,55 @@ mod coordination_tests {
             panic!("the simulated project dispatcher never suspends");
         };
         result
+    }
+
+    #[test]
+    fn maximum_graph_descriptor_can_list_visible_links() {
+        struct ReadableGraph;
+        impl crate::Db for ReadableGraph {
+            fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, String> {
+                if args.len() == 7 {
+                    Ok(vec![json!({"id":"reader"})])
+                } else if sql.contains("rdf_index_revisions revision") {
+                    Ok(vec![json!({"parts":0})])
+                } else if sql.contains("FROM graph_artifact_links") {
+                    Ok(Vec::new())
+                } else {
+                    Err(format!("unexpected SQL: {sql}"))
+                }
+            }
+        }
+        let graph = Graph {
+            destination: format!("/spec/{}/", "p".repeat(1017)),
+            graph_source: "\"".repeat(1024),
+            graph_version: 1,
+        };
+        crate::imports::validate_binding(&graph.destination, &graph.graph_source).unwrap();
+        let target = ListTarget {
+            node: None,
+            graph: Some(graph),
+        };
+        let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&target).unwrap());
+        assert!(encoded.len() > 4096 && encoded.len() <= 8192);
+        let req = Request {
+            method: "GET".into(),
+            route: String::new(),
+            body: Vec::new(),
+            principal: "reader".into(),
+            event_id: String::new(),
+            valid_until: 100,
+            now: 50,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&ReadableGraph, &req, "project", 0);
+        assert_eq!(list_destination(&op, &encoded).unwrap().body, json!([]));
+        assert_eq!(
+            list_destination(&op, &"A".repeat(8193))
+                .err()
+                .unwrap()
+                .status,
+            404
+        );
     }
 
     #[test]

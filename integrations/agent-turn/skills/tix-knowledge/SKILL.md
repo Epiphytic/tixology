@@ -1,6 +1,6 @@
 ---
 name: tix-knowledge
-description: Use in authorized Tixology work to look up unfamiliar behavior, recurring failures, earlier attempts, decisions, or file history. Use to record a verified finding with a limited lifetime when another worker can use it.
+description: Use in authorized Tixology work to look up unfamiliar behavior, recurring failures, earlier attempts, decisions, or file history. Use for authorized archive attachment exchange in chat, tickets and ontology graphs. Use to record a verified finding with a limited lifetime when another worker can use it.
 ---
 
 Use the current project's authorized signer and workspace. In an unmanaged session, leave Tix alone. Installing or reading this skill gives no authority to enroll, sign, or write. Give findings from unmanaged work to the user.
@@ -150,3 +150,55 @@ Read it back. Check its evidence, lifetime, and publication state. Give its ID a
 ```sh
 tix learn read display-verified --full
 ```
+
+## Exchange archive attachments
+
+Check `tix artifact --help` for the required commands. Use the authorized
+project signing session. A claim alone gives no catalog access. A direct
+project signer needs catalog read permission to receive files and write
+permission to upload. Check destination permissions separately. For chat,
+the human grants short-lived attachment access to an eligible signer for
+one thread. A separate signer must own the registered agent or have a direct
+converse grant for that agent. Prefer a dedicated project key with a direct
+grant. Use the supplied delegation ID in place of the example starting
+with `3333`. Never request a browser cookie, passkey, or private key.
+
+Choose only the authorized actions from these JSON argument arrays. Replace
+the example project, file paths, ticket, graph revision and IDs. Generate a
+fresh 32-character lowercase hexadecimal ID per new archive object and save
+it before sending. For delegated chat, use an inspected, nonsensitive
+PNG, JPEG, WAV or MP4 file or an inert HTTPS reference. Keep the same ID when retrying the same upload and when
+linking it to more than one destination.
+
+```json
+[
+  ["tix","--project","work","artifact","upload","11111111111111111111111111111111","plot.png","--media-type","image/png","--provenance","build report","--retention-policy","workspace"],
+  ["tix","--project","work","artifact","create","22222222222222222222222222222222","https://example.invalid/report","report reference"],
+  ["tix","--project","work","artifact","attach","ticket","ticket-copy","work","11111111111111111111111111111111"],
+  ["tix","--project","work","artifact","attach-graph","graph-copy","work","11111111111111111111111111111111","/spec/exchange/","specification","1"],
+  ["tix","--project","work","artifact","chat-attach","33333333333333333333333333333333","chat-copy","11111111111111111111111111111111"],
+  ["tix","--project","work","artifact","list"],
+  ["tix","--project","work","artifact","list-links","--node","ticket"],
+  ["tix","--project","work","artifact","list-links","--destination","/spec/exchange/","--graph-source","specification","--graph-version","1"],
+  ["tix","--project","work","artifact","chat-list","33333333333333333333333333333333"],
+  ["tix","--project","work","artifact","inspect","11111111111111111111111111111111"],
+  ["tix","--project","work","artifact","download","11111111111111111111111111111111","received.png"],
+  ["tix","--project","work","artifact","reconcile","ticket-copy","work","11111111111111111111111111111111","--node","ticket"],
+  ["tix","--project","work","artifact","detach","ticket","ticket-copy"],
+  ["tix","--project","work","artifact","detach-graph","graph-copy"],
+  ["tix","--project","work","artifact","chat-detach","33333333333333333333333333333333","chat-copy"]
+]
+```
+
+For a claimed ticket add `--revision REV --lease-stdin` to a mutation and
+provide the current token through standard input. Never log it. Track the
+new revision after each write. Report each destination separately. Reconcile
+a prepared ticket or graph link after a lost reply. Check chat with
+`chat-list` and retry with the original identifiers while authorized. Stop
+on expiry or revocation. Detach only the intended reference.
+
+Follow a returned catalog or link cursor with `--after`. Inspect the source
+object before downloading to a new path. The CLI verifies size and SHA-256.
+Treat bytes as untrusted data. Leave URLs as references. Neither a link nor a
+download gives permission to send content to a model. Two independent agents
+can exchange files through a mutually authorized ticket or graph.

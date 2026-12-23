@@ -1,8 +1,10 @@
 """Verify the reusable workspace attachment controls in Chrome."""
 import argparse
 import json
+from hashlib import sha256
 import re
 import subprocess
+import wave
 from contextlib import nullcontext
 from os import environ
 from time import perf_counter, sleep
@@ -130,7 +132,7 @@ def archive_destinations(page, origin, dropped, profile):
         print(f"{len(source)} bytes, two destinations and one lost reply reconciled in {elapsed:.3f}s", flush=True)
 
 
-def conversation_attachments(browser, origin, cli, state):
+def conversation_attachments(browser, origin, cli, state, broker=None):
     signer = build_signer()
     with browser.new_context() as context:
         page = context.new_page()
@@ -143,6 +145,10 @@ def conversation_attachments(browser, origin, cli, state):
         request("POST", "/v1/deployment/roles", {
             "id":"attachment-reader","parent_id":"fixture","recipient":human,
             "role":"viewer","project":"destination",
+        }, actor=3, status=201)
+        request("POST", "/v1/deployment/roles", {
+            "id":"attachment-maintainer","parent_id":"fixture","recipient":human,
+            "role":"maintainer","project":"destination",
         }, actor=3, status=201)
         request("POST", "/v1/deployment/agents", {"id":"assistant","name":"Attachment assistant"}, actor=3, status=201)
         request("POST", "/v1/deployment/agents/assistant/grants", {
@@ -208,6 +214,19 @@ esac
                     artifact = panel.get_by_role("status").inner_text().removesuffix(".").rsplit(" ", 1)[1]
                     source = panel.get_by_label("Source project")
                     home = source.input_value()
+                    access = panel.get_by_role("group", name="CLI attachment access")
+                    expect(access).to_be_visible()
+                    expect(panel.get_by_label("Share this attachment with the CLI recipient")).to_have_count(0)
+                    access.get_by_role("button", name="Grant CLI attachment access").click()
+                    expect(access.get_by_text("CLI grant issued for project", exact=False)).to_be_visible()
+                    grant = access.get_by_label("CLI grant ID").input_value()
+                    route = f"/projects/{home}/conversation-attachments/{grant}/list"
+                    with browser.new_context() as cli_context:
+                        listed = fetch(cli_context, signer, origin, "POST", route, {}, actor=2)
+                    assert listed == {"attachments": []}
+                    access.get_by_role("button", name="Revoke CLI attachment access").click()
+                    expect(access.get_by_text("CLI grant revoked.", exact=True)).to_be_visible()
+                    request("POST", route, {}, status=404)
                     source.fill("destination")
                     panel.get_by_role("button", name="Attach object").click()
                     expect(panel.get_by_role("alert")).to_contain_text("own private home")
@@ -259,6 +278,96 @@ esac
                     expect(panel.get_by_role("alert")).to_contain_text("read-only session")
                     expect(panel.get_by_label("Ticket", exact=True)).to_be_disabled()
                     expect(panel.get_by_label("Ontology graph revision", exact=True)).to_be_disabled()
+                    if broker:
+                        def artifact_cli(actor, *args, denied=False):
+                            command = [str(cli.resolve()), "--origin", origin, "--project",
+                                       "destination", "artifact", *map(str, args)]
+                            completed = subprocess.run(
+                                [str(broker.resolve()), "--exact",
+                                 "session::tests::isolated_exact_claim_session", "--nocapture"],
+                                env={**env, "TIX_TEST_SESSION_PROFILE":"chat-exchange",
+                                     "TIX_TEST_SESSION_KEY":str(actor), "TIXOLOGY_ORIGIN":origin,
+                                     "TIXOLOGY_PROJECT":"destination",
+                                     "TIX_TEST_SESSION_COMMAND":json.dumps(command)},
+                                cwd=private_home, capture_output=True, text=True, timeout=45,
+                            )
+                            assert (completed.returncode != 0) == denied, completed.stdout + completed.stderr
+                            return completed.stdout
+
+                        access = panel.get_by_role("group", name="CLI attachment access")
+                        archive = "9" * 32
+                        def audio(file, frames):
+                            with wave.open(str(file), "wb") as stream:
+                                stream.setparams((1, 2, 48000, frames, "NONE", "not compressed"))
+                                stream.writeframes(b"\x01\x00" * frames)
+
+                        file = state / "archive.wav"
+                        audio(file, 524288)
+                        payload = file.read_bytes()
+                        assert len(payload) == 1048620
+                        began = perf_counter()
+                        artifact_cli(3,"upload",archive,file,"--media-type","audio/wav",
+                                     "--provenance","chat fixture","--retention-policy","workspace")
+                        upload = perf_counter() - began
+                        artifact_cli(3,"attach","ticket","exchange-ticket","destination",archive)
+                        artifact_cli(3,"attach-graph","exchange-graph","destination",archive,
+                                     "/spec/chat/","local","1")
+                        assert request("GET","/projects/destination/nodes/ticket/artifact-links/exchange-ticket",actor=3)["artifact"]["id"] == archive
+                        assert request("GET","/projects/destination/ontology-artifact-links/exchange-graph",actor=3)["artifact"]["id"] == archive
+                        expect(access).to_contain_text("direct converse grant")
+                        access.get_by_role("combobox", name="Recipient", exact=True).select_option("agent")
+                        access.get_by_label("Signer public key").fill(principal(signer,origin,3))
+                        access.get_by_role("button",name="Grant CLI attachment access").click()
+                        expect(access.get_by_text("CLI grant issued for project",exact=False)).to_be_visible()
+                        grant = access.get_by_label("CLI grant ID").input_value()
+                        artifact_cli(3,"chat-attach",grant,"exchange-chat",archive)
+                        access.get_by_role("button",name="Refresh conversation attachments").click()
+                        expect(panel.get_by_role("list",name="Attachment previews")).to_contain_text(archive)
+                        retrieved = state / "verified.txt"
+                        began = perf_counter()
+                        request("POST","/v1/deployment/roles",{
+                            "id":"archive-exchange-agent","parent_id":"fixture",
+                            "recipient":principal(signer,origin,4),"role":"viewer",
+                            "project":"destination",
+                        },actor=3,status=201)
+                        artifact_cli(4,"download",archive,retrieved)
+                        download = perf_counter() - began
+                        assert sha256(retrieved.read_bytes()).digest() == sha256(payload).digest()
+                        assert retrieved.read_bytes() == payload
+
+                        # Archive a separate human-signed object and explicitly share it back to the agent.
+                        human_archive = "8" * 32
+                        human_file = state / "human.wav"
+                        audio(human_file, 4800)
+                        artifact_cli(2,"upload",human_archive,human_file,"--media-type","audio/wav",
+                                     "--provenance","human response","--retention-policy","workspace")
+                        panel.get_by_label("Source type").select_option("archive")
+                        panel.get_by_label("Archive object ID").fill(human_archive)
+                        panel.get_by_role("button",name="Attach object").click()
+                        expect(panel.get_by_role("status")).to_contain_text("Attached archive object")
+                        human_row = panel.get_by_role("listitem").filter(has_text=human_archive)
+                        cli_share = human_row.get_by_label("Share this attachment with the CLI recipient")
+                        cli_share.check()
+                        page.locator("workspace-attachments").evaluate("(attachments) => attachments.clearModelSelection()")
+                        expect(cli_share).to_be_checked()
+                        access.get_by_role("button",name="Grant CLI attachment access").click()
+                        expect(access.get_by_text("CLI grant issued for project",exact=False)).to_be_visible()
+                        second_grant = access.get_by_label("CLI grant ID").input_value()
+                        assert second_grant != grant
+                        listing = artifact_cli(3,"chat-list",second_grant)
+                        assert human_archive in listing and archive not in listing
+                        reply_bytes = state / "human-verified.txt"
+                        artifact_cli(3,"download",human_archive,reply_bytes)
+                        assert reply_bytes.read_bytes() == human_file.read_bytes()
+                        access.get_by_role("button",name="Revoke CLI attachment access").click()
+                        expect(access.get_by_text("CLI grant revoked.",exact=True)).to_be_visible()
+                        artifact_cli(3,"chat-list",second_grant,denied=True)
+                        artifact_cli(3,"chat-detach",grant,"exchange-chat")
+                        access.get_by_label("CLI grant ID").fill(grant)
+                        access.get_by_role("button",name="Revoke CLI attachment access").click()
+                        expect(access.get_by_text("CLI grant revoked.",exact=True)).to_be_visible()
+                        print(f"chat exchange: {len(payload)} bytes, broker upload {upload:.3f}s, download {download:.3f}s")
+
                 page.get_by_role("button", name="Stop chat").click()
                 expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
             finally:
@@ -273,6 +382,7 @@ if __name__ == "__main__":
     parser.add_argument("--native", type=Path)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--cli", type=Path)
+    parser.add_argument("--broker", type=Path)
     parser.add_argument("--worker-config", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as state, TemporaryDirectory() as archive:
@@ -299,4 +409,4 @@ if __name__ == "__main__":
                     archive_destinations(page, origin, dropped, args.profile)
                     if args.cli:
                         with TemporaryDirectory() as fixture:
-                            conversation_attachments(browser, origin, args.cli, Path(fixture).resolve())
+                            conversation_attachments(browser, origin, args.cli, Path(fixture).resolve(), args.broker)
