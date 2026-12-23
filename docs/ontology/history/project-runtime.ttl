@@ -1767,7 +1767,9 @@ tx:googleComputeCapacityChange a tx:PullRequest ;
 tx:history tx:includes tx:scopedDeploymentRolesChange .
 
 tx:scopedDeploymentRolesChange a tx:PullRequest ;
-    tx:number 693 ; tx:state "open" ;
+    tx:number 693 ; tx:state "merged" ;
+    tx:mergeCommit commit:336c2b7689c789bc65ae3f5d2986da28701eddd3 ;
+    tx:mergedAt "2026-12-23T01:10:57Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/693> ;
     rdfs:label "feat(iam): delegate scoped roles and protect administrator continuity" ;
     tx:workItem "IAM-02" ;

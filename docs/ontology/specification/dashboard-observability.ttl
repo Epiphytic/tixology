@@ -353,3 +353,20 @@ tx:browserDashboardUpgradeQualification a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/upgrade.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access.test.mjs> .
+
+tx:authority rdfs:seeAlso tx:browserPasskeyIdentity ;
+    rdfs:comment "A passkey authenticates a browser identity for the site. Its session does not authorize signed project operations." .
+
+tx:browserPasskeyIdentity a tx:Capability ;
+    rdfs:label "Bind browser passkeys to a local signing identity" ;
+    tx:partOf tx:authority ;
+    rdfs:seeAlso tx:signingProfiles ;
+    rdfs:comment "Use /passkeys on an HTTPS origin or localhost HTTP. Require user verification and bind a three-minute challenge to origin, account and purpose. Confirm the registration fingerprint in the CLI and sign the exact downloaded bytes with the account's local Nostr profile. Permit multiple passkeys and reject replay. Login creates a one-hour identity session with an HttpOnly SameSite=Strict cookie scoped to /v1/passkeys. Logout invalidates the session. Remember up to twelve public account identifiers locally by explicit choice. Reload with no account selected and allow removal." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/passkeys.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/passkeys.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/passkey.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/passkeys.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/passkey_client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_passkeys.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/passkey_browser_client.mjs> .

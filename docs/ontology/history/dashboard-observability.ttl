@@ -692,3 +692,18 @@ tx:linuxDevDashboardIsolationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a2d55ca53ad21580b943a7841cab78c12ca6f78c/qa/b2_dashboard_driver.py>,
         <https://github.com/Epiphytic/tixology/blob/a2d55ca53ad21580b943a7841cab78c12ca6f78c/qa/test_b2_dashboard_driver.py>,
         <https://github.com/Epiphytic/tixology/blob/a2d55ca53ad21580b943a7841cab78c12ca6f78c/qa/dashboard-live-qualification.md> .
+
+tx:history tx:includes tx:browserPasskeyIdentityChange .
+
+tx:browserPasskeyIdentityChange a tx:Change ;
+    rdfs:label "Bind passkeys using a signed registration handoff and remember accounts locally" ;
+    tx:workItem "IAM-04" ;
+    tx:follows tx:localHumanSignupChange ;
+    tx:affects tx:authority, tx:browserPasskeyIdentity, tx:signingProfiles, tx:repositoryOntologies ;
+    rdfs:comment "Keep signing keys in the CLI and verify the registration against the chosen account. Limit the browser session to identity checks and remember public accounts only by request. Record merges 692 and 693 and reuse the lossless workflow comment consolidation from PR 694." ;
+    tx:verification "Chrome with a virtual authenticator exercised two registrations, wrong signer rejection, login, logout, replay and project write refusal at 6e15023f in 0.570 seconds on SQLite and 0.598 seconds on workerd. At e901759b the suite included remembering, selecting and forgetting an account and passed in 0.666 seconds on SQLite and 0.659 seconds on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6e15023f54ce35c8a6e4771f001b201bc9a77bed/qa/iam_passkeys.py>,
+        <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/crates/cli/README.md#browser-passkeys>,
+        <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/crates/domain/src/passkeys.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/crates/domain/assets/passkeys.html>,
+        <https://github.com/Epiphytic/tixology/blob/e901759b752752308434ea5bd08709308436b570/qa/iam_passkeys.py> .
