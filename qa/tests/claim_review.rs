@@ -782,3 +782,39 @@ fn lifecycle_review_requires_current_evidence_for_each_criterion() {
         200,
     );
 }
+
+#[test]
+fn owner_release_preserves_active_review_and_changes_requested() {
+    let p = setup();
+    let lease = claim(&p, 2, "claim");
+    readiness(&p, &lease, "release-review", OLD_HEAD, 200);
+    let path = review_path("release-review");
+    let acquired = acquire(
+        &p,
+        3,
+        &path,
+        acquire_input(&lease, OLD_HEAD, "release-review", 4),
+        200,
+    );
+    let route = format!("{TASK}/release");
+    let input = json!({
+        "token":lease["token"], "claim_id":lease["claim_id"], "generation":lease["generation"],
+        "revision":lease["revision"], "operation_id":"review-release"
+    });
+    let assert_release_denied = || {
+        let reply = p.check(2, "POST", &route, Some(input.clone()), 409);
+        assert_eq!(reply["error"], "existing claim review controls this lease");
+        p.check(2, "GET", &format!("{route}/review-release"), None, 404);
+        assert_eq!(
+            p.check(2, "GET", &format!("{TASK}/status"), None, 200)["generation"],
+            lease["generation"]
+        );
+    };
+    assert_release_denied();
+    let mut rejection = review(&lease, OLD_HEAD, "changes_requested");
+    rejection["review_generation"] = acquired["review_generation"].clone();
+    let disposition = p.check(3, "POST", &path, Some(rejection), 200);
+    assert_eq!(disposition["disposition"]["decision"], "changes_requested");
+    std::thread::sleep(std::time::Duration::from_secs(5));
+    assert_release_denied();
+}
