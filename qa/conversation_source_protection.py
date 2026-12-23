@@ -26,16 +26,19 @@ export class Project extends RealProject {
     if (new URL(request.url).pathname === "/test-protection-state") {
       const [variant, artifact] = await request.json();
       const sql = this.fixtureStorage.sql;
+      const skew = variant === "skew";
+      const expiry = skew ? Math.floor(Date.now() / 1000) + 300 : 100;
       sql.exec("DELETE FROM deployment_conversation_attachments");
       sql.exec("DELETE FROM deployment_conversations");
       sql.exec(`INSERT INTO deployment_conversations
         (key,id,origin,generation,human,agent,expires_at,retention_seconds,purged,cancelled)
-        VALUES ('thread','thread','https://example.test',1,'owner','agent',100,60,?,?)`,
+        VALUES ('thread','thread','https://example.test',1,'owner','agent',?,60,?,?)`, expiry,
         Number(variant === "purged"), Number(variant === "cancelled"));
       sql.exec(`INSERT INTO deployment_conversation_attachments
         (conversation,id,source_project,artifact,prepared_until,sha256,owner,detached,retained)
         VALUES ('thread','link','source',?,?,?,'owner',?,?)`,
-        artifact, variant === "pending" ? 80 : null, variant === "pending" ? null : "digest",
+        artifact, skew ? expiry - 60 : variant === "pending" ? 80 : null,
+        variant === "pending" || skew ? null : "digest",
         Number(variant === "detached"), Number(variant === "delegated"));
       return Response.json(true);
     }
@@ -95,13 +98,15 @@ def test(origin):
         assert internal("test-protection-state", [state, artifact])
         assert protected(now=clock) is expected, state
     assert protected(project="other") is False
+    assert internal("test-protection-state", ["skew", artifact])
+    assert protected(now=10**12) is True, "fast caller must not expire a live reservation"
     assert internal(route, ["source", artifact, 79], status=404, target="wrong-do") is None
     elapsed = perf_counter() - began
     signer = build_signer()
     for path in (f"/{route}", f"/v1/deployment/{route}", f"/projects/source/{route}"):
         call(path, ["source", artifact, 79], status=(401, 403, 404))
         call(path, ["source", artifact, 79], status=(401, 403, 404), signer=signer)
-    print(f"workerd: 10 protection lookups in {elapsed:.3f}s with routing and state setup")
+    print(f"workerd: 11 protection lookups in {elapsed:.3f}s with routing and state setup")
 
 
 if __name__ == "__main__":

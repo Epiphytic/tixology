@@ -565,11 +565,12 @@ where
                     vec![],
                 )
             };
+            // Reject unusable input before consuming a durable attachment slot.
+            safe_metadata(&dispatch(probe()).await?.body)?;
             let record = dispatch(Step::Authority(Phase::Prepare)).await?;
             let item: Release =
                 serde_json::from_value(record.body).map_err(|_| Failure::internal())?;
             let result = async {
-                safe_metadata(&dispatch(probe()).await?.body)?;
                 let metadata = dispatch(project_step(
                     req,
                     "POST",

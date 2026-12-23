@@ -374,6 +374,7 @@ impl Store {
         }
     }
 
+    #[allow(dead_code, reason = "connected by the source retirement coordinator")]
     pub(crate) fn conversation_protects_source(
         &self,
         project: &str,
@@ -382,7 +383,10 @@ impl Store {
     ) -> Result<bool, Failure> {
         self.authority_transaction(|db| {
             tixology_domain::iam_conversation_attachments::protects_source(
-                db, project, artifact, now,
+                db,
+                project,
+                artifact,
+                now.min(crate::unix_seconds()),
             )
         })
     }
@@ -1290,6 +1294,35 @@ fn sql_value(value: &Value) -> Result<SqlValue, String> {
 mod scheduler_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn fast_retirement_clock_cannot_expire_a_conversation_reservation() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().canonicalize().unwrap();
+        let store = Store::with_authority(path.clone(), Some("fixture".into())).unwrap();
+        let db = Connection::open(path.join(DEPLOYMENT_DB)).unwrap();
+        let artifact = "12345678901234567890123456789012";
+        let now = crate::unix_seconds();
+        db.execute(
+            "INSERT INTO deployment_conversations
+            (key,id,origin,generation,human,agent,expires_at,retention_seconds)
+            VALUES ('thread','thread','https://example.test',1,'owner','agent',?1,60)",
+            [now + 300],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO deployment_conversation_attachments
+            (conversation,id,source_project,artifact,prepared_until,owner)
+            VALUES ('thread','link','source',?1,?2,'owner')",
+            rusqlite::params![artifact, now + 60],
+        )
+        .unwrap();
+        assert!(
+            store
+                .conversation_protects_source("source", artifact, now + 120)
+                .unwrap()
+        );
+    }
 
     #[test]
     fn conversation_sources_are_protected_until_reference_or_reservation_ends() {

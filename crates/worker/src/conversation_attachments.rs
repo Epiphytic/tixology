@@ -44,6 +44,7 @@ async fn reply(mut response: Response) -> std::result::Result<Reply, Failure> {
     }
 }
 
+#[allow(dead_code, reason = "connected by the source retirement coordinator")]
 pub(super) async fn protects_source(
     env: &Env,
     project: &str,
@@ -258,7 +259,7 @@ impl Project {
         let _order = self.transaction_order.lock().await;
         let sql = self.storage.sql();
         sql.exec(tixology_domain::DEPLOYMENT_MIGRATION, None)?;
-        match core::protects_source(&Sqlite(&sql), &project, &artifact, now) {
+        match core::protects_source(&Sqlite(&sql), &project, &artifact, now.min(unix_seconds())) {
             Ok(protected) => Response::from_json(&protected),
             Err(error) => Ok(Response::from_json(&error.body)?.with_status(error.status)),
         }
