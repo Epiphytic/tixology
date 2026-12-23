@@ -154,8 +154,10 @@
   function show(open) {
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    if (!open) clearTimeout(poll);
-    else schedule(0);
+    if (!open) {
+      clearTimeout(poll);
+      attachments.closeCapture();
+    } else schedule(0);
   }
   function schedule(delay = 1800) {
     clearTimeout(poll);

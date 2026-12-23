@@ -1,5 +1,5 @@
 /// Static assets for the deployment access page. The signed API remains separate.
-pub const CSP: &str = "default-src 'none'; script-src 'self' 'sha256-RZkQCCCEBzxsXaWFkGWRjm60nxbor3GRUT/Q42fTCMI='; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+pub const CSP: &str = "default-src 'none'; script-src 'self' 'sha256-RZkQCCCEBzxsXaWFkGWRjm60nxbor3GRUT/Q42fTCMI='; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {

@@ -1353,3 +1353,17 @@ tx:workspaceTranscription a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/transcription.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0154_workspace_transcription.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_transcription.py> .
+
+tx:workspaceMedia tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser_recording.py> .
+
+tx:browserRecording a tx:Capability ;
+    rdfs:label "Record and attach a private MP4 clip in the browser" ;
+    tx:partOf tx:workspaceMedia ;
+    rdfs:seeAlso tx:conversationAttachments, tx:workspaceArtifactLinks, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-attachments.md#record-a-clip> ;
+    rdfs:comment "Request microphone or camera and microphone access on explicit start. Indicate active capture, stop at 60 seconds and discard clips over 8 MiB or interrupted by device loss. Allow local preview and discard. Stop capture on chat close, navigation or sign-out. Require consent to retain and view the original before upload. Enforce source upload and destination permissions, including the private home exception for personal chat. Treat audio-only and audiovisual MP4 as sensitive. Only the uploading key with current project read access can retrieve the original, regardless of where the clip is linked." ;
+    rdfs:comment "Lock source selection during transfer. Preserve the preview for retry when a transfer fails after the chat panel closes. Leaving the page ends recording work without cancelling ordinary file transfers through the recording handler." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/workspace-attachments.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/agent-chat.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_browser.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser_recording.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py> .
