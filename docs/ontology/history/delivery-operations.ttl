@@ -4843,7 +4843,9 @@ tx:accessRequestCliChange a tx:PullRequest ;
 tx:history tx:includes tx:accessAdminCliChange .
 
 tx:accessAdminCliChange a tx:PullRequest ;
-    tx:number 699 ; tx:state "open" ;
+    tx:number 699 ; tx:state "merged" ;
+    tx:mergeCommit commit:7051aca004626dcb680b6498e58b87fb0339d76d ;
+    tx:mergedAt "2026-12-23T02:24:35Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/699> ;
     rdfs:label "feat(cli): review requests and administer deployment grants" ;
     tx:workItem "IAM-07" ;

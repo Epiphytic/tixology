@@ -890,7 +890,9 @@ tx:accessRequestDecisionChange a tx:PullRequest ;
 tx:history tx:includes tx:browserAccessRequestsChange .
 
 tx:browserAccessRequestsChange a tx:PullRequest ;
-    tx:number 700 ; tx:state "open" ;
+    tx:number 700 ; tx:state "merged" ;
+    tx:mergeCommit commit:1a30b92d732f2de64dfa3478204912edb990e788 ;
+    tx:mergedAt "2026-12-23T02:27:27Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/700> ;
     rdfs:label "feat(iam): request and review scoped access in the browser" ;
     tx:workItem "IAM-08" ;
