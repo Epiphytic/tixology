@@ -1214,16 +1214,19 @@ tx:reservedPrReviewChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ticketCiSurfaceChange .
 
-tx:ticketCiSurfaceChange a tx:Change ;
-    rdfs:label "Expose ticket check controls, signed evidence and authorized log pages" ;
+tx:ticketCiSurfaceChange a tx:PullRequest ;
+    tx:number 685 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/685> ;
+    rdfs:label "feat(ci): inspect and control ticket checks in the CLI and dashboard" ;
     tx:workItem "CI-11" ;
     tx:follows tx:ciCommandDriverChange ;
     tx:affects tx:ticketCheckContract, tx:ticketCiSurface, tx:cli, tx:authenticatedBrowserDashboard, tx:ciReceiptAdmission, tx:repositoryOntologies ;
-    rdfs:comment "Keep dashboard CI controls read-only by default. Separate ledger checks from CLI signature verification against independent trust data. Release the project lock during archive access and recheck the grant and pointer before returning bytes." ;
-    tx:verification "API and CLI fixtures passed with 123 receipt rows. Local workerd handled 326611 bytes in 65 chunks in 35.9 ms. The Podman and agentd run took 0.702 seconds. All 34 dashboard Rust tests passed. Node checks covered pagination, denial, receipt handling and absence of automatic log reads. Chrome checks passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/e1354df82ddf83ce8e036e082100097906cd7658/docs/checks/cli.md>,
-        <https://github.com/Epiphytic/tixology/blob/e1354df82ddf83ce8e036e082100097906cd7658/docs/managed-services/dashboard.md>,
-        <https://github.com/Epiphytic/tixology/blob/e1354df82ddf83ce8e036e082100097906cd7658/crates/worker/src/ci_read.rs>,
-        <https://github.com/Epiphytic/tixology/blob/e1354df82ddf83ce8e036e082100097906cd7658/qa/ticket_ci_receipts.py>,
-        <https://github.com/Epiphytic/tixology/blob/e1354df82ddf83ce8e036e082100097906cd7658/qa/ci_commands.py>,
-        <https://github.com/Epiphytic/tixology/blob/e1354df82ddf83ce8e036e082100097906cd7658/qa/dashboard_ci.mjs> .
+    rdfs:comment "Keep dashboard CI controls read-only by default. Separate ledger checks from CLI signature verification against independent trust data. Release the project lock during archive access and recheck the grant and pointer before returning bytes. Distinguish terminal watch failures from authorized retries and select the latest request across pages. Record the merge of PR 683." ;
+    tx:verification "API and CLI fixtures passed with 123 receipt rows. Local workerd handled 326611 bytes in 65 chunks in 35.9 ms. The Podman and agentd run took 0.702 seconds. All 34 dashboard Rust tests passed. Node checks covered pagination, denial, receipt handling and absence of automatic log reads. Chrome checks passed. Signed CLI watch tests for terminal states and retries, latest selection across 21 requests, Node dashboard timer tests and strict Clippy passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/685>,
+        <https://github.com/Epiphytic/tixology/blob/7bd25c89773cc1b70dfc0242b8181db57b860dc1/docs/checks/cli.md>,
+        <https://github.com/Epiphytic/tixology/blob/7bd25c89773cc1b70dfc0242b8181db57b860dc1/docs/managed-services/dashboard.md>,
+        <https://github.com/Epiphytic/tixology/blob/7bd25c89773cc1b70dfc0242b8181db57b860dc1/crates/worker/src/ci_read.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7bd25c89773cc1b70dfc0242b8181db57b860dc1/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/7bd25c89773cc1b70dfc0242b8181db57b860dc1/qa/ci_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/7bd25c89773cc1b70dfc0242b8181db57b860dc1/qa/dashboard_ci.mjs> .
