@@ -2673,6 +2673,9 @@ fn main() -> ExitCode {
 fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
     match command {
         Command::Session(session::Control::Run { no_prompt, .. }) => !no_prompt,
+        Command::Session(session::Control::Daemon(daemon)) => {
+            !daemon.no_prompt && !session::active()
+        }
         Command::Codex { .. } => terminal && !session::active(),
         Command::Learn(command) if matches!(command.as_ref(), knowledge::Learn::Session(_)) => {
             terminal && !session::active()
@@ -2818,6 +2821,13 @@ fn run(
             "session run --no-prompt is supported on macOS only",
         ));
     }
+    #[cfg(not(target_os = "macos"))]
+    if matches!(&options.command,Command::Session(session::Control::Daemon(daemon)) if daemon.no_prompt)
+    {
+        return Err(input_error(
+            "session daemon --no-prompt is supported on macOS only",
+        ));
+    }
     let codex = matches!(options.command, Command::Codex { .. });
     let inherited_session = session::active();
     if codex {
@@ -2836,7 +2846,7 @@ fn run(
     }
     let starting_session = matches!(
         options.command,
-        Command::Session(session::Control::Run { .. })
+        Command::Session(session::Control::Run { .. } | session::Control::Daemon(_))
     ) || (codex && !inherited_session);
     if inherited_session
         && matches!(&options.command, Command::Init(args) if args.enrolls_worktree())
@@ -2848,6 +2858,9 @@ fn run(
     if inherited_session {
         let blocked = match &options.command {
             Command::Session(session::Control::Run { .. }) => Some("session run"),
+            Command::Session(session::Control::Identity(_) | session::Control::Daemon(_)) => {
+                Some("session")
+            }
             Command::Key(_) => Some("key"),
             Command::Signup(_) => Some("signup"),
             Command::Init(_) => Some("init"),
@@ -2869,6 +2882,25 @@ fn run(
                 "Open a separate operator terminal outside tix session run and run tix {command} there."
             )));
         }
+    }
+    if let Command::Session(session::Control::Identity(op)) = options.command {
+        let target = session::Target::new(options.origin.as_deref(), options.project.as_deref())?;
+        let value = session::identity::apply(&target, op)?;
+        return writeln!(io::stdout().lock(), "{value}").map_err(failure);
+    }
+    if matches!(
+        options.command,
+        Command::Session(session::Control::Daemon(_))
+    ) && [
+        "TIXOLOGY_TURN_BINDING",
+        "TIXOLOGY_HOOK_ACTIVATION",
+        "TIXOLOGY_AUTHORIZED_ATTEMPT",
+        "TIXOLOGY_LEASE_TOKEN",
+    ]
+    .iter()
+    .any(|name| env::var_os(name).is_some())
+    {
+        return Err(input_error("run the daemon outside a managed turn"));
     }
     if let Command::Credentials(lifecycle::Command::Gc { dry_run, .. }) = &options.command {
         let report = lifecycle::collect_explicit(*dry_run)?;
@@ -3137,24 +3169,9 @@ fn run(
     execution_trace::identity(identity_clock, &selected, options.project.as_deref());
     let credentials = selected?;
     if let Some(target) = session_target {
-        let (command, attended_recovery) = match options.command {
-            Command::Session(session::Control::Check) => {
-                return session::check(&target, &credentials);
-            }
-            Command::Session(session::Control::Run {
-                command,
-                attended_recovery,
-                ..
-            }) => (command, attended_recovery),
-            Command::Codex { mut arguments } => {
-                arguments.insert(0, "codex".into());
-                let signer = credentials.public_key().map_err(input_error)?;
-                (codex_release::command(arguments, signer), false)
-            }
-            _ => {
-                unreachable!("validated signing session target requires a signing session command")
-            }
-        };
+        if matches!(options.command, Command::Session(session::Control::Check)) {
+            return session::check(&target, &credentials);
+        }
         if let Some(pointer) = pointer
             && credentials.public_key().map_err(input_error)? != pointer.public_key
         {
@@ -3175,7 +3192,27 @@ fn run(
             identity_file: options.identity_file.as_deref(),
             site: options.site.as_deref(),
             target,
-            attended_recovery,
+            attended_recovery: matches!(
+                options.command,
+                Command::Session(session::Control::Run {
+                    attended_recovery: true,
+                    ..
+                })
+            ),
+        };
+        let command = match options.command {
+            Command::Session(session::Control::Run { command, .. }) => command,
+            Command::Session(session::Control::Daemon(daemon)) => {
+                return daemon.run(launch, &credentials);
+            }
+            Command::Codex { mut arguments } => {
+                arguments.insert(0, "codex".into());
+                let signer = credentials.public_key().map_err(input_error)?;
+                codex_release::command(arguments, signer)
+            }
+            _ => {
+                unreachable!("validated signing session target requires a signing session command")
+            }
         };
         return match (codex, inherited_session) {
             (true, true) => session::exec_inherited(&command, launch, &credentials),

@@ -3723,7 +3723,9 @@ tx:boundLeaseDiagnosticChange a tx:PullRequest ;
 tx:history tx:includes tx:blockerReviewChange .
 
 tx:blockerReviewChange a tx:PullRequest ;
-    tx:number 736 ; tx:state "open" ;
+    tx:number 736 ; tx:state "merged" ;
+    tx:mergeCommit commit:d7b300f38b448d7b009924852288b0d2c28f3fdd ;
+    tx:mergedAt "2026-12-23T17:43:47Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/736> ;
     rdfs:label "feat(supervisor): review blocked tickets every ten minutes when due" ;
     tx:workItem "supervisor-blocker-review" ;

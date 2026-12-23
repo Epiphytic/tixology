@@ -261,7 +261,7 @@ pub(crate) fn inventory_namespace() -> String {
     hex::encode(Sha256::digest(provider.as_encoded_bytes()))
 }
 
-fn inventory_path() -> Option<PathBuf> {
+pub(crate) fn inventory_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
@@ -1243,6 +1243,94 @@ fn sweep(
 #[cfg(test)]
 mod worktree_tests {
     use super::*;
+
+    #[test]
+    fn registry_protects_abandoned_signer_until_unbound() {
+        use crate::session::{
+            Target,
+            identity::{self, Credential, Operation},
+        };
+        if env::var_os("TIX_TEST_REGISTRY_CLEANUP").is_none() {
+            let home = tempfile::tempdir().unwrap();
+            let status = std::process::Command::new(env::current_exe().unwrap())
+                .env_clear()
+                .env("HOME", home.path())
+                .env("TIX_TEST_REGISTRY_CLEANUP", "1")
+                .args([
+                    "--exact",
+                    "lifecycle::worktree_tests::registry_protects_abandoned_signer_until_unbound",
+                    "--nocapture",
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let origin = "https://example.com";
+        let target = Target::new(Some(origin), Some("project")).unwrap();
+        let public_key = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+        let credential = || Credential::Nostr {
+            public_key: public_key.clone(),
+        };
+        let agent = identity::apply(
+            &target,
+            Operation::Create {
+                credential: credential(),
+            },
+        )
+        .unwrap();
+        let name = format!("agent-{:026x}", 1);
+        let mut inv = Inventory::default();
+        let time = LAUNCH_WINDOW + 1;
+        let mut worker = test_worker(&public_key, None);
+        worker.origin = origin.into();
+        worker.project = "other".into();
+        inv.workers.insert(name.clone(), worker);
+        inv.cleanup_pending.push(
+            cleanup::Pending::worker(&name, cleanup::Stage::WorkerRemoval)
+                .with_error(&failure("macOS Keychain locked or access denied")),
+        );
+        assert!(interactive_candidate(&inv, &name, &public_key, time).unwrap());
+        inv.workers.get_mut(&name).unwrap().project = "project".into();
+        assert!(!interactive_candidate(&inv, &name, &public_key, time).unwrap());
+        let registry = fs::read_dir(inventory_path().unwrap().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .unwrap();
+        let bytes = fs::read(&registry).unwrap();
+        fs::write(&registry, b"corrupt").unwrap();
+        assert!(interactive_candidate(&inv, &name, &public_key, time).is_err());
+        assert_eq!(
+            sweep(
+                &mut inv,
+                time,
+                |_| panic!(),
+                |_, _| panic!("corrupt registry")
+            ),
+            0
+        );
+        fs::write(&registry, bytes).unwrap();
+        assert_eq!(
+            sweep(
+                &mut inv,
+                time,
+                |_| panic!(),
+                |_, _| panic!("registered worker")
+            ),
+            0
+        );
+        identity::apply(
+            &target,
+            Operation::Unbind {
+                id: agent["id"].as_str().unwrap().into(),
+                generation: 1,
+                credential: credential(),
+            },
+        )
+        .unwrap();
+        assert_eq!(sweep(&mut inv, time, |_| panic!(), |_, _| Ok(())), 1);
+    }
 
     #[test]
     fn interactive_retry_rechecks_leases_and_inventory_pins_and_preserves_other_work() {

@@ -4925,7 +4925,9 @@ tx:codexHookProtectionChange a tx:PullRequest ;
 tx:history tx:includes tx:interactiveWorkerCleanupChange .
 
 tx:interactiveWorkerCleanupChange a tx:PullRequest ;
-    tx:number 735 ; tx:state "open" ;
+    tx:number 735 ; tx:state "merged" ;
+    tx:mergeCommit commit:e2ecebd4917bb9ebd084b146da9177b21ffc5d0a ;
+    tx:mergedAt "2026-12-23T17:44:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/735> ;
     rdfs:label "feat(cli): retry denied worker cleanup with interactive Keychain access" ;
     tx:workItem "macos-retired-nostr-key-cleanup" ;
@@ -4941,3 +4943,22 @@ tx:interactiveWorkerCleanupChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/df4f4bc760fa8fd9b08bccbe7be4b14564f402b7/crates/cli/src/keystore/macos.rs>,
         <https://github.com/Epiphytic/tixology/blob/df4f4bc760fa8fd9b08bccbe7be4b14564f402b7/crates/cli/tests/credential_ux.rs>,
         <https://github.com/Epiphytic/tixology/blob/df4f4bc760fa8fd9b08bccbe7be4b14564f402b7/crates/cli/README.md> .
+
+tx:history tx:includes tx:managedSigningIdentityChange .
+
+tx:managedSigningIdentityChange a tx:PullRequest ;
+    tx:number 737 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/737> ;
+    rdfs:label "feat(cli): reuse a managed signing identity across worker restarts" ;
+    tx:follows tx:interactiveWorkerCleanupChange ;
+    tx:affects tx:signingProfiles, tx:signingSession, tx:workerCredentialLifecycle, tx:agentOperatorGuidance, tx:repositoryOntologies ;
+    rdfs:comment "Separate the local agent ID from replaceable credentials and track individual binding lifetimes. Use exact OIDC issuer and subject for attribution only. Keep one worker signer in the host daemon to avoid repeated Keychain access while rotating session capabilities between launches. Scope signing locks to the agent, stop remaining worker group members before relaunch and consult active bindings during cleanup to protect idle keys across reboot. Document restart and rotation in agent-turn 0.35.7. Record merges of PRs 735 and 736." ;
+    tx:verification "59 session and lifecycle tests passed with one ignored. All three session_identity tests, strict Clippy and formatting checks passed. The fixture removed the credential from a file-backed test store after loading the signer. A cold load failed. Ten signed warm launches took 848.696 ms initially and 891.405 ms on repeat." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/737>,
+        <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/session/identity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/session/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/tests/session_identity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3c4b17f873b11df4ebcf9f2a2af0dcfc693d05c/integrations/agent-turn/skills/manage-agents/SKILL.md> .

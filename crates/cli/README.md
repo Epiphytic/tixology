@@ -1182,3 +1182,87 @@ Revocation deletes the credential's verification material and retains its ID
 to prevent rebinding. Retired IDs count toward the lifetime limits of 32 per
 account and 16,384 per installation. An account can have at most 16 active
 passkeys at one origin.
+
+## Keep a local worker signer available
+
+Use this optional procedure for one trusted command and one managed worker.
+Provision the worker first. Use a separate operator shell outside a signing
+session. Set `TIXOLOGY_ORIGIN` and `TIXOLOGY_PROJECT`. Use the same values
+for each command. Use the worker's lowercase hexadecimal Nostr public key.
+These examples use Bash and jq.
+
+```sh
+set -euo pipefail
+record=$(tix session identity create nostr "$public_key")
+agent=$(jq -er '.id' <<<"$record")
+generation=$(jq -er '.generation' <<<"$record")
+tix session identity list
+```
+
+Save the random agent `id` and the current `generation` from the JSON output.
+Use these values for `agent` and `generation`. Each change increments the
+generation. Get the new value before the next change or launch.
+
+```sh
+tix --profile "$worker_profile" session daemon "$agent" "$generation" \
+  --interval-ms 1000 -- /absolute/path/to/trusted-worker
+```
+
+The daemon reads the managed Nostr profile at startup. On macOS, permit
+Keychain access when requested. The daemon keeps the signer in memory.
+Each successful exit starts a new worker after the specified delay
+(0 to 86400000 milliseconds). Each worker gets a new signing socket and
+capability. The daemon keeps the same signer across these launches.
+Use `--count 10` to limit the run to ten launches. Use
+`--restart-on-tempfail` to allow another launch after exit code 75.
+Other failures stop the daemon. Send SIGTERM to stop the daemon and its
+current worker. The daemon closes the signing socket before it stops the
+worker process group. It sends SIGTERM first. After one second, it sends
+SIGKILL to remaining group members. Keep descendants in this group.
+
+After a reboot, sign in and start the daemon again. A user LaunchAgent
+can run the same command at login. Use absolute paths and explicit
+arguments for the origin, project and profile. Use the same state directory.
+Each new daemon requires access to the credential store. On macOS, add
+`--no-prompt` for unattended startup. Startup then fails if Keychain needs
+user interaction. Keep the daemon running when you restart a worker.
+The worker receives a limited environment.
+Use a trusted executable and a trusted working directory. The worker
+can sign requests for the selected project. Processes with the same
+operating system account can change the local registry.
+
+An active Nostr binding protects the matching managed worker key from
+credential cleanup for that origin and project. This protection continues
+after shutdown and reboot. Earlier CLI versions do not check the registry.
+Use the updated CLI for all cleanup operations.
+
+### Change the local attribution record
+
+Use the exact OIDC issuer and subject. The CLI stores these values without
+verification. It does not match email addresses. To change a key, remove
+the old binding. Add the new public key to the same agent. Use the latest
+generation for each command.
+
+```sh
+set -euo pipefail
+generation=$(tix session identity bind "$agent" "$generation" oidc "$issuer" "$subject" | jq -er '.generation')
+generation=$(tix session identity unbind "$agent" "$generation" nostr "$public_key" | jq -er '.generation')
+generation=$(tix session identity bind "$agent" "$generation" nostr "$new_public_key" | jq -er '.generation')
+```
+
+To retire the entire agent, run the following command separately.
+
+```sh
+tix session identity retire "$agent" "$generation"
+```
+
+A change to the agent stops its daemon. The daemon rejects stale generations.
+Use the new generation to start it again after a binding change.
+Retirement preserves the local
+history, including generation numbers and Unix timestamps in seconds.
+Create a new agent with a new credential after retirement. The registry
+reserves each earlier credential for its original agent in this project
+at this origin. The registry stays in the local credential inventory
+directory in a separate `agents-*.json` file. Protect that directory.
+These commands do not change server permissions, leases or grants.
+Revoke server access separately when necessary.

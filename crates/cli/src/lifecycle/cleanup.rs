@@ -392,6 +392,7 @@ pub(super) enum PlanReason {
     EnrollmentRecovery,
     RegistrationUnavailable,
     SharedPublicKey,
+    RegisteredAgent,
     UnrecognizedReference,
     InspectionFailed,
 }
@@ -483,6 +484,12 @@ pub(super) fn worker_reason(
     }
     Ok(if live {
         PlanReason::LiveProcess
+    } else if crate::session::identity::protects(
+        &worker.origin,
+        &worker.project,
+        &worker.public_key,
+    )? {
+        PlanReason::RegisteredAgent
     } else {
         PlanReason::AbandonedWorker
     })
