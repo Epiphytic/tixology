@@ -4888,3 +4888,27 @@ tx:workerAccessRecoveryChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ec4539236ed1c41f9debd835e36b9c3ec4db1548/crates/cli/tests/access_request.rs>,
         <https://github.com/Epiphytic/tixology/blob/ec4539236ed1c41f9debd835e36b9c3ec4db1548/qa/plugin_discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/ec4539236ed1c41f9debd835e36b9c3ec4db1548/qa/test_assignment_telemetry.py> .
+
+tx:history tx:includes tx:codexHookProtectionChange .
+
+tx:codexHookProtectionChange a tx:Change ;
+    rdfs:label "Diagnose unprotected Codex hooks and offer explicit setup enrollment" ;
+    tx:workItem "UX-05" ;
+    tx:follows tx:codexHookMarketplaceChange ;
+    tx:affects tx:cliCompatibilityDoctor, tx:cliInstaller, tx:codexManagedReleaseLaunch, tx:codexLiveReleaseHooks, tx:repositoryOntologies ;
+    rdfs:comment "Add a read-only offline warning for the enabled default Git marketplace. Expose local enrollment through setup without changing native trust. Accept private umask restrictions only for native cache files and keep signed staging modes exact. Document missing-hook recovery and advance both agent-turn manifests to 0.35.5. Record the merge of PR 730 and remove seven redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Seven doctor tests and 57 focused Python tests passed. Under umask 077, the disposable Codex 0.179.0 fixture verified concurrent native hook paths, exact resume and fresh review after replacement in 6.761 s. No user configuration changed. The documented SPARQL query retained all 3,092 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/Cargo.lock>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/src/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/src/doctor/plugin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/crates/cli/tests/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/docs/workflow/codex-plugin-release-selection.md>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/integrations/agent-turn/scripts/codex_hook_marketplace.py>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/integrations/agent-turn/scripts/codex_release_registry.py>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/qa/codex_hook_marketplace_native.py>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/qa/test_hook_marketplace.py>,
+        <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/setup.sh> .

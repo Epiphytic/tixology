@@ -2148,7 +2148,9 @@ tx:workspaceCollectionChange a tx:PullRequest ;
 tx:history tx:includes tx:localWorkspaceQualificationChange .
 
 tx:localWorkspaceQualificationChange a tx:PullRequest ;
-    tx:number 730 ; tx:state "open" ;
+    tx:number 730 ; tx:state "merged" ;
+    tx:mergeCommit commit:83d317edef37f303805611b420a0cdce8b06de52 ;
+    tx:mergedAt "2026-12-23T11:32:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/730> ;
     rdfs:label "test(workspace): qualify local chat and artifact lifecycle across hosts" ;
     tx:workItem "HAC-17" ;
