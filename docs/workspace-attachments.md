@@ -1,7 +1,8 @@
 # Workspace attachments
 
 Use **Attachments** in an active conversation or on the artifact links page.
-Choose a file, an HTTPS URL reference, or an existing archive object. Use
+Choose a file, a browser recording, an HTTPS URL reference, or an existing
+archive object. Use
 **Find archive objects** to browse the current source project. The browser
 stores an external URL as text and does not request it.
 
@@ -26,6 +27,29 @@ human's rights at every destination. Personal chat can upload into the
 session's verified private home. Conversations show source-authorized text
 previews on request. External URL references and other objects appear as
 metadata.
+
+## Record a clip
+
+In **Source type**, choose **Record in browser**. Select **Microphone only**
+or **Camera and microphone**, then choose **Start recording**. Allow access
+when the browser prompts. If access is blocked or your browser cannot record
+MP4, choose **File** and select a recording from your device.
+
+Watch the recording indicator and choose **Stop recording** to preview the
+clip. Capture stops automatically at 60 seconds. If the clip exceeds 8 MiB
+or a device becomes unavailable during capture, record a shorter clip or
+check the device permissions and try again.
+
+Choose **Discard recording** to clear a preview locally. Closing chat,
+leaving the page or signing out also ends capture. To keep a clip, select
+the destinations and submit the attachment before leaving the page. Once
+transfer starts, cancellation cannot undo an already finalized upload or
+a link that succeeded. If a transfer fails, retry while the preview is
+still available.
+
+Only a personal conversation in your verified private home offers the
+option to keep an original containing location metadata. Choose that
+option explicitly and leave ticket and ontology destinations unchecked.
 
 ## Model access
 
