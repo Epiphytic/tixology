@@ -69,11 +69,16 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         env = {"HOME":str(home), "PATH":"/usr/bin:/bin"}
 
         for scope in ("personal", "one", "all", "simulated-cold", "simulated-warm", "deny"):
-            local = fixture_root / ("listener-" + scope)
-            command = [str(cli.resolve()),"--origin",origin,"human-listener","--root",str(local)]
             simulated = scope.startswith("simulated-")
+            local = fixture_root / ("listener-simulator" if simulated else "listener-" + scope)
+            command = [str(cli.resolve()),"--origin",origin,"human-listener","--root",str(local)]
             configuration = ["--simulator-project", "work"] if simulated else []
-            subprocess.run([*command,"init","--engine",str(adapter),*configuration], env=env, check=True, timeout=10)
+            warm_owner = local / "simulator" / "warm-owner"
+            if scope == "simulated-warm":
+                known_warm = warm_owner.read_bytes()
+            else:
+                subprocess.run([*command,"init","--engine",str(adapter),*configuration],
+                               env=env, check=True, timeout=10)
             start_time = perf_counter()
             flags = ["--allow-write","--allow-admin"] if scope == "all" else []
             process = subprocess.Popen([*command,"pair","--print-url",*flags],
@@ -148,6 +153,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     expect(composer).to_have_value("Fixture prompt")
                 page.get_by_role("button", name="Send message").click()
                 expect(page.get_by_role("log")).to_contain_text("Signed adapter response", timeout=20000)
+                if scope == "simulated-warm":
+                    assert warm_owner.read_bytes() == known_warm
                 if profile:
                     print(f"{scope}: pairing through first reply in {perf_counter() - start_time:.3f}s", flush=True)
                 page.reload()
@@ -193,6 +200,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 else:
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+                    if simulated:
+                        assert process.wait(timeout=10) == 0
             finally:
                 if process.poll() is None:
                     process.terminate()

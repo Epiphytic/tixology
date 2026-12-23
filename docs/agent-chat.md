@@ -12,8 +12,9 @@ limit the session to one project, or **All discovered projects** to review all
 eligible projects that fit in one session. An all-project session still asks for
 one project and branch per conversation. Local listener placement is the
 default. A listener configured with `--simulator-project PROJECT` also exposes
-cold and warm cloud simulation for that one project. The requested placement
-appears alongside the exact project branches in the review.
+cold and warm cloud simulation for that one project. Warm placement requires
+a simulator instance retained after a successful cold turn. The requested
+placement appears alongside the exact project branches in the review.
 
 The browser shows the exact project branches and mode before starting the
 session. Administrative access requires a separate acknowledgement. Approval
