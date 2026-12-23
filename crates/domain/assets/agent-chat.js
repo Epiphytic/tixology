@@ -46,6 +46,19 @@
     return result;
   }
   const pairing = (action, data = {}) => signed(pairingApi + action, {pairing: state.pairing, ...data});
+  const placementText = placement => placement?.simulated
+    ? "Cloud simulator · " + placement.simulated.mode : "Local listener";
+  function simulator(project) {
+    state.simulatorProject = typeof project === "string" ? project : undefined;
+    for (const value of ["simulated-cold", "simulated-warm"]) {
+      byId("chat-placement").querySelector('[value="' + value + '"]').disabled = !state.simulatorProject;
+    }
+  }
+  function placementMatches(placement) {
+    const expected = state.intent?.placement;
+    return expected === "local" ? placement === "local"
+      : expected?.simulated?.mode && expected.simulated.mode === placement?.simulated?.mode;
+  }
   function remaining() {
     const deadlines = [state?.expires, state?.pairingExpires].filter(Number.isSafeInteger);
     return deadlines.length ? Math.min(...deadlines) * 1000 - Date.now() : Infinity;
@@ -89,6 +102,7 @@
     for (const id of ["chat-review-mode", "chat-expiry"]) byId(id).textContent = "";
     byId("chat-start").reset();
     byId("chat-project-label").hidden = true;
+    for (const option of byId("chat-placement").options) option.disabled = option.value !== "local";
     resetHistory();
     save();
     for (const id of ["chat-start", "chat-review", "chat-active", "chat-stop", "chat-access"]) byId(id).hidden = true;
@@ -159,6 +173,7 @@
   }
   async function loadAgents(project) {
     const data = await pairing("options", project ? {project} : {});
+    if (Object.hasOwn(data, "simulator_project")) simulator(data.simulator_project);
     const agent = byId("chat-agent").value;
     setOptions("chat-agent", (data.agents || []).map(({id, name}) => [id, name]), agent);
     if (!byId("chat-agent").value) throw new Error("No eligible agent is available for this scope.");
@@ -213,6 +228,7 @@
     byId("chat-admin").hidden = exact.mode !== "admin";
     const facts = [
       "Agent: " + exact.agent,
+      "Placement: " + placementText(state.intent.placement),
       "Worker: " + exact.worker,
       "Expires: " + new Date(exact.expires_at * 1000).toLocaleString(),
       ...Object.entries(exact.projects).map(([project, branches]) => project + " · " + branches.join(", ")),
@@ -290,11 +306,15 @@
       return;
     }
     if (current.state === "paired") {
+      if (Object.hasOwn(current, "simulator_project")) simulator(current.simulator_project);
       byId("chat-start").hidden = false;
       if (!byId("chat-agent").options.length) await loadAgents();
       status("Listener paired.");
     }
-    if (current.state === "pending") status("Waiting for the local listener.");
+    if (state.intent && ["pending", "review", "ready"].includes(current.state) && !placementMatches(current.placement)) {
+      throw new Error("The listener placement does not match your selection.");
+    }
+    if (current.state === "pending") status("Waiting for placement: " + placementText(state.intent?.placement) + ".");
     const proposed = typeof current.manifest === "string" ? JSON.parse(current.manifest) : current.manifest;
     if (current.review_required && !state.session && state.review) {
       state.review = undefined;
@@ -333,7 +353,7 @@
     } else if (current.job?.state === "held") {
       status("The last message has an uncertain outcome. It will not run again automatically.");
     } else {
-      status("Chat connected to the local listener.");
+      status("Chat connected. Placement: " + placementText(state.intent?.placement) + ".");
     }
     if (state.thread) return readEvents(version);
   }
@@ -413,6 +433,7 @@
     const claimed = await signed(pairingApi + "claim", {pairing: id, code, ticket}, account);
     if (version !== generation) return;
     state = {account, pairing: id, pairingExpires: claimed.expires_at};
+    simulator(claimed.simulator_project);
     invitation = null;
     byId("chat-compare-code").value = "";
     byId("chat-pair").hidden = byId("chat-code").hidden = byId("chat-code-label").hidden = true;
@@ -424,6 +445,10 @@
     const selection = byId("chat-scope").value;
     const mode = byId("chat-mode").value;
     const agent = byId("chat-agent").value;
+    const selectedPlacement = byId("chat-placement").value;
+    const placement = selectedPlacement === "local" ? "local" : {
+      simulated: {mode: selectedPlacement === "simulated-cold" ? "cold" : "warm"},
+    };
     let projects;
     if (selection === "personal") {
       const project = await personalProject();
@@ -440,10 +465,14 @@
       }
     }
     if (!Object.keys(projects).length) throw new Error("No project is available for this session.");
-    await pairing("intent", {agent, mode, projects, placement: "local"});
+    if (placement !== "local" && (Object.keys(projects).length !== 1
+      || !Object.hasOwn(projects, state.simulatorProject || ""))) {
+      throw new Error("Choose the listener’s configured simulator project as the only project.");
+    }
+    await pairing("intent", {agent, mode, projects, placement});
     state.personal = selection === "personal";
     state.agent = agent;
-    state.intent = {agent, mode, projects};
+    state.intent = {agent, mode, projects, placement};
     save();
     byId("chat-start").hidden = true;
     status("Waiting for the local listener.");

@@ -68,10 +68,12 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         home.mkdir(mode=0o700)
         env = {"HOME":str(home), "PATH":"/usr/bin:/bin"}
 
-        for scope in ("personal", "one", "all", "deny"):
+        for scope in ("personal", "one", "all", "simulated-cold", "simulated-warm", "deny"):
             local = fixture_root / ("listener-" + scope)
             command = [str(cli.resolve()),"--origin",origin,"human-listener","--root",str(local)]
-            subprocess.run([*command,"init","--engine",str(adapter)], env=env, check=True, timeout=10)
+            simulated = scope.startswith("simulated-")
+            configuration = ["--simulator-project", "work"] if simulated else []
+            subprocess.run([*command,"init","--engine",str(adapter),*configuration], env=env, check=True, timeout=10)
             start_time = perf_counter()
             flags = ["--allow-write","--allow-admin"] if scope == "all" else []
             process = subprocess.Popen([*command,"pair","--print-url",*flags],
@@ -97,10 +99,12 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 page.get_by_role("button", name="Connect browser signer").click()
                 page.get_by_role("button", name="Confirm matching code").press("Enter")
                 expect(page.locator("#chat-agent")).to_have_value("assistant")
-                page.locator("#chat-scope").select_option("one" if scope == "deny" else scope)
-                if scope == "one":
+                page.locator("#chat-scope").select_option("one" if scope == "deny" or simulated else scope)
+                if scope == "one" or simulated:
                     page.get_by_role("button", name="Find eligible projects").click()
                     page.locator("#chat-project").select_option("work")
+                if simulated:
+                    page.locator("#chat-placement").select_option(scope)
                 if scope == "all":
                     page.locator("#chat-mode").select_option("admin")
                 page.get_by_role("button", name="Review chat access").click()
@@ -112,6 +116,9 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
                     assert not any((local / "runs").iterdir())
                     continue
+                if simulated:
+                    expect(page.locator("#chat-review-projects")).to_contain_text("Cloud simulator")
+                    expect(page.locator("#chat-review-projects")).to_contain_text(scope.removeprefix("simulated-"))
                 if scope == "personal":
                     expect(page.locator("#chat-review-projects")).to_contain_text("home-")
                 if scope == "all":
@@ -169,7 +176,7 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     page.evaluate("window.resumeChatResponse()")
                     expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
                     assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
-                else:
+                elif scope == "one":
                     suspend_response(page, "/listener-pairings/enqueue", {"state":"queued"})
                     composer.fill("Message being sent")
                     page.get_by_role("button", name="Send message").click()
@@ -181,6 +188,9 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     page.evaluate("window.resumeChatResponse()")
                     expect(page.locator("#chat-target")).to_be_enabled()
                     expect(composer).to_have_value("A later draft")
+                    stop.click()
+                    expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+                else:
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
             finally:
