@@ -246,7 +246,12 @@ pub fn phase(
             if matches!(phase, Phase::Reconcile) {
                 let input: Input = op.parse()?;
                 validate_id(&input.source_project)?;
-                if !crate::workspace_artifacts::id_valid(&input.artifact) || input.id.is_some() {
+                if !crate::workspace_artifacts::id_valid(&input.artifact)
+                    || input
+                        .id
+                        .as_deref()
+                        .is_some_and(|candidate| candidate != *id)
+                {
                     return Err(hidden());
                 }
                 if let Some(row) = &existing {
@@ -427,7 +432,8 @@ where
                     {
                         visible.push(json!({"id":row["id"],"source_project":row["source_project"],
                             "artifact":artifact,"sha256":row["sha256"],"revision":row["revision"],
-                            "message":row["message"],"model_access":"none","metadata":metadata.body}));
+                            "message":row["message"],"model_access":"none","media_type":metadata.body["media_type"],
+                            "size":metadata.body["size"],"url":metadata.body["url"],"metadata":metadata.body}));
                     }
                     Ok(_) => {}
                     Err(failure) if matches!(failure.status, 403 | 404 | 410) => {}
@@ -451,4 +457,50 @@ where
         "reconcile" => dispatch(Step::Deployment(Phase::Reconcile)).await,
         _ => Err(hidden()),
     }
+}
+
+pub fn model_bytes_policy(
+    metadata: &Value,
+    binding: &super::iam_attachment_models::ModelRead,
+) -> Result<usize, Failure> {
+    let size = metadata["size"].as_u64().ok_or_else(hidden)?;
+    if metadata["media_type"] != "text/plain"
+        || metadata["sha256"] != binding.sha256
+        || metadata["kind"] != "archive_upload"
+        || size == 0
+        || size > super::iam_attachment_models::MAX_MODEL_ATTACHMENT_BYTES as u64
+        || metadata["media"]["sensitive"] == true
+    {
+        return Err(hidden());
+    }
+    Ok(size as usize)
+}
+
+pub fn model_reply(
+    req: &PasskeyRequest,
+    binding: &super::iam_attachment_models::ModelRead,
+    bytes: Vec<u8>,
+    size: usize,
+) -> Result<Value, Failure> {
+    if bytes.len() != size || hex::encode(Sha256::digest(&bytes)) != binding.sha256 {
+        return Err(hidden());
+    }
+    let text = String::from_utf8(bytes).map_err(|_| hidden())?;
+    if text
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    {
+        return Err(hidden());
+    }
+    let input: Value = serde_json::from_slice(&req.body).map_err(|_| hidden())?;
+    Ok(json!({"attachment":input["attachment"],"digest":binding.sha256,"text":text}))
+}
+
+pub fn decode_model_bytes(value: &Value) -> Result<Vec<u8>, Failure> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let encoded = value["data"].as_str().ok_or_else(hidden)?;
+    if encoded.len() > super::iam_attachment_models::MAX_MODEL_ATTACHMENT_BYTES.div_ceil(3) * 4 {
+        return Err(hidden());
+    }
+    STANDARD.decode(encoded).map_err(|_| hidden())
 }

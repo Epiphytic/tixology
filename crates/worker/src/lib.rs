@@ -21,6 +21,7 @@ use worker::*;
 mod archive;
 mod ci_read;
 mod ci_upload;
+mod conversation_attachments;
 mod workspace_artifacts;
 mod workspace_uploads;
 use tixology_domain::workspace_uploads as uploads;
@@ -261,6 +262,15 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         };
         command.verified_account(request.headers().get("authorization")?.as_deref());
         command.read_cookie(request.headers().get("cookie")?.as_deref());
+        if tixology_domain::iam_conversation_attachments::route(&command.route)
+            || (command.route.starts_with("/conversations/")
+                && command.route.ends_with("/attachment-model/read"))
+        {
+            let Some(root) = root.as_deref() else {
+                return error_response("route not found", 404);
+            };
+            return conversation_attachments::dispatch(&env, &command, root).await;
+        }
         let stub = env
             .durable_object("PROJECTS")?
             .id_from_name(if root.is_some() {
@@ -698,6 +708,12 @@ impl DurableObject for Project {
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
         let path = request.path();
+        if path == "/attachment-operation" {
+            return self.attachment_operation(request).await;
+        }
+        if path == "/attachment-release-source" {
+            return self.attachment_release_source(request).await;
+        }
         if path == "/passkey-operation" {
             let namespace = self.env.durable_object("PROJECTS")?;
             let root = cold_root(&self.env)?;
@@ -781,6 +797,12 @@ impl DurableObject for Project {
                     return error_response("passkey storage unavailable", 503);
                 }
             };
+            if root.is_some() && command.route.starts_with("/conversations/") {
+                let deadline =
+                    tixology_domain::iam_conversation_attachments::deadline(&Sqlite(&sql))
+                        .map_err(database_error)?;
+                rearm(&self.storage, deadline, None, None).await?;
+            }
             response.headers_mut().set("cache-control", "no-store")?;
             return Ok(response);
         }
@@ -1365,6 +1387,16 @@ impl DurableObject for Project {
     }
 
     async fn alarm(&self) -> Result<Response> {
+        if cold_root(&self.env)?.is_some()
+            && self.state.id()
+                == self
+                    .env
+                    .durable_object("PROJECTS")?
+                    .id_from_name(DEPLOYMENT_OBJECT)?
+        {
+            return self.attachment_alarm().await;
+        }
+
         let _order = self.transaction_order.lock().await;
         let sql = self.storage.sql();
         self.initialize(&sql)?;
