@@ -126,6 +126,10 @@ With one source artifact and no live references, the signed grace recheck took
 179 milliseconds on native SQLite and 58 milliseconds on local workerd. The
 same fixture exercised a confirmed ticket link to a project literally named
 `conversations`, replay rejection, and notice invalidation. A destination
-preparation made before any source reservation may lack a source-side
-inventory entry. Retirement needs either complete coverage of such
-destinations or a reservation-first attach fence.
+preparation made before any source reservation is an intent and may lack a
+source-side inventory entry. It cannot become a link without reserving the
+source. Before enabling retirement, the source transaction must reject
+reservation and reuse of prior hold identities for locked or retired families.
+The retirement coordinator must acquire that fence before repeating exact
+confirmed-reference checks and keep it until the retirement intent is durable.
+A released receipt cannot stand in for a live reservation.
