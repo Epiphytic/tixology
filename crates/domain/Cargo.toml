@@ -10,6 +10,7 @@ mirror-fixture = []
 workflow-role-preview = ["tixology-workflow/workflow-role-preview"]
 
 [dependencies]
+base64 = "0.22"
 bech32 = "0.11"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tixology = { path = "../..", features = ["rdf"] }

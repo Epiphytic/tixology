@@ -332,3 +332,39 @@ pub(super) async fn write_ci_log_fixture(
     let (reference, _) = writer.finish(input.complete).await.map_err(invalid)?;
     worker::Response::from_json(&reference)
 }
+
+pub(super) async fn read_ci_log_page(
+    env: &Env,
+    page: &tixology_domain::ticket_ci_read::LogPage,
+    now: u64,
+) -> Option<serde_json::Value> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    use tixology_ticket_archive::{
+        ci_log::{Stream, read_log_page},
+        r2::RunLogBucket,
+    };
+    let version = page.manifest.object.key_version;
+    let encryption = key(env, "ENCRYPTION", version)?;
+    let naming = key(env, "NAMING", version)?;
+    let keys =
+        ArchiveKeyRing::new(None, [ArchiveKeys::new(version, encryption, naming).ok()?]).ok()?;
+    let bucket = env.bucket(BUCKET).ok()?;
+    let store = RunLogBucket::new(&bucket, page.scope.clone()).ok()?;
+    let mut chunks = Vec::with_capacity(page.limit);
+    let next = read_log_page(
+        &store, &keys, &page.scope, &page.manifest, now,
+        page.offset..page.offset + page.limit, |_| true,
+        |stream, bytes| {
+            let stream = match stream {
+                Stream::Stdout => "stdout",
+                Stream::Stderr => "stderr",
+                Stream::Tool => "tool",
+                Stream::Diagnostic => "diagnostic",
+            };
+            chunks.push(json!({"position":page.offset + chunks.len(),"stream":stream,"data":STANDARD.encode(bytes)}));
+            Ok(())
+        },
+    ).await.ok()?;
+    Some(json!({"chunks":chunks,"next_cursor":next,"complete":page.manifest.complete}))
+}

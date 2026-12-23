@@ -552,9 +552,11 @@ impl Operation<'_> {
                     WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)",
             &[json!(request)],
         )?.len() == 1;
-        let checks = self.query(
+        let mut checks = self.query(
             &format!(
                 "SELECT d.check_id,d.operation_id,d.required,r.run_id,r.attempt,
+                EXISTS(SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=r.run_id) AS retry_authorized,
+
                 CASE WHEN receipt.verified_outcome IS NOT NULL THEN receipt.verified_outcome
                     WHEN a.expires_at<=?2 AND s.state IN ('leased','running') THEN 'expired'
                     ELSE coalesce(s.state,'queued') END AS state
@@ -562,6 +564,17 @@ impl Operation<'_> {
             ),
             &[json!(request), json!(self.now_micros / 1000)],
         )?;
+        for check in &mut checks {
+            check["retry_exhausted"] = json!(
+                check["attempt"]
+                    .as_i64()
+                    .is_some_and(|attempt| attempt >= MAX_ATTEMPTS)
+                    && matches!(
+                        check["state"].as_str(),
+                        Some("timeout" | "infrastructure_error" | "expired")
+                    )
+            );
+        }
         let all_compatible = self.query(
             "SELECT 1 FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)
              JOIN ticket_ci_plans p ON p.digest=q.plan_digest

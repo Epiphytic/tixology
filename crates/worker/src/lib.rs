@@ -19,6 +19,7 @@ use wasm_bindgen::prelude::*;
 use worker::*;
 
 mod archive;
+mod ci_read;
 mod ci_upload;
 use tixology_domain::{
     deployment_projection_pending,
@@ -583,6 +584,9 @@ impl DurableObject for Project {
             return self.subscribe_relay(input, &sql, &snapshot);
         }
         use tixology_domain::ticket_ci_receipt::{self, Preparation as CiReceiptPreparation};
+        if tixology_domain::ticket_ci_read::is_route(&input.method, &input.route) {
+            return ci_read::logs(self, &input, &sql, &snapshot, projection_events, order).await;
+        }
         if ticket_ci_receipt::is_log_route(&input.method, &input.route) {
             if input.mechanism() != CredentialMechanism::Nostr {
                 return error_response("permission denied", 403);

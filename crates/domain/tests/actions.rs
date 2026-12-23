@@ -855,3 +855,42 @@ fn required_ci_blocks_completion_but_allows_recorded_unsuccessful_resolution() {
             .contains("required CI checks")
     );
 }
+
+#[test]
+fn ci_latest_request_does_not_depend_on_history_page_size() {
+    let (mut host, _) = Host::new();
+    let route = "/tasks/task/ci/requests";
+    assert!(
+        host.call("GET", &format!("{route}/latest"), Value::Null, 200)
+            .is_null()
+    );
+    let mut latest = Value::Null;
+    for index in 0..21 {
+        let plan = host.call(
+            "POST",
+            "/ci/plans",
+            json!({
+                "repository":"synthetic/repository", "head":"a".repeat(40), "tree":"b".repeat(40),
+                "policy_sha256":"c".repeat(64), "execution_sha256":format!("{index:064x}"),
+                "checks":[{"check_id":"test","version":"1","kind":"command","argv":["test"]}]
+            }),
+            200,
+        );
+        let selection =
+            json!({"revision":1,"plan_sha256":plan["plan_sha256"],"check_ids":["test"]});
+        latest = host.call("POST", route, selection, 200);
+    }
+    let first = host.call("GET", &format!("{route}?limit=20"), Value::Null, 200);
+    assert_eq!(first["requests"].as_array().unwrap().len(), 20);
+    assert!(
+        first["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|request| request != &latest)
+    );
+    assert_eq!(
+        host.call("GET", &format!("{route}/latest"), Value::Null, 200),
+        latest
+    );
+}

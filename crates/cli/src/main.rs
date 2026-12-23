@@ -6,6 +6,7 @@ mod agent_cli;
 mod auth;
 mod bounded_process;
 mod chatgpt;
+mod ci_commands;
 mod ci_sign;
 mod claim_commands;
 mod codex_release;
@@ -2243,7 +2244,9 @@ fn main() -> ExitCode {
             }
         };
     }
-    if let Command::Ci(action) = &options.command {
+    if let Command::Ci(action) = &options.command
+        && !matches!(action, ci_sign::Action::Project(_))
+    {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
         return match action.run(options.profile.as_deref().filter(|_| ci_profile_explicit)) {
@@ -2922,6 +2925,9 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Ci(ci_sign::Action::Project(action)) = options.command {
+        return action.run(&origin, &project, &credentials);
+    }
     if let Command::Template(args) = &options.command {
         let connection = knowledge::Connection::new(&origin, &project, &credentials);
         return ticket_lint::template(args, Some(&project), Some(&connection));

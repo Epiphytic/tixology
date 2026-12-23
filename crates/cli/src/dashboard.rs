@@ -1,3 +1,4 @@
+mod ci;
 mod http;
 mod invalidation;
 mod local;
@@ -33,7 +34,7 @@ pub(super) struct Args {
     /// ID of a readable phase or task subtree
     root: String,
     /// Dedicated OIDC bearer profile with a task-subtree read grant
-    #[arg(long, required_unless_present = "viewer_identity")]
+    #[arg(long, required_unless_present_any = ["viewer_identity", "local_ci_profile"])]
     viewer_profile: Option<String>,
     /// Public identity file from a nondelegable task-read subagent provision
     #[arg(long, conflicts_with = "viewer_profile")]
@@ -41,6 +42,12 @@ pub(super) struct Args {
     /// Absolute path to activity.py from a trusted agent-turn plugin
     #[arg(long)]
     activity_reader: Option<std::path::PathBuf>,
+    /// Allow ticket CI mutations with the configured viewer profile
+    #[arg(long, conflicts_with = "viewer_identity")]
+    ci_actions: bool,
+    /// Use this Nostr profile as the sole dashboard identity for a local CI session
+    #[arg(long, requires = "ci_actions", conflicts_with_all = ["viewer_identity", "viewer_profile"])]
+    local_ci_profile: Option<String>,
 }
 
 pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
@@ -71,7 +78,23 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
             local::LocalReader::new(checkout.worktree_root(), script)
         })
         .transpose()?;
-    let viewer = Viewer::select(args, binding.as_ref())?;
+    let viewer = if let Some(profile) = &args.local_ci_profile {
+        let origin = options
+            .origin
+            .clone()
+            .ok_or_else(|| input_error("local CI mode requires --origin"))?;
+        let project = options
+            .project
+            .clone()
+            .ok_or_else(|| input_error("local CI mode requires --project"))?;
+        Viewer::LocalCi {
+            profile: profile.clone(),
+            origin,
+            project,
+        }
+    } else {
+        Viewer::select(args, binding.as_ref())?
+    };
     let origin = options.origin.as_deref().unwrap_or(viewer.target().0);
     let project = options
         .project
@@ -124,10 +147,15 @@ pub(super) fn run(args: &Args, options: &Options) -> Result<()> {
     let mut state = View::new(origin, project, &args.root, local.as_ref());
     state.projection.pin_root(root_path);
     state.projection.managed_graph = managed_graph;
-    serve(listener, browser_session, |path| {
+    state.ci_actions = args.ci_actions;
+    state.local_ci = matches!(viewer, Viewer::LocalCi { .. });
+    serve(listener, browser_session, |path, body| {
         let credentials = (path.starts_with("api/") && path != "api/pause")
             .then(|| viewer.credentials(origin).ok())
             .flatten();
+        if let Some(target) = path.strip_prefix("api/ci/") {
+            return state.ci_reply(target, body, credentials.as_ref());
+        }
         state.reply(path, credentials.as_ref())
     })
 }
@@ -147,6 +175,11 @@ fn launch_browser<L, S>(
 enum Viewer {
     Delegated(agent::Pointer, lifecycle::DashboardReader),
     Oidc(String, oidc::Config),
+    LocalCi {
+        profile: String,
+        origin: String,
+        project: String,
+    },
 }
 
 impl Viewer {
@@ -184,6 +217,9 @@ impl Viewer {
         match self {
             Self::Delegated(_, scope) => (&scope.origin, Some(&scope.project)),
             Self::Oidc(_, profile) => (&profile.origin, None),
+            Self::LocalCi {
+                origin, project, ..
+            } => (origin, Some(project)),
         }
     }
 
@@ -213,6 +249,7 @@ impl Viewer {
         match self {
             Self::Delegated(pointer, _) => agent::pointer_credentials(pointer),
             Self::Oidc(name, profile) => profile.bearer_credentials(name, origin),
+            Self::LocalCi { profile, .. } => crate::keystore::load(profile).map(Credentials::Nostr),
         }
     }
 }
@@ -241,6 +278,8 @@ struct View<'a> {
     projection: Projection,
     invalidation: Invalidation,
     local: Option<&'a local::LocalReader>,
+    ci_actions: bool,
+    local_ci: bool,
 }
 
 impl<'a> View<'a> {
@@ -256,6 +295,8 @@ impl<'a> View<'a> {
             projection: Projection::new(project, root),
             invalidation: Invalidation::default(),
             local,
+            ci_actions: false,
+            local_ci: false,
         }
     }
 
@@ -321,7 +362,7 @@ impl<'a> View<'a> {
 fn serve(
     listener: TcpListener,
     mut session: Session,
-    mut reply: impl FnMut(&str) -> Reply,
+    mut reply: impl FnMut(&str, Option<&[u8]>) -> Reply,
 ) -> Result<()> {
     for stream in listener.incoming() {
         let mut stream = match stream {
@@ -352,9 +393,17 @@ fn signed_read(
     credentials: &Credentials,
 ) -> std::result::Result<serde_json::Value, u16> {
     let url = read_url(&request, origin, project).map_err(|_| 400u16)?;
+    signed_exchange(request, &url, credentials)
+}
+
+fn signed_exchange(
+    request: Request,
+    url: &url::Url,
+    credentials: &Credentials,
+) -> std::result::Result<serde_json::Value, u16> {
     let mut reply = super::http_exchange(
         &request,
-        &url,
+        url,
         credentials,
         Some(Instant::now() + READ_LIMIT),
         false,
@@ -367,6 +416,7 @@ fn signed_read(
             return Err(code);
         }
         403 | 404 => return Err(404),
+        code @ (400 | 401 | 409) if request.route.contains("/ci/") => return Err(code),
         410 => {}
         _ if !status.is_success() => return Err(503),
         _ => {}
@@ -556,6 +606,8 @@ mod tests {
             viewer_profile: None,
             viewer_identity: Some(identity_path),
             activity_reader: None,
+            ci_actions: false,
+            local_ci_profile: None,
         };
         let binding = scope_config::Binding {
             origin: "http://127.0.0.1:1".into(),

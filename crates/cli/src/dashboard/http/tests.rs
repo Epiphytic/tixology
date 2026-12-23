@@ -37,7 +37,7 @@ fn call(session: &mut Session, method: &str, target: &str, headers: &str) -> Str
         response: Vec::new(),
     };
     session
-        .exchange(&mut exchange, |_| Reply::empty("404 Not Found"))
+        .exchange(&mut exchange, |_, _| Reply::empty("404 Not Found"))
         .unwrap();
     String::from_utf8(exchange.response).unwrap()
 }
@@ -103,5 +103,32 @@ fn the_browser_loads_embedded_assets_with_the_dashboard_cookie() {
         assert!(reply.starts_with("HTTP/1.1 200"));
         assert!(reply.contains(&format!("Content-Type: {content_type}")));
         assert!(reply.contains("Cache-Control: no-store"));
+    }
+}
+
+#[test]
+fn ci_mutation_requires_same_origin_cookie_and_json_content() {
+    let target = "/session/api/ci/tasks/t/ci/requests";
+    let base = format!(
+        "{HOST}Cookie: tix_dashboard=authenticated\r\nContent-Type: application/json\r\nContent-Length: 2\r\n"
+    );
+    for (origin, expected) in [
+        ("", "403"),
+        ("Origin: https://example.invalid\r\n", "403"),
+        ("Origin: http://127.0.0.1:4321\r\n", "404"),
+    ] {
+        let raw = format!("POST {target} HTTP/1.1\r\n{base}{origin}\r\n{{}}");
+        let mut exchange = Exchange {
+            request: std::io::Cursor::new(raw.as_bytes()),
+            response: Vec::new(),
+        };
+        session()
+            .exchange(&mut exchange, |_, _| Reply::empty("404 Not Found"))
+            .unwrap();
+        assert!(
+            String::from_utf8(exchange.response)
+                .unwrap()
+                .starts_with(&format!("HTTP/1.1 {expected}"))
+        );
     }
 }

@@ -38,6 +38,7 @@ mod imports;
 mod knowledge_memory;
 mod ticket_ci;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
+pub use ticket_ci::read as ticket_ci_read;
 pub use ticket_ci::receipt as ticket_ci_receipt;
 mod knowledge_policy;
 mod managed_commands;
@@ -629,6 +630,16 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if ticket_ci_read::is_route(&req.method, &req.route) {
+        ticket_ci_read::prepare(
+            operation.db,
+            req,
+            operation.project,
+            operation.now_micros,
+            operation.credential_expires_at,
+        )?;
+        return Err(ticket_ci_read::unavailable());
+    }
     if ticket_ci_receipt::is_log_route(&req.method, &req.route) {
         return Err(Failure::new(503, "CI archive unavailable"));
     }

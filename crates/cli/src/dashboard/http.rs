@@ -4,6 +4,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 const MAX_HEADERS: u64 = 8192;
+const MAX_CI_BODY: usize = 16 * 1024;
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 pub(super) struct Session {
@@ -108,27 +109,60 @@ impl Session {
     pub(super) fn exchange(
         &mut self,
         mut stream: impl Read + Write,
-        data: impl FnOnce(&str) -> Reply,
+        data: impl FnOnce(&str, Option<&[u8]>) -> Reply,
     ) -> io::Result<()> {
         let mut headers = Zeroizing::new(Vec::new());
-        let mut reader = BufReader::new((&mut stream).take(MAX_HEADERS));
+        let mut buffered = BufReader::new(&mut stream);
+        let mut reader = (&mut buffered).take(MAX_HEADERS);
         while !headers.ends_with(b"\r\n\r\n") {
             if reader.read_until(b'\n', &mut headers)? == 0 {
                 return Reply::empty("400 Bad Request").write(stream);
             }
         }
-        let incoming = std::str::from_utf8(&headers[..headers.len() - 4])
+        let Some(request) = std::str::from_utf8(&headers[..headers.len() - 4])
             .ok()
-            .and_then(Incoming::parse);
-        incoming
-            .map_or_else(
-                || Reply::empty("400 Bad Request"),
-                |request| self.dispatch(request, data),
-            )
+            .and_then(Incoming::parse)
+        else {
+            return Reply::empty("400 Bad Request").write(stream);
+        };
+        let body = if request.method == "POST"
+            && request
+                .target
+                .starts_with(&format!("{}/api/ci/", self.base))
+        {
+            if request.header("transfer-encoding") != Ok(None)
+                || request.header("content-type") != Ok(Some("application/json"))
+            {
+                return Reply::empty("400 Bad Request").write(stream);
+            }
+            let Some(length) = request
+                .header("content-length")
+                .ok()
+                .flatten()
+                .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+                .and_then(|value| value.parse::<usize>().ok())
+                .filter(|length| (1..=MAX_CI_BODY).contains(length))
+            else {
+                return Reply::empty("400 Bad Request").write(stream);
+            };
+            let mut body = Zeroizing::new(vec![0; length]);
+            if buffered.read_exact(&mut body).is_err() {
+                return Reply::empty("400 Bad Request").write(stream);
+            }
+            Some(body)
+        } else {
+            None
+        };
+        self.dispatch(request, body.as_deref().map(Vec::as_slice), data)
             .write(stream)
     }
 
-    fn dispatch(&mut self, request: Incoming<'_>, data: impl FnOnce(&str) -> Reply) -> Reply {
+    fn dispatch(
+        &mut self,
+        request: Incoming<'_>,
+        body: Option<&[u8]>,
+        data: impl FnOnce(&str, Option<&[u8]>) -> Reply,
+    ) -> Reply {
         let origin = format!("http://{}", self.host);
         if request.header("host") != Ok(Some(self.host.as_str()))
             || !request
@@ -141,11 +175,15 @@ impl Session {
         {
             return Reply::empty("403 Forbidden");
         }
-        if request.method != "GET" {
+        if body.is_some() && request.header("origin") != Ok(Some(origin.as_str())) {
+            return Reply::empty("403 Forbidden");
+        }
+        if request.method != "GET" && body.is_none() {
             return Reply::empty("405 Method Not Allowed");
         }
-        if request.header("transfer-encoding") != Ok(None)
-            || !matches!(request.header("content-length"), Ok(None | Some("0")))
+        if body.is_none()
+            && (request.header("transfer-encoding") != Ok(None)
+                || !matches!(request.header("content-length"), Ok(None | Some("0"))))
         {
             return Reply::empty("400 Bad Request");
         }
@@ -205,7 +243,7 @@ impl Session {
                 "text/css; charset=utf-8",
                 include_bytes!("dashboard.css").as_slice(),
             ),
-            path => data(path),
+            path => data(path, body),
         }
     }
 }

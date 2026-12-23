@@ -1001,6 +1001,7 @@ dependencies = [
 name = "tixology-domain"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "bech32",
  "chrono",
  "getrandom",

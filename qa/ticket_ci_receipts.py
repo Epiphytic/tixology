@@ -3,7 +3,7 @@
 # dependencies = ["coincurve==21.0.0", "bech32==1.2.0", "jsonschema==4.25.1"]
 # ///
 """Publish disposable scoped CI logs and qualify signed receipt admission in workerd."""
-from base64 import b64encode
+from base64 import b64decode, b64encode
 from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
@@ -130,6 +130,22 @@ def exercise(origin, signer, assignment_signer, restart):
         assert expected == {"run_id": run, "outcome": outcome}
         assert send("POST", "/ci/receipts", exact, actor=2) == expected
         send("POST", "/ci/receipts", submission({**predicate, "summary": "conflict"}), actor=2, expect=409)
+        run_list = send("GET", detail + "/runs?limit=1")
+        assert len(run_list["runs"]) == 1
+        assert "envelope" not in run_list["runs"][0]
+        log_path = detail + "/runs/" + run + "/logs"
+        for path in (detail + "/runs", detail + "/runs/" + run, log_path):
+            send("GET", path, actor=3, expect=404)
+        logs = send("GET", log_path + "?limit=1")
+        assert logs["chunks"][0]["position"] == 0
+        assert logs["chunks"][0]["stream"] == "stdout"
+        assert logs["next_cursor"] == 1
+        assert logs["complete"] is complete
+        assert b"ordinary test output" in b64decode(logs["chunks"][0]["data"])
+        last = send("GET", log_path + f"?after={chunks}&limit=1")
+        assert last["next_cursor"] is None
+        assert b64decode(last["chunks"][0]["data"]) == b"error fixture tail\n"
+        send("GET", log_path + "?limit=5", expect=400)
         assert send("GET", detail + "/runs/" + run)["archive_sha256"] == digest
         assert (send("GET", detail + "/dispatch")["state"] == "passed") == (outcome == "passed")
         print(f"{outcome}: {chunks + 1} chunks, {chunks * 243 * len(b'ordinary test output' + bytes([10])) + 19} bytes, admission {ms:.1f} ms")
@@ -145,7 +161,17 @@ def exercise(origin, signer, assignment_signer, restart):
     send("POST", detail + "/reruns", rerun, actor=2, expect=(403, 404))
     approval = send("POST", detail + "/reruns", rerun)
     assert send("POST", detail + "/reruns", rerun) == approval
-    receipt(True, 64)
+    passed_run = receipt(True, 64)
+    last_log = detail + "/runs/" + passed_run + "/logs"
+    after = 0
+    paged = []
+    while True:
+        page = send("GET", detail + f"/runs?limit=1&after={after}")
+        paged.extend(row["run_id"] for row in page["runs"])
+        after = page["next_cursor"]
+        if after is None:
+            break
+    assert len(paged) == 3 and len(set(paged)) == 3 and paged[-1] == passed_run
     send("POST", detail + "/reruns", rerun, expect=409)
     send("POST", "/tasks/ticket/complete", completion)
     send("POST", "/nodes", {"id": "review-ticket", "path": "/task/review-ticket/", "title": "Review fixture"},
@@ -192,6 +218,9 @@ def exercise(origin, signer, assignment_signer, restart):
             assert ready["assignment"] is None
 
 
+    return project, last_log
+
+
 def main():
     signer = build_signer()
     manifest = ROOT / "qa/Cargo.toml"
@@ -216,7 +245,7 @@ def main():
             def restart():
                 stack.close()
                 return stack.enter_context(worker(Path(state), config=Path(settings.name)))
-            exercise(restart(), signer, assignment_signer, restart)
+            project, log = exercise(restart(), signer, assignment_signer, restart)
         if os.environ.get("TIX_CI_TEST_RECEIPT"):
             import ci_driver_fixture
             with TemporaryDirectory() as fresh, worker(Path(fresh), config=Path(settings.name)) as origin:
@@ -224,6 +253,15 @@ def main():
                     return signed(origin,signer,method,"/projects/ci-fixture"+path,body,**options)
                 send("POST","/bootstrap",{"recipient":OPERATOR},expect=201)
                 ci_driver_fixture.exercise(send,assignment_signer)
+        settings.seek(0)
+        settings.truncate()
+        settings.write(config.split("[vars]", 1)[0])
+        settings.flush()
+        with worker(Path(state), config=Path(settings.name)) as origin:
+            route = f"/projects/{project}{log}"
+            signed(origin, signer, "GET", route, expect=503)
+            signed(origin, signer, "GET", route, actor=3, expect=404)
+            signed(origin, signer, "GET", route.removesuffix("/logs"))
 
 
 if __name__ == "__main__":

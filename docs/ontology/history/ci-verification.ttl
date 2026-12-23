@@ -1211,3 +1211,23 @@ tx:reservedPrReviewChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/03e2f668737c3a0511cc164b564c6f72048ecff6/crates/agentd/src/ci_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/03e2f668737c3a0511cc164b564c6f72048ecff6/crates/agentd/src/ci_review/process.rs>,
         <https://github.com/Epiphytic/tixology/blob/03e2f668737c3a0511cc164b564c6f72048ecff6/crates/agentd/tests/ci_review.rs> .
+
+tx:history tx:includes tx:ticketCiSurfaceChange .
+
+tx:ticketCiSurfaceChange a tx:PullRequest ;
+    tx:number 685 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/685> ;
+    rdfs:label "feat(ci): inspect and control ticket checks in the CLI and dashboard" ;
+    tx:workItem "CI-11" ;
+    tx:follows tx:ciCommandDriverChange ;
+    tx:affects tx:ticketCheckContract, tx:ticketCiSurface, tx:cli, tx:authenticatedBrowserDashboard, tx:ciReceiptAdmission, tx:repositoryOntologies ;
+    rdfs:comment "Keep dashboard CI controls read-only by default. Separate ledger checks from CLI signature verification against independent trust data. Release the project lock during archive access and recheck the grant and pointer before returning bytes. Distinguish terminal watch failures from authorized retries and select the latest request across pages. Expose retry exhaustion on dispatch so watch can stop at the attempt limit. Disambiguate the domain dependency on base64 0.22.1 in the native lockfile. Record the merge of PR 683." ;
+    tx:verification "API and CLI fixtures passed with 123 receipt rows. Local workerd handled 326611 bytes in 65 chunks in 35.9 ms. The Podman and agentd run took 0.702 seconds. All 34 dashboard Rust tests passed. Node checks covered pagination, denial, receipt handling and absence of automatic log reads. Chrome checks passed. Signed CLI watch tests for terminal states and retries, latest selection across 21 requests, Node dashboard timer tests and strict Clippy passed. Signed CLI fixtures verified immediate watch failure after a third timeout, infrastructure error or expiry and recovery after a second timeout. The native build with --locked passed and a signed SQLite fixture verified retry_exhausted on dispatch." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/685>,
+        <https://github.com/Epiphytic/tixology/blob/6f4c45e4c3f38a73a116dc7d08845fe9e5bd5175/crates/native/Cargo.lock>,
+        <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/docs/checks/cli.md>,
+        <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/docs/managed-services/dashboard.md>,
+        <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/crates/worker/src/ci_read.rs>,
+        <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/qa/ci_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/1e4a2b36686054d795018687558ceed00a58dcf9/qa/dashboard_ci.mjs> .
