@@ -68,3 +68,89 @@ while the worker build was running. The workerd run used a release build.
 | workerd and local R2 | 1,048,576 | 145.6 ms | 24.8 ms |
 
 Both hosts rejected an upload of 1,048,577 bytes with HTTP 413.
+
+## Streaming uploads
+
+Use streaming uploads for files whose content spans more than one archive
+envelope. Each project-relative request uses the existing signed project
+authentication. The uploader needs a root task write grant. The downloader
+needs a root task read grant. A download reads one independently authenticated
+chunk at a time.
+
+| Method and project-relative route | Purpose |
+| --- | --- |
+| `POST /artifact-uploads/<id>` | Reserve the full file size. Send `size` in bytes, lowercase hex `sha256`, `media_type`, `provenance`, and `retention_policy`. |
+| `GET /artifact-uploads/<id>` | Get the upload owner's status and `next_position` for resuming. |
+| `PUT /artifact-uploads/<id>/chunks/<position>` | Send one raw byte chunk. A successful response has `next_position`. |
+| `POST /artifact-uploads/<id>/finalize` | Authenticate the archived chunks in sequence, verify the full file size and digest, and publish catalog metadata. |
+| `DELETE /artifact-uploads/<id>` | Retire an unpublished upload and enqueue cleanup. |
+| `GET /artifact-uploads/quota` | Report the streaming archive's published and reserved bytes, active uploads, and configured limits. |
+| `GET /artifacts/<id>/chunks/<position>` | Download one published chunk as `application/octet-stream`. |
+
+Positions start at zero and advance in order. Each chunk is exactly 1 MiB
+except the final chunk, which is the remaining length. A zero-length file has
+no chunks. Resending the same bytes at a reserved position is safe. A different
+payload at the same position returns HTTP 409. Retired identifiers stay reserved.
+Use a new identifier to restart an expired or explicitly retired upload.
+
+A finalized upload resolves through the normal artifact metadata and link
+routes. To reconstruct the file, request each position from zero through
+`ceil(size / chunk_size) - 1` and append the responses in order. Verify the
+published SHA-256 digest over the reconstructed file. Each response is bounded
+to one authenticated chunk. The legacy Base64 `/bytes` endpoint serves
+single-envelope registrations.
+
+The native host and worker read these settings from their existing deployment
+configuration. Values are decimal integers. Invalid values disable streaming
+upload operations.
+
+| Setting | Default | Range |
+| --- | ---: | ---: |
+| `TIXOLOGY_ARTIFACT_MAX_UPLOAD_BYTES` | 67,108,864 | 1 to 268,435,456 |
+| `TIXOLOGY_ARTIFACT_UPLOAD_QUOTA_BYTES` | 268,435,456 | 1 to 4,294,967,295 |
+| `TIXOLOGY_ARTIFACT_UPLOAD_TTL_SECONDS` | 3,600 | 1 to 86,400 |
+
+A project can hold up to 32 active upload reservations. The streaming quota counts
+published files and all reservations until their payload is cleaned up,
+including expired and aborted uploads. It is independent of legacy single-envelope
+registrations. Declared lengths exceeding the chunk limit are
+rejected before transfer when available. The hosts also count bytes as they
+arrive. The worker forwards the bounded chunk as raw bytes to the project
+object. Project storage records the reservation and opaque chunk pointer.
+Application and audit records receive no file bytes or signing secrets.
+
+An upload reserves a generation and chunk reference before writing archive
+objects. Each chunk is conditionally written and verified against the
+reservation. Finalization reads and authenticates one chunk at a time, then
+rechecks authority before publishing. Each download rechecks authority after
+authenticating its chunk and before returning bytes.
+
+The native maintenance timer and worker alarms retire expired sessions and
+replace their encrypted objects with zero-byte markers at the same opaque
+keys. Conditional writes cannot replace these markers, including a provider put
+that completes after a timeout. After the backend confirms all markers, the
+catalog removes the chunk rows and releases the byte reservation. Cleanup
+persists progress in batches of at most eight keys per upload. It retains
+a retired identifier and one zero-byte storage marker per reserved chunk. The
+markers consume storage object metadata and carry no payload. Completed
+cleanup does not schedule further alarms.
+
+Run `uv run qa/workspace_uploads.py` for SQLite or
+`uv run qa/workspace_uploads.py --workerd` for workerd and local R2.
+
+The local macOS arm64 fixture set the file limit to 1,048,580 bytes and
+verified a full 1,048,576-byte chunk plus a four-byte final chunk. Both hosts
+rejected a declaration one byte over the configured file limit and chunk
+requests one byte over the chunk limit. One run measured the following
+signed request times, including local archive operations.
+
+| Host | First chunk upload | Finalize | First chunk download |
+| --- | ---: | ---: | ---: |
+| SQLite debug build | 385.9 ms | 232.4 ms | 144.3 ms |
+| workerd release build and local R2 | 74.2 ms | 22.5 ms | 18.5 ms |
+
+The SQLite domain tests drained a 2,500-session retirement backlog and
+verified that partial fencing of a 16-key upload leaves its full reservation
+charged until the last batch completes. Each backend's marker fixture
+attempted a delayed conditional write and verified that the marker could
+not be authenticated as an empty archive.

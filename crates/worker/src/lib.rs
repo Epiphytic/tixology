@@ -22,6 +22,8 @@ mod archive;
 mod ci_read;
 mod ci_upload;
 mod workspace_artifacts;
+mod workspace_uploads;
+use tixology_domain::workspace_uploads as uploads;
 use tixology_domain::{
     deployment_projection_pending,
     ticket_archive_compaction::{self, CompactionAttempt, CompactionBatch, UploadFailure},
@@ -191,19 +193,13 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         .ok_or_else(|| Error::from("Missing request target"))?;
     let method = request.method().to_string();
     let limit = tixology_domain::request_body_limit(&method, &target);
-    let mut body = Vec::new();
-    if request.inner().body().is_some() {
-        let mut stream = request.stream()?;
-        while let Some(chunk) = stream.next().await {
-            let Ok(chunk) = chunk else {
-                return error_response("invalid request body", 400);
-            };
-            if chunk.len() > limit - body.len() {
-                return error_response("request body too large", 413);
-            }
-            body.extend(chunk);
-        }
-    }
+    let body =
+        match bounded_request_body(&mut request, limit, uploads::chunk_target(&method, &target))
+            .await?
+        {
+            Ok(bytes) => bytes,
+            Err(status) => return request_body_error(status),
+        };
     if root.is_some()
         && method == "GET"
         && let Some((content_type, asset)) = tixology_domain::iam_browser::asset(&target)
@@ -435,6 +431,15 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
     } else {
         None
     };
+    let raw_chunk = matches!(
+        uploads::route(&method, &relative_route),
+        Some(uploads::Route::Chunk(..))
+    );
+    let (body, raw_body) = if raw_chunk {
+        (Vec::new(), Some(body))
+    } else {
+        (body, None)
+    };
     let payload = AuthenticatedRequest {
         iam_source,
         project: project.to_owned(),
@@ -462,7 +467,14 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
     };
     let mut init = RequestInit::new();
     let payload = serde_json::to_string(&payload)?;
-    if upgrade {
+    if let Some(bytes) = raw_body {
+        let headers = Headers::new();
+        headers.set("x-tixology-authenticated-request", &payload)?;
+        let bytes = js_sys::Uint8Array::from(bytes.as_slice());
+        init.with_method(Method::Put)
+            .with_headers(headers)
+            .with_body(Some(bytes.into()));
+    } else if upgrade {
         // The stub must receive a WebSocket GET. Carry the verified envelope
         // in the private request headers so the upgrade has no body.
         let headers = Headers::new();
@@ -493,12 +505,58 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             }
         };
     }
-    let internal = Request::new_with_init("https://project.internal/", &init)?;
+    let internal_url = if raw_chunk {
+        "https://project.internal/artifact-chunk"
+    } else {
+        "https://project.internal/"
+    };
+    let internal = Request::new_with_init(internal_url, &init)?;
     env.durable_object("PROJECTS")?
         .id_from_name(project)?
         .get_stub()?
         .fetch_with_request(internal)
         .await
+}
+
+async fn bounded_request_body(
+    request: &mut Request,
+    limit: usize,
+    check_length: bool,
+) -> Result<std::result::Result<Vec<u8>, u16>> {
+    if check_length
+        && request
+            .headers()
+            .get("content-length")?
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|length| length > limit as u64)
+    {
+        return Ok(Err(413));
+    }
+    let mut body = Vec::new();
+    if request.inner().body().is_some() {
+        let mut stream = request.stream()?;
+        while let Some(chunk) = stream.next().await {
+            let Ok(chunk) = chunk else {
+                return Ok(Err(400));
+            };
+            if chunk.len() > limit - body.len() {
+                return Ok(Err(413));
+            }
+            body.extend(chunk);
+        }
+    }
+    Ok(Ok(body))
+}
+
+fn request_body_error(status: u16) -> Result<Response> {
+    error_response(
+        if status == 413 {
+            "request body too large"
+        } else {
+            "invalid request body"
+        },
+        status,
+    )
 }
 
 fn error_response(message: &str, status: u16) -> Result<Response> {
@@ -646,19 +704,38 @@ impl DurableObject for Project {
         if federation::internal_trust_path(&path) {
             return self.trust_fetch(request).await;
         }
-        if path != "/" {
+        let raw_upload = path == "/artifact-chunk";
+        if path != "/" && !raw_upload {
             let namespace = self.env.durable_object("PROJECTS")?;
             if self.state.id() != namespace.id_from_name(DEPLOYMENT_OBJECT)? {
                 return error_response("route not found", 404);
             }
             return self.handle_authority(request).await;
         }
-        let input: AuthenticatedRequest = if request.method() == Method::Get {
+        let input: AuthenticatedRequest = if request.method() == Method::Get || raw_upload {
             let payload = request
                 .headers()
                 .get("x-tixology-authenticated-request")?
                 .ok_or_else(|| Error::from("Missing authenticated request"))?;
-            serde_json::from_str(&payload)?
+            let mut input: AuthenticatedRequest = serde_json::from_str(&payload)?;
+            if raw_upload {
+                let namespace = self.env.durable_object("PROJECTS")?;
+                if request.method() != Method::Put
+                    || !input.body.is_empty()
+                    || !matches!(
+                        uploads::route(&input.method, &input.route),
+                        Some(uploads::Route::Chunk(..))
+                    )
+                    || self.state.id() != namespace.id_from_name(&input.project)?
+                {
+                    return error_response("route not found", 404);
+                }
+                input.body = match bounded_request_body(&mut request, uploads::CHUNK, true).await? {
+                    Ok(bytes) => bytes,
+                    Err(status) => return request_body_error(status),
+                };
+            }
+            input
         } else {
             request.json().await?
         };
@@ -744,6 +821,11 @@ impl DurableObject for Project {
             .await;
         }
         #[cfg(feature = "storage-probe")]
+        if input.probe && input.method == "POST" && input.route == "/_upload-marker-probe" {
+            return workspace_uploads::probe_marker(&self.env, &input.project, &input.event_id)
+                .await;
+        }
+        #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "POST" && input.route == "/_ci-log-probe" {
             return archive::write_ci_log_fixture(&self.env, &input.project, &input.body).await;
         }
@@ -772,6 +854,18 @@ impl DurableObject for Project {
         if input.method == "GET" && input.route == "/secrets/relay" {
             self.publish(&projection_events).await;
             return self.subscribe_relay(input, &sql, &snapshot);
+        }
+        if let Some(route) = uploads::route(&input.method, &input.route) {
+            return workspace_uploads::dispatch(
+                self,
+                &input,
+                &sql,
+                &snapshot,
+                projection_events,
+                order,
+                route,
+            )
+            .await;
         }
         if tixology_domain::workspace_artifacts::matches(&input.method, &input.route) {
             return workspace_artifacts::dispatch(
@@ -1155,6 +1249,8 @@ impl DurableObject for Project {
         let outcome = Rc::clone(&events);
         let targets = Rc::new(RefCell::new(Vec::new()));
         let due_targets = Rc::clone(&targets);
+        let upload_cleanup = Rc::new(RefCell::new(Vec::new()));
+        let due_uploads = Rc::clone(&upload_cleanup);
         self.storage
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
@@ -1233,6 +1329,10 @@ impl DurableObject for Project {
                     }
                     deadline.into_iter().chain(holds).chain(wakes).min()
                 };
+                due_uploads.replace(uploads::retire_due(&db, now).map_err(database_error)?);
+                let upload_deadline = uploads::next_deadline(&db)
+                    .map_err(database_error)?
+                    .map(|deadline| deadline.max(now + 1));
                 let (archive_deadline, error) = tixology_domain::maintain_ticket_archive(&db, now);
                 if let Some(error) = error {
                     console_error!("ticket archive preview: {}", error.body);
@@ -1240,6 +1340,7 @@ impl DurableObject for Project {
                 let deadline = deadline
                     .into_iter()
                     .chain(archive_deadline.map(|deadline| deadline.max(now + 1)))
+                    .chain(upload_deadline)
                     .chain(compaction_deadline(&db, now, compaction).map(|deadline| {
                         // Schedule a retry even if reservation fails after this transaction.
                         if deadline <= now + 1 {
@@ -1289,7 +1390,13 @@ impl DurableObject for Project {
                 delivery.deliver(self, targets.take()).await;
             }
         };
-        futures_util::future::join(archive, mirror).await;
+        let cleanup = async {
+            let due = upload_cleanup.take();
+            if !due.is_empty() {
+                workspace_uploads::collect(self, due).await;
+            }
+        };
+        futures_util::future::join3(archive, mirror, cleanup).await;
         Response::ok("")
     }
 
@@ -1410,6 +1517,11 @@ fn project_deadline(db: &dyn Db, compaction: Option<i64>) -> Result<Option<i64>>
     Ok(deadline
         .into_iter()
         .chain(ticket_archive_deadline(db, now))
+        .chain(
+            uploads::next_deadline(db)
+                .map_err(database_error)?
+                .map(|deadline| deadline.max(now + 1)),
+        )
         .chain(compaction_deadline(db, now, compaction))
         .min())
 }

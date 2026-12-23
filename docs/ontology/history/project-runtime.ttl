@@ -1803,3 +1803,23 @@ tx:workspaceArtifactsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/ticket-archive/src/objects.rs>,
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/qa/workspace_artifacts.py>,
         <https://github.com/Epiphytic/tixology/blob/0e0a67bde8adc12f0107110ab6852d2a7b545ab6/docs/workspace/artifacts.md> .
+
+tx:history tx:includes tx:workspaceArtifactUploadsChange .
+
+tx:workspaceArtifactUploadsChange a tx:PullRequest ;
+    tx:number 707 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/707> ;
+    rdfs:label "feat(archive): stream workspace artifact uploads" ;
+    tx:workItem "HAC-10" ;
+    tx:follows tx:workspaceArtifactsChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Keep file bytes in independently authenticated archive objects so reads and finalization can process one chunk at a time. Persist upload progress separately from published catalog entries to support resumption without exposing partial artifacts. Retire the upload generation before cleanup to prevent late publication. Replace the original repeated deletion checks with durable zero-byte markers to block delayed conditional writes. Persist progress after each batch of up to eight keys and release quota only after the last batch succeeds. Record the merges of PRs 704 and 705." ;
+    tx:verification "Signed SQLite and local workerd checks exercised a 1,048,580-byte file at the configured limit in two chunks and rejected one byte over the limit. SQLite checks covered competing reservations and chunk writes, false declared length, expiration, revocation, restart and corruption. A damaged first chunk returned HTTP 503 while metadata and the second chunk remained available. Signed first chunk upload, finalization and first read took 385.9, 232.4 and 144.3 ms on SQLite and 74.2, 22.5 and 18.5 ms on workerd with local R2. Both backends rejected late writes and attempts to read markers as empty archives. All 35 native HTTP tests and three domain cleanup tests passed. The latter drained 2,500 sessions and checked that a 16-key reservation stayed fully charged between batches." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/707>,
+        <https://github.com/Epiphytic/tixology/blob/86fd7bb99901f0623b7bed18c1626fb2f376d017/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/86fd7bb99901f0623b7bed18c1626fb2f376d017/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/86fd7bb99901f0623b7bed18c1626fb2f376d017/qa/workspace_uploads.py>,
+        <https://github.com/Epiphytic/tixology/blob/86fd7bb99901f0623b7bed18c1626fb2f376d017/docs/workspace/artifacts.md#streaming-uploads>,
+        <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/qa/workspace_uploads.py>,
+        <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/docs/workspace/artifacts.md#streaming-uploads> .
