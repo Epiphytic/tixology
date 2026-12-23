@@ -526,7 +526,9 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         .extensions
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
         .map(|peer| peer.0.ip());
-    let ci_archive_response = !deployment && ci_archive::Archive::matches(&request);
+    let private_archive_response = !deployment
+        && (ci_archive::Archive::matches(&request)
+            || tixology_domain::workspace_artifacts::matches(&request.method, &request.route));
     match tokio::task::spawn_blocking(move || {
         if deployment {
             server
@@ -587,7 +589,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
                 Json(body),
             )
                 .into_response();
-            if ci_archive_response {
+            if private_archive_response {
                 response.headers_mut().insert(
                     axum::http::header::CACHE_CONTROL,
                     axum::http::HeaderValue::from_static("private, no-store"),

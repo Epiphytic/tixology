@@ -350,3 +350,16 @@ pub(super) async fn read_ci_log_page(
         .await
         .ok()
 }
+
+pub(super) fn artifact_read_storage(env: &Env, version: u32) -> Option<(Bucket, ArchiveKeyRing)> {
+    let keys = ArchiveKeys::new(
+        version,
+        key(env, "ENCRYPTION", version)?,
+        key(env, "NAMING", version)?,
+    )
+    .ok()?;
+    Some((
+        env.bucket(BUCKET).ok()?,
+        ArchiveKeyRing::new(None, [keys]).ok()?,
+    ))
+}

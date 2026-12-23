@@ -1304,3 +1304,18 @@ tx:scopedDeploymentRoles a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .
+
+tx:ticketArchiveObjects rdfs:seeAlso tx:workspaceArtifacts ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/objects.rs> .
+
+tx:workspaceArtifacts a tx:Capability ;
+    rdfs:label "Register and resolve reusable project artifacts" ;
+    tx:partOf tx:ticketArchiveObjects ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md> ;
+    rdfs:comment "Require direct project grants on /task/. Use write to register an artifact or issue its IRI and read to resolve metadata or bytes. The IRI binds the original project URL and a 128-bit identifier. An exact owner replay returns the registration. Conflicts return 409. Store canonical HTTPS references without resolving or fetching them. Return HTTP 400 if either the supplied URL or its canonical form exceeds 2,048 bytes. Catalog readers see the entire stored URL. For uploads up to 1 MiB, record provenance, retention label, media type, size and SHA-256. Authenticate the stored object and recheck access before committing its pointer. Recheck permission and the pointer before returning bytes. Metadata remains available when the object cannot be verified." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0149_workspace_artifacts.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/workspace_artifacts.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_artifacts.py> .

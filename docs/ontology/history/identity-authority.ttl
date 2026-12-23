@@ -914,7 +914,9 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
 tx:history tx:includes tx:crossClientAccessQualificationChange .
 
 tx:crossClientAccessQualificationChange a tx:PullRequest ;
-    tx:number 702 ; tx:state "open" ;
+    tx:number 702 ; tx:state "merged" ;
+    tx:mergeCommit commit:2db6572cdd199144eacc57f3f8c95d4bf27f0cde ;
+    tx:mergedAt "2026-12-23T02:53:07Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/702> ;
     rdfs:label "fix(iam): verify scoped access across browser and CLI clients" ;
     tx:workItem "IAM-11" ;

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod ci_log;
+pub mod objects;
 
 #[cfg(feature = "worker")]
 pub mod r2;
