@@ -208,11 +208,11 @@ button("passkey", async () => {
 });
 
 button("logout", async () => {
+  window.dispatchEvent(new Event("tix-chat-reset"));
   clearHome();
   clearAgentSession();
   agentSessionProjects = undefined;
   await passkeyApi("logout", "POST");
-  window.dispatchEvent(new Event("tix-chat-reset"));
   connected = undefined;
   accountField.value = "";
   setSession(undefined);
@@ -294,14 +294,16 @@ async function signedHeader(method, url, raw, account) {
   return "Nostr " + btoa(String.fromCharCode(...encoder.encode(JSON.stringify(event))));
 }
 
-async function authorized(method, path, data, account, credentials = "omit") {
+async function authorized(method, path, data, account, credentials = "omit", check = () => {}) {
   await initialSession;
+  check();
   if (selectedAccount() !== account) throw new Error("Select the original account and try again.");
   const raw = data === undefined ? undefined : JSON.stringify(data);
   const url = location.origin + path;
   const header = connected === account
     ? await signedHeader(method, url, raw, account)
     : await manualAuthorization(method, url, raw);
+  check();
   if (!header) throw new Error("Signing canceled.");
   let signedKey;
   try {

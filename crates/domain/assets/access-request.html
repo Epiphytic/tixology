@@ -36,7 +36,7 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
 <button id="chat-toggle" type="button" aria-expanded="false" aria-controls="agent-chat">Agent chat</button>
 <section id="agent-chat" aria-labelledby="chat-heading" hidden>
   <h2 id="chat-heading">Agent chat</h2>
-  <p id="chat-status" role="status"></p>
+  <p id="chat-status" role="status" tabindex="-1"></p>
   <p id="chat-error" role="alert"></p>
   <p id="chat-access" hidden><a href="#request-form">Request project access</a></p>
   <div id="chat-config">
@@ -66,7 +66,7 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
     <p id="chat-expiry"></p>
     <label id="chat-target-label">Chat project<select id="chat-target"></select></label>
     <label id="chat-branch-label">Chat branch<select id="chat-branch"></select></label>
-    <ol id="chat-history" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages"></ol>
+    <ol id="chat-history" role="log" tabindex="-1" aria-live="polite" aria-relevant="additions" aria-label="Messages"></ol>
     <form id="chat-send">
       <label>Message<textarea id="chat-input" maxlength="8192" required rows="3"></textarea></label>
       <button id="chat-send-button" type="submit">Send message</button>
