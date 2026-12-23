@@ -445,6 +445,21 @@ tx:crossClientAccessQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_devices.py> .
 
+tx:agentDirectoryAccess tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py> .
+
+tx:scopedAgentConversations a tx:Capability ;
+    rdfs:label "Resume private agent conversations and review scoped project actions" ;
+    tx:partOf tx:agentDirectoryAccess ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/agent-conversations.md> ;
+    rdfs:comment "Bind signed threads to origin, generation, human and agent with personal context or one project branch. Recheck live access on resume. Page ordered events and preserve retry receipts after pruning. Return HTTP 410 with resume_after for a pruned cursor. Cancellation stops new activity while retained history remains readable. Require the dispatched worker, run epoch and queued message for delivery and replies. Allow scoped ticket and ontology reads. Require a writable run and exact digest approval for title edits and ontology proposals. Check affected paths, commit each result receipt with its effect and recheck permissions on retry. Ontology proposals still require project review." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_conversations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_sessions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0155_conversation_actions.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_conversations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py> .
+
 tx:agentDirectoryAccess a tx:Capability ;
     rdfs:label "Grant access to individual agents" ;
     tx:partOf tx:deploymentAuthority ;
