@@ -173,6 +173,7 @@ impl Ledger<'_> {
         let mut body = json!({
             "request": request,
             "requester": requested.principal,
+            "server_time": op.req.now,
             "current_access": access.iter().map(grant_view).collect::<Vec<_>>(),
             "requested_delta": {
                 "scope": requested.scope,

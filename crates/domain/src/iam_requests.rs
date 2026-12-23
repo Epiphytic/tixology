@@ -123,6 +123,21 @@ pub(super) fn response(row: &Value, now: i64, handoff: bool) -> Result<Value, Fa
             .join("-");
         let link = format!("{origin}/v1/deployment/request#access={token}");
         reply["handoff"] = json!({"link":link,"code":code,"qr_payload":link});
+        if let Ok(qr) = qrcode::QrCode::new(link.as_bytes()) {
+            let modules: Vec<String> = qr
+                .to_colors()
+                .chunks(qr.width())
+                .map(|row| {
+                    row.iter()
+                        .map(|color| match color {
+                            qrcode::Color::Dark => '1',
+                            qrcode::Color::Light => '0',
+                        })
+                        .collect()
+                })
+                .collect();
+            reply["handoff"]["qr_modules"] = json!(modules);
+        }
     }
     Ok(reply)
 }
