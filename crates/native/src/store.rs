@@ -291,6 +291,9 @@ impl Store {
             if request.now > request.valid_until {
                 return Err(project_failure(401, "authentication event expired"));
             }
+            if tixology_domain::is_human_run_route(&request.route) {
+                return tixology_domain::dispatch_human_run(db, cold_root, &request, origin);
+            }
             if tixology_domain::iam_requests::is_route(&request.route) {
                 deployment_version(db, cold_root, request.now)?;
                 return tixology_domain::iam_requests::dispatch_from(

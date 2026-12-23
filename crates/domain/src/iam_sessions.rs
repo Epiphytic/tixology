@@ -589,6 +589,39 @@ pub fn authorize_agent_session(
     if signed.principal != req.principal || signed.event_id != req.event_id {
         return Err(Failure::forbidden());
     }
+    let access = live_session_access(db, cold, origin, project, req, session, None)?;
+    let operation = format!("{} {}", req.method, req.route);
+    query(
+        db,
+        "INSERT INTO deployment_agent_session_audit SELECT ?1,?2,?3,?4,?5,?6
+         WHERE (SELECT count(*) FROM deployment_agent_session_audit WHERE session=?2)<1024
+         ON CONFLICT DO NOTHING RETURNING event",
+        &[
+            json!(req.event_id),
+            json!(session),
+            json!(operation),
+            json!(project),
+            json!(signature),
+            json!(req.now),
+        ],
+    )?
+    .pop()
+    .ok_or_else(|| Failure::new(409, "session event already used"))?;
+    Ok(access)
+}
+
+pub(super) fn live_session_access(
+    db: &dyn Db,
+    cold: &str,
+    origin: &str,
+    project: &str,
+    req: &Request,
+    session: &str,
+    coding: Option<bool>,
+) -> Result<AgentSessionAccess, Failure> {
+    if req.now > req.valid_until || revoked(db, cold)? {
+        return Err(Failure::forbidden());
+    }
     let generation = configure(db, cold, req.now)?;
     let row = query(db,
         "SELECT s.manifest,s.login FROM deployment_agent_sessions s WHERE id=?1 AND worker=?2
@@ -609,10 +642,11 @@ pub fn authorize_agent_session(
     if human != manifest.human {
         return Err(Failure::forbidden());
     }
-    let needed = match req.method.as_str() {
-        "GET" => Mode::ReadOnly,
-        "PUT" if manifest.mode == Mode::Admin => Mode::Admin,
-        "POST" | "PATCH" if manifest.mode != Mode::ReadOnly => manifest.mode,
+    let needed = match (coding, req.method.as_str()) {
+        (Some(false), _) | (None, "GET") => Mode::ReadOnly,
+        (Some(true), _) if manifest.mode != Mode::ReadOnly => manifest.mode,
+        (None, "PUT") if manifest.mode == Mode::Admin => Mode::Admin,
+        (None, "POST" | "PATCH") if manifest.mode != Mode::ReadOnly => manifest.mode,
         _ => return Err(Failure::forbidden()),
     };
     require_device(db, generation, &human, &manifest.device, req.now)?;
@@ -649,23 +683,6 @@ pub fn authorize_agent_session(
     if scopes.is_empty() {
         return Err(Failure::forbidden());
     }
-    let operation = format!("{} {}", req.method, req.route);
-    query(
-        db,
-        "INSERT INTO deployment_agent_session_audit SELECT ?1,?2,?3,?4,?5,?6
-         WHERE (SELECT count(*) FROM deployment_agent_session_audit WHERE session=?2)<1024
-         ON CONFLICT DO NOTHING RETURNING event",
-        &[
-            json!(req.event_id),
-            json!(session),
-            json!(operation),
-            json!(project),
-            json!(signature),
-            json!(req.now),
-        ],
-    )?
-    .pop()
-    .ok_or_else(|| Failure::new(409, "session event already used"))?;
     Ok(AgentSessionAccess {
         session: session.to_owned(),
         human,
@@ -674,7 +691,7 @@ pub fn authorize_agent_session(
         agent: manifest.agent,
         generation,
         project: project.to_owned(),
-        operation,
+        operation: format!("{} {}", req.method, req.route),
         event: req.event_id.clone(),
         expires_at: manifest.expires_at.min(until),
         authorized_at: req.now,

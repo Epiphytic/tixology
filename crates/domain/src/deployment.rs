@@ -1,5 +1,7 @@
 #[path = "iam_agents.rs"]
 mod iam_agents;
+#[path = "iam_human_runs.rs"]
+pub(super) mod iam_human_runs;
 #[path = "iam_sessions.rs"]
 pub(super) mod iam_sessions;
 pub use iam_agents::require_agent_conversation;

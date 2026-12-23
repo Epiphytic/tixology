@@ -24,6 +24,8 @@ mod human_home;
 mod human_identity;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod human_identity_tests;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod human_listener;
 mod init;
 mod keystore;
 mod knowledge;
@@ -563,6 +565,9 @@ produce draft JSON. Use tix add to create a task."#)]
     Access(access_request::Command),
     /// Open the private project for the authenticated human
     Home(human_home::Args),
+    /// Prepare and operate a local human-agent coding listener
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    HumanListener(human_listener::Args),
     /// Sign the reviewed agent-session manifest with the worker profile
     WorkerProof { manifest: std::path::PathBuf },
     /// Confirm a browser passkey registration with a local Nostr signing profile
@@ -1450,6 +1455,8 @@ impl Command {
             | Self::Authority(_) => {
                 unreachable!("local command does not use HTTP")
             }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Self::HumanListener(_) => unreachable!("local listener uses its own transport"),
             Self::Bootstrap { recipient } => {
                 if !credentials.is_nostr() {
                     return Err("bootstrap requires the Nostr operator key".into());
@@ -2369,6 +2376,16 @@ fn main() -> ExitCode {
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
                 ExitCode::from(code)
+            }
+        };
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    if let Command::HumanListener(listener) = &options.command {
+        return match listener.run(options.origin.as_deref().filter(|_| origin_explicit)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::FAILURE
             }
         };
     }
