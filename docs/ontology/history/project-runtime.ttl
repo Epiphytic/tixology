@@ -1766,14 +1766,17 @@ tx:googleComputeCapacityChange a tx:PullRequest ;
 
 tx:history tx:includes tx:scopedDeploymentRolesChange .
 
-tx:scopedDeploymentRolesChange a tx:Change ;
-    rdfs:label "Delegate deployment roles and guard revocation of the last permanent superuser" ;
+tx:scopedDeploymentRolesChange a tx:PullRequest ;
+    tx:number 693 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/693> ;
+    rdfs:label "feat(iam): delegate scoped roles and protect administrator continuity" ;
     tx:workItem "IAM-02" ;
     tx:affects tx:deploymentAuthority, tx:scopedDeploymentRoles, tx:deploymentRecovery, tx:repositoryOntologies ;
-    rdfs:comment "Keep signer custody with the recipient. Audit cold-root bootstrap, recovery and delegated enrollment. Revoke individual grant lineages while preserving independent authority. Count surviving superusers in the same transaction to prevent concurrent revocations from removing all of them. Record the merge of PR 687." ;
-    tx:verification "Eleven deployment domain tests, scoped native checks and local workerd concurrency checks passed. With 2048 grants and 100000 revocations the snapshot took 54.2 ms and projection took 500.9 ms across 196 pages." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/docs/authority.md#deployment-roles>,
-        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/crates/domain/src/deployment.rs>,
-        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/migrations/deployment.sql>,
-        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/crates/native/tests/http.rs>,
-        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/crates/worker/tests/local.py> .
+    rdfs:comment "Keep signer custody with the recipient. Audit cold-root bootstrap, recovery and delegated enrollment. Revoke individual grant lineages while preserving independent authority. Count surviving superusers in the same transaction to prevent concurrent revocations from removing all of them. Keep named superusers out of working epoch status, preserve cold-root shutdown and protect delegated superuser keys from legacy epoch revocation. Record the merges of PRs 687, 688, 690 and 691." ;
+    tx:verification "All 34 native tests passed serially. Fourteen deployment tests and local workerd checks including concurrency, regression cases and legacy paging passed. With 2048 grants and 100000 revocations the snapshot took 54.2 ms and projection took 500.9 ms across 196 pages." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/693>,
+        <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/docs/authority.md#deployment-roles>,
+        <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/97c991f41d2871c55154d388376f39e7151f909a/crates/worker/tests/local.py> .
