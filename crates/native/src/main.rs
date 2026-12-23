@@ -1,3 +1,4 @@
+mod ci_archive;
 mod federation;
 mod mirror;
 mod relay;
@@ -106,7 +107,17 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
-    let store = Store::with_authority(directory, cold_root.clone())?;
+    let archive = std::env::var_os("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR")
+        .map(|path| {
+            if scheme != "http" || !matches!(uri.host(), Some("localhost" | "127.0.0.1")) {
+                return Err(std::io::Error::other(
+                    "local CI archive requires a loopback HTTP origin",
+                ));
+            }
+            ci_archive::Archive::open(std::path::Path::new(&path), &directory)
+        })
+        .transpose()?;
+    let store = Store::with_authority(directory, cold_root.clone())?.with_ci_archive(archive);
     mirror::start(store.clone())?;
     let app = Router::new().fallback(handle).with_state(Server {
         store,

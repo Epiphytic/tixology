@@ -158,3 +158,29 @@ pub fn prepare(
         limit: limit as usize,
     })
 }
+
+/// Encode an authenticated page identically on each archive backend.
+pub async fn read(
+    store: &impl tixology_ticket_archive::ci_log::LogStore,
+    keys: &tixology_ticket_archive::ArchiveKeyRing,
+    page: &LogPage,
+    now: u64,
+) -> Result<serde_json::Value, Failure> {
+    use tixology_ticket_archive::ci_log::{Stream, read_log_page};
+    let mut chunks = Vec::with_capacity(page.limit);
+    let next = read_log_page(
+        store, keys, &page.scope, &page.manifest, now,
+        page.offset..page.offset + page.limit, |_| true,
+        |stream, bytes| {
+            let stream = match stream {
+                Stream::Stdout => "stdout",
+                Stream::Stderr => "stderr",
+                Stream::Tool => "tool",
+                Stream::Diagnostic => "diagnostic",
+            };
+            chunks.push(json!({"position":page.offset + chunks.len(),"stream":stream,"data":STANDARD.encode(bytes)}));
+            Ok(())
+        },
+    ).await.map_err(|_| unavailable())?;
+    Ok(json!({"chunks":chunks,"next_cursor":next,"complete":page.manifest.complete}))
+}

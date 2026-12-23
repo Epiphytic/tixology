@@ -9,6 +9,10 @@ mirror-fixture = ["tixology-domain/mirror-fixture"]
 workflow-role-preview = ["tixology-domain/workflow-role-preview"]
 
 [dependencies]
+getrandom = "0.3"
+libc = "0.2"
+tempfile = "3"
+tixology-ticket-archive = { path = "../ticket-archive" }
 tixology = { path = "../.." }
 tixology-domain = { path = "../domain" }
 tixology-ontology = { path = "../ontology" }
@@ -33,7 +37,6 @@ x509-parser = "0.18"
 rcgen = "0.14"
 base64 = "0.22"
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
-tempfile = "3"
 time = "0.3"
 
 [profile.release]

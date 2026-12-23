@@ -40,6 +40,7 @@ mod ticket_ci;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 pub use ticket_ci::read as ticket_ci_read;
 pub use ticket_ci::receipt as ticket_ci_receipt;
+pub use ticket_ci::upload as ticket_ci_upload;
 mod knowledge_policy;
 mod managed_commands;
 mod managed_status;
