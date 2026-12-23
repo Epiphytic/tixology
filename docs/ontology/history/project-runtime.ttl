@@ -2050,14 +2050,19 @@ tx:projectReferenceAttestationsChange a tx:PullRequest ;
 
 tx:history tx:includes tx:artifactRetentionAuditChange .
 
-tx:artifactRetentionAuditChange a tx:Change ;
-    rdfs:label "Record signed retention audits and scoped grace notices" ;
+tx:artifactRetentionAuditChange a tx:PullRequest ;
+    tx:number 727 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/727> ;
+    rdfs:label "feat(retention): audit archive references and record seven-day notices" ;
     tx:workItem "HAC-16" ;
     tx:follows tx:projectReferenceAttestationsChange, tx:conversationSourceProtectionChange ;
     tx:affects tx:artifactRetentionAudit, tx:workspaceRetentionPreview, tx:conversationAttachments, tx:repositoryOntologies ;
-    rdfs:comment "Separate the project named conversations from deployment chat. Bind notices to the policy and affected reference revisions to detect intervening changes. A pending destination preparation can precede the source reservation, so any future retirement requires a separate check that first prevents new reservations and reuse of old holds. Keep published collection paused. Record the merge of PR 726. Remove 24 redundant parent links with equivalent inverse partOf paths." ;
-    tx:verification "Signed qa/artifact_retention_audit.py passed on native SQLite and local workerd. With one unreferenced artifact and a backdated notice, the grace recheck after restart took 179.1 ms and 58.2 ms respectively. Both hosts exercised administrator denial, replay rejection, a remote ticket in the conversations project, an unrelated upload and notice reset after pinning. The documented SPARQL query preserved all 3,079 navigation pairs during link removal." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/artifact_retention_audit.rs>,
+    rdfs:comment "Separate the project named conversations from deployment chat. Bind notices to the policy and affected reference revisions to detect intervening changes. A pending destination preparation can precede the source reservation, so any future retirement requires a separate check that first prevents new reservations and reuse of old holds. Use a null deadline for derivatives and require explicit detachment of surviving graph holds. Keep published collection paused. Record the merge of PR 726. Remove 24 redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Signed qa/artifact_retention_audit.py passed on native SQLite and local workerd. With one unreferenced artifact and a backdated notice, the grace recheck after restart took 179.1 ms and 58.2 ms respectively. Both hosts exercised administrator denial, replay rejection, a remote ticket in the conversations project, an unrelated upload and notice reset after pinning. Six focused retention tests passed. After the derivative audit regression initially failed, qa/workspace_media.py confirmed blocked status and a null projected deadline on SQLite and local workerd. The documented SPARQL query preserved all 3,079 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/727>,
+        <https://github.com/Epiphytic/tixology/blob/826c561a0d9a6a22099b1d2f8ac97acda18da033/qa/workspace_media.py>,
+        <https://github.com/Epiphytic/tixology/blob/826c561a0d9a6a22099b1d2f8ac97acda18da033/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/artifact_retention_audit.rs>,
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/workspace_retention.rs>,
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/crates/domain/src/iam_conversation_attachments.rs>,
@@ -2068,5 +2073,5 @@ tx:artifactRetentionAuditChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/migrations/0159_artifact_retention_audits.sql>,
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/qa/artifact_retention_audit.py>,
-        <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/docs/workspace-artifact-retention.md#administrative-audit-and-notice>,
+        <https://github.com/Epiphytic/tixology/blob/826c561a0d9a6a22099b1d2f8ac97acda18da033/docs/workspace-artifact-retention.md#administrative-audit-and-notice>,
         <https://github.com/Epiphytic/tixology/blob/4308709d6ac1c6c690785037243d0af07d75cdc2/docs/ontology/README.md#find-child-capabilities> .
