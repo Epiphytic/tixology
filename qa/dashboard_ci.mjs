@@ -19,7 +19,11 @@ vm.runInContext(source, context);
 const request = "a".repeat(64);
 const requestPath = "api/ci/tasks/t/ci/requests";
 const detail = `${requestPath}/${request}`;
-data.set(`${requestPath}?limit=20`, { requests: [{ request_id: request }], next_cursor: 25 });
+data.set(`${requestPath}?limit=20`, {
+    requests: Array.from({ length: 20 }, (_, index) => ({ request_id: index.toString(16).padStart(64, "0") })),
+    next_cursor: 25,
+});
+data.set(`${requestPath}/latest`, { request_id: request });
 data.set(`${detail}/dispatch`, { state: "blocked", checks: [] });
 data.set(`${detail}/attempts?limit=20`, { attempts: [], next_cursor: 8 });
 data.set(`${detail}/runs?limit=20`, { runs: [], next_cursor: 4 });
@@ -27,7 +31,7 @@ const loaded = await vm.runInContext('loadCi({id:"t"}, {})', context);
 assert.equal(loaded.requests.next_cursor, 25);
 assert.equal(loaded.attempts.next_cursor, 8);
 assert.equal(loaded.runs.next_cursor, 4);
-assert.deepEqual(requests, [`${requestPath}?limit=20`, `${detail}/dispatch`,
+assert.deepEqual(requests, [`${requestPath}?limit=20`, `${requestPath}/latest`, `${detail}/dispatch`,
     `${detail}/attempts?limit=20`, `${detail}/runs?limit=20`]);
 
 requests.length = 0;
@@ -56,3 +60,19 @@ context.receipt = {
 };
 assert.equal(vm.runInContext('ciReceipt(receipt, frozen, "run").check.check_id', context), "build");
 assert.throws(() => vm.runInContext('ciReceipt(receipt, {...frozen, revision:2}, "run")', context), /scope/);
+
+context.mutationButton = { disabled: false };
+context.mutationNote = {};
+context.restarts = 0;
+context.extraRefreshes = 0;
+data.set("api/fixture/cancel", {});
+vm.runInContext('restart = () => restarts++; refresh = () => extraRefreshes++;', context);
+deny = false;
+await vm.runInContext('ciMutation(mutationButton, "fixture/cancel", {aborted:false}, {}, mutationNote)', context);
+assert.equal(context.restarts, 1);
+assert.equal(context.extraRefreshes, 0);
+assert.equal(context.mutationButton.disabled, false);
+deny = true;
+await vm.runInContext('ciMutation(mutationButton, "fixture/cancel", {aborted:false}, {}, mutationNote)', context);
+assert.equal(context.restarts, 1);
+assert.match(context.mutationNote.textContent, /404/);

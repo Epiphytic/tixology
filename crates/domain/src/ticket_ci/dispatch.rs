@@ -555,6 +555,8 @@ impl Operation<'_> {
         let checks = self.query(
             &format!(
                 "SELECT d.check_id,d.operation_id,d.required,r.run_id,r.attempt,
+                EXISTS(SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=r.run_id) AS retry_authorized,
+
                 CASE WHEN receipt.verified_outcome IS NOT NULL THEN receipt.verified_outcome
                     WHEN a.expires_at<=?2 AND s.state IN ('leased','running') THEN 'expired'
                     ELSE coalesce(s.state,'queued') END AS state

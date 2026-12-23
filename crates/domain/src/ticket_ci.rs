@@ -204,6 +204,11 @@ impl Operation<'_> {
         let body = match (self.req.method.as_str(), rest) {
             ("POST", ["requests"]) if exact => self.create_ci_request(task)?,
             ("GET", ["requests"]) => self.list_ci_requests(task)?,
+            ("GET", ["requests", "latest"]) if exact => self.query(
+                "SELECT document FROM ticket_ci_requests WHERE task_id=?1 ORDER BY sequence DESC LIMIT 1",
+                &[json!(task)],
+            )?.pop().as_ref().map(document).transpose()?.unwrap_or(Value::Null),
+
             ("GET", ["requests", request]) if exact => document(&self.ci_request(task, request)?)?,
             ("GET", ["requests", request, "plan"]) if exact => {
                 let request = document(&self.ci_request(task, request)?)?;

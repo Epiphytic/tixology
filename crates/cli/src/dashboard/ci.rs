@@ -59,6 +59,10 @@ fn grant<'a>(target: &'a str, body: Option<&[u8]>) -> Option<(&'a str, Request)>
         return None;
     };
     validate_id(task).ok()?;
+    if rest == ["latest"] && body.is_none() && query.is_none() {
+        return Some((task, Request::new(Method::GET, format!("/{target}"), None)));
+    }
+
     if rest.first().is_some_and(|request| !digest(request)) {
         return None;
     }
@@ -217,6 +221,9 @@ mod tests {
     fn ci_routes_allow_only_exact_operations_and_bounded_cursors() {
         let base = "tasks/t/ci/requests";
         let detail = format!("{base}/{}", "a".repeat(64));
+        assert!(grant(&format!("{base}/latest"), None).is_some());
+        assert!(grant(&format!("{base}/latest?limit=1"), None).is_none());
+        assert!(grant(&format!("{base}/latest/runs"), None).is_none());
         assert!(grant(&format!("{base}?after=42&limit=2"), None).is_some());
         assert!(grant(&format!("{base}?after=42&after=43"), None).is_none());
         assert!(grant(&format!("{detail}/runs/run/logs?limit=5"), None).is_none());

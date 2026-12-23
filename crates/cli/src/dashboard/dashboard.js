@@ -336,13 +336,27 @@ async function ciFetch(path, signal, body) {
     return response.json();
 }
 
+async function ciMutation(button, path, signal, body, note) {
+    button.disabled = true;
+    try {
+        await ciFetch(path, signal, body);
+        if (!signal.aborted) restart();
+    } catch (error) {
+        if (!signal.aborted) note.textContent = error.message;
+    } finally {
+        button.disabled = false;
+    }
+}
+
 async function loadCi(selection, signal) {
     const base = ciBase(selection.id);
     const requests = await ciFetch(base + ciPage(selection.requestAfter), signal);
     const requestDoc = selection.requestId
         ? requests.requests.find(r => r.request_id === selection.requestId)
             ?? await ciFetch(base + "/" + encodeURIComponent(selection.requestId), signal)
-        : requests.requests.at(-1);
+        : selection.requestAfter == null && requests.next_cursor != null
+            ? await ciFetch(base + "/latest", signal)
+            : requests.requests.at(-1);
     if (!requestDoc) return { requests };
     const detail = base + "/" + encodeURIComponent(requestDoc.request_id);
     const [dispatch, attempts, runs] = await Promise.all([
@@ -474,17 +488,7 @@ function ci(data) {
     }
     detail.append(el("h3", "Attempts"));
     const activeRequest = data.dispatch.state !== "superseded";
-    const mutate = async (button, route, body) => {
-        button.disabled = true;
-        try {
-            await ciFetch(path + route, signal, body);
-            if (!signal.aborted) refresh(signal);
-        } catch (error) {
-            if (!signal.aborted) note.textContent = error.message;
-        } finally {
-            button.disabled = false;
-        }
-    };
+    const mutate = (button, route, body) => ciMutation(button, path + route, signal, body, note);
     for (const attempt of data.attempts.attempts) {
         const row = el("div", null, "run");
         row.append(el("p", `${attempt.check_id} · Attempt ${attempt.attempt} · ${attempt.state}`, "mono"));

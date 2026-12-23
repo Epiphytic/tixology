@@ -83,7 +83,8 @@ def exercise(cli, location):
             assert self.headers["Authorization"].startswith("Nostr ")
             if self.path not in lookup:
                 return self.reply(404, {"error": self.path})
-            self.reply(200, lookup[self.path])
+            value = lookup[self.path]
+            self.reply(200, value.pop(0) if isinstance(value, list) else value)
 
         def do_POST(self):
             assert self.headers["Authorization"].startswith("Nostr ")
@@ -109,6 +110,8 @@ def exercise(cli, location):
             output = subprocess.run([cli, "--origin", origin, "--project", request["project"], "ci", *args],
                                     env=env, cwd=location, capture_output=True, timeout=15)
             assert output.returncode == expected, (args, output.returncode, output.stderr)
+            if args[0] == "watch" and expected == 1:
+                assert b"timed out" not in output.stderr
             return output.stdout
 
         try:
@@ -123,6 +126,20 @@ def exercise(cli, location):
             receipts = cli_ci("list", ticket, key, "--all", "--limit", "1")
             assert [json.loads(row)["next_cursor"] for row in receipts.splitlines()] == [9, None]
             assert json.loads(cli_ci("watch", ticket, key)) == status
+            for state in ("failed", "cancelled"):
+                lookup[f"{detail}/dispatch"] = {"state": "blocked", "checks": [
+                    {"check_id": "unit", "required": True, "state": state, "retry_authorized": False}
+                ]}
+                assert json.loads(cli_ci("watch", ticket, key, "--timeout-seconds", "1", expected=1)) == lookup[f"{detail}/dispatch"]
+            rerun_wait = {"state": "blocked", "checks": [
+                {"check_id": "unit", "required": 1, "state": "failed", "retry_authorized": 1}
+            ]}
+            passed = {"state": "passed", "checks": []}
+            lookup[f"{detail}/dispatch"] = [rerun_wait, passed]
+            updates = cli_ci("watch", ticket, key, "--timeout-seconds", "3", "--interval-seconds", "1")
+            assert [json.loads(line) for line in updates.splitlines()] == [rerun_wait, passed]
+            lookup[f"{detail}/dispatch"] = status
+
             inspected = json.loads(cli_ci("inspect", ticket, key, run_key))
             assert inspected["run"] == run
             assert inspected["verification"] == "server_verified"

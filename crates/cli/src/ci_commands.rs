@@ -270,8 +270,19 @@ fn watch(connection: &Connection<'_>, route: &str, timeout: u64, interval: u64) 
             print(&current)?;
         }
         let state = text(&current, "state")?;
-        if matches!(state, "passed" | "superseded" | "cancelled") {
+        if matches!(state, "passed" | "superseded") {
             return Ok(());
+        }
+        let required_failed = current["checks"].as_array().is_some_and(|checks| {
+            checks.iter().any(|check| {
+                (check["required"] == true || check["required"] == 1)
+                    && matches!(check["state"].as_str(), Some("failed" | "cancelled"))
+                    && check["retry_authorized"] != true
+                    && check["retry_authorized"] != 1
+            })
+        });
+        if state == "cancelled" || required_failed {
+            return Err(failure("a required CI check failed or was cancelled"));
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
