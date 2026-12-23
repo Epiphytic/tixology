@@ -39,7 +39,11 @@ def authorize(host, offer):
             and b["platform"] == execution["devcontainer"]["platform"]
             and b["image"] == execution["image"] and remaining(a) > 10)
     checks = [c for c in request["checks"] if c["check_id"] == b["check"]]
-    require(len(checks) == 1 and checks[0]["kind"] == "command")
+    require(len(checks) == 1)
+    if checks[0]["kind"] == "pr_review":
+        require(host.review_enabled is True and checks[0]["reviewer"] == a["actor"])
+    else:
+        require(checks[0]["kind"] == "command" and host.review_enabled is not True)
     return dict(b, request_check=checks[0], run=a["run"], approval=execution["approval"],
                 execution_sha256=offer["execution_sha256"])
 
@@ -105,9 +109,13 @@ def tick(root, host):
             return None
         binding = authorize(host,offer)
         a = offer["assignment"]
-        source,bundle,image_id,tools = host.source(offer)
-        binding.update(remaining=remaining(a),tools=tools)
-        runner.prepare(source,bundle,binding)
+        is_review = binding["request_check"]["kind"] == "pr_review"
+        if is_review:
+            approved = host.qualify(offer)
+        else:
+            source,bundle,image_id,tools = host.source(offer)
+            binding.update(remaining=remaining(a),tools=tools)
+            runner.prepare(source,bundle,binding)
         signed = host.sign_assignment(offer)
         entry = dict(assignment=a,phase="claim",request=offer["request"])
         save(path,entry)
@@ -132,9 +140,12 @@ def tick(root, host):
 
         binding["remaining"] = remaining(a)
         archive = host.archive(offer)
-        result = runner.run(source,bundle,binding,image_id,archive.emit,cancelled,record)
-        if exhausted and result["result"] == "cancelled":
-            result["result"] = "timeout"
+        if is_review:
+            result = host.run_review(offer,approved,archive)
+        else:
+            result = runner.run(source,bundle,binding,image_id,archive.emit,cancelled,record)
+            if exhausted and result["result"] == "cancelled":
+                result["result"] = "timeout"
         entry.pop("guest",None)
         evidence = archive.finish()
         receipt = host.seal(offer,result,evidence)
@@ -244,9 +255,25 @@ def statement(offer,out,proof,start,stop):
                      container=out["container"],image=a["binding"]["image"],
                      devcontainer=offer["execution"]["devcontainer"],
                      started_at=utc(start), stopped_at=utc(stop), exit_code=out["exit_code"],
-                     signal=signal.Signals(out["signal"]).name if out.get("signal") else None,
+                     signal=(out["signal"] if isinstance(out.get("signal"),str) else
+                             signal.Signals(out["signal"]).name if out.get("signal") else None),
                      result_code=out["result"],archive=archive,error_tail=list(proof["error_tail"]),
                      truncated=proof["truncated"],summary="Command "+out["result"],review=None)
+    if check["kind"] == "pr_review":
+        review = out["review"]
+        verdict = review["verdict"]
+        require(check["reviewer"] == a["actor"] and archive["complete"] is True)
+        if verdict == "execution_failure":
+            require(out["result"] in ("cancelled","timeout","infrastructure_error"))
+        else:
+            require(review["observed"] == {k:check[k] for k in ("harness","harness_version","model")}
+                    and out["exit_code"] == 0 and not out.get("signal"))
+            if verdict == "approved":
+                require(out["result"] == "passed" and review["blocking"] == 0)
+            else:
+                require(verdict in ("changes_requested","inconclusive") and out["result"] == "failed")
+        require(0 < len(out["summary"].encode()) <= 1024)
+        predicate.update(summary=out["summary"],review=review)
     document = {"_type":"https://in-toto.io/Statement/v1","predicateType":"https://tixology.org/check/v1",
                 "subject":[dict(name=archive["manifest"],digest=dict(sha256=archive["sha256"]))],
                 "predicate":predicate}
@@ -261,6 +288,7 @@ class Host:
     """All paths, pins and signer profiles come from private operator config."""
     def __init__(self, config):
         self.config = config
+        self.review_enabled = "review_broker" in config
         self.listener,self.generation,self.actor,self.audience,self.project = (
             config[k] for k in ("listener","generation","actor","audience","project"))
         self.next_poll = 0
@@ -327,6 +355,16 @@ class Host:
     def finish(self,a):
         if a["run"] in self.control("status")["operations"]:
             self.control("finish",assignment=a)
+
+    def broker(self,action,offer):
+        return self.call([self.config["review_broker"],action],offer)
+
+    def qualify(self,offer):
+        return self.broker("qualify",offer)
+
+    def run_review(self,offer,approved,archive):
+        import review
+        return review.run(self,offer,approved,archive)
 
     def source(self,offer):
         pins = self.config["source"]
@@ -396,8 +434,11 @@ def load_host(path):
             and url.path in ("","/") and not url.query and not url.fragment)
     for name in ("state","root","enrollment","agentd","tix"):
         require(Path(cfg[name]).is_absolute())
-    for name in ("path","bundle"):
-        require(Path(cfg["source"][name]).is_absolute())
+    if "review_broker" in cfg:
+        require("source" not in cfg and Path(cfg["review_broker"]).is_absolute())
+    else:
+        for name in ("path","bundle"):
+            require(Path(cfg["source"][name]).is_absolute())
     return Host(cfg)
 
 
