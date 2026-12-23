@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from time import perf_counter
 
 from iam_requests import COLD, ORIGIN, fixture_principal, signed
@@ -132,6 +132,20 @@ def exercise_cli(launch, directory, options_for_host, signer, cli):
         iam_requests.ORIGIN = listener
 
 
+def exercise_worker_authority_error(launch, directory, signer):
+    worker_dir = Path(__file__).resolve().parents[1] / "crates/worker"
+    config = (worker_dir / "wrangler.toml").read_text().split("[build]", 1)[0]
+    with NamedTemporaryFile(mode="w", suffix=".toml", dir=worker_dir) as settings:
+        # The built Worker has no PROJECTS binding in this fixture.
+        settings.write(config)
+        settings.flush()
+        with launch(directory, cold_root=COLD, advertised_origin=ORIGIN,
+                    config=Path(settings.name)) as listener:
+            path = "/projects/home-" + "0" * 32 + "/bootstrap"
+            reply = signed(listener, signer, "POST", path, expect=503)
+            assert reply == {"error": "private workspace unavailable"}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", required=True, choices=["sqlite", "workerd"])
@@ -151,6 +165,9 @@ if __name__ == "__main__":
     signer = build_signer()
     with TemporaryDirectory() as temp:
         exercise(launch, Path(temp), options, signer)
+    if args.host == "workerd" and not args.worker_config:
+        with TemporaryDirectory() as temp:
+            exercise_worker_authority_error(launch, Path(temp), signer)
     if args.cli:
         with TemporaryDirectory() as temp:
             exercise_cli(launch, Path(temp), options, signer, args.cli)

@@ -119,7 +119,10 @@ async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
         });
     if private_project || path == "/v1/deployment/home" || path.starts_with("/v1/deployment/home/")
     {
-        let response = fetch_request(request, env).await?;
+        let response = match fetch_request(request, env).await {
+            Ok(response) => response,
+            Err(_) => error_response("private workspace unavailable", 503)?,
+        };
         let headers = response.headers().clone();
         headers.set("Cache-Control", "private, no-store")?;
         return Ok(response.with_headers(headers));
