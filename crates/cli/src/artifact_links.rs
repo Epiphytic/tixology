@@ -8,8 +8,59 @@ use zeroize::Zeroizing;
 
 use crate::{Request, Result, validate_id};
 
+#[path = "artifact_links/transfer.rs"]
+pub(crate) mod transfer;
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Stream a file into a reusable archive object, resuming its exact upload
+    Upload(transfer::Upload),
+    /// Verify and save archived bytes to a new local file
+    Download {
+        id: String,
+        output: std::path::PathBuf,
+    },
+    /// Abort an unfinished upload without modifying finalized artifacts
+    AbortUpload { id: String },
+    /// List authorized links on an exact ticket or ontology revision
+    ListLinks {
+        #[arg(
+            long,
+            required_unless_present = "destination",
+            conflicts_with = "destination"
+        )]
+        node: Option<String>,
+        #[arg(long, requires_all = ["graph_source","graph_version"])]
+        destination: Option<String>,
+        #[arg(long, requires = "destination")]
+        graph_source: Option<String>,
+        #[arg(long, requires = "destination")]
+        graph_version: Option<i64>,
+        #[arg(long)]
+        after: Option<String>,
+    },
+    /// Reconcile an exact previously prepared ticket or ontology link
+    Reconcile {
+        link: String,
+        source_project: String,
+        artifact: String,
+        #[arg(
+            long,
+            required_unless_present = "destination",
+            conflicts_with = "destination"
+        )]
+        node: Option<String>,
+        #[arg(long, requires_all = ["graph_source","graph_version"])]
+        destination: Option<String>,
+        #[arg(long, requires = "destination")]
+        graph_source: Option<String>,
+        #[arg(long, requires = "destination")]
+        graph_version: Option<i64>,
+        #[arg(long, default_value = "references", value_parser = ["references", "cites", "tracked-as", "related-to"])]
+        relation: String,
+        #[command(flatten)]
+        claim: Claim,
+    },
     /// List artifacts in the selected project
     List {
         #[arg(long)]
@@ -136,6 +187,87 @@ fn graph_link(id: &str) -> Result<String> {
 impl Command {
     pub(crate) fn request(self) -> Result<Request> {
         Ok(match self {
+            Self::Upload(_) | Self::Download { .. } => {
+                unreachable!("artifact transfer handled by the client")
+            }
+            Self::AbortUpload { id } => {
+                Request::new(Method::DELETE, transfer::upload_route(&id)?, None)
+            }
+            Self::ListLinks {
+                node,
+                destination,
+                graph_source,
+                graph_version,
+                after,
+            } => {
+                let (mut path, mut params) = if let Some(node) = node {
+                    validate_id(&node)?;
+                    (
+                        format!("/nodes/{node}/artifact-links"),
+                        url::form_urlencoded::Serializer::new(String::new()),
+                    )
+                } else {
+                    let destination =
+                        destination.ok_or("an exact ontology destination is required")?;
+                    tixology::validate_path(&destination)?;
+                    let mut params = url::form_urlencoded::Serializer::new(String::new());
+                    params.append_pair("destination", &destination);
+                    params.append_pair(
+                        "graph_source",
+                        graph_source.as_deref().ok_or("graph source is required")?,
+                    );
+                    params.append_pair(
+                        "graph_version",
+                        &graph_version
+                            .ok_or("graph version is required")?
+                            .to_string(),
+                    );
+                    ("/ontology-artifact-links".into(), params)
+                };
+                if let Some(after) = after {
+                    params.append_pair("after", &after);
+                }
+                let query = params.finish();
+                if !query.is_empty() {
+                    path.push('?');
+                    path.push_str(&query);
+                }
+                Request::new(Method::GET, path, None)
+            }
+            Self::Reconcile {
+                link: id,
+                source_project,
+                artifact,
+                node,
+                destination,
+                graph_source,
+                graph_version,
+                relation,
+                claim,
+            } => {
+                validate_id(&source_project)?;
+                validate_id(&artifact)?;
+                let token = claim.token()?;
+                let intent = AttachBody {
+                    source_project,
+                    artifact,
+                    relation,
+                    claim: claim.body(&token),
+                };
+                let (route, body) = if let Some(node) = node {
+                    (link(&node, &id)?, serde_json::to_vec(&intent)?)
+                } else {
+                    let destination = destination.ok_or("ontology destination required")?;
+                    tixology::validate_path(&destination)?;
+                    (
+                        graph_link(&id)?,
+                        serde_json::to_vec(&json!({"artifact_link":intent,
+                        "graph":{"destination":destination,"graph_source":graph_source,
+                            "graph_version":graph_version}}))?,
+                    )
+                };
+                Request::new(Method::POST, format!("{route}/reconcile"), Some(body))
+            }
             Self::List { after } => {
                 let route = match after {
                     Some(after) => {
@@ -234,5 +366,60 @@ impl Command {
                 Request::new(Method::GET, route, None)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod transfer_contract {
+    use clap::Parser;
+
+    #[test]
+    fn parses_resumable_upload_and_verified_download() {
+        for arguments in [
+            &[
+                "tix",
+                "artifact",
+                "upload",
+                "0123456789abcdef0123456789abcdef",
+                "payload.txt",
+                "--media-type",
+                "text/plain",
+                "--provenance",
+                "fixture",
+                "--retention-policy",
+                "fixture",
+            ][..],
+            &[
+                "tix",
+                "artifact",
+                "download",
+                "0123456789abcdef0123456789abcdef",
+                "output.txt",
+            ][..],
+            &["tix", "artifact", "list-links", "--node", "task"][..],
+        ] {
+            assert!(
+                crate::Options::try_parse_from(arguments).is_ok(),
+                "{arguments:?}"
+            );
+        }
+    }
+    #[test]
+    fn graph_arguments_are_rejected_for_ticket_targets() {
+        for (command, positionals) in [
+            ("list-links", &[][..]),
+            ("reconcile", &["link", "source", "artifact"][..]),
+        ] {
+            for (option, value) in [
+                ("--graph-source", "specification"),
+                ("--graph-version", "1"),
+            ] {
+                let args = ["tix", "artifact", command]
+                    .into_iter()
+                    .chain(positionals.iter().copied())
+                    .chain(["--node", "task", option, value]);
+                assert!(crate::Options::try_parse_from(args).is_err());
+            }
+        }
     }
 }

@@ -293,7 +293,7 @@ fn insert(
         if !same_registration(&current.metadata, metadata) {
             return Err(mismatch());
         }
-        return Ok(metadata_reply(&current.metadata));
+        return Ok(downloadable(&current));
     }
     operation.query(
         "INSERT INTO workspace_artifacts
@@ -312,7 +312,7 @@ fn insert(
     if !same_registration(&current.metadata, metadata) {
         return Err(mismatch());
     }
-    Ok(metadata_reply(&current.metadata))
+    Ok(downloadable(&current))
 }
 
 pub(super) fn authorize(operation: &Operation<'_>, action: u8) -> Result<(), Failure> {
@@ -341,7 +341,16 @@ pub(super) fn link_metadata(
     crate::build_evidence::require_linkable_file(operation, id)?;
     let stored = lookup(operation, id)?.ok_or_else(missing)?;
     authorize_transcript(operation, &stored.metadata)?;
-    Ok(metadata_reply(&stored.metadata))
+    Ok(downloadable(&stored))
+}
+
+pub(super) fn downloadable(stored: &Stored) -> Reply {
+    let mut reply = metadata_reply(&stored.metadata);
+    if stored.metadata.url.is_none() {
+        reply.body["download"] =
+            json!({"mode":if stored.object_key.is_some() {"bytes"} else {"chunks"}});
+    }
+    reply
 }
 
 pub(super) fn operation<'a>(
@@ -454,7 +463,7 @@ pub fn prepare(
             status: 200,
             body: json!({"iri": stored.metadata.iri()}),
         })),
-        Route::Metadata => Ok(Prepared::Reply(metadata_reply(&stored.metadata))),
+        Route::Metadata => Ok(Prepared::Reply(downloadable(&stored))),
         Route::Recover => recover(&operation, stored),
         Route::Capture => {
             if req.principal != stored.metadata.owner
@@ -591,7 +600,7 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
     }
     if let Some(current) = lookup(operation, id)? {
         if same_registration(&current.metadata, &metadata) {
-            return Ok(Prepared::Reply(metadata_reply(&current.metadata)));
+            return Ok(Prepared::Reply(downloadable(&current)));
         }
         return Err(mismatch());
     }
@@ -670,7 +679,7 @@ fn recover(operation: &Operation<'_>, mut stored: Stored) -> Result<Prepared, Fa
     let private = private_unverified();
     if let Some(existing) = inspection(&stored.metadata)? {
         if existing == private && media_options(&stored.metadata)? == options {
-            return Ok(Prepared::Reply(metadata_reply(&stored.metadata)));
+            return Ok(Prepared::Reply(downloadable(&stored)));
         }
         return Err(mismatch());
     }
@@ -685,7 +694,7 @@ fn recover(operation: &Operation<'_>, mut stored: Stored) -> Result<Prepared, Fa
             json!(stored.metadata.media_options),
         ],
     )?;
-    Ok(Prepared::Reply(metadata_reply(&stored.metadata)))
+    Ok(Prepared::Reply(downloadable(&stored)))
 }
 
 fn inspection(metadata: &Metadata) -> Result<Option<crate::workspace_media::Inspection>, Failure> {

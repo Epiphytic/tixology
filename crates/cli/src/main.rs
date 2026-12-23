@@ -3156,6 +3156,18 @@ fn run(
     let project = options
         .project
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
+    if let Command::Artifact(command) = &options.command {
+        use artifact_links::{Command, transfer};
+        match command {
+            Command::Upload(upload) => {
+                return transfer::upload(upload, &origin, &project, &credentials);
+            }
+            Command::Download { id, output } => {
+                return transfer::download(id, output, &origin, &project, &credentials);
+            }
+            _ => {}
+        }
+    }
     if let Command::Transcription(command) = options.command {
         return transcription::run(command, &origin, &project, &credentials);
     }

@@ -8,6 +8,7 @@ from run import native, suite_worker
 from rdf_revision_index import manifest, validate
 from signing import OPERATOR, build_signer, authorize
 from urllib.request import Request, urlopen
+from urllib.parse import urlencode
 from urllib.error import HTTPError
 import json
 from time import perf_counter, sleep
@@ -52,6 +53,7 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
     send("PUT", link, intent, status=201)
     assert send("PUT", link, intent)["id"] == "exhibit"
     assert send("GET", link)["artifact"]["id"] == artifact
+    assert send("GET", link.rsplit("/", 1)[0])["links"] == [send("GET", link)]
     send("PUT", link, {**intent, "relation": "references"}, status=409)
     reverse = source + "/artifacts/" + artifact + "/reverse-links/destination"
     assert [entry["id"] for entry in send("GET", reverse)["links"]] == ["exhibit"]
@@ -75,12 +77,14 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
     send("GET", link, actor=2, status=404)
     second = dest + "/nodes/ticket/artifact-links/second"
     grant(dest, "write", ["read", "write"])
+    assert send("GET", link.rsplit("/", 1)[0], actor=2)["links"] == [send("GET", link, actor=2)]
     send("PUT", second, intent, actor=2, status=404)
     grant(source, "link", ["write"])
     send("PUT", second, intent, actor=2, status=201)
     assert send("GET", second, actor=2)["link"]["owner"] == key(2)
     send("POST", source + "/grants/read/revoke", {})
     send("GET", second, actor=2, status=404)
+    assert send("GET", link.rsplit("/",1)[0], actor=2) == {"links":[],"after":None}
     send("GET", reverse, actor=2, status=404)
     assert send("DELETE", second, actor=2) == {"id":"second","detached":1}
     send("DELETE", second)
@@ -118,6 +122,8 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
     send("PUT", graph_path, graph_intent, status=201, actor=3)
     assert send("PUT", graph_path, graph_intent, actor=3)["graph_version"] == 1
     assert send("GET", graph_path, actor=3)["link"]["owner"] == key(3)
+    graph_list = graph_path.rsplit("/",1)[0] + "?" + urlencode(graph)
+    assert send("GET", graph_list, actor=3)["links"] == [send("GET",graph_path,actor=3)]
     assert send("GET", reverse, actor=3)["links"][0]["graph_version"] == 1
     send("GET", graph_path, actor=2, status=404)
     send("POST", dest + "/grants/ontology-author/revoke", {})
@@ -294,6 +300,17 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         for i in range(64):
             send("PUT", directory + f"profile-{i}", intent, status=201)
         send("PUT", directory + "overflow", intent, status=409)
+        page_start = perf_counter()
+        seen = []
+        cursor = None
+        for page_number in range(4):
+            page = send("GET", directory.rstrip("/") + ("?after=" + cursor if cursor else ""))
+            assert len(page["links"]) == 16
+            seen.extend(row["link"]["id"] for row in page["links"])
+            cursor = page["after"]
+            assert bool(cursor) == (page_number < 3)
+        assert len(set(seen)) == 64 and sorted(seen) == seen
+        print(f"64 filtered links in four pages in {perf_counter()-page_start:.3f}s")
         attach_time = perf_counter() - start
         start = perf_counter()
         for i in range(32):

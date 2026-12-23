@@ -106,7 +106,9 @@ def exercise(origin, signer, *, early_length=False):
     raw(origin, signer, "PUT", chunks + "0", DATA, unknown=True)
     write_ms = (perf_counter() - start) * 1000
     raw(origin, signer, "PUT", chunks + "0", DATA)
-    assert signed(origin, signer, "GET", upload)["next_position"] == 1
+    resumed = signed(origin, signer, "GET", upload)
+    assert resumed["next_position"] == 1
+    assert {key: resumed[key] for key in plan} == plan
     raw(origin, signer, "PUT", chunks + "0", b"z" * CHUNK, status=409)
     raw(origin, signer, "PUT", chunks + "1", TAIL)
     start = perf_counter()
@@ -122,6 +124,7 @@ def exercise(origin, signer, *, early_length=False):
     signed(origin, signer, "DELETE", link)
     signed(origin, signer, "GET", link, expect=404)
     assert signed(origin, signer, "GET", artifact) == meta
+    assert meta["download"] == {"mode":"chunks"}
     assert signed(origin, signer, "POST", upload + "/finalize", {}) == meta
     raw(origin, signer, "GET", artifact + "/chunks/0", actor=2, status=404)
     start = perf_counter()

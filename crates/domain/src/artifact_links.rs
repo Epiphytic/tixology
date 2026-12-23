@@ -120,7 +120,9 @@ pub fn route(path: &str) -> bool {
     let parts: Vec<_> = path.split('/').collect();
     matches!(
         parts.as_slice(),
-        ["", "nodes", _, "artifact-links", _]
+        ["", "nodes", _, "artifact-links"]
+            | ["", "ontology-artifact-links"]
+            | ["", "nodes", _, "artifact-links", _]
             | ["", "artifacts", _, "reverse-links", _]
             | ["", "ontology-artifact-links", _]
             | ["", "nodes", _, "artifact-links", _, "reconcile"]
@@ -180,6 +182,13 @@ where
         .unwrap_or((&request.route, ""));
     let parts: Vec<_> = path.split('/').collect();
     match (request.method.as_str(), parts.as_slice()) {
+        ("GET", ["", "nodes", node, "artifact-links"]) => {
+            validate_id(node)?;
+            list_links(&mut dispatch, destination, Some(node), query).await
+        }
+        ("GET", ["", "ontology-artifact-links"]) => {
+            list_links(&mut dispatch, destination, None, query).await
+        }
         (method @ ("PUT" | "GET" | "DELETE"), ["", "nodes", node, "artifact-links", id])
             if query.is_empty() =>
         {
@@ -227,6 +236,154 @@ where
         }
         _ => Err(hidden()),
     }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListTarget {
+    node: Option<String>,
+    graph: Option<Graph>,
+}
+
+async fn list_links<F, Fut>(
+    dispatch: &mut F,
+    destination: &str,
+    node: Option<&str>,
+    query: &str,
+) -> Result<Reply, Failure>
+where
+    F: FnMut(Step) -> Fut,
+    Fut: Future<Output = Result<Reply, Failure>>,
+{
+    let bad = || Failure::bad_request("invalid artifact link page");
+    let mut params = HashMap::new();
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if params.insert(key, value).is_some() {
+            return Err(bad());
+        }
+    }
+    let after = params
+        .remove("after")
+        .map(|cursor| {
+            if cursor.len() > 512 {
+                return Err(bad());
+            }
+            let bytes = URL_SAFE_NO_PAD
+                .decode(cursor.as_bytes())
+                .map_err(|_| bad())?;
+            let id = String::from_utf8(bytes).map_err(|_| bad())?;
+            validate_id(&id)?;
+            Ok(id)
+        })
+        .transpose()?;
+    let graph = if node.is_none() {
+        let graph = Graph {
+            destination: params.remove("destination").ok_or_else(bad)?.into_owned(),
+            graph_source: params.remove("graph_source").ok_or_else(bad)?.into_owned(),
+            graph_version: params
+                .remove("graph_version")
+                .and_then(|value| value.parse().ok())
+                .filter(|v| *v > 0)
+                .ok_or_else(bad)?,
+        };
+        crate::imports::validate_binding(&graph.destination, &graph.graph_source)?;
+        Some(graph)
+    } else {
+        None
+    };
+    if !params.is_empty() {
+        return Err(bad());
+    }
+    let target = ListTarget {
+        node: node.map(str::to_owned),
+        graph,
+    };
+    let route = format!(
+        "{PREFIX}/list/{}",
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&target).map_err(|_| Failure::internal())?)
+    );
+    let rows = dispatch(Step::new(destination, "GET", route.clone()))
+        .await?
+        .body;
+    let mut links = Vec::new();
+    let mut cached = HashMap::new();
+    for row in rows.as_array().ok_or_else(Failure::internal)? {
+        let id = row["id"].as_str().ok_or_else(Failure::internal)?;
+        if after.as_deref().is_some_and(|after| id <= after) {
+            continue;
+        }
+        let link: Link = serde_json::from_value(row.clone()).map_err(|_| Failure::internal())?;
+        let key = (link.source_project, link.artifact);
+        let artifact = if let Some(known) = cached.get(&key) {
+            known
+        } else {
+            let metadata = match source(dispatch, &key.0, &key.1, false).await {
+                Ok(reply) => Some(reply.body),
+                Err(failure) if matches!(failure.status, 403 | 404 | 410) => None,
+                Err(failure) => return Err(failure),
+            };
+            cached.entry(key).or_insert(metadata)
+        };
+        if let Some(artifact) = artifact {
+            links.push(json!({"link":row,"artifact":artifact}));
+            if links.len() == 17 {
+                break;
+            }
+        }
+    }
+    if dispatch(Step::new(destination, "GET", route)).await?.body != rows {
+        return Err(Failure::new(409, "attachment list changed; retry"));
+    }
+    let after = if links.len() == 17 {
+        links.pop();
+        Some(
+            URL_SAFE_NO_PAD.encode(
+                links[15]["link"]["id"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?,
+            ),
+        )
+    } else {
+        None
+    };
+    Ok(Reply {
+        status: 200,
+        body: json!({"links":links,"after":after}),
+    })
+}
+
+fn list_destination(op: &Operation<'_>, encoded: &str) -> Result<Reply, Failure> {
+    if encoded.len() > 4096 {
+        return Err(hidden());
+    }
+    let bytes = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| hidden())?;
+    let target: ListTarget = serde_json::from_slice(&bytes).map_err(|_| hidden())?;
+    let rows = match (target.node, target.graph) {
+        (Some(node), None) => {
+            op.get_node(&node)?;
+            op.query(
+                "SELECT node,id,source_project,artifact,relation,owner,node_version,work_revision,detached
+                 FROM artifact_links WHERE node=?1 AND detached=0 ORDER BY id LIMIT 64",
+                &[json!(node)],
+            )?
+        }
+        (None, Some(graph)) => {
+            if graph_access(op, &graph, false)? != GraphAccess::Readable {
+                return Err(hidden());
+            }
+            op.query(
+                "SELECT id,destination,graph_source,graph_version,source_project,artifact,relation,owner,detached
+                 FROM graph_artifact_links WHERE destination=?1 AND graph_source=?2 AND graph_version=?3
+                 AND detached=0 ORDER BY id LIMIT 64",
+                &[json!(graph.destination),json!(graph.graph_source),json!(graph.graph_version)],
+            )?
+        }
+        _ => return Err(hidden()),
+    };
+    Ok(Reply {
+        status: 200,
+        body: json!(rows),
+    })
 }
 
 async fn coordinate_link<F, Fut>(
@@ -864,6 +1021,7 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
             );
             Ok(reply)
         }
+        ("GET", ["_artifact-links", "list", target]) => list_destination(op, target),
         ("POST", ["_artifact-links", "hold", action]) => holds::source(op, action),
         ("POST", ["_artifact-links", "conversation-hold", "reserve"]) => {
             holds::source_with_access(op, "reserve", true)

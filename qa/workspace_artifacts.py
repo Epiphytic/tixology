@@ -93,6 +93,7 @@ def exercise(origin, signer):
         assert meta["size"] == length
         assert meta == send("GET", upload)
         start = perf_counter()
+        assert send("GET", upload)["download"] == {"mode":"bytes"}
         contents = send("GET", upload + "/bytes")
         read_ms = (perf_counter() - start) * 1000
         assert contents["data"] == payload["data"]
