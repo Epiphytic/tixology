@@ -10,13 +10,17 @@ description: Recover Tix deployment access when a worker must enroll or lacks a 
 Use the assignment, target origin, project, and original worker identity.
 Identify the failed command, the smallest branch scope, the missing
 permissions, and the necessary duration. Check that the operation is part
-of the assignment. An authentication error, missing target, expired
-credential, or unknown write outcome does not establish missing access.
-Stop this procedure if the cause is unclear. Continue independent work
+of the assignment. A 403 can indicate a policy limit or the wrong role.
+A 404 can indicate a missing target or a target hidden by policy. Verify
+the assigned role and target before treating either as missing access.
+A disconnect, 429, or transient server error is an interruption. Reconcile
+a write with an unknown outcome before you act again. Stop this procedure
+if the cause is unclear. Continue independent work
 that the assignment and current grants permit.
 
 Keep the original worker signer for the request, verification, and retry.
-Keep administrator actions with the authorized administrator. Never use
+Keep administrator actions with the authorized administrator. As a worker,
+submit, track, and verify only your own request. Never use
 an administrator profile, transmit secret keys, or create a new identity
 to bypass a refusal. A project signing session cannot sign deployment
 calls. Use the same worker's existing local Nostr profile outside the
@@ -64,9 +68,19 @@ Report the result to the assignment owner.
 ## Verify access and resume
 
 Require `access_verified: true` from the original worker's status or wait
-command. Check the live scope, permissions, duration, delegation, signer,
-and project against the blocked operation. Treat `approved_unverified`
-as blocked. Report any rights the approval still lacks.
+command. Treat `approved_unverified` as blocked. The status `expires_at`
+is the request deadline. To check the live grant, use the same worker
+profile outside the project signing session:
+
+```sh
+tix --origin "$ORIGIN" --project "$PROJECT" --profile "$PROFILE" access list
+```
+
+Find the grant whose `id` is `iam-REQUEST_ID`. Use `--after` with each
+`next_after` cursor until you find the grant or reach the end. Compare its
+`scope`, `permissions`, `expires_at`, `delegable`, `recipient`, and
+`project` with the blocked operation. Stop if the grant is missing,
+expired, insufficient, or belongs to a different signer or project.
 
 Before retrying a write with an unknown outcome, look up its original
 operation ID or receipt on the same target. If the write succeeded,
