@@ -75,6 +75,12 @@ def exercise(origin, signer):
         }, **options)
 
     send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    for prefix in (b"IIU\0", b"IIRO", b"MMOR", b"II\x1a\0\0\0HEAPCCDR",
+                   b"\0MRM", b"II+\0", b"MM\0+", b"\xff\x0a",
+                   b"\0\0\0\x0cJXL \r\n\x87\n",
+                   b"\0\0\0\x0cjP  \r\n\x87\n", b"8BPS",
+                   bytes.fromhex("3026b2758e66cf11a6d900aa0062ce6c")):
+        upload("1", "application/octet-stream", prefix + b"location metadata fixture", expect=400)
     for unsafe in (b"\x00\x00\x00\x14moov\xa9xyz+001-002",
                    b"RIFF\x04\x00\x00\x00AVI ", b"FUJIFILMCCD-RAW "):
         upload("1", "application/octet-stream", unsafe, expect=400)
@@ -175,6 +181,25 @@ def start_legacy(origin, signer):
     })
     raw(origin, signer, "PUT", PROJECT + LEGACY + "/chunks/0", OLD_PAYLOAD)
     signed(origin, signer, "POST", PROJECT + LEGACY + "/finalize", {})
+    unsupported = PROJECT + "/artifact-uploads/" + "c"*32
+    signed(origin, signer, "POST", unsupported, {
+        "size": len(OLD_PAYLOAD), "sha256": sha256(OLD_PAYLOAD).hexdigest(),
+        "media_type": "application/octet-stream", "provenance": "old", "retention_policy": "fixture",
+    })
+    raw(origin, signer, "PUT", unsupported + "/chunks/0", OLD_PAYLOAD)
+    signed(origin, signer, "POST", unsupported + "/finalize", {})
+
+    large = PROJECT + "/artifact-uploads/" + "d"*32
+    chunk = b"L" * CHUNK
+    old = chunk * 8 + b"x"
+    signed(origin, signer, "POST", large, {
+        "size": len(old), "sha256": sha256(old).hexdigest(),
+        "media_type": "application/octet-stream", "provenance": "old", "retention_policy": "fixture",
+    })
+    for index, offset in enumerate(range(0, len(old), CHUNK)):
+        raw(origin, signer, "PUT", large + f"/chunks/{index}", old[offset:offset+CHUNK])
+    signed(origin, signer, "POST", large + "/finalize", {})
+
 
 def forget_classification(state):
     changed = 0
@@ -193,7 +218,20 @@ def forget_classification(state):
                 ("b"*32,),
             ).rowcount
             db.commit()
-    assert changed == 2
+            changed += db.execute(
+                "UPDATE workspace_artifacts SET media=NULL, media_options=NULL WHERE id=?",
+                ("1"*32,),
+            ).rowcount
+            changed += db.execute(
+                "UPDATE workspace_uploads SET media=NULL, media_options=NULL, media_type='image/gif' WHERE id=?",
+                ("c"*32,),
+            ).rowcount
+            changed += db.execute(
+                "UPDATE workspace_uploads SET media=NULL, media_options=NULL, media_type='image/jpeg' WHERE id=?",
+                ("d"*32,),
+            ).rowcount
+            db.commit()
+    assert changed == 5
 
 def verify_legacy(origin, signer):
     archived = PROJECT + "/artifacts/" + "b"*32
@@ -208,6 +246,38 @@ def verify_legacy(origin, signer):
     assert reply["media"]["format"] == "unverified"
     assert raw(origin, signer, "GET", published + "/chunks/0") == OLD_PAYLOAD
     assert signed(origin, signer, "POST", PROJECT + LEGACY + "/classify", {}) == reply
+
+    opt = {"retain_location": True, "display_location": True}
+    private = PROJECT + "/artifacts/" + "1"*32
+    signed(origin, signer, "GET", private + "/bytes", expect=404)
+    signed(origin, signer, "POST", private + "/recover", {}, expect=400)
+    signed(origin, signer, "POST", private + "/recover", opt, actor=2, expect=403)
+    signed(origin, signer, "POST", private + "/recover", opt)
+    assert b64decode(signed(origin, signer, "GET", private + "/bytes")["data"]) == png()
+    signed(origin, signer, "GET", private + "/bytes", actor=2, expect=404)
+    unsupported = PROJECT + "/artifact-uploads/" + "c"*32
+    unavailable = PROJECT + "/artifacts/" + "c"*32 + "/chunks/0"
+    signed(origin, signer, "POST", unsupported + "/classify", {}, expect=400)
+    signed(origin, signer, "POST", unsupported + "/recover", opt, actor=2, expect=403)
+    signed(origin, signer, "POST", unsupported + "/recover", opt)
+    assert raw(origin, signer, "GET", unavailable) == OLD_PAYLOAD
+    raw(origin, signer, "GET", unavailable, actor=2, status=404)
+
+    signed(origin, signer, "POST", PROJECT + "/grants", {
+        "id": "another-writer", "parent_id": "root-task", "branch": "/task/",
+        "recipient": PrivateKey.from_int(3).public_key_xonly.format().hex(),
+        "actions": ["read", "write"], "delegable": False,
+    }, expect=201)
+    signed(origin, signer, "POST", private + "/recover", opt, actor=3, expect=404)
+    signed(origin, signer, "POST", unsupported + "/recover", opt, actor=3, expect=404)
+    large = PROJECT + "/artifact-uploads/" + "d"*32
+    large_bytes = PROJECT + "/artifacts/" + "d"*32 + "/chunks/8"
+    signed(origin, signer, "POST", large + "/classify", {}, expect=413)
+    recovery = signed(origin, signer, "POST", large + "/recover", opt)
+    assert recovery["media"]["sensitive"] and recovery["media"]["format"] == "unverified"
+    assert signed(origin, signer, "POST", large + "/recover", opt) == recovery
+    assert raw(origin, signer, "GET", large_bytes) == b"x"
+    raw(origin, signer, "GET", large_bytes, actor=3, status=404)
 
 
 if __name__ == "__main__":

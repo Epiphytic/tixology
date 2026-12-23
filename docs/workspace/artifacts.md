@@ -223,3 +223,20 @@ and 18.9 ms on workerd with a release build and local R2. The fixture exercises
 PNG and JPEG preview verification, retention and capture permissions,
 QuickTime/AVI/RAF rejection, inflated output limits, authenticated legacy
 reclassification, and idempotent replay.
+
+Known unsupported signatures are rejected even when sent as
+`application/octet-stream`, including RW2, ORF, CRW, MRW, BigTIFF, JPEG XL,
+JPEG 2000, PSD, and ASF. Generic bytes without a recognized media signature
+continue to qualify as unverified non-media.
+
+For a legacy original whose media cannot be safely classified, its current
+owner can send `{"retain_location":true,"display_location":true}` to
+`POST /artifacts/<id>/recover` for a single object or
+`POST /artifact-uploads/<id>/recover` for a streamed object. The current
+owner must hold both catalog read and write grants. Recovery does not extract
+or disclose any media properties. It records an owner-only, sensitive,
+unverified original and applies only to pre-inspection artifacts. Streaming
+recovery verifies each archived chunk and the original manifest size and
+digest without decoding the media. Single-object downloads use the existing
+authenticated archive pointer. All subsequent requests reauthorize current
+catalog access. Other catalog holders cannot recover or download the original.

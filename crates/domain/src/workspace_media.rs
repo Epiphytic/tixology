@@ -75,6 +75,39 @@ fn result(format: &'static str) -> Inspection {
     }
 }
 
+pub(super) fn private_unverified() -> Inspection {
+    let mut media = result("unverified");
+    media.sensitive = true;
+    media
+}
+
+const UNSUPPORTED_MEDIA: &[&[u8]] = &[
+    b"GIF87a",
+    b"GIF89a",
+    b"II*\0",
+    b"MM\0*",
+    b"II+\0",
+    b"MM\0+",
+    b"IIU\0",
+    b"IIRO",
+    b"MMOR",
+    b"IIRS",
+    b"II\x1a\0",
+    b"\0MRM",
+    b"FUJIFILMCCD-",
+    b"8BPS",
+    b"\xff\x0a",
+    b"\xff\x4f\xff\x51",
+    b"\0\0\0\x0cJXL \r\n\x87\n",
+    b"\0\0\0\x0cjP  \r\n\x87\n",
+    b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa\0\x62\xce\x6c",
+    b"fLaC",
+    b"OggS",
+    b"ID3",
+    b"\x1a\x45\xdf\xa3",
+    b"RIFF",
+];
+
 fn kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(PNG) {
         Some("image/png")
@@ -84,16 +117,9 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
         Some("audio/wav")
     } else if bytes.get(4..8) == Some(b"ftyp") {
         Some("video/mp4")
-    } else if bytes.starts_with(b"GIF87a")
-        || bytes.starts_with(b"GIF89a")
-        || bytes.starts_with(b"II*\0")
-        || bytes.starts_with(b"MM\0*")
-        || bytes.starts_with(b"fLaC")
-        || bytes.starts_with(b"OggS")
-        || bytes.starts_with(b"ID3")
-        || bytes.starts_with(b"\x1a\x45\xdf\xa3")
-        || bytes.starts_with(b"FUJIFILMCCD-")
-        || bytes.starts_with(b"RIFF")
+    } else if UNSUPPORTED_MEDIA
+        .iter()
+        .any(|prefix| bytes.starts_with(prefix))
         || (bytes.first().is_some_and(|first| *first < 32)
             && matches!(
                 bytes.get(4..8),
@@ -145,7 +171,7 @@ impl Inspector {
         if let Some(png) = &mut self.png {
             return png.push(bytes);
         }
-        let prefix = (12usize.saturating_sub(self.data.len())).min(bytes.len());
+        let prefix = (32usize.saturating_sub(self.data.len())).min(bytes.len());
         self.data.extend_from_slice(&bytes[..prefix]);
         self.kind = self.kind.or_else(|| kind(&self.data));
         if self.kind == Some("image/png") {
@@ -917,6 +943,28 @@ pub(super) struct Options {
 }
 
 impl Options {
+    pub fn recovery(body: &[u8]) -> Result<Self, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Consent {
+            retain_location: bool,
+            display_location: bool,
+        }
+        let consent: Consent = serde_json::from_slice(body).map_err(|_| {
+            Failure::bad_request("raw recovery requires explicit retention and display consent")
+        })?;
+        if !consent.retain_location || !consent.display_location {
+            return Err(Failure::bad_request(
+                "raw recovery requires explicit retention and display consent",
+            ));
+        }
+        Ok(Self {
+            retain_location: true,
+            display_location: true,
+            ..Self::default()
+        })
+    }
+
     pub fn permit(&self, media: &Inspection) -> Result<(), Failure> {
         if media.sensitive && !self.retain_location {
             return Err(Failure::bad_request(

@@ -122,6 +122,7 @@ enum Route {
     Metadata,
     Bytes,
     Capture,
+    Recover,
     Link,
 }
 
@@ -141,6 +142,7 @@ fn route<'a>(method: &str, target: &'a str) -> Option<(Route, &'a str)> {
         ("GET", Some((id, "bytes"))) => Some((Route::Bytes, id)),
         ("GET", Some((id, "capture"))) => Some((Route::Capture, id)),
         ("POST", Some((id, "link"))) => Some((Route::Link, id)),
+        ("POST", Some((id, "recover"))) => Some((Route::Recover, id)),
         _ => None,
     }
 }
@@ -404,6 +406,7 @@ pub fn prepare(
             body: json!({"iri": stored.metadata.iri()}),
         })),
         Route::Metadata => Ok(Prepared::Reply(metadata_reply(&stored.metadata))),
+        Route::Recover => recover(&operation, stored),
         Route::Capture => {
             if req.principal != stored.metadata.owner
                 || !media_options(&stored.metadata)?.capture_time
@@ -569,6 +572,35 @@ fn preview_capacity(operation: &Operation<'_>, id: &str, bytes: usize) -> Result
         return Err(Failure::new(429, "artifact preview quota exhausted"));
     }
     Ok(())
+}
+
+fn recover(operation: &Operation<'_>, mut stored: Stored) -> Result<Prepared, Failure> {
+    use crate::workspace_media::{Options, private_unverified};
+
+    authorize(operation, READ)?;
+    if stored.object_key.is_none() || operation.req.principal != stored.metadata.owner {
+        return Err(missing());
+    }
+    let options = Options::recovery(&operation.req.body)?;
+    let private = private_unverified();
+    if let Some(existing) = inspection(&stored.metadata)? {
+        if existing == private && media_options(&stored.metadata)? == options {
+            return Ok(Prepared::Reply(metadata_reply(&stored.metadata)));
+        }
+        return Err(mismatch());
+    }
+    stored.metadata.media = Some(serde_json::to_string(&private).map_err(|_| Failure::internal())?);
+    stored.metadata.media_options =
+        Some(serde_json::to_string(&options).map_err(|_| Failure::internal())?);
+    operation.query(
+        "UPDATE workspace_artifacts SET media=?2, media_options=?3 WHERE id=?1 AND media IS NULL",
+        &[
+            json!(stored.metadata.id),
+            json!(stored.metadata.media),
+            json!(stored.metadata.media_options),
+        ],
+    )?;
+    Ok(Prepared::Reply(metadata_reply(&stored.metadata)))
 }
 
 fn inspection(metadata: &Metadata) -> Result<Option<crate::workspace_media::Inspection>, Failure> {

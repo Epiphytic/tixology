@@ -63,6 +63,7 @@ pub enum Route<'a> {
     Chunk(&'a str, usize),
     Finalize(&'a str),
     Classify(&'a str),
+    Recover(&'a str),
     Read(&'a str, usize),
     Abort(&'a str),
     Quota,
@@ -83,6 +84,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Option<Route<'a>> {
             ("DELETE", "") => Some(Route::Abort(id)),
             ("POST", "finalize") => Some(Route::Finalize(id)),
             ("POST", "classify") => Some(Route::Classify(id)),
+            ("POST", "recover") => Some(Route::Recover(id)),
             ("PUT", tail) => Some(Route::Chunk(id, position(tail)?)),
             _ => None,
         };
@@ -509,29 +511,49 @@ impl<'a> Context<'a> {
         Ok(options)
     }
 
-    fn classify_preparation(&self, id: &str) -> Result<Prepared, Failure> {
-        let options = self.classification_options()?;
+    fn classification_policy(
+        &self,
+        verification: Verification,
+    ) -> Result<crate::workspace_media::Options, Failure> {
+        if verification == Verification::Recover {
+            artifacts::authorize(&self.operation, READ)?;
+            return crate::workspace_media::Options::recovery(&self.operation.req.body);
+        }
+        self.classification_options()
+    }
+
+    fn classify_preparation(
+        &self,
+        id: &str,
+        verification: Verification,
+    ) -> Result<Prepared, Failure> {
+        let options = self.classification_policy(verification)?;
         let session = self.own(id)?;
         if !session.published() {
             return Err(conflict("artifact is unpublished"));
         }
-        if self.reclassified_reply(&session, &options)?.is_some() {
-            return Ok(Prepared::Immediate(
-                self.published_reply(&session)?
-                    .ok_or_else(Failure::internal)?,
-            ));
+        if let Some(reply) = self.reclassified_reply(&session, &options, verification)? {
+            return Ok(Prepared::Immediate(reply));
         }
         let chunks = self.complete_chunks(&session)?;
-        Ok(Prepared::Verify(session, chunks, Verification::Reclassify))
+        Ok(Prepared::Verify(session, chunks, verification))
     }
 
     fn reclassified_reply(
         &self,
         current: &Session,
         options: &crate::workspace_media::Options,
+        verification: Verification,
     ) -> Result<Option<Value>, Failure> {
-        if current.media.is_none() {
+        let Some(media) = current.media.as_deref() else {
             return Ok(None);
+        };
+        if verification == Verification::Recover {
+            let inspection: crate::workspace_media::Inspection =
+                serde_json::from_str(media).map_err(|_| Failure::internal())?;
+            if inspection != crate::workspace_media::private_unverified() {
+                return Err(conflict("artifact media policy is already recorded"));
+            }
         }
         let recorded: crate::workspace_media::Options = current
             .media_options
@@ -570,12 +592,12 @@ impl<'a> Context<'a> {
                     .transpose()?
                     .unwrap_or_default()
             }
-            Verification::Reclassify => {
-                let options = self.classification_options()?;
+            Verification::Reclassify | Verification::Recover => {
+                let options = self.classification_policy(verification)?;
                 if !current.published() {
                     return Err(conflict("artifact is unpublished"));
                 }
-                if let Some(reply) = self.reclassified_reply(&current, &options)? {
+                if let Some(reply) = self.reclassified_reply(&current, &options, verification)? {
                     return Ok(reply);
                 }
                 options
@@ -726,9 +748,11 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
     Ok(rows.first().and_then(|row| row["deadline"].as_i64()))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Verification {
     Publish,
     Reclassify,
+    Recover,
 }
 
 pub enum Prepared {
@@ -800,7 +824,8 @@ pub fn prepare(
             let chunks = context.chunks(&session)?;
             Ok(Prepared::Verify(session, chunks, Verification::Publish))
         }
-        Route::Classify(id) => context.classify_preparation(id),
+        Route::Classify(id) => context.classify_preparation(id, Verification::Reclassify),
+        Route::Recover(id) => context.classify_preparation(id, Verification::Recover),
         Route::Read(id, index) => {
             let (session, chunk) = context.read(id, index)?;
             Ok(Prepared::Read(session, chunk))
@@ -834,12 +859,14 @@ pub async fn archive(
         Prepared::Verify(session, chunks, verification) => {
             let mut hash = Sha256::new();
             let mut size = 0;
-            let mut inspector =
-                crate::workspace_media::Inspector::new(&session.expected.media_type);
+            let mut inspector = (verification != Verification::Recover)
+                .then(|| crate::workspace_media::Inspector::new(&session.expected.media_type));
             for chunk in &chunks {
                 let bytes = archive_chunk(store, keys, &session, chunk).await?;
                 size += bytes.len();
-                inspector.push(&bytes)?;
+                if let Some(inspector) = &mut inspector {
+                    inspector.push(&bytes)?;
+                }
                 hash.update(bytes);
             }
             Ok(Archived::Verified(
@@ -847,7 +874,10 @@ pub async fn archive(
                 chunks,
                 size,
                 hex::encode(hash.finalize()),
-                inspector.finish()?,
+                inspector
+                    .map(|value| value.finish())
+                    .transpose()?
+                    .unwrap_or_else(crate::workspace_media::private_unverified),
                 verification,
             ))
         }
