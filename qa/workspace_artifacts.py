@@ -53,7 +53,17 @@ def exercise(origin, signer):
     assert send("GET", link, actor=3) == expected
     send("POST", link + "/link", {}, actor=3, expect=403)
 
+    prefix = "https://example.invalid/"
+    encoded_size = 2048 - len(prefix)
+    boundary = prefix + "é" * (encoded_size // 6) + "a" * (encoded_size % 6)
+    boundary_path = "/artifacts/" + "7" * 32
+    stored = send("PUT", boundary_path, {"url": boundary, "provenance": "fixture"})
+    assert len(stored["url"].encode()) == 2048
+    assert send("GET", boundary_path) == stored
+
     for bad in (
+        boundary + "a",
+
         "/report", "https://", "file:///tmp/report", "http://example.invalid",
         "https://user:password@example.invalid", "https:///user:password@example.invalid",
         "https://example.invalid?token=secret",

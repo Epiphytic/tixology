@@ -143,6 +143,8 @@ fn bounded(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
 }
 
+const MAX_URL_BYTES: usize = 2048;
+
 fn public_url(input: &str) -> Result<String, Failure> {
     let invalid = || Failure::bad_request("invalid external artifact URL");
     let authority = input
@@ -152,7 +154,7 @@ fn public_url(input: &str) -> Result<String, Failure> {
         .next()
         .ok_or_else(invalid)?;
     if authority.is_empty()
-        || !bounded(input, 2048)
+        || !bounded(input, MAX_URL_BYTES)
         || input.chars().any(char::is_whitespace)
         || input.contains(['\\', '?', '#'])
         || authority.contains(['@', '%'])
@@ -180,6 +182,9 @@ fn public_url(input: &str) -> Result<String, Failure> {
         .iter()
         .any(|suffix| domain == *suffix || domain.ends_with(&format!(".{suffix}")))
     {
+        return Err(invalid());
+    }
+    if url.as_str().len() > MAX_URL_BYTES {
         return Err(invalid());
     }
     Ok(url.into())
@@ -420,5 +425,50 @@ impl Read {
             status: 200,
             body: json!({"data": STANDARD.encode(bytes)}),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::public_url;
+
+    #[test]
+    fn external_url_bounds_input_and_canonical_bytes() {
+        let prefix = "https://example.invalid/";
+        let exact = format!("{prefix}{}", "a".repeat(2048 - prefix.len()));
+        assert_eq!(public_url(&exact).unwrap(), exact);
+        assert_eq!(public_url(&(exact + "a")).unwrap_err().status, 400);
+
+        let unicode = format!(
+            "{prefix}{}{}",
+            "é".repeat((2048 - prefix.len()) / 6),
+            "a".repeat((2048 - prefix.len()) % 6)
+        );
+        assert!(unicode.len() < 2048);
+        assert_eq!(public_url(&unicode).unwrap().len(), 2048);
+        assert_eq!(public_url(&(unicode + "a")).unwrap_err().status, 400);
+    }
+
+    #[test]
+    fn external_url_accepts_canonical_https_dns_names() {
+        assert_eq!(
+            public_url("https://EXAMPLE.invalid:443/a/../b").unwrap(),
+            "https://example.invalid/b"
+        );
+        for invalid in [
+            "https://",
+            "https://example.invalid/a?secret=1",
+            "https://example.invalid/a#secret",
+            "https://abc%40def@example.invalid/",
+            "https://example.invalid\\x",
+            "https://[::1]",
+            "https://192.168.1.1",
+            "https://127.1",
+            "https://a.internal.",
+            "https://intranet",
+            "http://example.invalid/",
+        ] {
+            assert_eq!(public_url(invalid).unwrap_err().status, 400, "{invalid}");
+        }
     }
 }

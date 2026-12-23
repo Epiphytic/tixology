@@ -8,8 +8,9 @@ Keep the returned `iri` as the reference in application records. The IRI uses
 reference in its issuing catalog.
 
 The API uses the existing project request authentication. The catalog is scoped
-by the root task grant branch `/task/`. Ticket subtree grants have no catalog access. A write grant allows registration
-and link issuance. A read grant allows metadata and byte resolution. A caller
+by the root task grant branch `/task/`. Catalog authorization requires direct
+project grants. Requests that rely on ticket subtree grants or pool-derived
+grants are denied. A write grant allows registration and link issuance. A read grant allows metadata and byte resolution. A caller
 holding only write can get a reference but cannot resolve it. A caller holding
 only read cannot issue a link. Including an artifact IRI in another record does
 not grant catalog access.
@@ -21,12 +22,14 @@ not grant catalog access.
 | `GET /artifacts/<id>/bytes` | Get an archive upload as JSON containing standard Base64 `data`. |
 | `POST /artifacts/<id>/link` | Issue a reference containing only `iri`. |
 
-An external reference takes `url` and `provenance`. It stores a canonical
-HTTPS URL of at most 2,048 bytes. The service does no DNS resolution, URL
-fetch, redirect, or preview. User information, query strings, fragments, IP
-literals, and common local-only hostname forms are rejected. The resource
-behind the URL can change independently of the registration. Its byte digest,
-size and media type are absent.
+An external reference takes `url` and `provenance`. Both the supplied URL
+and its canonical HTTPS form must fit within 2,048 bytes. The full stored URL
+is visible to catalog readers. Keep credentials and secret tokens out of URL
+paths. The service rejects user information, query strings, fragments, IP
+literals, and common local-only hostname forms. It performs no DNS resolution,
+fetch, redirect, or preview. An accepted DNS name may resolve to a private
+address. The resource behind the URL can change independently of the
+registration. Byte digest, size, and media type are absent.
 
 An upload takes standard Base64 `data`, `media_type`, `provenance`, and
 `retention_policy`. The decoded payload limit is 1 MiB. The catalog records
