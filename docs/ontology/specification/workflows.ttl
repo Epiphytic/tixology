@@ -277,7 +277,7 @@ tx:agentOperatorGuidance a tx:Capability ;
     rdfs:label "Guide scoped agent operations through the installed CLI" ;
     tx:partOf tx:agentWorkflows ;
     rdfs:seeAlso tx:agentOperatorCli ;
-    rdfs:comment "Agent-turn 0.32.0 adds manage-agents. Check installed help, preview changes and use the smallest authorized action. Preserve the original operation ID and payload digest across disconnects, report gaps and uncertain effects and leave acknowledgment to the consumer. Keep private payloads and credentials out of chat." ;
+    rdfs:comment "Agent-turn 0.35.7 explains how to restart workers under a managed signer. Keep pool supervision where required, reconcile retained work and verify new grants separately from key rotation.\n\nAgent-turn 0.32.0 adds manage-agents. Check installed help, preview changes and use the smallest authorized action. Preserve the original operation ID and payload digest across disconnects, report gaps and uncertain effects and leave acknowledgment to the consumer. Keep private payloads and credentials out of chat." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/manage-agents/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json> ;

@@ -4943,3 +4943,19 @@ tx:interactiveWorkerCleanupChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/df4f4bc760fa8fd9b08bccbe7be4b14564f402b7/crates/cli/src/keystore/macos.rs>,
         <https://github.com/Epiphytic/tixology/blob/df4f4bc760fa8fd9b08bccbe7be4b14564f402b7/crates/cli/tests/credential_ux.rs>,
         <https://github.com/Epiphytic/tixology/blob/df4f4bc760fa8fd9b08bccbe7be4b14564f402b7/crates/cli/README.md> .
+
+tx:history tx:includes tx:managedSigningIdentityChange .
+
+tx:managedSigningIdentityChange a tx:PullRequest ;
+    tx:number 737 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/737> ;
+    rdfs:label "feat(cli): reuse a managed signing identity across worker restarts" ;
+    tx:follows tx:interactiveWorkerCleanupChange ;
+    tx:affects tx:signingProfiles, tx:signingSession, tx:workerCredentialLifecycle, tx:agentOperatorGuidance, tx:repositoryOntologies ;
+    rdfs:comment "Separate the local agent ID from replaceable credentials and track individual binding lifetimes. Use exact OIDC issuer and subject for attribution only. Keep one worker signer in the host daemon to avoid repeated Keychain access while rotating session capabilities between launches. Document restart and rotation in agent-turn 0.35.7. Record merges of PRs 735 and 736." ;
+    tx:verification "31 session tests passed with one ignored and both session_identity tests passed. After removal of the disposable Keychain item, ten warm signed launches took 848.696 ms and a cold signer load failed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/737>,
+        <https://github.com/Epiphytic/tixology/blob/5606f7cf05aa410aa4420eb1137bafbf9e8d9234/crates/cli/src/session/identity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5606f7cf05aa410aa4420eb1137bafbf9e8d9234/crates/cli/src/session/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5606f7cf05aa410aa4420eb1137bafbf9e8d9234/crates/cli/tests/session_identity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d3c4b17f873b11df4ebcf9f2a2af0dcfc693d05c/integrations/agent-turn/skills/manage-agents/SKILL.md> .
