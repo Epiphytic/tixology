@@ -95,7 +95,7 @@ def run(host,offer,pins,archive):
             current = "stale"
         if not host.current(offer):
             current = "cancelled"
-        require(time.time_ns()//1_000_000 < now+8000)
+        require(time.time_ns()//1_000_000 < now+4000)
         save(live,dict(run_id=a["run"],request_sha256=a["request_sha256"],
                        check_id=a["binding"]["check"],attempt=offer["attempt"],
                        generation=a["generation"],head=approved["head"],base=approved["base"],
@@ -110,13 +110,13 @@ def run(host,offer,pins,archive):
     encoded = runner.lock.encode(body)
     require(len(encoded)<=4*1024*1024)
     try:
-        require(refresh())
+        next_check = refresh_by(refresh,initial=True)
         command = [cfg["agentd"],"--root",cfg["root"],"review-run"]
         with subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL,env={"PATH":os.environ["PATH"]},
                               cwd=state,bufsize=0) as child:
             try:
-                pump(child,encoded,session,refresh,a["expires_at"])
+                pump(child,encoded,session,refresh,a["expires_at"],next_check)
                 require(child.wait(timeout=3)==0)
             except BaseException:
                 live.unlink(missing_ok=True)
@@ -135,10 +135,16 @@ def run(host,offer,pins,archive):
         live.unlink(missing_ok=True)
 
 
-def pump(child,data,session,refresh,expires):
+def refresh_by(refresh,initial=False):
+    start = time.monotonic()
+    current = refresh()
+    require((current or not initial) and time.monotonic()-start <= 4)
+    return start+2
+
+
+def pump(child,data,session,refresh,expires,next_check):
     pending = bytearray()
     offset = count = 0
-    next_check = time.monotonic()+2
     with selectors.DefaultSelector() as watch:
         for pipe,events in ((child.stdin,selectors.EVENT_WRITE),(child.stdout,selectors.EVENT_READ)):
             os.set_blocking(pipe.fileno(),False)
@@ -146,8 +152,7 @@ def pump(child,data,session,refresh,expires):
         while True:
             require(time.time_ns()//1_000_000 < expires)
             if time.monotonic()>=next_check:
-                refresh()
-                next_check = time.monotonic()+2
+                next_check = refresh_by(refresh)
             for key,_ in watch.select(.25):
                 if key.fileobj is child.stdin:
                     offset += os.write(key.fd,data[offset:offset+4096])

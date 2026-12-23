@@ -235,6 +235,10 @@ class Driver(unittest.TestCase):
             return driver.statement(self.offer,out,proof,1700000000,1700000001)["predicate"]
         self.assertEqual(seal()["review"],review)
         self.assertEqual(seal()["summary"],out["summary"])
+        with patch.dict(out,summary="字"*400):
+            self.assertEqual(seal()["summary"],"字"*400)
+        with patch.dict(out,summary="字"*1025),self.assertRaises(ValueError):
+            seal()
         for change in (dict(blocking=1),dict(verdict="inconclusive"),
                        dict(observed=dict(identity,model="other"))):
             with patch.dict(review,change),self.assertRaises(ValueError):
@@ -321,3 +325,10 @@ decision=None,exit_code=1,signal=None,started_at_ms=1,stopped_at_ms=2)))
         self.assertEqual(result["review"]["verdict"],"execution_failure")
         self.assertNotIn("synthetic-secret",str(archive.emit.call_args_list))
         self.assertEqual(archive.emit.call_count,4)
+
+    def test_authorization_schedule(self):
+        import review
+        with patch("review.time.monotonic",side_effect=[10,13.5,14,18.1]):
+            self.assertEqual(review.refresh_by(lambda:True),12)
+            with self.assertRaises(ValueError):
+                review.refresh_by(lambda:True)

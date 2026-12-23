@@ -272,7 +272,7 @@ def statement(offer,out,proof,start,stop):
                 require(out["result"] == "passed" and review["blocking"] == 0)
             else:
                 require(verdict in ("changes_requested","inconclusive") and out["result"] == "failed")
-        require(0 < len(out["summary"].encode()) <= 1024)
+        require(0 < len(out["summary"]) <= 1024)
         predicate.update(summary=out["summary"],review=review)
     document = {"_type":"https://in-toto.io/Statement/v1","predicateType":"https://tixology.org/check/v1",
                 "subject":[dict(name=archive["manifest"],digest=dict(sha256=archive["sha256"]))],
