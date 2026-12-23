@@ -369,14 +369,22 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
             database = artifact_fixture_database(state_root, artifact)
             with closing(sqlite3.connect(database)) as db:
                 while True:
-                    state = db.execute(
-                        "SELECT state, cleanup_at FROM workspace_uploads WHERE id=?", (artifact,)
-                    ).fetchone()
-                    if state == ("retired", None):
+                    active = db.execute(
+                        "SELECT count(*) FROM artifact_source_holds WHERE artifact=? AND state!='released'",
+                        (artifact,)
+                    ).fetchone()[0]
+                    if active == 0:
                         break
-                    assert perf_counter() < until, state
+                    assert perf_counter() < until, active
                     sleep(.2)
-            raw("GET", read_path, actor=3, status=404)
+                state = db.execute(
+                    "SELECT state, cleanup_at FROM workspace_uploads WHERE id=?", (artifact,)
+                ).fetchone()
+                assert state == ("published", None), state
+            preview = send("GET", f"/artifact-retention/{artifact}")
+            assert preview["eligible_at"] is None and "unverified_inventory" in preview["blockers"]
+            assert "source_hold" not in preview["blockers"]
+            assert raw("GET", read_path, actor=3) == data
         send("DELETE", grant)
         raw("GET", read_path, actor=3, status=404)
         print(f"Evidence: retained across deadline and restart in {perf_counter()-started:.2f}s",flush=True)

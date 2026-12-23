@@ -55,6 +55,7 @@ mod knowledge_memory;
 mod ticket_ci;
 pub mod workspace_artifacts;
 mod workspace_media;
+mod workspace_retention;
 mod workspace_transcription;
 pub mod workspace_uploads;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
@@ -365,6 +366,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0154_workspace_transcription.sql"),
     include_str!("../../../migrations/0155_conversation_actions.sql"),
     include_str!("../../../migrations/0156_artifact_source_holds.sql"),
+    include_str!("../../../migrations/0157_artifact_retention_preview.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -661,6 +663,12 @@ fn dispatch_with_context(
 
 pub use graph_check::guard::guard_graph_mutation;
 
+/// Retention reports may contain private archive and reference metadata.
+pub fn is_artifact_retention_route(route: &str) -> bool {
+    let route = route.split('?').next().unwrap_or(route);
+    route == "/artifact-retention" || route.starts_with("/artifact-retention/")
+}
+
 fn dispatch_route(
     operation: &Operation<'_>,
     path: &str,
@@ -676,6 +684,9 @@ fn dispatch_route(
     }
     if artifact_links::private_route(path) {
         return artifact_links::local(operation, parts);
+    }
+    if is_artifact_retention_route(path) {
+        return workspace_retention::dispatch(operation, parts);
     }
     if let Some(reply) = workspace_transcription::dispatch(operation, parts) {
         return reply;

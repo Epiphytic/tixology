@@ -53,6 +53,57 @@ def exercise(origin, signer):
     assert send("GET", link, actor=3) == expected
     send("POST", link + "/link", {}, actor=3, expect=403)
 
+    retention = "/artifact-retention"
+    report = retention + "/" + link.rsplit("/", 1)[-1]
+    assert send("GET", retention) == {"finished_days":7,"unused_months":3}
+    send("GET", report, actor=2, expect=404)
+    before = send("GET", report, actor=3)
+    assert before["kind"] == "external_url" and before["eligible_at"] is None
+    assert "unverified_inventory" in before["blockers"]
+    assert before["last_use_at"] == expected["created_at"]
+    assert send("GET", report, actor=3) == before
+    send("PUT", retention, {"finished_days":0,"unused_months":2}, expect=400)
+    send("PUT", retention, {"finished_days":8,"unused_months":2}, actor=3, expect=403)
+    assert send("PUT", retention, {"finished_days":8,"unused_months":2}) == {
+        "finished_days":8,"unused_months":2,
+    }
+    assert send("GET", report)["policy"] == {"finished_days":8,"unused_months":2}
+    send("PUT", report, {"finished_days":9,"unused_months":None,"pinned":True}, actor=3, expect=403)
+    changed = send("PUT", report, {"finished_days":9,"unused_months":None,"pinned":True})
+    assert changed["policy"] == {"finished_days":9,"unused_months":2}
+    assert "pinned" in changed["blockers"]
+    assert send("GET", report)["last_use_at"] == before["last_use_at"]
+    touched = send("POST", report + "/use", {})
+    assert touched["last_use_at"] >= before["last_use_at"]
+    assert send("GET", report) == touched
+
+    send("POST", "/nodes", {"id":"retention-ticket","path":"/task/fixture/","title":"Retention"}, expect=201)
+    ticket = "/nodes/retention-ticket/artifact-links/report"
+    send("PUT", ticket, {"source_project":"artifacts","artifact":link.rsplit("/",1)[-1],"relation":"cites"},
+         expect=201)
+    send("PUT", report, {"finished_days":365,"unused_months":1,"pinned":False})
+    unfinished = send("GET", report)
+    assert "unfinished_ticket" in unfinished["blockers"] and "source_hold" in unfinished["blockers"]
+    resolve = "/tasks/retention-ticket/resolve"
+    node = "/nodes/retention-ticket"
+    resolution = {"expected_version":send("GET", node)["version"],"outcome":"obsolete",
+                  "reason":"Fixture","evidence":["urn:fixture:retention"]}
+    terminal = send("POST", resolve, resolution)["current"]
+    completed = send("GET", report)
+    assert "unfinished_ticket" not in completed["blockers"]
+    assert completed["projected_deadline"] > unfinished["projected_deadline"]
+    assert completed["eligible_at"] is None
+    send("POST", resolve, {**resolution,"outcome":"reopened","expected_resolution":terminal["event_id"],
+                           "expected_version":send("GET", node)["version"]})
+    assert send("GET", report) == unfinished
+    send("DELETE", ticket)
+    assert send("GET", link) == expected
+
+    start = perf_counter()
+    for _ in range(30):
+        assert send("GET", report)["eligible_at"] is None
+    print(f"30 signed retention previews in {(perf_counter() - start)*1000:.0f} ms", flush=True)
+
     prefix = "https://example.invalid/"
     encoded_size = 2048 - len(prefix)
     boundary = prefix + "é" * (encoded_size // 6) + "a" * (encoded_size % 6)
