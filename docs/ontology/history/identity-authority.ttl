@@ -914,7 +914,9 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
 tx:history tx:includes tx:crossClientAccessQualificationChange .
 
 tx:crossClientAccessQualificationChange a tx:PullRequest ;
-    tx:number 702 ; tx:state "open" ;
+    tx:number 702 ; tx:state "merged" ;
+    tx:mergeCommit commit:2db6572cdd199144eacc57f3f8c95d4bf27f0cde ;
+    tx:mergedAt "2026-12-23T02:53:07Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/702> ;
     rdfs:label "fix(iam): verify scoped access across browser and CLI clients" ;
     tx:workItem "IAM-11" ;
@@ -934,3 +936,15 @@ tx:crossClientAccessQualificationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/053a5776521525357a2daf8eaaf8d3639329276c/crates/domain/src/iam_devices.rs>,
         <https://github.com/Epiphytic/tixology/blob/053a5776521525357a2daf8eaaf8d3639329276c/qa/iam_browser.py>,
         <https://github.com/Epiphytic/tixology/blob/053a5776521525357a2daf8eaaf8d3639329276c/qa/iam_devices.py> .
+
+tx:history tx:includes tx:agentDirectoryAccessChange .
+
+tx:agentDirectoryAccessChange a tx:Change ;
+    rdfs:label "feat(iam): add explicit agent directory grants" ;
+    tx:workItem "HAC-02" ;
+    tx:affects tx:deploymentAuthority, tx:agentDirectoryAccess, tx:repositoryOntologies ;
+    rdfs:comment "Separate directory visibility from conversation admission. Resolve project membership from live named roles so a custom branch grant or another project cannot satisfy the threshold. Keep the admission guard in the domain layer so hosts can check it alongside their admission writes. Record the merges of PRs 702 and 703." ;
+    tx:verification "The domain test rejects a project grant missing its role and checks denial before simulated queue, worker and budget effects. Signed HTTP checks cover withdrawal, expiration and project isolation on SQLite and local workerd. The CLI fixture exercises registration through revocation on SQLite. With 256 agents and 256 grants, setup and overflow checks took 3.322 seconds on SQLite and 4.011 seconds on workerd. Thirty signed reads took 0.185 and 0.254 seconds respectively." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/crates/domain/src/iam_agents.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/qa/iam_agents.py>,
+        <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/docs/iam-agents.md> .
