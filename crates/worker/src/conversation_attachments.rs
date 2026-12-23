@@ -70,12 +70,13 @@ async fn source(
             principal: req.principal.clone(),
         };
         let check = request("/home-access", &access).map_err(|_| unavailable())?;
-        reply(
-            deployment_fetch(env, check)
-                .await
-                .map_err(|_| unavailable())?,
-        )
-        .await?;
+        let response = deployment_fetch(env, check)
+            .await
+            .map_err(|_| unavailable())?;
+        if response.status_code() != 200 {
+            reply(response).await?;
+            return Err(unavailable());
+        }
     }
     let envelope = AuthenticatedRequest {
         project: project.into(),
@@ -298,9 +299,9 @@ impl Project {
         })?;
         rearm(
             &self.storage,
-            project_deadline(&db, None)?,
+            project_deadline(&db, self.compaction_wake_floor())?,
             self.next_watch_deadline(),
-            self.mirror.as_ref().map(|m| m.interval),
+            self.mirror_interval(),
         )
         .await?;
         Response::from_json(&serde_json::json!({}))

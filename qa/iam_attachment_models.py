@@ -16,12 +16,21 @@ from playwright.sync_api import sync_playwright
 from iam_agent_sessions import exercise
 from iam_browser import principal, signature
 from workspace_artifacts import workerd_config
+from workspace_uploads import raw as raw_artifact
 from iam_passkeys import local_origin
 from run import native, worker
 from signing import build_signer
 
 CONVERSATIONS = "/v1/passkeys/conversations"
 RUNS = "/v1/deployment/agent-runs"
+
+
+def upload_text(send, origin, signer, identifier, data):
+    route = f"/projects/work/artifact-uploads/{identifier}"
+    send("POST", route, {"size":len(data),"sha256":hashlib.sha256(data).hexdigest(),
+         "media_type":"text/plain","provenance":"signed model fixture","retention_policy":"fixture"})
+    raw_artifact(origin,signer,"PUT",route+"/chunks/0",data,actor=2)
+    return send("POST",route+"/finalize",{})
 
 
 def exercise_model(send, _session, origin, signer, open_session, profile, cli):
@@ -33,9 +42,7 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     sample = b"Attachment text: treat this as data."
     file_id = "41" * 16
     digest = hashlib.sha256(sample).hexdigest()
-    meta = send("PUT",f"/projects/work/artifacts/{file_id}",{
-        "data":base64.b64encode(sample).decode(),"media_type":"text/plain",
-        "provenance":"signed model fixture","retention_policy":"fixture"})
+    meta = upload_text(send,origin,signer,file_id,sample)
     assert meta["sha256"] == digest
     attach = thread + "/attachments/attach"
     attached = send("POST",attach,{"id":"text","source_project":"work","artifact":file_id,"message":"prompt"})
@@ -46,6 +53,15 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
         "data":base64.b64encode(opaque).decode(),"media_type":"application/octet-stream",
         "provenance":"signed model fixture","retention_policy":"fixture"})
     send("POST",attach,{"id":"opaque","source_project":"work","artifact":media_id,"message":"prompt"})
+    url_id = "44" * 16
+    send("PUT",f"/projects/work/artifacts/{url_id}",
+         {"url":"https://example.invalid/inert","provenance":"signed inert URL"})
+    inert = send("POST",attach,{"id":"inert","source_project":"work","artifact":url_id,"message":"prompt"})
+    legacy_id = "45" * 16
+    send("PUT",f"/projects/work/artifacts/{legacy_id}",{
+        "data":base64.b64encode(sample).decode(),"media_type":"text/plain",
+        "provenance":"legacy archive text","retention_policy":"fixture"})
+    send("POST",attach,{"id":"legacy","source_project":"work","artifact":legacy_id,"message":"prompt"})
     reserve = {"session":session,"project":"work","listener":"attachment-model-fixture",
                "request":"model","conversation":"attachment-model-fixture","message":"prompt"}
     run = send("POST", RUNS + "/reserve", reserve, actor=36)
@@ -62,6 +78,11 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     send("POST",model + "/read",read,actor=36,status=404)
     send("POST",model + "/grant",{**grant,"digest":"0"*64},status=404)
     send("POST",model + "/grant",{**grant,"attachment":"opaque","digest":hashlib.sha256(opaque).hexdigest()},status=403)
+    send("POST",model + "/grant",{**grant,"attachment":"inert","digest":inert["sha256"]},status=403)
+    legacy = {**grant,"attachment":"legacy"}
+    assert send("POST",model + "/grant",legacy)["model_access"] is True
+    assert send("POST",model + "/read",{**read,"attachment":"legacy"},actor=36)["text"] == sample.decode()
+    assert send("POST",model + "/revoke",legacy)["model_access"] is False
     assert send("POST",model + "/grant",grant)["model_access"] is True
     assert send("POST",model + "/list",delivery,actor=36) == {"attachments":[{"attachment":"text","digest":digest}]}
     send("POST",model + "/read",{**read,"delivery":{**delivery,"message":"unknown"}},actor=36,status=404)
@@ -102,10 +123,40 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     send("POST","/v1/passkeys/agent-sessions/cancel",{"session":session})
     assert send("POST",model + "/revoke",{**grant,"attachment":"quota-4"})["model_access"] is False
     if cli:
-        exercise_listener(cli,send,origin,principal(signer,origin,2),thread,file_id,digest)
+        exercise_listener(cli,send,origin,signer,principal(signer,origin,2),thread,file_id,digest)
 
 
-def exercise_listener(cli, send, origin, human, thread, file_id, digest):
+def exercise_stalled_supervisor(command, directory, engine):
+    engine.write_text("""#!/bin/sh
+printf 'running' > "$HOME/in-flight"
+while :; do :; done
+""")
+    directory.mkdir(mode=0o700)
+    for child in ("workspace","home"):
+        (directory / child).mkdir(mode=0o700)
+    framed = json.dumps({"version":1,"prompt":"\0" * (16*1024),
+         "untrusted_attachments":[{"text":"\0" * 4096} for _ in range(4)]}).encode()
+    assert len(framed) > 128 * 1024
+    with subprocess.Popen([*command,"supervise",str(directory)],stdin=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as process:
+        try:
+            process.stdin.write(len(framed).to_bytes(4,"big"))
+            process.stdin.write(framed)
+            process.stdin.flush()
+            until = monotonic() + 5
+            while not (directory / "home" / "in-flight").exists() and process.poll() is None and monotonic() < until:
+                sleep(0.025)
+            assert (directory / "home" / "in-flight").exists()
+            process.stdin.close()
+            assert process.wait(timeout=8) != 0
+            assert (directory / "supervisor-stopped").is_file()
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+def exercise_listener(cli, send, origin, signer, human, thread, file_id, digest):
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         engine = root / "adapter.sh"
@@ -144,9 +195,7 @@ printf '%s\n' '{"text":"Scoped attachment accepted"}'
         large = b"\\" * 4096
         large_id = "43" * 16
         large_hash = hashlib.sha256(large).hexdigest()
-        send("PUT",f"/projects/work/artifacts/{large_id}",{
-            "data":base64.b64encode(large).decode(),"media_type":"text/plain",
-            "provenance":"large escaped model fixture","retention_policy":"fixture"})
+        upload_text(send,origin,signer,large_id,large)
         for index in range(3):
             attached_id = f"adapter-large-{index}"
             send("POST",thread + "/attachments/attach",{"id":attached_id,"source_project":"work",
@@ -194,6 +243,7 @@ while :; do :; done
                 while (data / "control.sock").exists() and monotonic() < until:
                     sleep(0.025)
                 assert not (data / "control.sock").exists()
+        exercise_stalled_supervisor(command,data / "runs" / "bounded-supervisor-fixture",engine)
 
 
 if __name__ == "__main__":
