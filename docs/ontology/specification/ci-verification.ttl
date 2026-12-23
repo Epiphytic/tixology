@@ -144,7 +144,6 @@ tx:belOfflineSupervisorFixture a tx:Capability ;
     rdfs:comment "A child runner waits at separate gates during the active and post-job phases. The worker records the exit status in runner.exit when it collects the child process. The worker sends runner_exited=true only for exit status 0. It writes cleanup.complete after the broker accepts the cleanup heartbeat.\n\nThe local test checks that the admission lease stays active through the post-job phase. The request test checks that the worker sends no runner exit confirmation while it waits for the child or after an unsuccessful child exit.\n\nThe offline fixture uses the selected revision of the upstream installer and supervisor. A fixture drop-in starts the supervisor with local registration and worker transport adapters. A local worker uses the upstream HTTP client to acquire an admission lease and to send job completion and cleanup records." ;
     rdfs:seeAlso <https://github.com/Epiphytic/.github/pull/17>,
         tx:belHeldJobFixture,
-        tx:belRegisteredIdlePackageQualification,
         tx:belSupervisorUpdateDrainVerificationChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#offline-supervisor-and-held-workload>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/bel_offline_supervisor.py> ;
@@ -225,8 +224,6 @@ tx:belPackageRestartFixture a tx:Capability ;
     rdfs:comment "The fixture requires an Ubuntu 24.04 virtual machine, a qualification marker for this boot and the offline supervisor unit drop-in. It prepares the Bel supervisor and a control service. The two services load a library from a test package. The fixture signs a local APT origin. The installed unattended-upgrade command replaces the package from that origin and uses the installed needrestart configuration. The fixture checks the installed package version and the change in the control service invocation ID. The Bel supervisor invocation ID shows whether the package update restarted the supervisor.\n\nThe fixture supplies the boot ID, service invocation IDs and timestamps. The snapshot command can read supervisor starts from the systemd journal. Use the QA procedure to compare this evidence with the runner assignment, job and cleanup records.\n\nWith --expect eventual, the fixture waits up to 60 seconds for a different supervisor invocation ID. During this wait, an empty ID or an ID that contains only zeros indicates that systemd has no current invocation." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/152/files>,
         tx:belHandoffRetryEvidence,
-        tx:belHeldJobFixture,
-        tx:belOfflineSupervisorFixture,
         tx:belRegisteredIdlePackageQualification,
         tx:belSupervisorUpdateDrainVerificationChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/README.md#bel-supervisor-restart-policy>,
@@ -238,10 +235,6 @@ tx:hostDeliveryQualification a tx:Capability ;
     rdfs:label "Synthetic qualification of ordered host request inputs" ;
     rdfs:comment "The in-memory QA fixture projects decoded synthetic request events in system and message order. It associates child attempts with an explicit handoff map and preserves separate request attempt IDs. It keeps only allowlisted text and its UTF-8 SHA-256 digest. Other content becomes role-tagged redactions before serialization. The fixture reports preview, prior raw persistence, malformed, truncated, unlinked and oversized input as coverage gaps.\n\nThe installed-host tests use synthetic loopback providers. They verify native parent-to-child delivery and limited request evidence for Claude Code and Codex. They compare approved fixture input and check redaction at the configured receivers. Managed-provider delivery and the Phase P exit gate require more evidence." ;
     rdfs:seeAlso tx:agentTraceInputs,
-        tx:claudeOtlpMetadataPreflight,
-        tx:codexDisposableProviderDelivery,
-        tx:isolatedHostTelemetryQualification,
-        tx:nativeChildDeliveryQualification,
         tx:qualifySyntheticHostDelivery ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/host_delivery_contract.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/native_child_delivery.py> ;
@@ -254,11 +247,7 @@ tx:privateRunnerFleetRecovery a tx:Capability ;
     rdfs:label "Restore the Epiphytic private runner fleet" ;
     rdfs:comment "The maintainer authorizes agents to diagnose and repair the Epiphytic private runners when necessary. Use the existing local fleet configuration in the checkout of Epiphytic/.github. An agent can apply a verified repair without a new maintainer approval. Check that the fleet accepts and finishes jobs after the repair. Record the cause, verification and result on the affected tix." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/85/files>,
-        tx:belHandoffRetryEvidence,
-        tx:belPackageRestartFixture,
         tx:cliReleasePublication,
-        tx:fleetInventoryDeadlineQualification,
-        tx:laptopListenerStorageQualification,
         tx:orgRunnerFleet,
         tx:runnerFleetRecoveryAuthorityChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release> ;
@@ -609,8 +598,6 @@ tx:ciReceiptAdmission a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
 
-tx:ciListenerAdmission rdfs:seeAlso tx:reservedPrReview .
-
 tx:reservedPrReview a tx:Capability ;
     rdfs:label "Launch a restricted PR review for a reserved CI assignment" ;
     tx:partOf tx:ciListenerAdmission ;
@@ -620,8 +607,6 @@ tx:reservedPrReview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_review/process.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/ci_review.rs> .
-
-tx:ticketCheckContract rdfs:seeAlso tx:ticketCiSurface .
 
 tx:ticketCiSurface a tx:Capability ;
     rdfs:label "Request and inspect ticket checks from the CLI and dashboard" ;
@@ -640,8 +625,6 @@ tx:ticketCiSurface a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_commands.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_ci.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http/tests.rs> .
-
-tx:cliWorkflowConditionalMerge rdfs:seeAlso tx:profiledMergeGate .
 
 tx:profiledMergeGate a tx:Capability ;
     rdfs:label "Verify required CI and independent review before conditional merge" ;

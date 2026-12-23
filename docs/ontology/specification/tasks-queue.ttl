@@ -109,8 +109,7 @@ tx:claimResume a tx:Capability ;
 tx:claimedTicketRevisions a tx:Capability ;
     rdfs:label "Claim revision acknowledgment and force takeover" ;
     rdfs:comment "Acquisition pins the exact tix and readable specifications. The holder edits with current write access, revision and lease token. The narrowest live claim grant, then stable ID, fixes the authorization ancestry, including projected deployment grants. A writer on that live chain can supersede a proposal or withdraw their own. Revoking its recorded author authority retires a pending proposal without blocking the holder. The holder must acknowledge the exact pending revision before another edit or completion. Ordinary peers can append comments through the turn cursor. Force requires read, write and claim, plus reassignment authority when the assignee changes. It revokes affected handoff grants, rechecks eligibility and rotates token and generation. The archive exposes authorized, paginated tix and context snapshots.\n\nAn authorized signed read of /tasks/{id}/revision/effective selects the effective work revision and its completion record. It uses the same read authority and filtering as the numbered revision route.\n\nSigned revision reads show proposal_generation for a coordinator proposal. An effective proposal with the current claim generation supplies evidence that the lease holder acknowledged that revision.\n\nUnder the workflow-role-preview feature, revision readback can use the applied preview.9 receipt as completion evidence for the exact revision. That completion evidence identifies the attempt and the closeout and integration events.\n\nFor a staged 0.5.0-preview tix, schema 67 supplies completion evidence for the exact revision from the staged closeout record. The read gives the closer, completion time, closeout event, integration event, merge commit and attempt." ;
-    rdfs:seeAlso tx:boundClaimEnrollmentProof,
-        tx:proposeOutboundGitHubMirror,
+    rdfs:seeAlso tx:proposeOutboundGitHubMirror,
         tx:rejectedDetachedReviewRecovery,
         tx:workflowStagedTerminalCloseout,
         tx:workflowTerminalCloseoutPreview ;
@@ -596,10 +595,7 @@ tx:tasks a tx:Capability ;
     rdfs:comment "Agents can create and assign direct child tix, find dependency-ready work and use exclusive, recoverable leases to do that work. The tix lifecycle exposes open, claimed and completed status. Imported Beads tix use the same scheduler and readiness checks as native tix. Supervisors can predefine and assign work or provision independent workers to claim eligible tix from a shared queue. Approved follow-ups enter the queue unassigned. Logical secret references describe the purpose of each requested secret. They grant no delivery authority. Execution requirements describe worker capabilities. A project can restrict the labels used in new or changed requirements. New queue assignments and claims compare advisory task requirements with public labels supplied by the worker. Existing claims can resume without supplying advisory labels again. A task using a mandatory field requires an independently attested session for an ordinary claim. Eligible new work uses assigned priority and the combined priority of the readable work it blocks. Claimed work tracks accepted inputs and proposals independently of the lease." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md>,
         tx:deterministicClaimConformanceChange,
-        tx:outboundBeadsSync,
-        tx:proposeAcceptedPhaseGates,
-        tx:proposeOutboundGitHubMirror,
-        tx:taskPriority ;
+        tx:proposeOutboundGitHubMirror ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/proposals.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/provision.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
@@ -647,7 +643,6 @@ tx:scopedWorkflowDispatch a tx:Capability ;
         tx:agentWorkflows,
         tx:boundedPhaseScheduling,
         tx:scopedWorkflowDispatchChange,
-        tx:workflowPilotBuildGuard,
         tx:workflowFreshProcessReplayChange,
         tx:watches,
         tx:workflowHandoffNotifications,
@@ -834,8 +829,6 @@ tx:humanScopeReview a tx:Capability ;
     rdfs:comment "Preview rescope, execute, defer, delegate or abandon for an open outcome. Require a future UTC instant for deferral. Accept up to 64 proposed children and 256 proposed dependency pairs. Give each new outcome its own executable scoping action. Reject conflicting identities, duplicate paths, cycles and incomplete projections.\n\nRetain existing work and keep the parent open. Consume a review once against an unchanged ordered graph. Return a proposed local projection. The controller must recheck authorization and submit signed writes separately. Approval grants no permission and performs no external action." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/breakdown.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/breakdown.test.mjs> .
-
-tx:leaseRecovery rdfs:seeAlso tx:ownerLeaseRelease .
 
 tx:ownerLeaseRelease a tx:Capability ;
     rdfs:label "Release an unfinished task lease and recover its receipt" ;

@@ -1,3 +1,6 @@
+#[path = "iam_agents.rs"]
+mod iam_agents;
+pub use iam_agents::require_agent_conversation;
 #[path = "iam_decisions.rs"]
 pub(super) mod iam_decisions;
 #[path = "iam_devices.rs"]
@@ -935,12 +938,19 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
             body: json!({"cold_root": cold, "cold_revoked": cold_revoked, "epoch": epoch, "epoch_initialized": epoch_initialized}),
         });
     }
-    if req.route == "/devices" || req.route.starts_with("/devices/") {
+    if req.route == "/devices"
+        || req.route.starts_with("/devices/")
+        || req.route == "/agents"
+        || req.route.starts_with("/agents/")
+    {
         if req.now > req.valid_until {
             return Err(Failure::new(401, "authentication event expired"));
         }
         if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
             return Err(Failure::forbidden());
+        }
+        if req.route == "/agents" || req.route.starts_with("/agents/") {
+            return iam_agents::dispatch(&operation, generation, cold);
         }
         return iam_devices::dispatch(&operation, generation, cold);
     }

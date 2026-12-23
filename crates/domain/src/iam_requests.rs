@@ -153,7 +153,10 @@ pub fn dispatch(db: &dyn Db, req: &Request, origin: &str) -> Result<Reply, Failu
 
 /// Access requests and administrator grant reviews contain private data.
 pub fn is_private_route(route: &str) -> bool {
-    is_route(route) || matches!(route, "/grants/list" | "/grants/preview" | "/grants/commit")
+    is_route(route)
+        || route == "/agents"
+        || route.starts_with("/agents/")
+        || matches!(route, "/grants/list" | "/grants/preview" | "/grants/commit")
 }
 
 /// Source attributes are taken from transport metadata by the host.
