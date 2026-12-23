@@ -2249,3 +2249,9 @@ fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
     serde_json::from_slice(body)
         .map_err(|error| Failure::bad_request(format!("invalid request body: {error}")))
 }
+
+mod passkeys;
+pub use passkeys::{
+    PASSKEY_ASSET, PASSKEY_CSP, PASSKEY_MIGRATION, PasskeyRequest, PasskeyResponse,
+    dispatch_passkey,
+};

@@ -203,6 +203,23 @@ impl Store {
         }
     }
 
+    pub fn passkey_request(
+        &self,
+        request: &tixology_domain::PasskeyRequest,
+    ) -> StoreResult<tixology_domain::PasskeyResponse> {
+        let mut connection = open_project(
+            &self.directory.join("passkey-auth.db"),
+            OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(tixology_domain::PASSKEY_MIGRATION)?;
+        let result = tixology_domain::dispatch_passkey(&Sqlite(&transaction), request);
+        if result.is_ok() {
+            transaction.commit()?;
+        }
+        Ok(result)
+    }
+
     pub fn deployment_request(&self, mut request: Request) -> StoreResult<Reply> {
         let Some(cold_root) = self.cold_root.as_deref() else {
             return Ok(Err(project_failure(404, "route not found")));

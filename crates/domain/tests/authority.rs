@@ -3712,3 +3712,39 @@ mod managed_status;
 
 #[path = "authority/planning_maturity.rs"]
 mod planning_maturity;
+
+#[test]
+fn passkey_challenges_are_bound_to_exact_account_origin_and_ceremony() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let db = Sql(&conn, None);
+    let mut req = PasskeyRequest {
+        method: "POST".into(),
+        route: "/register/begin".into(),
+        body: serde_json::to_vec(&json!({"account": ROOT})).unwrap(),
+        origin: "https://tix.test".into(),
+        now: 100,
+        signed_account: None,
+        session: None,
+    };
+    let response = dispatch_passkey(&db, &req).ok().unwrap();
+    let challenge = response.body["challenge"].clone();
+    assert_eq!(
+        response.body["public_key"]["authenticatorSelection"]["userVerification"],
+        "required"
+    );
+    req.route = "/register/finish".into();
+    req.body =
+        serde_json::to_vec(&json!({"account":ROOT,"challenge":challenge,"credential":{}})).unwrap();
+    assert_eq!(dispatch_passkey(&db, &req).err().unwrap().status, 403);
+    req.signed_account = Some(ROOT.into());
+    req.origin = "https://other.test".into();
+    assert_eq!(dispatch_passkey(&db, &req).err().unwrap().status, 403);
+    req.origin = "https://tix.test".into();
+    req.route = "/login/finish".into();
+    assert_eq!(dispatch_passkey(&db, &req).err().unwrap().status, 403);
+    req.route = "/register/finish".into();
+    req.now = 400;
+    assert_eq!(dispatch_passkey(&db, &req).err().unwrap().status, 403);
+}

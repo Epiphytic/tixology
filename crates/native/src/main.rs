@@ -233,6 +233,76 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
     };
     let now = unix_seconds();
+    if target.as_str() == "/passkeys" && parts.method == axum::http::Method::GET {
+        return (
+            [
+                ("content-type", "text/html; charset=utf-8"),
+                ("content-security-policy", tixology_domain::PASSKEY_CSP),
+                ("cache-control", "no-store"),
+            ],
+            tixology_domain::PASSKEY_ASSET,
+        )
+            .into_response();
+    }
+    if let Some(route) = target.as_str().strip_prefix("/v1/passkeys/") {
+        let header = |name| {
+            parts
+                .headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        if parts
+            .headers
+            .get_all("origin")
+            .iter()
+            .any(|value| value.as_bytes() != server.origin.as_bytes())
+        {
+            return error(StatusCode::FORBIDDEN, "permission denied");
+        }
+        let mut request = tixology_domain::PasskeyRequest {
+            method: parts.method.to_string(),
+            route: format!("/{route}"),
+            body: body.to_vec(),
+            origin: server.origin.clone(),
+            now,
+            signed_account: None,
+            session: None,
+        };
+        if parts.headers.get_all("authorization").iter().count() <= 1 {
+            request.verified_account(header("authorization"));
+        }
+        if parts.headers.get_all("cookie").iter().count() <= 1 {
+            request.read_cookie(header("cookie"));
+        }
+        return match tokio::task::spawn_blocking(move || server.store.passkey_request(&request))
+            .await
+        {
+            Ok(Ok(Ok(reply))) => {
+                let mut response = axum::Json(reply.body).into_response();
+                response.headers_mut().insert(
+                    "cache-control",
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                if let Some(cookie) = reply.cookie {
+                    response.headers_mut().insert(
+                        "set-cookie",
+                        axum::http::HeaderValue::from_str(&cookie).expect("ASCII passkey cookie"),
+                    );
+                }
+                response
+            }
+            Ok(Ok(Err(failure))) => (
+                StatusCode::from_u16(failure.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                [("cache-control", "no-store")],
+                axum::Json(failure.body),
+            )
+                .into_response(),
+            _ => error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "passkey storage unavailable",
+            ),
+        };
+    }
     let url = format!("{}{target}", server.origin);
     let selection = target
         .as_str()

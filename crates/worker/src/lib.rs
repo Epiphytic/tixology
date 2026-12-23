@@ -184,6 +184,48 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             body.extend(chunk);
         }
     }
+    if target == "/passkeys" && method == "GET" {
+        let mut response = Response::ok(tixology_domain::PASSKEY_ASSET)?;
+        response
+            .headers_mut()
+            .set("content-type", "text/html; charset=utf-8")?;
+        response
+            .headers_mut()
+            .set("content-security-policy", tixology_domain::PASSKEY_CSP)?;
+        response.headers_mut().set("cache-control", "no-store")?;
+        return Ok(response);
+    }
+    if let Some(route) = target.strip_prefix("/v1/passkeys/") {
+        if request
+            .headers()
+            .get("origin")?
+            .is_some_and(|value| value != origin)
+        {
+            return error_response("permission denied", 403);
+        }
+        let mut command = tixology_domain::PasskeyRequest {
+            method,
+            route: format!("/{route}"),
+            body,
+            origin,
+            now: unix_seconds(),
+            signed_account: None,
+            session: None,
+        };
+        command.verified_account(request.headers().get("authorization")?.as_deref());
+        command.read_cookie(request.headers().get("cookie")?.as_deref());
+        let stub = env
+            .durable_object("PROJECTS")?
+            .id_from_name("/v1/passkeys")?
+            .get_stub()?;
+        let internal = Request::new_with_init(
+            "https://project.internal/passkey-operation",
+            RequestInit::new()
+                .with_method(Method::Post)
+                .with_body(Some(serde_json::to_string(&command)?.into())),
+        )?;
+        return stub.fetch_with_request(internal).await;
+    }
     let now = unix_seconds();
     let selection = target
         .strip_prefix("/projects/")
@@ -453,6 +495,48 @@ impl DurableObject for Project {
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
         let path = request.path();
+        if path == "/passkey-operation" {
+            let namespace = self.env.durable_object("PROJECTS")?;
+            if self.state.id() != namespace.id_from_name("/v1/passkeys")? {
+                return error_response("route not found", 404);
+            }
+            let command: tixology_domain::PasskeyRequest = request.json().await?;
+            let _order = self.transaction_order.lock().await;
+            let sql = self.storage.sql();
+            let outcome = std::cell::RefCell::new(None);
+            let commit = transaction_sync(&self.storage, || {
+                sql.exec(tixology_domain::PASSKEY_MIGRATION, None)?;
+                match tixology_domain::dispatch_passkey(&Sqlite(&sql), &command) {
+                    Ok(reply) => {
+                        outcome.replace(Some(Ok(reply)));
+                        Ok(())
+                    }
+                    Err(failure) => {
+                        outcome.replace(Some(Err(failure)));
+                        Err(Error::from("Passkey request rejected"))
+                    }
+                }
+            });
+            let mut response = match outcome.into_inner() {
+                Some(Ok(reply)) => {
+                    commit?;
+                    let mut response = Response::from_json(&reply.body)?;
+                    if let Some(cookie) = reply.cookie {
+                        response.headers_mut().set("set-cookie", &cookie)?;
+                    }
+                    response
+                }
+                Some(Err(failure)) => {
+                    Response::from_json(&failure.body)?.with_status(failure.status)
+                }
+                None => {
+                    commit?;
+                    return error_response("passkey storage unavailable", 503);
+                }
+            };
+            response.headers_mut().set("cache-control", "no-store")?;
+            return Ok(response);
+        }
         if federation::internal_trust_path(&path) {
             return self.trust_fetch(request).await;
         }
