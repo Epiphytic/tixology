@@ -126,6 +126,32 @@ Path(sys.argv[1]).write_text(str(child.pid))
             self.assertTrue(same_birth(123, "fixture birth"))
             self.assertEqual(ps.call_count, 2)
 
+    def test_unavailable_snapshots_still_escalate_for_same_group_children(self):
+        for leader in ("live", "exited"):
+            with self.subTest(leader=leader), tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+                root = Path(temp)
+                record = root / "child"
+                original = snapshot()
+
+                def unavailable():
+                    if record.exists() and record.stat().st_size:
+                        raise TimeoutExpired("ps", 5)
+                    return original
+
+                command = (
+                    """ /bin/sh -c 'trap "" INT TERM; exec /bin/sleep 60' & """
+                    'printf "%s" "$!" > "$1"; ' + ("wait" if leader == "live" else "exit 0")
+                )
+                try:
+                    with patch("hac17_qualification.snapshot", side_effect=unavailable):
+                        with self.assertRaisesRegex(RuntimeError, "process inventory"):
+                            bounded(["/bin/sh", "-c", command, "fixture", str(record)],
+                                    fixture_environment(root), root, 10)
+                    self.assertFalse(int(record.read_text()) in snapshot(), "fixture child is still alive")
+                finally:
+                    if record.exists() and (pid := int(record.read_text())) in snapshot():
+                        os.kill(pid, signal.SIGKILL)
+
     def test_snapshot_timeout_does_not_skip_cleanup(self):
         with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
             root = Path(temp)

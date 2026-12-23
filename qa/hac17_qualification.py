@@ -119,6 +119,21 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
     with tempfile.TemporaryFile(dir=directory) as log:
         child = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        group_active = True
+
+        def fixture_group_members():
+            nonlocal group_active
+            if not group_active:
+                return set()
+            leader_gone = child.poll() is not None
+            members = group_members(child.pid)
+            if leader_gone and (not members or child.pid in members):
+                # An observed empty group or a replacement leader ends our
+                # association with this numeric process group.
+                group_active = False
+                return set()
+            return members - existing
+
         def sample(*, inspect_orphans=False):
             nonlocal peak_rss
             table = snapshot()
@@ -129,7 +144,7 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                 live.add(pid)
             if inspect_orphans:
                 candidates = {pid for pid, row in table.items() if pid not in existing and row.rss > 0}
-                live |= group_members(child.pid) & candidates
+                live |= fixture_group_members() & candidates
                 # A fast detached child can only be recovered if ancestry was
                 # observed or the OS exposes its inherited fixture marker.
                 live |= marked_processes(candidates - live, marker)
@@ -180,13 +195,13 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                         return sample(inspect_orphans=True)
                     except (OSError, ValueError, subprocess.SubprocessError):
                         sample_failed = True
-                        if child.poll() is None:
-                            try:
-                                os.killpg(child.pid, signal.SIGINT)
-                            except ProcessLookupError:
-                                pass
                         sleep(.05)
-                verified = set()
+                try:
+                    # Group membership is sampled independently of the broad
+                    # inventory. Recheck it at every escalation step.
+                    verified = fixture_group_members()
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    verified = set()
                 for pid, birth in seen.items():
                     try:
                         if same_birth(pid, birth):
