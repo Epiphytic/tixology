@@ -92,7 +92,7 @@ def install_browser_signer(page, signer, origin, key, actor, prefix=REQUESTS):
     return signed
 
 
-def register_passkey(page, context, signer, origin, key):
+def register_passkey(page, context, signer, origin, key, actor=2):
     cdp = context.new_cdp_session(page)
     cdp.send("WebAuthn.enable")
     cdp.send("WebAuthn.addVirtualAuthenticator", {"options": {
@@ -107,7 +107,7 @@ def register_passkey(page, context, signer, origin, key):
     data = handoff.input_value().encode()
     path = "/v1/passkeys/register/finish"
     response = context.request.post(origin + path, data=data, headers={
-        "Authorization": signature(signer, origin, "POST", path, data, 2),
+        "Authorization": signature(signer, origin, "POST", path, data, actor),
         "Origin": origin, "Content-Type": "application/json",
     })
     assert response.ok, response.text()

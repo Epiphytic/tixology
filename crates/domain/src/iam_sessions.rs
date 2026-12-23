@@ -67,9 +67,11 @@ pub struct AgentSessionAccess {
     pub authorized_at: i64,
     pub scopes: Vec<String>,
     mode: Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) conversation_action: Option<super::iam_conversations::ProjectAction>,
 }
 
-fn proof(
+pub(super) fn proof(
     req: &PasskeyRequest,
     header: &str,
     route: &str,
@@ -103,7 +105,7 @@ fn live_login(db: &dyn Db, login: &str, origin: &str, now: i64) -> Result<(Strin
     ))
 }
 
-fn require_device(
+pub(super) fn require_device(
     db: &dyn Db,
     generation: i64,
     human: &str,
@@ -274,7 +276,10 @@ fn admit_manifest(
     Ok(())
 }
 
-fn domain_request(req: &PasskeyRequest, verified: tixology_identity::Verified) -> Request {
+pub(super) fn domain_request(
+    req: &PasskeyRequest,
+    verified: tixology_identity::Verified,
+) -> Request {
     Request {
         principal: verified.principal,
         event_id: verified.event_id,
@@ -392,6 +397,67 @@ fn discover(
         && projects.len() <= 16
         && projects.values().all(|scopes| scopes.len() <= 16);
     Ok(json!({"projects":projects,"fits_session":complete}))
+}
+
+pub(super) fn conversation_signer(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    cold: &str,
+) -> Result<(Request, String, i64), Failure> {
+    if req.method != "POST" || revoked(db, cold)? {
+        return Err(Failure::forbidden());
+    }
+    let login = crate::passkeys::digest(req.session.as_deref().ok_or_else(Failure::forbidden)?);
+    let (human, _) = live_login(db, &login, &req.origin, req.now)?;
+    let header = req
+        .session_authorization
+        .as_deref()
+        .ok_or_else(Failure::forbidden)?;
+    let verified = proof(req, header, &req.route, &req.body)?;
+    let request = domain_request(req, verified);
+    let generation = configure(db, cold, req.now)?;
+    require_device(db, generation, &human, &request.principal, req.now)?;
+    Ok((request, human, generation))
+}
+
+pub(super) fn conversation_scope(
+    operation: &Operation<'_>,
+    cold: &str,
+    human: &str,
+    generation: i64,
+    agent: &str,
+    context: Option<(&str, &str)>,
+    write: bool,
+) -> Result<(), Failure> {
+    let mut request = operation.req.clone();
+    request.principal = human.into();
+    super::require_agent_conversation(
+        operation.db,
+        &request,
+        cold,
+        agent,
+        context.map(|(project, _)| project),
+    )?;
+    if let Some((project, scope)) = context {
+        let mode = if write {
+            Mode::ReadWrite
+        } else {
+            Mode::ReadOnly
+        };
+        for actor in [human, operation.req.principal.as_str()] {
+            require_scope(
+                operation.db,
+                cold,
+                generation,
+                actor,
+                project,
+                scope,
+                mode,
+                operation.req.now,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn control(
@@ -589,7 +655,18 @@ pub fn authorize_agent_session(
     if signed.principal != req.principal || signed.event_id != req.event_id {
         return Err(Failure::forbidden());
     }
-    let access = live_session_access(db, cold, origin, project, req, session, None)?;
+    let (permit, write) = if let Some((thread, id)) = super::iam_conversations::action_route(route)
+    {
+        let op = Operation::new(db, req, "", 0);
+        let (permit, write) = super::iam_conversations::authorize_action(
+            &op, cold, origin, project, session, thread, id,
+        )?;
+        (Some(permit), Some(write))
+    } else {
+        (None, None)
+    };
+    let mut access = live_session_access(db, cold, origin, project, req, session, write)?;
+    access.conversation_action = permit;
     let operation = format!("{} {}", req.method, req.route);
     query(
         db,
@@ -697,6 +774,7 @@ pub(super) fn live_session_access(
         authorized_at: req.now,
         scopes,
         mode: manifest.mode,
+        conversation_action: None,
     })
 }
 
@@ -707,6 +785,9 @@ pub fn agent_session_route(route: &str) -> Option<(&str, &str)> {
 fn allowed_operation(method: &str, route: &str) -> bool {
     match (method, route.split_once('/')) {
         ("POST", None) => route == "nodes",
+        ("POST", Some(("conversations", _))) => {
+            super::iam_conversations::action_route(route).is_some()
+        }
         ("GET" | "PATCH", Some(("nodes", id))) => validate_id(id).is_ok(),
         ("PUT", Some(("priority", id))) => validate_id(id).is_ok(),
         _ => false,
@@ -734,7 +815,7 @@ struct EditPriority {
     priority: u8,
 }
 
-fn check_project_scope(
+pub(super) fn check_project_scope(
     op: &Operation<'_>,
     access: &AgentSessionAccess,
     path: &str,
@@ -792,6 +873,9 @@ pub fn dispatch_agent_session_project(
     let op = Operation::new(db, &request, project, now_micros);
     if op.key_revoked(&request.principal)? {
         return Err(Failure::forbidden());
+    }
+    if let Some(action) = &access.conversation_action {
+        return super::iam_conversations::execute(&op, access, action);
     }
     match (req.method.as_str(), route.split_once('/')) {
         ("GET", Some(("nodes", id))) if req.body.is_empty() => {

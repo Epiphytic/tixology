@@ -339,6 +339,63 @@ CREATE TABLE IF NOT EXISTS deployment_agent_session_audit (
 
 CREATE INDEX IF NOT EXISTS deployment_agent_session_audit_session ON deployment_agent_session_audit(session);
 
+CREATE TABLE IF NOT EXISTS deployment_conversations (
+    key TEXT PRIMARY KEY,
+    id TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    human TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    project TEXT,
+    scope TEXT,
+    expires_at INTEGER NOT NULL,
+    retention_seconds INTEGER NOT NULL,
+    purged INTEGER NOT NULL DEFAULT 0 CHECK (purged IN (0,1)),
+    cancelled INTEGER NOT NULL DEFAULT 0 CHECK (cancelled IN (0,1)),
+    last_sequence INTEGER NOT NULL DEFAULT 0,
+    pruned_through INTEGER NOT NULL DEFAULT 0,
+    CHECK ((project IS NULL AND scope IS NULL) OR (project IS NOT NULL AND scope IS NOT NULL)),
+    CHECK (last_sequence >= pruned_through)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_conversations_owner
+    ON deployment_conversations (origin,human,generation);
+
+CREATE INDEX IF NOT EXISTS deployment_conversations_expiry
+    ON deployment_conversations (expires_at,key) WHERE purged=0;
+
+CREATE TABLE IF NOT EXISTS deployment_conversation_events (
+    thread TEXT NOT NULL REFERENCES deployment_conversations(key),
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (thread,seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_conversation_receipts (
+    thread TEXT NOT NULL REFERENCES deployment_conversations(key),
+    id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (thread,id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_conversation_actions (
+    thread TEXT NOT NULL REFERENCES deployment_conversations(key),
+    id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    intent TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    approved_by TEXT,
+    expires_at INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending','ready','finished','held')),
+    PRIMARY KEY (thread,id)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS deployment_human_agent_runs (
     run TEXT PRIMARY KEY NOT NULL,
     generation INTEGER NOT NULL,
@@ -370,3 +427,15 @@ CREATE TABLE IF NOT EXISTS deployment_human_agent_run_requests (
     outcome TEXT,
     PRIMARY KEY(run, request)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_run_conversation_messages (
+    run TEXT NOT NULL,
+    request TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY(run,request),
+    FOREIGN KEY(run,request) REFERENCES deployment_human_agent_run_requests(run,request)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_run_conversation_message
+    ON deployment_human_run_conversation_messages (conversation,message);

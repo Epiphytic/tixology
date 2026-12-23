@@ -57,6 +57,7 @@ A worker signs only the following operations under
 | Read/write or admin | `POST /nodes` | Create a task or specification with `path` and `title` |
 | Read/write or admin | `PATCH /nodes/{id}` | Change `title` using `expected_version` |
 | Admin | `PUT /priority/{id}` | Change task `priority` using `expected_version` |
+| Live conversation run | `POST /conversations/{thread}/actions/{action}` | Execute a [typed conversation action](agent-conversations.md#typed-project-actions) |
 
 The project assigns node IDs for worker creation. Worker-created tasks require
 human acceptance before they can enter the ready queue. If a signed project
