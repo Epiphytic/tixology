@@ -127,18 +127,16 @@ esac
             poll: Duration::from_millis(200),
             cleanup: Duration::from_millis(500),
         };
-        if recover {
-            if let Some(value) = replies.first() {
-                let record = serde_json::from_value(value.clone()).unwrap();
-                let operation = executor::scoped_operation(&broker.policy, &record);
-                write(
-                    &prepared
-                        .state
-                        .join(format!("tix-exec-{}.json", digest(&operation))),
-                    b"{}",
-                    0o600,
-                );
-            }
+        if recover && let Some(value) = replies.first() {
+            let record = serde_json::from_value(value.clone()).unwrap();
+            let operation = executor::scoped_operation(&broker.policy, &record);
+            write(
+                &prepared
+                    .state
+                    .join(format!("tix-exec-{}.json", digest(&operation))),
+                b"{}",
+                0o600,
+            );
         }
         Self {
             _scratch: scratch,
