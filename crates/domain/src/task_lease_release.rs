@@ -68,6 +68,13 @@ impl Operation<'_> {
         if self.effective_work_revision(id)? != Some(input.revision) {
             return Err(conflict());
         }
+        self.legacy_review_for_detachment(
+            &self.load_node(id)?,
+            &input.claim_id,
+            &input.generation,
+            input.revision,
+            None,
+        )?;
         self.consume_event()?;
         let deleted = self.query(
             "DELETE FROM task_leases WHERE task_id=?1 AND owner=?2 AND token=?3

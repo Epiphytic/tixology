@@ -118,7 +118,8 @@ and turn binding. With an explicit token file, also supply
 from standard input. Use the acknowledged work revision from the claim or
 its latest acknowledgment.
 
-Release leaves the ticket open and preserves its assignee and any pending
+Use the review handoff when a claim review controls the lease. Ordinary
+release leaves the ticket open and preserves its assignee and any pending
 revision. It stops the current lease and publishes the ordinary task watch
 update. An eligible worker can claim the ticket again under the existing
 assignment and queue rules.

@@ -134,15 +134,65 @@ pub(super) fn run(client: &Client<'_>, args: Args) -> Output<()> {
             )));
         }
     };
-    binding.verify(&receipt)?;
-    lifecycle::retire_lease(client.origin, client.project, &claim)
-        .map_err(committed_lease_error)?;
+    commit_local_release(
+        &binding,
+        &receipt,
+        || {
+            secrets_runtime::evict_active(client.origin, client.project, client.credentials);
+        },
+        || lifecycle::retire_lease(client.origin, client.project, &claim),
+    )?;
     print_json(&receipt)
+}
+
+fn commit_local_release(
+    binding: &Binding<'_>,
+    receipt: &Value,
+    evict: impl FnOnce(),
+    retire: impl FnOnce() -> Output<()>,
+) -> Output<()> {
+    binding.verify(receipt)?;
+    evict();
+    retire().map_err(committed_lease_error)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_evicts_worker_secrets_before_retirement_only_on_a_matching_receipt() {
+        let binding = Binding {
+            project: "project",
+            task: "ticket",
+            owner: "owner",
+            claim_id: "claim",
+            generation: "generation",
+            revision: 2,
+            operation_id: "operation",
+        };
+        let mut receipt = serde_json::to_value(&binding).unwrap();
+        receipt["status"] = json!("released");
+        receipt["released_at"] = json!(100);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let commit = |receipt: &Value| {
+            commit_local_release(
+                &binding,
+                receipt,
+                || calls.borrow_mut().push("evict"),
+                || {
+                    calls.borrow_mut().push("retire");
+                    Ok(())
+                },
+            )
+        };
+        let mut mismatch = receipt.clone();
+        mismatch["generation"] = json!("different");
+        assert!(commit(&mismatch).is_err());
+        assert!(calls.borrow().is_empty());
+        commit(&receipt).unwrap();
+        assert_eq!(*calls.borrow(), ["evict", "retire"]);
+    }
 
     #[test]
     fn lease_release_receipt_requires_the_exact_binding_and_excludes_the_token() {
