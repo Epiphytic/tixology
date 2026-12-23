@@ -1,5 +1,6 @@
 """Verify the reusable workspace attachment controls in Chrome."""
 import argparse
+import json
 import re
 import subprocess
 from contextlib import nullcontext
@@ -216,19 +217,29 @@ esac
                     assert request("GET", f"/projects/{home}/tasks/ready") == []
                     share = panel.get_by_label("Share with the model on my next message")
                     share.check()
+                    page.route("**/attachments/*/reconcile", lambda route: route.fulfill(status=404), times=1)
                     page.route("**/attachments/attach", lambda route: route.fulfill(status=409), times=1)
                     page.get_by_role("textbox", name="Message", exact=True).fill("Fixture prompt")
                     page.get_by_role("button", name="Send message").click()
                     expect(page.locator("#chat-error")).to_contain_text("access changed")
                     share.uncheck()
                     page.route("**/attachments/*/detach", lambda route: route.fulfill(status=404), times=1)
+                    attempts = []
+                    def retire_first(route):
+                        attempts.append(json.loads(route.request.post_data)["id"])
+                        if len(attempts) == 1:
+                            route.fulfill(status=409)
+                        else:
+                            route.continue_()
                     for model in (False, True):
                         if model:
+                            page.route("**/attachments/attach", retire_first, times=2)
                             panel.get_by_label("Share with the model on my next message").check()
                         page.get_by_role("textbox", name="Message", exact=True).fill("Fixture prompt")
                         page.get_by_role("button", name="Send message").click()
                         expect(page.get_by_role("log")).to_contain_text(
                             "Attachment included" if model else "Attachment omitted", timeout=25000)
+                    assert len(set(attempts)) == 2, "retired attachment ID was reused"
                     panel.get_by_role("button", name="Remove attachment").click()
                     expect(panel.get_by_label("Share with the model on my next message")).to_have_count(0)
                     assert request("GET", f"/projects/{home}/artifacts/{artifact}")["id"] == artifact

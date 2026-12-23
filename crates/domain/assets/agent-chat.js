@@ -574,9 +574,25 @@
           item = {id:crypto.randomUUID(),digest:reference.digest,granted:false};
           pendingModel.set(key, item);
         }
-        await signed(base + "/attachments/attach", {
-          id:item.id,source_project:reference.source_project,artifact:reference.artifact,message:pendingMessage.id,
+        const source = {source_project:reference.source_project,artifact:reference.artifact};
+        const attach = () => signed(base + "/attachments/attach", {
+          ...source,id:item.id,message:pendingMessage.id,
         });
+        try {
+          await attach();
+        } catch (failure) {
+          if (failure.status !== 409) throw failure;
+          let settlement;
+          try {
+            settlement = await signed(base + "/attachments/" + item.id + "/reconcile", source);
+          } catch {
+            throw failure;
+          }
+          if (settlement.detached !== 1) throw failure;
+          item.id = crypto.randomUUID();
+          item.granted = false;
+          await attach();
+        }
         await permission("grant", item.id, item.digest);
         item.granted = true;
       }
