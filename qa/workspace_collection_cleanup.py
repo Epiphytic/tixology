@@ -9,8 +9,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+import sys
 from tempfile import TemporaryDirectory
 from time import monotonic, time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/native/scripts"))
 
 from artifact_retention_audit import COLD, request
 from signing import authorize
