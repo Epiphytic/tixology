@@ -1019,14 +1019,15 @@ tx:history tx:includes tx:scopedAgentConversationsChange .
 tx:scopedAgentConversationsChange a tx:Change ;
     rdfs:label "Persist scoped conversations and execute approved project actions" ;
     tx:workItem "HAC-05" ;
-    tx:follows tx:boundedAgentSessionsChange ;
-    tx:affects tx:agentDirectoryAccess, tx:scopedAgentConversations, tx:boundedAgentSessions, tx:repositoryOntologies ;
-    rdfs:comment "Keep thread content in the deployment ledger and queue only thread and message IDs. Reauthorize prompt reads and replies against the dispatched request. Store action receipts in the project transaction so retries cannot repeat an approved mutation. Keep conversation approval separate from approval to apply an ontology proposal." ;
-    tx:verification "An earlier signed fixture run with TIX_CONVERSATIONS=1 wrote 31 follow-up messages and checked paging in 0.501 seconds on SQLite and 0.384 seconds on local workerd. The expanded fixture covers worker delivery, reply replay, approval and title edit receipts. The domain test checks branch isolation and expiry cleanup." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/ada92caf840817c9ba7ee76a034de05467f5eceb/crates/domain/src/iam_conversations.rs>,
-        <https://github.com/Epiphytic/tixology/blob/ada92caf840817c9ba7ee76a034de05467f5eceb/crates/domain/src/iam_human_runs.rs>,
-        <https://github.com/Epiphytic/tixology/blob/ada92caf840817c9ba7ee76a034de05467f5eceb/qa/iam_agent_sessions.py>,
-        <https://github.com/Epiphytic/tixology/blob/ada92caf840817c9ba7ee76a034de05467f5eceb/docs/agent-conversations.md> .
+    tx:follows tx:humanCodingRunsChange ;
+    tx:affects tx:agentDirectoryAccess, tx:scopedAgentConversations, tx:boundedAgentSessions, tx:humanCodingRuns, tx:repositoryOntologies ;
+    rdfs:comment "Keep thread content in the deployment ledger and queue only thread and message IDs. Reauthorize prompt reads and replies against the dispatched request. Keep only the reply reference in the local conversation receipt. Preserve account cleanup after project access loss while enforcing branch scope for devices. Store action receipts in the project transaction so retries cannot repeat an approved mutation. Keep conversation approval separate from approval to apply an ontology proposal." ;
+    tx:verification "An earlier signed fixture run with TIX_CONVERSATIONS=1 wrote 31 follow-up messages and checked paging in 0.501 seconds on SQLite and 0.384 seconds on local workerd. At d5de460d the signed qa/iam_agent_sessions.py fixture with TIX_CONVERSATIONS=1 and --conversation-cli passed on both hosts using a real macOS sandbox. It checked reply delivery and retry, temporary file removal, private reasoning field rejection, logout, revoked device approval, private home binding, ticket edits, ontology reference denials and separate proposal review. The domain test checks branch isolation and expiry cleanup." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/crates/domain/src/iam_conversations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/docs/agent-conversations.md> .
 
 tx:history tx:includes tx:boundedAgentSessionsChange .
 
