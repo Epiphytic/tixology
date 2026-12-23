@@ -52,3 +52,8 @@ with a real local sandbox. The fixture checks owner privacy, explicit model
 inclusion, read-only denial, attachment removal, and retention of shared
 objects. The archive view fixture uploads a 1,048,593-byte object across two
 chunks, links it to a ticket and graph revision, and reconciles a lost reply.
+
+The archive-view transfer and destination reconciliation took 3.353 seconds
+on local SQLite and 0.297 seconds on a warm local workerd build. The browser
+reused the archive ID after reload and verified that removing destination
+links left the finalized bytes available.

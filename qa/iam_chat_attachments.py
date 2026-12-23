@@ -75,7 +75,9 @@ def archive_destinations(page, origin, dropped, profile):
     page.reload()
     panel.get_by_label("Source project").fill("archive")
     panel.get_by_label("Source type").select_option("archive")
-    panel.get_by_label("Archive object ID").fill(artifact)
+    panel.get_by_role("button", name="Find archive objects").click()
+    panel.get_by_label("Discovered objects").select_option(artifact)
+    expect(panel.get_by_label("Archive object ID")).to_have_value(artifact)
     target = panel.get_by_label("Ticket", exact=True)
     target.check()
     panel.get_by_label("Ticket project").fill("destination")
@@ -196,7 +198,11 @@ esac
                 })
                 panel.get_by_role("button", name="Attach object").click()
                 if scope == "personal":
-                    expect(panel.get_by_role("status")).to_contain_text("Attached archive object", timeout=25000)
+                    try:
+                        expect(panel.get_by_role("status")).to_contain_text("Attached archive object", timeout=25000)
+                    except AssertionError:
+                        print(panel.get_by_role("list", name="Destination results").inner_text(), flush=True)
+                        raise
                     artifact = panel.get_by_role("status").inner_text().removesuffix(".").rsplit(" ", 1)[1]
                     source = panel.get_by_label("Source project")
                     home = source.input_value()
