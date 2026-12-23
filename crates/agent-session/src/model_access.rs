@@ -105,7 +105,7 @@ impl Ledger {
     ) -> Result<GrantId, Denial> {
         self.readiness(binding, approval, now_ms, expires_at_ms)?;
         let id = NEXT_GRANT_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .map(GrantId)
             .map_err(|_| Denial::Exhausted)?;
         self.grants.retain(|_, grant| grant.expires_at_ms > now_ms);
