@@ -351,6 +351,23 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         if parts.headers.get_all("cookie").iter().count() <= 1 {
             request.read_cookie(header("cookie"));
         }
+        if request.route.starts_with("/conversations/")
+            && request.route.ends_with("/attachment-model/read")
+        {
+            let result = tokio::task::spawn_blocking(move || {
+                server
+                    .store
+                    .attachment_model_read(&request, &server.operator)
+            })
+            .await;
+            return match result {
+                Ok(Ok(body)) => {
+                    ([("cache-control", "private, no-store")], Json(body)).into_response()
+                }
+                Ok(Err(failure)) => domain_error(failure),
+                Err(error) => internal_error(error),
+            };
+        }
         use tixology_domain::iam_conversation_attachments;
         if iam_conversation_attachments::route(&request.route) {
             let result = iam_conversation_attachments::coordinate(&request, |step| {

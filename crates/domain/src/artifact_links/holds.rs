@@ -38,7 +38,11 @@ pub(super) fn source(op: &Operation<'_>, action: &str) -> Result<Reply, Failure>
     source_with_access(op, action, true)
 }
 
-pub(super) fn source_with_access(op: &Operation<'_>, action: &str, linking: bool) -> Result<Reply, Failure> {
+pub(super) fn source_with_access(
+    op: &Operation<'_>,
+    action: &str,
+    linking: bool,
+) -> Result<Reply, Failure> {
     let hold: Identity = op.parse()?;
     hold.validate()?;
     let args = &[
