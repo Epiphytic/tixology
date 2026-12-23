@@ -899,7 +899,7 @@ fn staged_rdf_signing_session() {
     let exchange = |broker: &mut Broker<'_>, action: &Action| {
         let (client, server) = UnixStream::pair().unwrap();
         thread::scope(|scope| {
-            let task = scope.spawn(|| broker.handle(server).unwrap());
+            let task = scope.spawn(|| broker.handle(server, None).unwrap());
             let recovery = recovery::Deadline::new().attempt("signing_socket");
             let result = signer.exchange_connected(
                 action,
@@ -1234,4 +1234,202 @@ fn interactive_child_can_handle_ctrl_c_and_keep_the_broker() {
         Directory::reap_abandoned();
         panic!("{error}: {}", String::from_utf8_lossy(&output));
     }
+}
+
+#[test]
+fn identity_daemon_fixture() {
+    let Some(script) = env::var_os("DAEMON_SCRIPT") else {
+        return;
+    };
+    let target = Target::new(Some("https://example.com"), Some("project")).unwrap();
+    let profile = "fixture";
+    let credentials = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 1)));
+    let public_key = credentials.public_key().unwrap();
+    let id=fs::read_to_string("id").unwrap_or_else(|_| {
+        if env::var_os("NO_INVENTORY").is_none() {
+            let path=lifecycle::inventory_path().unwrap();
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let worker=json!({"origin":target.origin,"project":target.project,"operation":"fixture","public_key":public_key,"created":1,"processes":{}});
+            fs::write(&path,json!({"workers":{profile:worker},"leases":{}}).to_string()).unwrap();
+        }
+        let created=identity::apply(&target,identity::Operation::Create{credential:identity::Credential::Nostr{public_key}}).unwrap();
+        let id=created["id"].as_str().unwrap();
+        fs::write("id",id).unwrap();
+        id.into()
+    });
+    let launch = Launch {
+        profile,
+        supplied_profile: Some(profile),
+        explicit_selection: true,
+        identity_file: None,
+        site: None,
+        target,
+        attended_recovery: false,
+    };
+    let daemon = identity::Daemon {
+        id,
+        generation: 1,
+        count: Some(10),
+        interval_ms: if env::var_os("IDLE").is_some() {
+            5000
+        } else {
+            0
+        },
+        command: vec!["/bin/sh".into(), "-c".into(), script],
+    };
+    if let Err((code, error)) = daemon.run(launch, &credentials) {
+        eprintln!("{error}");
+        std::process::exit(code.into());
+    }
+}
+
+#[test]
+fn identity_daemon_repeats_and_fails_closed() {
+    let home = tempfile::tempdir().unwrap();
+    let spawn = |script: &str| {
+        Process::new(env::current_exe().unwrap())
+            .current_dir(home.path())
+            .env_clear()
+            .env("HOME", home.path())
+            .env("DAEMON_SCRIPT", script)
+            .args(["--exact", "session::tests::identity_daemon_fixture"])
+            .spawn()
+            .unwrap()
+    };
+    let start = Instant::now();
+    let mut child =
+        spawn(r#"exec "$TIXOLOGY_TURN_BINARY" --exact session::tests::identity_daemon_worker"#);
+    assert!(child.wait().unwrap().success());
+    eprintln!("10 daemon launches {:?}", start.elapsed());
+    let launches = fs::read_to_string(home.path().join("launches")).unwrap();
+    assert_eq!(
+        launches
+            .lines()
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        10
+    );
+    let other = tempfile::tempdir().unwrap();
+    let mut failure = Process::new(env::current_exe().unwrap())
+        .current_dir(other.path())
+        .env_clear()
+        .env("HOME", other.path())
+        .env("DAEMON_SCRIPT", "echo failed >> result; exit 17")
+        .args(["--exact", "session::tests::identity_daemon_fixture"])
+        .spawn()
+        .unwrap();
+    assert_eq!(failure.wait().unwrap().code(), Some(17));
+    assert_eq!(
+        fs::read_to_string(other.path().join("result")).unwrap(),
+        "failed\n"
+    );
+}
+
+#[test]
+fn identity_daemon_stops_active_worker() {
+    for (retire, idle) in [(true, false), (false, false), (true, true), (false, true)] {
+        let home = tempfile::tempdir().unwrap();
+        let mut child = Process::new(env::current_exe().unwrap())
+            .current_dir(home.path())
+            .env_clear()
+            .env("HOME", home.path())
+            .envs(idle.then_some(("IDLE", "1")))
+            .env(
+                "DAEMON_SCRIPT",
+                if idle {
+                    r#"echo "$TIXOLOGY_SESSION_SOCKET" > endpoint"#
+                } else {
+                    r#"echo "$TIXOLOGY_SESSION_SOCKET" > endpoint; exec /bin/sleep 5"#
+                },
+            )
+            .args(["--exact", "session::tests::identity_daemon_fixture"])
+            .spawn()
+            .unwrap();
+        let file = home.path().join("endpoint");
+        let start = Instant::now();
+        while !file.exists() && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if idle {
+            thread::sleep(Duration::from_millis(150));
+        }
+        let second = Process::new(env::current_exe().unwrap())
+            .current_dir(home.path())
+            .env_clear()
+            .env("HOME", home.path())
+            .env("DAEMON_SCRIPT", "/usr/bin/touch second; exit 4")
+            .args(["--exact", "session::tests::identity_daemon_fixture"])
+            .output()
+            .unwrap();
+        assert!(!second.status.success());
+        if retire {
+            let id = fs::read_to_string(home.path().join("id")).unwrap();
+            let output = Process::new(env::current_exe().unwrap())
+                .env_clear()
+                .env("HOME", home.path())
+                .env("RETIRE_AGENT", id)
+                .args(["--exact", "session::tests::identity_retire_fixture"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+        } else {
+            // SAFETY: child has not been reaped.
+            unsafe {
+                libc::kill(child.id() as _, libc::SIGTERM);
+            }
+        }
+        assert!(!child.wait().unwrap().success());
+        assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(!home.path().join("second").exists());
+        assert!(!Path::new(fs::read_to_string(file).unwrap().trim()).exists());
+    }
+}
+
+#[test]
+fn identity_retire_fixture() {
+    if let Ok(id) = env::var("RETIRE_AGENT") {
+        let target = Target::new(Some("https://example.com"), Some("project")).unwrap();
+        identity::apply(&target, identity::Operation::Retire { id, generation: 1 }).unwrap();
+    }
+}
+
+#[test]
+fn identity_daemon_worker() {
+    if !Path::new("id").exists() {
+        return;
+    }
+    assert!(env::var_os("DAEMON_SCRIPT").is_none());
+    assert!(env::var_os("TIXOLOGY_SECRET_KEY").is_none());
+    let signer = Signer::connect(Some("fixture")).unwrap();
+    let target = Target::new(Some("https://example.com"), Some("project")).unwrap();
+    signer.sign(&target.url, "GET", &[]).unwrap();
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("launches")
+        .unwrap();
+    writeln!(
+        file,
+        "{}",
+        hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+            signer.capability.as_bytes()
+        ))
+    )
+    .unwrap();
+}
+
+#[test]
+fn identity_daemon_requires_inventory() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Process::new(env::current_exe().unwrap())
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("NO_INVENTORY", "1")
+        .env("DAEMON_SCRIPT", "/usr/bin/touch ran")
+        .args(["--exact", "session::tests::identity_daemon_fixture"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!home.path().join("ran").exists());
 }

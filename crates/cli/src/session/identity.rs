@@ -1,0 +1,294 @@
+//! Local attribution only. No entry in this registry grants access.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::os::unix::fs::OpenOptionsExt;
+
+type Outcome<T> = std::result::Result<T, CliError>;
+
+#[derive(Subcommand)]
+pub(crate) enum Operation {
+    /// Register a new agent and its first public credential
+    Create {
+        #[command(subcommand)]
+        credential: Credential,
+    },
+    /// Add a public credential to an existing agent
+    Bind {
+        id: String,
+        generation: u64,
+        #[command(subcommand)]
+        credential: Credential,
+    },
+    /// Stop local use of the agent and retain its binding history
+    Retire { id: String, generation: u64 },
+    /// Show all local agents for this origin and project
+    List,
+}
+
+#[derive(Subcommand, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(tag = "provider", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Credential {
+    /// Canonical lowercase hex Nostr public key
+    Nostr { public_key: String },
+    /// Exact issuer and subject from the identity provider
+    Oidc { issuer: String, subject: String },
+}
+
+impl Credential {
+    fn validate(&self) -> Outcome<()> {
+        match self {
+            Self::Nostr { public_key } => {
+                nostr_public_key(public_key).map_err(input_error)?;
+                if public_key != &public_key.to_ascii_lowercase() {
+                    return Err(input_error("use lowercase Nostr hex"));
+                }
+            }
+            Self::Oidc { issuer, subject } if issuer.is_empty() || subject.is_empty() => {
+                return Err(input_error("OIDC issuer and subject must be nonempty"));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Agent {
+    id: String,
+    generation: u64,
+    bindings: Vec<Binding>,
+    retired_at: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    generation: u64,
+    activated_at: i64,
+    credential: Credential,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Registry {
+    version: u32,
+    scope: String,
+    agents: Vec<Agent>,
+}
+
+impl Registry {
+    fn validate(&self, target: &Target) -> Outcome<()> {
+        use std::collections::HashSet;
+        if self.version != 1 || self.scope != target.url.as_str() {
+            return Err(input_error("wrong agent registry scope"));
+        }
+        let mut ids = HashSet::new();
+        let mut credentials = HashSet::new();
+        for agent in &self.agents {
+            if agent.id.len() != 64
+                || !agent.id.bytes().all(|b| b.is_ascii_hexdigit())
+                || !ids.insert(&agent.id)
+                || agent.bindings.is_empty()
+                || agent.generation
+                    != agent.bindings.len() as u64 + u64::from(agent.retired_at.is_some())
+            {
+                return Err(input_error("invalid agent record"));
+            }
+            for (index, binding) in agent.bindings.iter().enumerate() {
+                binding.credential.validate()?;
+                if binding.generation != index as u64 + 1
+                    || !credentials.insert(&binding.credential)
+                {
+                    return Err(input_error(
+                        "credential already bound or invalid binding generation",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn current(&mut self, id: &str, generation: u64) -> Outcome<&mut Agent> {
+        self.agents
+            .iter_mut()
+            .find(|a| a.id == id && a.generation == generation && a.retired_at.is_none())
+            .ok_or_else(|| input_error("unknown, retired or stale agent identity"))
+    }
+
+    fn update(&mut self, op: Operation) -> Outcome<Value> {
+        let record = match op {
+            Operation::List => return serde_json::to_value(&self.agents).map_err(failure),
+            Operation::Create { credential } => {
+                self.agents.push(Agent {
+                    id: random()?,
+                    generation: 1,
+                    bindings: vec![Binding {
+                        generation: 1,
+                        activated_at: now(),
+                        credential,
+                    }],
+                    retired_at: None,
+                });
+                self.agents.last().unwrap()
+            }
+            Operation::Bind {
+                id,
+                generation,
+                credential,
+            } => {
+                let agent = self.current(&id, generation)?;
+                agent.generation += 1;
+                agent.bindings.push(Binding {
+                    generation: agent.generation,
+                    activated_at: now(),
+                    credential,
+                });
+                agent
+            }
+            Operation::Retire { id, generation } => {
+                let agent = self.current(&id, generation)?;
+                agent.generation += 1;
+                agent.retired_at = Some(now());
+                agent
+            }
+        };
+        serde_json::to_value(record).map_err(failure)
+    }
+}
+
+fn path(target: &Target) -> Outcome<PathBuf> {
+    let digest = hex::encode(Sha256::digest(target.url.as_str().as_bytes()));
+    Ok(lifecycle::inventory_path()
+        .ok_or_else(|| input_error("agent registry requires a state directory"))?
+        .with_file_name(format!("agents-{digest}.json")))
+}
+
+fn lock(path: &Path) -> Outcome<fs::File> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path.with_extension("lock"))
+        .map_err(failure)?;
+    crate::recovery_budget::lock_file(
+        &file,
+        Duration::from_millis(500),
+        "inventory",
+        "agent registry is busy",
+    )?;
+    Ok(file)
+}
+
+fn read(path: &Path, target: &Target) -> Outcome<Registry> {
+    let bytes = fs::read(path).map_err(failure)?;
+    let registry: Registry = serde_json::from_slice(&bytes).map_err(failure)?;
+    registry.validate(target)?;
+    Ok(registry)
+}
+
+pub(crate) fn apply(target: &Target, op: Operation) -> Outcome<Value> {
+    let path = path(target)?;
+    let dir = path.parent().unwrap();
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(dir)
+        .map_err(failure)?;
+    let _lock = lock(&path)?;
+    let mut registry = if path.try_exists().map_err(failure)? {
+        read(&path, target)?
+    } else {
+        Registry {
+            version: 1,
+            scope: target.url.to_string(),
+            agents: vec![],
+        }
+    };
+    let modifying = !matches!(op, Operation::List);
+    let output = registry.update(op)?;
+    if modifying {
+        registry.validate(target)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(failure)?;
+        serde_json::to_writer(&mut tmp, &registry).map_err(failure)?;
+        tmp.as_file().sync_all().map_err(failure)?;
+        tmp.persist(&path).map_err(failure)?;
+        fs::File::open(dir)
+            .and_then(|f| f.sync_all())
+            .map_err(failure)?;
+    }
+    Ok(output)
+}
+
+#[derive(clap::Args)]
+pub(crate) struct Daemon {
+    pub(super) id: String,
+    pub(super) generation: u64,
+    /// Number of launches. Omit to continue until shutdown or failure.
+    #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+    pub(super) count: Option<u32>,
+    #[arg(long, default_value_t = 1000, value_parser=clap::value_parser!(u64).range(0..=86400000))]
+    pub(super) interval_ms: u64,
+    #[arg(last = true, required = true)]
+    pub(super) command: Vec<OsString>,
+}
+
+impl Daemon {
+    // Hold the registry lock through spawn or a signing decision so retirement
+    // cannot race the final check. Do not hold it while waiting for a worker.
+    pub(super) fn check(&self, target: &Target, key: &str) -> Outcome<fs::File> {
+        if SignalHandler::interrupted() {
+            return Err(input_error("daemon interrupted"));
+        }
+        let path = path(target)?;
+        let guard = lock(&path)?;
+        let mut registry = read(&path, target)?;
+        let agent = registry.current(&self.id, self.generation)?;
+        if !agent
+            .bindings
+            .iter()
+            .any(|b| matches!(&b.credential,Credential::Nostr{public_key} if public_key==key))
+        {
+            return Err(input_error("agent does not match the selected Nostr key"));
+        }
+        Ok(guard)
+    }
+
+    pub(crate) fn run(&self, launch: Launch<'_>, credentials: &Credentials) -> Outcome<()> {
+        let _signals = SignalHandler::install()?;
+        let key = credentials.public_key().map_err(input_error)?;
+        if !Path::new(&self.command[0]).is_absolute() {
+            return Err(input_error("daemon requires an absolute executable path"));
+        }
+        self.check(&launch.target, &key)?;
+        let exclusive = path(&launch.target)?.with_file_name(format!("daemon-{}.json", self.id));
+        let _exclusive = lock(&exclusive)?;
+        let mut remaining = self.count;
+        loop {
+            self.check(&launch.target, &key)?;
+            run_broker(
+                &self.command,
+                launch.clone(),
+                credentials,
+                false,
+                Some(self),
+            )?;
+            if let Some(n) = &mut remaining {
+                *n -= 1;
+                if *n == 0 {
+                    return Ok(());
+                }
+            }
+
+            let start = Instant::now();
+            let interval = Duration::from_millis(self.interval_ms);
+            while let Some(left) = interval.checked_sub(start.elapsed()) {
+                self.check(&launch.target, &key)?;
+                thread::sleep(left.min(Duration::from_millis(100)));
+            }
+        }
+    }
+}

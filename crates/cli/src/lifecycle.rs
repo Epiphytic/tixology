@@ -261,7 +261,7 @@ pub(crate) fn inventory_namespace() -> String {
     hex::encode(Sha256::digest(provider.as_encoded_bytes()))
 }
 
-fn inventory_path() -> Option<PathBuf> {
+pub(crate) fn inventory_path() -> Option<PathBuf> {
     let base = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())

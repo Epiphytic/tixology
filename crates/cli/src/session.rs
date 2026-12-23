@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) mod doctor;
+pub(crate) mod identity;
 pub(crate) mod recovery;
 use serde::Deserialize;
 use std::{
@@ -30,6 +31,11 @@ const FRAME_LIMIT: usize = MAX_BODY * 5 + 16 * 1024;
 
 #[derive(Subcommand)]
 pub(crate) enum Control {
+    /// Manage local agent attribution for an explicit origin and project
+    #[command(subcommand)]
+    Identity(identity::Operation),
+    /// Run a fixed trusted command repeatedly with one registered Nostr signer
+    Daemon(identity::Daemon),
     /// Verify the inherited signing session and any bound lease
     Check,
     /// Run a command with a local, profile-scoped signing session
@@ -522,7 +528,11 @@ impl<'a> Broker<'a> {
         })
     }
 
-    fn handle(&mut self, stream: UnixStream) -> std::result::Result<(), CliError> {
+    fn handle(
+        &mut self,
+        stream: UnixStream,
+        daemon: Option<&identity::Daemon>,
+    ) -> std::result::Result<(), CliError> {
         configure(&stream)?;
         let deadline = Instant::now() + Duration::from_secs(1);
         let mut request: Inbound = read_frame(&stream, deadline)?;
@@ -550,6 +560,9 @@ impl<'a> Broker<'a> {
         } else if wrong_profile {
             Err("profile does not match the active signing session".to_owned())
         } else {
+            let _guard = daemon
+                .map(|d| d.check(&self.target, &self.public_key))
+                .transpose()?;
             self.perform(&request.action)
                 .map_err(|(_, error)| error.to_string())
         };
@@ -820,6 +833,7 @@ pub(crate) fn require_complete() -> std::result::Result<(), CliError> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Target {
     origin: String,
     project: String,
@@ -972,6 +986,7 @@ pub(crate) fn check(
     Ok(())
 }
 
+#[derive(Clone)]
 pub(crate) struct Launch<'a> {
     pub(crate) profile: &'a str,
     pub(crate) supplied_profile: Option<&'a str>,
@@ -1020,7 +1035,7 @@ pub(crate) fn run(
     launch: Launch<'_>,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
-    run_broker(command, launch, credentials, false)
+    run_broker(command, launch, credentials, false, None)
 }
 
 pub(crate) fn run_interactive(
@@ -1028,7 +1043,7 @@ pub(crate) fn run_interactive(
     launch: Launch<'_>,
     credentials: &Credentials,
 ) -> std::result::Result<(), CliError> {
-    run_broker(command, launch, credentials, true)
+    run_broker(command, launch, credentials, true, None)
 }
 
 fn run_broker(
@@ -1036,6 +1051,7 @@ fn run_broker(
     launch: Launch<'_>,
     credentials: &Credentials,
     child_handles_terminal_interrupt: bool,
+    daemon: Option<&identity::Daemon>,
 ) -> std::result::Result<(), CliError> {
     if !matches!(credentials, Credentials::Nostr(_)) {
         return Err(input_error(
@@ -1044,6 +1060,21 @@ fn run_broker(
     }
     let mut process = Process::new(&command[0]);
     process.args(&command[1..]);
+    if daemon.is_some() {
+        process.env_clear();
+        for name in [
+            "HOME",
+            "XDG_STATE_HOME",
+            "XDG_CONFIG_HOME",
+            "TMPDIR",
+            "LANG",
+            "USER",
+        ] {
+            if let Some(value) = env::var_os(name) {
+                process.env(name, value);
+            }
+        }
+    }
     launch.configure(&mut process);
     let Launch {
         profile,
@@ -1073,9 +1104,22 @@ fn run_broker(
         .env(INVENTORY, lifecycle::inventory_namespace())
         .env("PATH", search_path)
         .env("TIXOLOGY_TURN_BINARY", tix);
-    lifecycle::attach(Some(profile), std::process::id())?;
-    let _signals = SignalHandler::install()?;
-    let mut child = process.spawn().map_err(failure)?;
+    if daemon.is_some() {
+        let managed = broker.managed_leases.as_ref().ok_or_else(|| {
+            input_error("daemon requires a managed worker for this key, origin and project")
+        })?;
+        let pid = std::process::id();
+        managed.attach_supervisor(pid, &lifecycle::worker_process_identity(pid)?)?;
+    } else {
+        lifecycle::attach(Some(profile), std::process::id())?;
+    }
+    let _signals = daemon.is_none().then(SignalHandler::install).transpose()?;
+    let mut child = {
+        let _guard = daemon
+            .map(|d| d.check(&broker.target, &broker.public_key))
+            .transpose()?;
+        process.spawn().map_err(failure)?
+    };
     let outcome = loop {
         let signal = STOP_SIGNAL.swap(0, Ordering::Relaxed);
         // The terminal signals the entire foreground process group. An
@@ -1103,9 +1147,14 @@ fn run_broker(
             Ok(None) => (),
             Err(error) => break Err(failure(error)),
         }
+        if let Some(d) = daemon
+            && let Err(error) = d.check(&broker.target, &broker.public_key)
+        {
+            break Err(error);
+        }
         match listener.accept() {
             Ok((stream, _)) => {
-                let _ = broker.handle(stream);
+                let _ = broker.handle(stream, daemon);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 let mut descriptor = libc::pollfd {
@@ -1120,6 +1169,8 @@ fn run_broker(
             Err(error) => break Err(failure(error)),
         }
     };
+    drop(listener);
+    drop(directory);
     if outcome.is_err() {
         let _ = child.kill();
         let _ = child.wait();
