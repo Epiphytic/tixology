@@ -6,6 +6,7 @@ from functools import partial
 import json
 from pathlib import Path
 import selectors
+import signal
 import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep, time
@@ -39,6 +40,7 @@ def pair_fixture(send, _session, origin, _signer, _open, cli, profile, simulated
         return key
 
     synthetic_claim(35, -1, 410)
+    synthetic_claim(36, 90, 403)
 
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
@@ -113,9 +115,19 @@ printf '%s\\n' '{"text":"paired response"}'
                 if not simulated:
                     call("intent", {**intent,"placement":selected},status=403)
                 intent["placement"] = selected if simulated else "local"
+                if simulated:
+                    until(lambda: call("status")["simulator_ready"]["cold"])
                 accepted = call("intent", intent)
                 assert accepted["state"] == "pending" and accepted["placement"] == intent["placement"]
                 assert call("intent", intent)["state"] == "pending"
+                if simulated:
+                    process.send_signal(signal.SIGSTOP)
+                    try:
+                        until(lambda: not call("status")["simulator_ready"]["cold"])
+                        assert call("intent", intent) == accepted
+                        call("intent", {**intent,"placement":{"simulated":{"mode":"warm"}}}, status=409)
+                    finally:
+                        process.send_signal(signal.SIGCONT)
                 def expected(state):
                     candidate = call("status")
                     return candidate if candidate["state"] == state else None

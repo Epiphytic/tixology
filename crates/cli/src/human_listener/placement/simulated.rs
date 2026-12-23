@@ -221,6 +221,16 @@ impl Paths {
     }
 }
 
+struct TurnLock(File);
+
+impl Drop for TurnLock {
+    fn drop(&mut self) {
+        // SAFETY: the guard owns a valid descriptor for this lock.
+        // A concurrent fork can briefly retain the same open file description.
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+
 struct Backend {
     paths: Paths,
     profile: Profile,
@@ -228,7 +238,7 @@ struct Backend {
     ledger: Ledger,
     budget: BudgetLedger,
     cloud: Cloud<Simulator>,
-    _lock: File,
+    _lock: TurnLock,
 }
 
 impl Backend {
@@ -245,6 +255,7 @@ impl Backend {
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(why("simulated placement busy"));
         }
+        let lock = TurnLock(lock);
         let profile: Profile = load(&paths.dir.join("profile.json"))?;
         let keys: Keys = load(&paths.dir.join("keys.json"))?;
         let operator = tixology_identity::public_key(&keys.operator)?;
@@ -849,6 +860,27 @@ mod tests {
             backend.availability("http://127.0.0.1:12346", deadline - 1)?,
             (false, None)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn backend_releases_lock_even_if_the_descriptor_is_inherited() -> crate::Result<()> {
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let root = dir.path().canonicalize()?;
+        Profile::init(
+            &root,
+            Path::new("/bin/sh"),
+            "http://127.0.0.1:12345",
+            "demo",
+        )?;
+        let backend = Backend::open(&root)?;
+        let inherited = backend._lock.0.try_clone()?;
+        assert!(Backend::open(&root).is_err());
+        drop(backend);
+        assert!(Backend::open(&root).is_ok());
+        drop(inherited);
         Ok(())
     }
 

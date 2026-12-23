@@ -307,7 +307,6 @@ pub(crate) fn control(
                     return Err(Failure::forbidden());
                 }
             }
-            require_placement(&simulator_ready(db, pairing, req.now)?, &placement)?;
             let intent = json!({"agent":text(&input,"agent")?,"mode":text(&input,"mode")?,
                 "projects":input["projects"],"placement":placement});
             if !intent["projects"].is_object()
@@ -324,6 +323,7 @@ pub(crate) fn control(
                 }
                 return Err(Failure::new(409, "listener intent already bound"));
             }
+            require_placement(&simulator_ready(db, pairing, req.now)?, &placement)?;
             operation.consume_event()?;
             query(
                 db,
