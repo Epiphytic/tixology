@@ -1375,6 +1375,12 @@ tx:browserRecording a tx:Capability ;
 tx:workspaceArtifacts tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs> .
 
 tx:workspaceRetentionPreview a tx:Capability ;
+    rdfs:comment "For signed preview reads, privately check up to 128 source family members across up to 16 known destination projects. Return aggregate blockers and round remote deadline contributions up to a UTC day boundary. Omit destination names and link records. Flag unavailable, ambiguous or incomplete observations with unavailable_inventory. Return HTTP 409 if the source scan changes. Keep pending preparations, non-task links and active graph revisions protected. Start the ticket window at observed closure or migration for existing closed tickets. Clear it on reopening and preserve it across archive rewrites." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_reference_attestation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0158_artifact_reference_attestations.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_reference_attestation.rs> ;
     rdfs:label "Preview artifact retention without authorizing collection" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso tx:buildEvidence, tx:workspaceArtifactUploads, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md> ;

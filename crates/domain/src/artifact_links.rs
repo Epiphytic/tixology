@@ -115,6 +115,13 @@ pub fn private_route(path: &str) -> bool {
     path == PREFIX || path.starts_with("/_artifact-links/") || path.starts_with("/_artifact-links?")
 }
 
+pub fn retention_read(method: &str, route: &str) -> bool {
+    method == "GET"
+        && route
+            .strip_prefix("/artifact-retention/")
+            .is_some_and(crate::workspace_artifacts::id_valid)
+}
+
 pub fn route(path: &str) -> bool {
     let path = path.split('?').next().unwrap_or_default();
     let parts: Vec<_> = path.split('/').collect();
@@ -176,6 +183,9 @@ where
     F: FnMut(Step) -> Fut,
     Fut: Future<Output = Result<Reply, Failure>>,
 {
+    if retention_read(&request.method, &request.route) {
+        return retention_preview(destination, &request.route, &mut dispatch).await;
+    }
     let (path, query) = request
         .route
         .split_once('?')
@@ -971,11 +981,108 @@ fn linked_write(op: &Operation<'_>, node: Option<&str>, id: &str) -> Result<Repl
     Ok(reply)
 }
 
+async fn retention_preview<F, Fut>(
+    source: &str,
+    route: &str,
+    dispatch: &mut F,
+) -> Result<Reply, Failure>
+where
+    F: FnMut(Step) -> Fut,
+    Fut: Future<Output = Result<Reply, Failure>>,
+{
+    use crate::artifact_reference_attestation::{Attestation, Family};
+    let id = route.rsplit('/').next().ok_or_else(hidden)?;
+    let scan = || {
+        Step::new(
+            source,
+            "GET",
+            format!("/_artifact-links/retention-source/{id}"),
+        )
+    };
+    let baseline = dispatch(scan()).await?.body;
+    let mut report = baseline["report"].clone();
+    let projects = baseline["projects"]
+        .as_array()
+        .ok_or_else(Failure::internal)?;
+    let artifacts: Vec<String> =
+        serde_json::from_value(baseline["family"].clone()).map_err(|_| Failure::internal())?;
+    let mut unavailable = baseline["limited"] == true;
+    let mut unfinished = false;
+    let mut active_graph = false;
+    let mut pending_reference = false;
+    let mut non_task_reference = false;
+    let policy_days = report["policy"]["finished_days"].as_i64();
+    let mut deadline = report["projected_deadline"].as_i64();
+    if let (Some(days), Some(current)) = (policy_days, deadline.as_mut()) {
+        let family = Family {
+            source_project: source.into(),
+            artifacts,
+        };
+        for project in projects {
+            let Some(project) = project.as_str() else {
+                unavailable = true;
+                continue;
+            };
+            let Ok(step) = family.destination_step(project) else {
+                unavailable = true;
+                continue;
+            };
+            let result = dispatch(step).await.and_then(|reply| {
+                serde_json::from_value::<Attestation>(reply.body).map_err(|_| Failure::internal())
+            });
+            match result {
+                Ok(attested) => {
+                    unfinished |= attested.unfinished_ticket;
+                    active_graph |= attested.active_graph;
+                    pending_reference |= attested.pending_reference;
+                    non_task_reference |= attested.non_task_reference;
+                    if let Some(finished) = attested.latest_finished_at {
+                        *current = (*current).max(
+                            crate::artifact_reference_attestation::public_remote_deadline(
+                                finished, days,
+                            ),
+                        );
+                    }
+                }
+                Err(_) => unavailable = true,
+            }
+        }
+        if dispatch(scan()).await?.body != baseline {
+            return Err(Failure::new(409, "artifact reference inventory changed"));
+        }
+        report["projected_deadline"] = json!(deadline);
+    }
+    let blockers = report["blockers"]
+        .as_array_mut()
+        .ok_or_else(Failure::internal)?;
+    for (applies, label) in [
+        (unfinished, "unfinished_ticket"),
+        (active_graph, "source_hold"),
+        (pending_reference, "pending_reference"),
+        (non_task_reference, "non_task_reference"),
+        (unavailable, "unavailable_inventory"),
+    ] {
+        if applies && !blockers.iter().any(|blocker| *blocker == label) {
+            blockers.push(json!(label));
+        }
+    }
+    Ok(Reply {
+        status: 200,
+        body: report,
+    })
+}
+
 pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure> {
     if op.req.now > op.req.valid_until {
         return Err(Failure::new(401, "authentication event expired"));
     }
     match (op.req.method.as_str(), parts) {
+        ("GET", ["_artifact-links", "retention-source", id]) => {
+            crate::workspace_retention::destination_scan(op, id)
+        }
+        ("POST", ["_artifact-links", "attest-destination"]) => {
+            crate::artifact_reference_attestation::attest(op, &op.parse()?)
+        }
         (
             "GET",
             [
@@ -1292,5 +1399,57 @@ mod coordination_tests {
             assert_eq!(acked, turn == 1);
         }
         assert_eq!(attempts, 2);
+    }
+}
+
+#[cfg(test)]
+mod retention_transport_tests {
+    use super::*;
+
+    fn preview_with(limited: bool, change_on_recheck: bool) -> Result<Reply, Failure> {
+        let requested = "/artifact-retention/11111111111111111111111111111111";
+        let mut scans = 0;
+        let mut dispatch = |step: Step| {
+            std::future::ready(if step.project == "missing" {
+                Err(Failure::new(503, "reference inventory unavailable"))
+            } else {
+                scans += 1;
+                Ok(Reply {
+                    status: 200,
+                    body: json!({
+                        "report":{"policy":{"finished_days":7},"blockers":["unverified_inventory"],
+                            "projected_deadline":if change_on_recheck && scans==2 {2} else {1}},
+                        "family":["11111111111111111111111111111111"],
+                        "projects":if limited {vec![]} else {vec!["missing"]},
+                        "limited":limited,
+                    }),
+                })
+            })
+        };
+        let mut future = std::pin::pin!(retention_preview("archive", requested, &mut dispatch));
+        match future
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+        {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => panic!("immediate fixture must finish synchronously"),
+        }
+    }
+
+    #[test]
+    fn limited_or_unavailable_remote_inventory_reports_only_a_coarse_blocker() {
+        for limited in [false, true] {
+            let reply = preview_with(limited, false).unwrap();
+            assert_eq!(
+                reply.body["blockers"],
+                json!(["unverified_inventory", "unavailable_inventory"])
+            );
+            assert!(!reply.body.to_string().contains("missing"));
+        }
+    }
+
+    #[test]
+    fn changed_source_snapshot_rejects_remote_results() {
+        assert_eq!(preview_with(false, true).unwrap_err().status, 409);
     }
 }

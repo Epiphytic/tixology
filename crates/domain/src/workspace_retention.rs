@@ -143,6 +143,49 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Fail
     Ok(Reply { status: 200, body })
 }
 
+pub(super) fn destination_scan(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
+    let report = dispatch(op, &["artifact-retention", id])?.body;
+    let mut family = Vec::new();
+    let mut projects = Vec::new();
+    let mut limited = false;
+    if report["policy"].is_object() {
+        let rows = op.query(
+            "SELECT ?1 AS id UNION SELECT id FROM workspace_artifacts WHERE transcript_source=?1
+             UNION SELECT id FROM workspace_artifacts WHERE
+               (CASE WHEN json_valid(media_options) THEN json_extract(media_options,'$.source_id') END)=?1
+             ORDER BY id LIMIT 129", &[json!(id)])?;
+        limited = rows.len() > 128;
+        for row in rows.into_iter().take(128) {
+            family.push(row["id"].clone());
+        }
+        if !limited {
+            let rows = op.query(
+                "SELECT DISTINCT destination FROM artifact_source_holds
+                 WHERE destination<>?1 AND artifact IN (SELECT value FROM json_each(?2))
+                   AND state!='released' ORDER BY destination LIMIT 17",
+                &[json!(op.project), json!(json!(family).to_string())],
+            )?;
+            // Legacy chat reservations share this string with a valid project
+            // name. A project result cannot prove anything about chat.
+            limited = rows.len() > 16
+                || !op
+                    .query(
+                        "SELECT 1 FROM artifact_source_holds WHERE destination='conversations'
+                 AND artifact IN (SELECT value FROM json_each(?1)) AND state!='released' LIMIT 1",
+                        &[json!(json!(family).to_string())],
+                    )?
+                    .is_empty();
+            for row in rows.into_iter().take(16) {
+                projects.push(row["destination"].clone());
+            }
+        }
+    }
+    Ok(Reply {
+        status: 200,
+        body: json!({"report":report,"family":family,"projects":projects,"limited":limited}),
+    })
+}
+
 fn calendar_deadline(seconds: i64, months: u32) -> Result<i64, Failure> {
     DateTime::<Utc>::from_timestamp(seconds, 0)
         .and_then(|date| date.checked_add_months(Months::new(months)))
@@ -187,24 +230,25 @@ fn preview(
              JOIN ticket_ci_requests r ON r.request_id=c.request_id
              WHERE e.id IN family AND e.kind!='ci_log'
          ), terminal(finished_at) AS (
-             SELECT CASE WHEN n.task_open=0 THEN
-                        coalesce(s.completed_at, r.recorded_at/1000000 + (r.recorded_at%1000000 != 0))
-                    END
-             FROM tickets t LEFT JOIN nodes n ON n.id=t.node
-             LEFT JOIN task_state s ON s.task_id=t.node
-             LEFT JOIN task_resolution_current r ON r.task_id=t.node
+             SELECT t.finished_at FROM tickets r
+             LEFT JOIN artifact_reference_ticket_completion t ON t.id=r.node
          )
-         SELECT max(finished_at) AS last_finished_at,
-                coalesce(max(finished_at IS NULL),0) AS unfinished,
+         SELECT max(CASE WHEN finished_at>0 AND finished_at<=?3 THEN finished_at END) AS last_finished_at,
+                coalesce(max(finished_at IS NULL OR finished_at<=0 OR finished_at>?3),0) AS unfinished,
                 (EXISTS(SELECT 1 FROM artifact_source_holds WHERE artifact IN family AND state!='released')
                  OR EXISTS(SELECT 1 FROM graph_artifact_links WHERE source_project=?1 AND artifact IN family AND detached=0))
                     AS source_hold,
                 (EXISTS(SELECT 1 FROM artifact_retention_legacy_inventory WHERE artifact IN family)
                  OR EXISTS(SELECT 1 FROM artifact_legacy_holds WHERE artifact IN family)) AS legacy_inventory,
+                EXISTS(SELECT 1 FROM artifact_reference_pending_preparations p
+                    WHERE p.source_project=?1 AND p.artifact IN family) AS pending_reference,
+                EXISTS(SELECT 1 FROM artifact_links l JOIN nodes n ON n.id=l.node
+                    WHERE l.source_project=?1 AND l.artifact IN family AND l.detached=0
+                      AND substr(n.path,1,6)!='/task/') AS non_task_reference,
                 (SELECT last_used_at FROM artifact_retention_usage WHERE artifact=?2) AS last_use_at,
                 (SELECT max({}) FROM build_evidence e WHERE e.id IN family AND e.kind!='ci_log') AS evidence_deadline
          FROM terminal", crate::build_evidence::upload_deadline_sql()),
-        &[json!(op.project),json!(id)],
+        &[json!(op.project),json!(id),json!(op.req.now)],
     )?.pop().ok_or_else(Failure::internal)?;
     let last_use = facts["last_use_at"]
         .as_i64()
@@ -236,6 +280,8 @@ fn preview(
         (facts["legacy_inventory"] == 1, "legacy_inventory"),
         (facts["source_hold"] == 1, "source_hold"),
         (facts["unfinished"] == 1, "unfinished_ticket"),
+        (facts["pending_reference"] == 1, "pending_reference"),
+        (facts["non_task_reference"] == 1, "non_task_reference"),
         (overrides.pinned, "pinned"),
     ] {
         if active {

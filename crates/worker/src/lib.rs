@@ -504,7 +504,11 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
     if !deployment && artifact_links::private_route(&payload.route) {
         return error_response("route not found", 404);
     }
-    if !deployment && artifact_links::route(&payload.route) {
+    if !deployment
+        && (artifact_links::route(&payload.route)
+            || (mechanism == CredentialMechanism::Nostr
+                && artifact_links::retention_read(&payload.method, &payload.route)))
+    {
         if mechanism != CredentialMechanism::Nostr {
             return error_response("permission denied", 403);
         }

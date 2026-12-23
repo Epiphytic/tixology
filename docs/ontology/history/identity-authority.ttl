@@ -1211,7 +1211,9 @@ tx:chatAttachmentDelegationChange a tx:PullRequest ;
 tx:history tx:includes tx:conversationSourceProtectionChange .
 
 tx:conversationSourceProtectionChange a tx:PullRequest ;
-    tx:number 725 ; tx:state "open" ;
+    tx:number 725 ; tx:state "merged" ;
+    tx:mergeCommit commit:0c0c1f8a5ed6d98b6a0b66d05ef2eb058327efc3 ;
+    tx:mergedAt "2026-12-23T10:36:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/725> ;
     rdfs:label "feat(retention): check private conversation references before archive cleanup" ;
     tx:workItem "HAC-16" ;
