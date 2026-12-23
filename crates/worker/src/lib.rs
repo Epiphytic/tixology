@@ -21,6 +21,7 @@ use worker::*;
 mod archive;
 mod ci_read;
 mod ci_upload;
+mod workspace_artifacts;
 use tixology_domain::{
     deployment_projection_pending,
     ticket_archive_compaction::{self, CompactionAttempt, CompactionBatch, UploadFailure},
@@ -771,6 +772,17 @@ impl DurableObject for Project {
         if input.method == "GET" && input.route == "/secrets/relay" {
             self.publish(&projection_events).await;
             return self.subscribe_relay(input, &sql, &snapshot);
+        }
+        if tixology_domain::workspace_artifacts::matches(&input.method, &input.route) {
+            return workspace_artifacts::dispatch(
+                self,
+                &input,
+                &sql,
+                &snapshot,
+                projection_events,
+                order,
+            )
+            .await;
         }
         use tixology_domain::ticket_ci_receipt::{self, Preparation as CiReceiptPreparation};
         if tixology_domain::ticket_ci_read::is_route(&input.method, &input.route) {

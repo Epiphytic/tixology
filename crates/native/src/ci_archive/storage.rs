@@ -124,6 +124,13 @@ impl Directory {
         }
     }
 
+    pub(super) fn artifacts(&self) -> LocalLog<'_> {
+        LocalLog {
+            directory: self,
+            partition: "workspace-artifacts".into(),
+        }
+    }
+
     pub(super) fn log(
         &self,
         scope: &tixology_ticket_archive::ci_log::RunScope,

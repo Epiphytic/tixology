@@ -267,3 +267,30 @@ CREATE TABLE IF NOT EXISTS deployment_human_homes (
     owner TEXT PRIMARY KEY NOT NULL,
     project TEXT UNIQUE NOT NULL
 ) STRICT;
+
+-- Deployment directory authority is independent of project data authority.
+CREATE TABLE IF NOT EXISTS deployment_agents (
+    generation INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    PRIMARY KEY (generation, id)
+);
+
+CREATE TABLE IF NOT EXISTS deployment_agent_grants (
+    generation INTEGER NOT NULL,
+    agent TEXT NOT NULL,
+    id TEXT NOT NULL,
+    principal TEXT,
+    project TEXT,
+    minimum_role INTEGER,
+    actions INTEGER NOT NULL CHECK (actions BETWEEN 1 AND 15),
+    issuer TEXT NOT NULL,
+    issued_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    PRIMARY KEY (generation, agent, id),
+    FOREIGN KEY (generation, agent) REFERENCES deployment_agents (generation, id),
+    CHECK ((principal IS NOT NULL AND project IS NULL AND minimum_role IS NULL)
+        OR (principal IS NULL AND project IS NOT NULL AND minimum_role IS NOT NULL AND minimum_role BETWEEN 1 AND 4))
+);

@@ -20,7 +20,8 @@ pub use deployment::{
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
     authorize_human_home, deployment_projection_pending, deployment_snapshot,
     deployment_snapshot_page, deployment_snapshot_since, deployment_version, dispatch_deployment,
-    is_human_home_project, reconcile_deployment, require_legacy_authority, require_passkey_signer,
+    is_human_home_project, reconcile_deployment, require_agent_conversation,
+    require_legacy_authority, require_passkey_signer,
 };
 mod archive_consumers;
 mod claim_eligibility;
@@ -39,6 +40,7 @@ pub mod iam_requests;
 mod imports;
 mod knowledge_memory;
 mod ticket_ci;
+pub mod workspace_artifacts;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 pub use ticket_ci::read as ticket_ci_read;
 pub use ticket_ci::receipt as ticket_ci_receipt;
@@ -339,6 +341,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0146_ticket_ci_dispatch.sql"),
     include_str!("../../../migrations/0147_ticket_ci_completion.sql"),
     include_str!("../../../migrations/0148_task_lease_release.sql"),
+    include_str!("../../../migrations/0149_workspace_artifacts.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -409,6 +412,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "PUT" && route.starts_with("artifacts/") {
+        return workspace_artifacts::MAX_BODY;
+    }
     if method == "POST" && route == "ci/log" {
         return ticket_ci_receipt::MAX_LOG_UPLOAD_BODY;
     }
@@ -635,6 +641,22 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if workspace_artifacts::matches(&req.method, &req.route) {
+        let Some(SecretTransport::Http { deployment }) = transport else {
+            return Err(workspace_artifacts::unavailable());
+        };
+        return match workspace_artifacts::prepare(
+            operation.db,
+            req,
+            operation.project,
+            deployment,
+            operation.now_micros,
+            operation.credential_expires_at,
+        )? {
+            workspace_artifacts::Prepared::Reply(reply) => Ok(reply),
+            _ => Err(workspace_artifacts::unavailable()),
+        };
+    }
     if ticket_ci_read::is_route(&req.method, &req.route) {
         ticket_ci_read::prepare(
             operation.db,

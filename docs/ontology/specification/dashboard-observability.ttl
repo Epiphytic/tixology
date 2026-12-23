@@ -10,11 +10,7 @@ tx:agentActivityDashboardQualification a tx:Capability ;
         tx:boundHostActivity,
         tx:boundCodexCommandActivity,
         tx:dashboardAssignedFixturesChange,
-        tx:dashboardCombinedB2Qualification,
         tx:dashboardCommandHistoryQualificationChange,
-        tx:dashboardLiveQualification,
-        tx:dashboardManagedB2LocalQualification,
-        tx:dashboardScopedCommandActionResponseLoss,
         tx:dashboardStandaloneReaderQualificationChange,
         tx:localAgentActivityDashboard,
         tx:taskActionEvidence,
@@ -211,7 +207,6 @@ tx:localAgentActivityDashboard a tx:Capability ;
         tx:boundGitActivity,
         tx:boundHostActivity,
         tx:cli,
-        tx:dashboardCommandHistoryDisplay,
         tx:taskActionEvidence,
         tx:taskCommandExecutionHistory,
         tx:watches ;
@@ -243,8 +238,7 @@ tx:taskActionEvidence a tx:Capability ;
         tx:boundFileActivity,
         tx:boundGitActivity,
         tx:boundHostActivity,
-        tx:nativePoolDetachedReassignmentFenceRecheckChange,
-        tx:taskCommandExecutionHistory ;
+        tx:nativePoolDetachedReassignmentFenceRecheckChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/action_commands.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/actions/input.rs>,

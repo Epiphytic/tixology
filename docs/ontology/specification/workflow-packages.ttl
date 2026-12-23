@@ -106,7 +106,6 @@ tx:workflowBuilderDirectWakePreview a tx:Capability ;
         tx:migrations,
         tx:w2dBuilderDirectWakePreviewChange,
         tx:workflowBuilderRoleLeasePreview,
-        tx:workflowBuilderScopeWakePreview,
         tx:workflowLegacyFencing,
         tx:workflowPhaseChildPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
@@ -250,20 +249,13 @@ tx:workflowLifecycleStagedAdmission a tx:Capability ;
     rdfs:label "Staged admission for reviewed lifecycle preview packages" ;
     rdfs:comment "An explicitly qualified host can stage the exact predetermined-tree 0.5.0-preview package. Pinning this package also requires the host build setting TIXOLOGY_LIFECYCLE_WORKING_ROLES=1. The default build and general managed activation leave working roles disabled.\n\nSchema 83 adds a separate staged admission for the exact predetermined-tree working successor. The admission and pin require its sealed profile, intake and hold capability and its own exact build qualifier.\n\nSchema 84 adds the exact suggestion-pool working successor, with its own build qualifier and a separate signed selection after staged approval.\n\nSchema 85 adds the exact approval-enabled predetermined-tree successor under an independent build qualifier and signed staged qualification.\n\nA project administrator can read the receipt with a signed GET to /projects/{project}/workflow/packages/{digest}/staged-admission. A missing receipt returns HTTP 404. A default build refuses the staged admission request and does not have the receipt route.\n\nMigration 0054 adds an append-only receipt table. The server stores the package and the staged admission receipt in one transaction. The receipt gives status staged, the workflow IRI, version, digest, actor, event_id, recorded_at and staged_qualification. A repeat with the same binding returns the first receipt.\n\nStaged admission leaves general activation unavailable. For the predetermined-tree 0.3.0-preview and 0.4.0-preview packages, a matching build qualification, exact staged source and authorized explicit task acceptance allow a scoped preview pin. Managed activation requires separate qualification for every role boundary and both approval gate modes. A failed staged admission or activation request preserves the current activation.\n\nThe staged_qualification object gives harness_revision, harness_sha256, engine_revision and engine_version. The QA driver hashes a versioned, sorted manifest of harness source inputs at the tested revision and verifies the checked-out files. The server compares the supplied identities with its configured build values and crate version. These checks establish equality to that configuration. Independent build provenance requires separate evidence. A missing build binding prevents staged admission.\n\nWith workflow-role-preview, a project administrator can send a signed POST to /projects/{project}/workflow/packages with digest, turtle and staged_qualification. The request signature must identify the exact request bytes. The server checks the package digest and exact reviewed Turtle bytes against its admission catalog." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/144/files>,
-        tx:workflowLifecycleBuilderClaimPreview,
         tx:workflowLifecyclePreviewPackages,
-        tx:workflowLifecycleEnrollment,
-        tx:workflowLifecycleFirstPhaseEvent,
         tx:workflowLifecycleStagedAdmissionChange,
-        tx:workflowStagedBuilderRoleLedger,
         tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedSuggestionSelection,
-        tx:workflowStagedSuggestionSuccessorFixture,
-        tx:workflowStagedWorkingRolesPreview,
         tx:workflowStagedWorkingTaskApproval,
         tx:workflowPluginQualification,
-        tx:workflowProjectActivation,
-        tx:workflowStagedProfileDispatch ;
+        tx:workflowProjectActivation ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_lifecycle_admission.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workflow_packages.rs>,
@@ -312,8 +304,7 @@ tx:workflowPhaseCoveragePreview a tx:Capability ;
         tx:pr76,
         tx:w2cDeclaredPhaseCoveragePreviewChange,
         tx:watches,
-        tx:workflowPhaseChildPreview,
-        tx:workflowStagedPhaseCoveragePreview ;
+        tx:workflowPhaseChildPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/25474ee5aa240786b1f19035cdb0c513d148cf65/crates/domain/src/workflow_integration_preview/closeout.rs>,
         <https://github.com/Epiphytic/tixology/blob/25474ee5aa240786b1f19035cdb0c513d148cf65/migrations/0036_workflow_phase_child_integration.sql>,
         <https://github.com/Epiphytic/tixology/blob/8d2bf21f1c60e5f57ac27bae13cf969669674af0/crates/domain/src/lib.rs>,
@@ -360,7 +351,6 @@ tx:workflowBuilderReadyPreview a tx:Capability ;
         tx:pr77,
         tx:w2dBuilderReadyPreviewChange,
         tx:workflowBuildDispatchPreview,
-        tx:workflowBuilderDirectWakePreview,
         tx:workflowLegacyFencing,
         tx:workflowPhaseChildPreview,
         tx:workflowPluginQualification ;
@@ -378,13 +368,11 @@ tx:workflowLifecyclePreviewPackages a tx:Capability ;
     rdfs:label "Versioned Turtle packages for lifecycle selection" ;
     rdfs:comment "A preview host can store a staged admission receipt for each package. Managed activation requires separate qualification. See the staged lifecycle admission capability for the host checks.\n\nBuild the CLI with workflow-role-preview to use the preview parser in tix workflow validate. A default CLI build rejects the preview guards.\n\nThe shipped package conformance inventory includes predetermined-tree-lifecycle-claim-preview. The lifecycle tests use the shipped 0.4.0-preview Turtle source and check its workflow IRI, version and canonical package digest.\n\nThe Turtle files declare boundary fixtures on their transitions. The 0.3.0-preview lifecycle traces use the same package for hold, resume, rework, integration and terminal closeout. The tests supply evidence and lease facts to the selector. The tests make no host writes.\n\nThe preview packages require separate managed host adapters. A build-qualified host can execute phase review and worktree enrollment for the predetermined-tree 0.3.0-preview package and write their notifications. The suggestion-pool lifecycle stays staged only. The qualified predetermined-tree 0.4.0-preview host also supports staged builder claim, pre-start expiry during re-claim and evidenced build start. The separately qualified 0.5.0-preview host adds working leases, artifact dispatch, independent review through ready-to-push with the task-authorization gate disabled, and an unconfirmed expiry hold. See the staged working-role capability for its host boundaries.\n\nThe selector requires an independent reviewer for the approval request, approval decision, rejection decision and the technical approval that precedes the request. The approval request and the two approval decisions require the approval gate to be enabled. Approval requires ApprovedTaskAuthorization evidence. Rejection requires available rework.\n\nThe two version 0.3.0-preview packages each use one digest from intake to done. The predetermined-tree package starts with phase dependency review. The suggestion-pool package starts with independent suggestion review. Both packages have separate signed ontology review and technical review steps.\n\nThe workflow-role-preview feature enables the approvalGateEnabled guard. The caller supplies the configured approval policy. With the gate disabled, successful technical review selects ready-to-push. With the gate enabled, successful technical review selects approval-request-ready. A signed request selects waiting-for-approval. A signed approval selects ready-to-push. A signed rejection selects rework-enrollment.\n\nThese are selector paths. The qualified 0.5.0-preview working-role host uses the disabled approval path. At schema 74 the working-role ledger also rejects new events for the gated technical approval edge." ;
     rdfs:seeAlso tx:workflowBoundaryFixtureDeclarations,
-        tx:workflowLifecycleApprovalEnabledFixture,
         tx:workflowLifecycleAdmissionRollback,
         tx:workflowLifecycleBuilderClaimPreview,
         tx:workflowLifecycleDefaultAdmission,
         tx:workflowLifecyclePreviewPackagesChange,
         tx:workflowLifecycleStagedAdmission,
-        tx:workflowUngatedHeldHeadSuccessorFixtures,
         tx:workflowStagedDisabledApprovalFence,
         tx:workflowRuntimePinning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/Cargo.toml>,
@@ -403,7 +391,6 @@ tx:workflowLifecycleApprovalEnabledFixture a tx:Capability ;
     rdfs:comment "The test fixture uses version 0.5.0-approval-enabled-preview and its own package and contract digests. The selector directs technical approval to approval-request-ready. Every path to ready-to-push passes through waiting-for-approval. A caller-supplied approval fact has no effect on transition selection.\n\nThe phase reviewer supplies the signed task authorization request and its evidence. An approver supplies the signed decision. Approval requires decision and approved authorization evidence. Rejection requires decision evidence and available rework.\n\nThe fixture stays outside the bundled and qualified package inventories. The default grammar refuses the fixture. Signed admission and pinning tests require refusal on default hosts and on preview hosts with and without build binding. The tests compare signed readback and stored schema 74 records to confirm that the refusal leaves the existing activation and pins intact.\n\nA signed local qualification fixture compares technical approval at work revision 1 and sequence 10 with an active technical lease. The qualified ungated profile reaches ready-to-push, records one review, one role event and one notification, retires the exact lease and replays the same receipt bytes. The corresponding enabled qualification assertion requires approval-request-ready and offers the phase reviewer an approval request. The unregistered 0.5.0 fixture stops at staged admission. The exact 0.6.0 successor has a separately qualified signed task approval path at schema 85." ;
     rdfs:seeAlso tx:workflowLifecycleApprovalEnabledFixtureChange,
         tx:workflowLifecycleSignedApprovalSplitFixtureChange,
-        tx:workflowHeldHeadSuccessorFixture,
         tx:workflowLifecycleStagedAdmission,
         tx:workflowStagedDisabledApprovalFence,
         tx:workflowStagedWorkingTaskApproval ;
@@ -448,10 +435,8 @@ tx:workflowLifecycleQualification a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/ba251d09160ed97d8967d8deabb7577ebb360e84/docs/workflow/w2a-qualification.md>,
         tx:workflowBoundaryFixtureDeclarations,
         tx:workflowLifecycleClaimPreviewConformanceChange,
-        tx:workflowLifecyclePreviewPackages,
         tx:workflowLifecycleQualificationChange,
         tx:workflowPluginQualification,
-        tx:workflowRoleHoldQualification,
         tx:workflowStagedBuilderHold,
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
@@ -459,7 +444,6 @@ tx:workflowLifecycleQualification a tx:Capability ;
         tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedOntologyHoldResume,
         tx:workflowStagedTerminalCloseout,
-        tx:workflowW2aColdTransitionCoverage,
         tx:workflowW2aQualificationMatrixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/packages/predetermined-tree-lifecycle-claim-preview.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/src/lib.rs>,
@@ -533,7 +517,6 @@ tx:workflowArtifactSubmission a tx:Capability ;
         tx:workflowArtifactReview,
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowCredentialEnrollment,
-        tx:workflowLargeArtifactAttachments,
         tx:workflowLegacyFencing,
         tx:workflowReviewRoleLeasePreview,
         tx:workflowReworkRoleLeasePreview ;
@@ -623,7 +606,6 @@ tx:workflowPackageValidation a tx:Capability ;
     rdfs:label "Bounded validation and digest of named Turtle workflow packages" ;
     rdfs:comment "The contract digest uses SHA-256 with the prefix tixology-workflow-contract-v1 and a zero byte. It uses the same canonical lines with only the workflow version triple removed. The immutable package digest uses the prefix tixology-workflow-turtle-v1 and a zero byte. It includes the version triple and continues to identify each exact version.\n\nA signed transition with a registered operation may declare w:argument w:taskId or w:workRevision. These name the scoped task identifier and unsigned work revision the caller supplies. The parser rejects unknown arguments, literals, and argument declarations without a registered signed operation. Both digests include the declarations. Existing operation-only packages keep their identities.\n\nThe nondefault workflow-role-preview feature adds startBuildExecution and dispatchCommittedArtifact operations and builderStart and committedArtifact evidence for preview.7.\n\nThe nondefault workflow-role-preview feature adds the preview.3 rework vocabulary and the preview.4 operation recordTaskIntegration, evidence verifiedTaskIntegration, and facts independentIntegrator and integrationAuthorized. The same feature adds the preview.5 operations requestBuilderHold, acknowledgeBuilderHold and resumeBuilderHold, their hold evidence types, and independentHoldController. The default validator rejects the preview terms.\n\nThe same feature adds requestTaskAuthorization, approveTaskAuthorization and rejectTaskAuthorization operations and taskAuthorizationRequest, taskAuthorizationDecision and approvedTaskAuthorization evidence for preview.6.\n\nThe same feature registers invalidateIntegrationHead, observedIntegrationHeadChange and independentMaintainer for preview.10. The default grammar rejects the preview.10 package.\n\nThe same feature registers verifiedTaskCloseout evidence for preview.9. The default grammar rejects the preview.9 package.\n\nThe same feature registers verifiedTaskSingleParentIntegration evidence for preview.8.\n\nThe validator accepts a closed Turtle vocabulary with one versioned workflow root and named states, roles, events and transitions. It checks declarations, cardinalities and references, requires every state to be reachable from the nonterminal initial state and able to reach a terminal state, and forbids transitions out of terminal states. Guards must be pairwise disjoint for rules sharing a state, role and event. All automatic rules from one source state must also have pairwise disjoint guards, including rules with different roles or events. The validator rejects cycles of automatic transitions. It caps source at 128 KiB, parsed triples at 2,048 and expanded triple lines at 256 KiB. Duplicate statements count against the triple and expanded-byte limits. The SHA-256 digest uses a versioned domain prefix and lexically sorted unique expanded triple lines. Changes to statement order, whitespace, prefix aliases or duplicate statements within the limits preserve the digest." ;
     rdfs:seeAlso tx:proposeValidatedWorkflowPackages,
-        tx:workflowBoundaryFixtureDeclarations,
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowChangedHeadPreview,
         tx:workflowPackageEvaluation,
@@ -679,8 +661,6 @@ tx:workflowBuildDispatchPreview a tx:Capability ;
         tx:migrations,
         tx:w2cBuildDispatchPreviewChange,
         tx:workflowArtifactReview,
-        tx:workflowBuildStartSequence,
-        tx:workflowBuildStartTransitionIdentity,
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowHandoffNotifications,
         tx:workflowPackageEvaluation,
@@ -774,7 +754,6 @@ tx:workflowProjectPackageAdmission a tx:Capability ;
         tx:migrations,
         tx:w2bInitialSourceInventoryChange,
         tx:workflowLifecycleDefaultAdmission,
-        tx:workflowLifecycleStagedAdmission,
         tx:workflowPackageValidation,
         tx:workflowPinMigration,
         tx:workflowProjectActivation,
@@ -927,7 +906,6 @@ tx:workflowProjectActivation a tx:Capability ;
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowLifecycleDefaultAdmission,
         tx:workflowLifecycleStagedAdmission,
-        tx:workflowManagedQualification,
         tx:workflowPinMigration,
         tx:workflowProjectPackageAdmission,
         tx:workflowReviewRoleLeasePreview,
@@ -974,7 +952,6 @@ tx:workflowPackageEvaluation a tx:Capability ;
         tx:workflowBuilderHoldPreview,
         tx:workflowBuilderRoleLeasePreview,
         tx:workflowChangedHeadPreview,
-        tx:workflowLifecycleQualification,
         tx:workflowLifecycleQualificationChange,
         tx:workflowPackageValidation,
         tx:workflowPackageValidatorChange,
@@ -1014,7 +991,6 @@ tx:workflowBuilderRoleLeasePreview a tx:Capability ;
         tx:retainArchivedBuilderRolePreview,
         tx:w2cBuilderRoleLeasePreviewChange,
         tx:workflowArtifactSubmission,
-        tx:workflowBuilderReadyPreview,
         tx:workflowCredentialEnrollment,
         tx:workflowLegacyFencing,
         tx:workflowPackageEvaluation,
@@ -1097,36 +1073,12 @@ tx:workflowRuntimePinning a tx:Capability ;
         tx:requirePreviewHostForNewWorkflowPins,
         tx:retainArchivedBuilderRolePreview,
         tx:stackIntegrationEvidenceVerification,
-        tx:workflowArtifactReview,
-        tx:workflowArtifactSubmission,
-        tx:workflowBuildDispatchPreview,
-        tx:workflowBuilderHoldPreview,
-        tx:workflowBuilderRoleLeasePreview,
-        tx:workflowChangedHeadPreview,
-        tx:workflowCredentialEnrollment,
-        tx:workflowHandoffNotifications,
         tx:workflowInterruptedHandoffQualification,
-        tx:workflowLegacyFencing,
-        tx:workflowLifecycleAdmissionRollback,
         tx:workflowManagedQualification,
         tx:workflowPackageEvaluation,
         tx:workflowPackageValidation,
-        tx:workflowPhaseChildPreview,
-        tx:workflowPhaseCoveragePreview,
-        tx:workflowPhaseIntake,
         tx:workflowPhasedTaskCoverageChange,
-        tx:workflowPinMigration,
-        tx:workflowProjectActivation,
-        tx:workflowProjectPackageAdmission,
-        tx:workflowReviewRoleLeasePreview,
-        tx:workflowReviewedCoveredBySettlementPreview,
-        tx:workflowReworkRoleLeasePreview,
-        tx:workflowRuntimePinningChange,
-        tx:workflowSingleParentIntegrationPreview,
-        tx:workflowSuggestionIntake,
-        tx:workflowTaskAuthorizationPreview,
-        tx:workflowTaskIntegrationPreview,
-        tx:workflowTerminalCloseoutPreview ;
+        tx:workflowRuntimePinningChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/src/workflow_integration_preview/changed_head.rs>,
         <https://github.com/Epiphytic/tixology/blob/0f697d87acd33f6c02d4f6be1be2336643bf9520/crates/domain/src/workflow_packages.rs>,
         <https://github.com/Epiphytic/tixology/blob/276fca8e9b87303fb1459aef7439835cb60da64c/crates/domain/src/workflow_integration_target.rs>,
@@ -1239,24 +1191,9 @@ tx:workflowStagedWorkingRolesPreview a tx:Capability ;
         tx:workflowLifecyclePreviewPackages,
         tx:workflowStagedApprovalAttemptStorageChange,
         tx:workflowStagedApprovalIndependenceChange,
-        tx:workflowStagedBuilderHold,
         tx:workflowStagedBuilderRoleLedger,
-        tx:workflowStagedChangedHeadRecovery,
-        tx:workflowStagedDisabledApprovalFence,
-        tx:workflowStagedWorkingProfileStorage,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
-        tx:workflowStagedIntegrationReconciliation,
-        tx:workflowStagedIntegratorHoldRecovery,
-        tx:workflowStagedExplicitIntegrationHold,
-        tx:workflowStagedExplicitOntologyHold,
-        tx:workflowStagedExplicitTechnicalHold,
-        tx:workflowStagedOntologyHoldResume,
-        tx:workflowStagedSuggestionSelection,
-        tx:workflowStagedTechnicalHoldResume,
-        tx:workflowStagedTerminalCloseout,
-        tx:workflowStagedWorkingRework,
         tx:workflowStagedWorkingRolesPreviewChange,
-        tx:workflowStagedWorkingTaskApproval,
         tx:workflowW2aQualificationMatrixChange,
         tx:workflowStagedProfileDispatch ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0073_workflow_staged_integrator_recovery.sql>,
@@ -1312,8 +1249,6 @@ tx:workflowStagedIntegrationReconciliation a tx:Capability ;
         tx:workflowStagedChangedHeadRecovery,
         tx:workflowStagedExpiredIntegratorSuccessorChange,
         tx:workflowStagedIntegrationReconciliationChange,
-        tx:workflowObservedMergeTreeVerification,
-        tx:workflowReviewedMergeRecoveryPreview,
         tx:workflowStagedIntegratorHoldRecovery,
         tx:workflowStagedTerminalCloseout ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/531f932881d9b66043854b252d16941c1a1792e9/migrations/0070_workflow_staged_changed_head.sql>,
@@ -1499,8 +1434,7 @@ tx:workflowStagedWorkingProfileStorage a tx:Capability ;
     rdfs:comment "Schema 75 seeds the working profile table with the already-qualified predetermined-tree 0.5.0-preview digest and disabled task approval. Working-role lease inserts require both the profile foreign key and the existing staged-admission foreign key. Storage triggers reject inserts, replacements, updates and deletes on the profile registry. The separate approval-enabled fixture requires its own signed admission and runtime qualification.\n\nBoth hosts rebuild the working-role lease table inside the schema migration transaction and retain its original name. The copy uses explicit columns and preserves rowids and field values. A bidirectional comparison and row count check run before the staging copy is discarded. The migration recreates the six lease triggers in their original order. A failed migration restores the previous schema and evidence.\n\nThe signed local fixture opens schema 74 projects through the normal schema 75 migration entry points and checks lease identities, dependent rows, signed views and byte-exact receipt replay. The signed refusal and disabled-approval fixtures verify the gated action's refusal on fresh and upgraded projects." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowStagedDisabledApprovalFence,
-        tx:workflowStagedWorkingProfileStorageChange,
-        tx:workflowStagedWorkingProfileIntakeStorage ;
+        tx:workflowStagedWorkingProfileStorageChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0075_workflow_working_profiles.sql> ;
     tx:partOf tx:workflowStagedWorkingRolesPreview ;
@@ -1512,8 +1446,7 @@ tx:workflowStagedWorkingProfileStorage a tx:Capability ;
 tx:workflowStagedProfileDispatch a tx:Capability ;
     rdfs:label "Dispatch exact staged workflow profiles" ;
     rdfs:comment "A closed registry identifies the staged predetermined-tree phase, builder-claim and working packages by canonical digest and exact reviewed Turtle bytes. The same profile determines the required build qualification, initial state, intake adapter and checkpoint sequence. Working role operations use the pinned profile digest and the profile intake transition when finding the original authority.\n\nEarlier staged pins keep their identity, receipt bytes and readback. Qualified working dispatch still requires the existing opt-in build and staged admission. Suggestion 0.3.0-preview remains eligible for staged registration only. The sealed SQL working registry and its migration rules enforce approval policy and intake through the exact pin.\n\nSchema 83 recognizes one additional predetermined-tree successor for the explicit integration hold adapter. The exact staged source, build and sealed capability determine access to that adapter.\n\nSchema 84 recognizes the exact suggestion-pool 0.5.0-working-preview successor separately. Its own build marker, ordinal-1 suggestion intake and sealed hold capability govern admission and working dispatch.\n\nSchema 85 separately registers the exact approval-enabled predetermined-tree profile. Its build qualifier and sealed gate govern admission and the optional task approval and provider checks.\n\nThe phased coordinator preview binds its own exact profile, owning phase and coordinator at pin time. The profile retains independent review and provider integration controls, and checks the recorded phase capacity at builder claim time." ;
-    rdfs:seeAlso tx:workflowPhasedCoordinatorPreview,
-        tx:workflowStagedExplicitIntegrationHold,
+    rdfs:seeAlso tx:workflowStagedExplicitIntegrationHold,
         tx:workflowStagedProfileDispatchChange,
         tx:workflowStagedSuggestionSelection,
         tx:workflowStagedWorkingProfileStorage,
@@ -1535,8 +1468,7 @@ tx:workflowStagedWorkingProfileIntakeStorage a tx:Capability ;
     rdfs:comment "Schema 80 adds one working-profile intake row. It binds digest e6956f710f846024a1a2589a88be6bd6deda1c7f92a1be28163b4f3b5e24ab91 to initial state design-scoped, transition accept-phase-transition and ordinal 1. The state and transition are the exact reviewed-build IRIs. The row references the existing sealed working profile, and storage triggers deny inserts, updates and deletes.\n\nFresh and upgraded hosts have the same declaration. The SQL intake descriptor supports consistency checks against Rust. Existing admission, dispatch and qualification continue to use their established predicates. Applying the additive migration preserves the existing schema definitions, workflow evidence and signed receipt replay." ;
     rdfs:seeAlso tx:migrations,
         tx:workflowStagedProfileDispatch,
-        tx:workflowStagedWorkingProfileIntakeStorageChange,
-        tx:workflowStagedWorkingProfileGuards ;
+        tx:workflowStagedWorkingProfileIntakeStorageChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/dad830d65d6303bdaf31be797c968d583133cba6/migrations/0080_workflow_working_profile_intakes.sql> ;
     tx:partOf tx:workflowStagedWorkingProfileStorage ;
