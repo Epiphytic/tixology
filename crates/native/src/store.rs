@@ -374,6 +374,19 @@ impl Store {
         }
     }
 
+    pub(crate) fn conversation_protects_source(
+        &self,
+        project: &str,
+        artifact: &str,
+        now: i64,
+    ) -> Result<bool, Failure> {
+        self.authority_transaction(|db| {
+            tixology_domain::iam_conversation_attachments::protects_source(
+                db, project, artifact, now,
+            )
+        })
+    }
+
     pub(crate) fn attachment_step(
         &self,
         req: &tixology_domain::PasskeyRequest,
@@ -1277,6 +1290,52 @@ fn sql_value(value: &Value) -> Result<SqlValue, String> {
 mod scheduler_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn conversation_sources_are_protected_until_reference_or_reservation_ends() {
+        use tixology_domain::iam_conversation_attachments::protects_source;
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(tixology_domain::DEPLOYMENT_MIGRATION)
+            .unwrap();
+        let artifact = "12345678901234567890123456789012";
+        let protected = |now| protects_source(&Sqlite(&db), "source", artifact, now).unwrap();
+        assert!(!protected(50));
+        db.execute_batch(
+            "INSERT INTO deployment_conversations
+            (key,id,origin,generation,human,agent,expires_at,retention_seconds)
+            VALUES ('thread','thread','https://example.test',1,'owner','agent',100,60)",
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO deployment_conversation_attachments
+            (conversation,id,source_project,artifact,prepared_until,owner)
+            VALUES ('thread','link','source',?1,80,'owner')",
+            [artifact],
+        )
+        .unwrap();
+        assert!(protected(79));
+        assert!(!protected(80));
+        db.execute_batch(
+            "UPDATE deployment_conversation_attachments
+                          SET sha256='digest', prepared_until=NULL",
+        )
+        .unwrap();
+        assert!(protected(99));
+        assert!(!protected(100));
+        assert!(!protects_source(&Sqlite(&db), "other", artifact, 99).unwrap());
+        db.execute_batch("UPDATE deployment_conversations SET cancelled=1")
+            .unwrap();
+        assert!(protected(99));
+        db.execute_batch("UPDATE deployment_conversation_attachments SET detached=1")
+            .unwrap();
+        assert!(!protected(99));
+        db.execute_batch(
+            "UPDATE deployment_conversation_attachments SET detached=0;
+                          UPDATE deployment_conversations SET purged=1",
+        )
+        .unwrap();
+        assert!(!protected(99));
+    }
 
     #[test]
     fn root_budget_migration_preserves_existing_unbudgeted_claims() {
