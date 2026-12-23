@@ -373,6 +373,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0158_artifact_reference_attestations.sql"),
     include_str!("../../../migrations/0159_artifact_retention_audits.sql"),
     include_str!("../../../migrations/0160_workspace_retirement.sql"),
+    include_str!("../../../migrations/0161_workspace_collection.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -2295,7 +2296,11 @@ impl<'a> Operation<'a> {
 
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
         self.db.query(sql, args).map_err(|error| {
-            if error.contains("required CI checks have not passed") {
+            if error.contains("artifact reference inventory is locked")
+                || error.contains("attachment source is retiring")
+            {
+                Failure::new(409, "artifact retirement in progress")
+            } else if error.contains("required CI checks have not passed") {
                 Failure::new(409, "required CI checks have not passed")
             } else {
                 Failure::internal()

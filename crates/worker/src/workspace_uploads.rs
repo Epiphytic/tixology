@@ -198,8 +198,7 @@ pub(super) async fn fence_workspace(
     storage_deadline(r2::fence_workspace(bucket, namespace, key)).await
 }
 
-/// Internal adapter for the future attested retirement collector.
-#[allow(dead_code)]
+/// Authenticate the queued pointer before fencing its namespace.
 pub(super) async fn fence_retirement_object(
     project: &Project,
     pending: &tixology_domain::workspace_retirement::PendingObject,
@@ -210,6 +209,38 @@ pub(super) async fn fence_retirement_object(
     fence_workspace(&bucket, namespace, key)
         .await
         .map_err(|_| uploads::unavailable())
+}
+
+pub(super) async fn collect_retirements(
+    project: &Project,
+    due: Vec<tixology_domain::workspace_retirement::PendingObject>,
+) {
+    use tixology_domain::workspace_retirement as retirement;
+
+    let mut outcomes = stream::iter(due.into_iter().map(|object| async move {
+        let fenced = fence_retirement_object(project, &object).await.is_ok();
+        (object, fenced)
+    }))
+    .buffer_unordered(8);
+    while let Some((object, fenced)) = outcomes.next().await {
+        let _order = project.transaction_order.lock().await;
+        let sql = project.storage.sql();
+        let now = unix_seconds();
+        let result = super::transaction_sync(&project.storage, || {
+            let db = Sqlite(&sql);
+            if fenced {
+                retirement::acknowledge(&db, &object, now)
+            } else {
+                retirement::defer_object(&db, &object, now)
+            }
+            .map_err(super::database_error)
+        });
+        if result.is_err() {
+            worker::console_error!("artifact retirement progress unavailable");
+        }
+    }
+    let _order = project.transaction_order.lock().await;
+    project.refresh_archive_alarm().await;
 }
 
 pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) {

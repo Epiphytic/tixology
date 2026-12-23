@@ -89,8 +89,7 @@ impl Archive {
         .fence(key)
     }
 
-    /// Internal adapter for the future attested retirement collector.
-    #[allow(dead_code)]
+    /// Authenticate the queued pointer before fencing its namespace.
     pub(crate) fn fence_retirement_object(
         &self,
         pending: &tixology_domain::workspace_retirement::PendingObject,

@@ -2,6 +2,8 @@
 import argparse
 from contextlib import closing
 import json
+import os
+import subprocess
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -35,13 +37,13 @@ def request(origin, signer, method, path, body=None, status=200, token=None):
         return answer
 
 
-def update_disk(state, statement, args):
+def update_disk(state, statement, args, table="artifact_retention_notices"):
     for path in Path(state).rglob("*.sqlite*"):
         if path.suffix not in (".sqlite", ".sqlite3"):
             continue
         with closing(sqlite3.connect(path)) as db, db:
             if db.execute(
-                "SELECT 1 FROM sqlite_schema WHERE name='artifact_retention_notices'"
+                "SELECT 1 FROM sqlite_schema WHERE name=?", (table,)
             ).fetchone():
                 result = db.execute(statement, args)
                 if result.rowcount == 1:
@@ -84,6 +86,10 @@ def exercise(launch, options, signer):
             assert closed["status"] == "waiting_for_deadline",closed
         update_disk(state, "UPDATE workspace_artifacts SET created_at=? WHERE id=?",
                     (int(time()) - 170 * 86400, ARTIFACT))
+        update_disk(state, "INSERT INTO workspace_transcription_jobs "
+                    "SELECT 'failed-fixture',?,?,'digest','owner',1,'config','engine','en','failed',1,NULL,1,1,1 "
+                    "WHERE EXISTS(SELECT 1 FROM workspace_artifacts WHERE id=?)",
+                    ("f"*32,ARTIFACT,ARTIFACT))
         with launch(Path(state), **options) as origin:
             token = authorize(signer, origin, "POST", AUDIT, b"{}")
             first = request(origin, signer, "POST", AUDIT, {}, token=token)
@@ -99,6 +105,9 @@ def exercise(launch, options, signer):
             elapsed = request(origin, signer, "POST", AUDIT, {})
             assert elapsed["status"] == "grace_elapsed", elapsed
             print(f"Signed grace audit {(perf_counter()-start)*1000:.1f} ms", flush=True)
+            collect = REPORT + "/collect"
+            rejected = authorize(signer,origin,"POST",collect,b'{"operation":"dddddddddddddddddddddddddddddddd"}',f"{2:064x}")
+            request(origin,signer,"POST",collect,b'{"operation":"dddddddddddddddddddddddddddddddd"}',status=403,token=rejected)
             assert request(origin, signer, "GET", PROJECT + "/artifacts/" + ARTIFACT)["url"] == LINK["url"]
             override = {"finished_days": None, "unused_months": None, "pinned": True}
             request(origin, signer, "PUT", REPORT, override)
@@ -108,6 +117,48 @@ def exercise(launch, options, signer):
             request(origin, signer, "PUT", REPORT, {**override, "pinned": False})
             reset = request(origin, signer, "POST", AUDIT, b"{ }")
             assert reset["status"] == "notice" and reset["notice_at"] > elapsed["notice_at"]
+
+        update_disk(state, "UPDATE artifact_retention_notices SET noticed_at=? WHERE artifact=?",
+                    (int(time()) - 7 * 86400 - 20, ARTIFACT))
+        interrupted = "e"*32
+        now = int(time())
+        update_disk(state, "INSERT INTO workspace_retirements(operation,root,expires_at) SELECT ?,?,? "
+                    "WHERE EXISTS(SELECT 1 FROM workspace_artifacts WHERE id=?)",
+                    (interrupted, ARTIFACT, now + 45, ARTIFACT))
+        update_disk(state, "INSERT INTO workspace_collection_receipts (operation,root,actor,family) SELECT ?,?,?,? "
+                    "WHERE EXISTS(SELECT 1 FROM workspace_artifacts WHERE id=?)",
+                    (interrupted, ARTIFACT, OPERATOR, json.dumps([ARTIFACT]),ARTIFACT))
+        update_disk(state, "INSERT INTO deployment_attachment_retirement_fences VALUES (?,?,?,NULL)",
+                    ("audit",ARTIFACT,interrupted),table="deployment_attachment_retirement_fences")
+        second_secret = f"{2:064x}"
+        recovered_body = json.dumps({"operation":interrupted}).encode()
+        with launch(Path(state), **options) as origin:
+            second_admin = subprocess.check_output([signer,"pubkey"], text=True,
+                env={**os.environ,"TIXOLOGY_SECRET_KEY":second_secret}).strip()
+            epoch_route = "/v1/deployment/epochs"
+            epoch = {"id":"recovery-admin","recipient":second_admin}
+            credential = authorize(signer,origin,"POST",epoch_route,json.dumps(epoch).encode(),f"{3:064x}")
+            request(origin,signer,"POST",epoch_route,epoch,status=201,token=credential)
+            collect = REPORT+"/collect"
+            token = authorize(signer,origin,"POST",collect,recovered_body,second_secret)
+            request(origin,signer,"POST",collect,recovered_body,status=409,token=token)
+            request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT,status=409)
+        update_disk(state,"UPDATE workspace_retirements SET expires_at=? WHERE operation=?",
+                    (int(time())-1,interrupted))
+        with launch(Path(state), **options) as origin:
+            collect = REPORT + "/collect"
+            token = authorize(signer,origin,"POST",collect,recovered_body,second_secret)
+            request(origin,signer,"POST",collect,recovered_body,status=409,token=token)
+            request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT)
+            action = {"operation":"d"*32}
+            started = perf_counter()
+            retired = request(origin,signer,"POST",collect,action)
+            assert retired == {"status":"retired","operation":action["operation"]},retired
+            print(f"Signed fenced collection {(perf_counter()-started)*1000:.1f} ms",flush=True)
+            assert request(origin,signer,"POST",collect,action) == retired
+            request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT,status=404)
+            request(origin,signer,"GET",REPORT,status=404)
+            request(origin,signer,"PUT",PROJECT+"/artifacts/"+ARTIFACT,LINK,status=404)
 
 
 if __name__ == "__main__":

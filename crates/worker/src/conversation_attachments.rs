@@ -44,6 +44,26 @@ async fn reply(mut response: Response) -> std::result::Result<Reply, Failure> {
     }
 }
 
+pub(super) async fn retirement_fence(
+    env: &Env,
+    project: &str,
+    artifacts: &[String],
+    operation: &str,
+    action: &str,
+) -> std::result::Result<Reply, Failure> {
+    let internal = request(
+        "/attachment-retirement-fence",
+        &(project, artifacts, operation, action),
+    )
+    .map_err(|_| unavailable())?;
+    reply(
+        deployment_fetch(env, internal)
+            .await
+            .map_err(|_| unavailable())?,
+    )
+    .await
+}
+
 pub(super) async fn observe_source(
     env: &Env,
     project: &str,
@@ -240,6 +260,28 @@ pub(super) async fn dispatch(
 }
 
 impl Project {
+    pub(super) async fn attachment_retirement_fence(&self, mut req: Request) -> Result<Response> {
+        if req.method() != Method::Post
+            || cold_root(&self.env)?.is_none()
+            || self.state.id()
+                != self
+                    .env
+                    .durable_object("PROJECTS")?
+                    .id_from_name(DEPLOYMENT_OBJECT)?
+        {
+            return error_response("route not found", 404);
+        }
+        let (project, artifacts, operation, action): (String, Vec<String>, String, String) =
+            req.json().await?;
+        let _order = self.transaction_order.lock().await;
+        let sql = self.storage.sql();
+        sql.exec(tixology_domain::DEPLOYMENT_MIGRATION, None)?;
+        match core::retirement_fence(&Sqlite(&sql), &project, &artifacts, &operation, &action) {
+            Ok(()) => Response::from_json(&serde_json::json!({})),
+            Err(error) => Ok(Response::from_json(&error.body)?.with_status(error.status)),
+        }
+    }
+
     pub(super) async fn attachment_source_protection(&self, mut req: Request) -> Result<Response> {
         if req.method() != Method::Post
             || self.state.id()
