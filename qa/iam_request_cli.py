@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 from urllib.parse import urlsplit
@@ -36,8 +37,13 @@ def exercise(root, binaries):
         for index, outcome in enumerate(["cancelled", "denied", "approved_unverified", "approved"]):
             state = root / f"{index}.state"
             command = ["--origin", origin, "--project", "fixture", "--profile", "guest",
-                       "join", "--state", state, "--scope", "/task/", "--permission", "read",
+                       *(["join"] if index == 0 else ["access", "request", "--elevation"]),
+                       "--state", state, "--scope", "/task/", "--permission", "read",
                        "--reason", "Qualification"]
+            redirected = subprocess.run([binaries / "tix", *command], cwd=root, capture_output=True,
+                                        stdin=subprocess.DEVNULL, timeout=20, check=True)
+            assert b"same state file" in redirected.stderr and b"--handoff-file" in redirected.stderr
+            request_id = json.loads(redirected.stdout)["request_id"]
             for attempt in range(2):
                 private = root / f"{index}-{attempt}.handoff"
                 receipt = cli(*command, "--handoff-file", private)
@@ -47,9 +53,9 @@ def exercise(root, binaries):
                 assert handoff["qr"] and handoff["approval_url"].startswith(origin + "/")
                 assert handoff["code"] not in json.dumps(receipt) + state.read_text()
                 assert receipt["state"] == "pending" and not receipt["access_verified"]
-                if attempt:
-                    assert request_id == receipt["request_id"]
-                request_id = receipt["request_id"]
+                assert request_id == receipt["request_id"]
+                for secret in [handoff["code"], handoff["approval_url"].split("#access=")[1]]:
+                    assert secret.encode() not in redirected.stdout + redirected.stderr
             if outcome == "cancelled":
                 assert cli("access", "cancel", "--state", state)["state"] == outcome
             else:
@@ -75,7 +81,8 @@ def exercise(root, binaries):
 
 
 if __name__ == "__main__":
-    if os.environ.get("TIX_QA_PRIVATE_SESSION") != "1":
+    if (sys.platform != "linux" or not os.environ.get("DBUS_SESSION_BUS_ADDRESS")
+            or os.environ.get("TIX_QA_PRIVATE_SESSION") != "1"):
         raise SystemExit("use a disposable Secret Service inside the isolated Linux CI guest")
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp), Path(os.environ["IAM_BIN"]).resolve())
