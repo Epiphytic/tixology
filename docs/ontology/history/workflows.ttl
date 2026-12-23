@@ -957,7 +957,9 @@ tx:ciCommandDriverChange a tx:PullRequest ;
 tx:history tx:includes tx:prReviewEvidenceChange .
 
 tx:prReviewEvidenceChange a tx:PullRequest ;
-    tx:number 684 ; tx:state "open" ;
+    tx:number 684 ; tx:state "merged" ;
+    tx:mergeCommit commit:04998a62912ef3dd1eb64599f96314bc51ee1073 ;
+    tx:mergedAt "2026-12-23T00:17:38Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/684> ;
     rdfs:label "feat(ci): archive supervised PR reviews and sign their verdicts" ;
     tx:workItem "PR-03" ;

@@ -378,3 +378,7 @@ tx:privatePolicyEvaluation a tx:Capability ;
     rdfs:comment "Compare a priority baseline and five planning goals over the same fixture mornings. Make dependents eligible on the turn after parent completion. Count children unlocked separately from those finished. Report aggregate deadline misses, project switches, declines and time and affordability violations. The comparison does not measure production behavior." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.test.mjs> .
+
+tx:secretDelivery rdfs:seeAlso tx:delegatedCredentialHelper .
+
+tx:delegatedCredentialHelper rdfs:comment "Within a running helper, report revoke_journal_unavailable once per operation and outage. Identify the failed journal_stage as record_marker or remove_marker and emit revoke_journal_recovered when that stage succeeds. Report later failures independently. After successful revocation, retry pending marker cleanup alone. Validate and sync the journal directory even when the marker is already absent." .
