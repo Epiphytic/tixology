@@ -104,7 +104,7 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None):
         if evidence_enabled and complete and not failed:
             file_id = "f" + run[:31]
             route = f"/ci/runs/{run}/evidence/{file_id}"
-            data = b"disposable provenance evidence fixture"
+            data = b"RIFF ab\nAVI comparison handoff"
             digest = sha256(data).hexdigest()
             predicate = statement("provenance", file_id, run, offer["attempt"], digest, len(data))
             send("PUT", route, proof(route, {**predicate, "head": "0" * 40}), actor=2, expect=409)
@@ -114,7 +114,7 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None):
             assert published["retain_until"] - published["published_at"] == 90 * 86400
             send("GET", route, actor=2, expect=404)
             upload_route = "/artifact-uploads/" + file_id
-            manifest = {"size":len(data),"sha256":digest,"media_type":"application/json",
+            manifest = {"size":len(data),"sha256":digest,"media_type":"application/octet-stream",
                         "provenance":"synthetic fixture","retention_policy":"evidence"}
             send("POST", upload_route, manifest, actor=3, expect=403)
             send("POST", upload_route, {**manifest, "sha256":"0"*64}, actor=2, expect=409)
