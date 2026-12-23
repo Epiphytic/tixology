@@ -139,6 +139,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
                     assert not any((local / "runs").iterdir())
+                    if qualification:
+                        print("HAC17: denied before worker spawn", flush=True)
                     continue
                 if simulated:
                     expect(page.locator("#chat-review-projects")).to_contain_text("Cloud simulator")

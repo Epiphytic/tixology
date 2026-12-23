@@ -178,7 +178,8 @@ def fixtures(host, args):
     cli = ["--cli", args.cli]
     broker = ["--broker", args.broker]
     yield "iam_chat_browser", common + config + cli + ["--qualification","--profile"], {}, [
-        r"^HAC17: paired chat$", r"^simulated-cold:", r"^simulated-warm:",
+        r"^HAC17: paired chat$", r"^personal:", r"^one:", r"^all:",
+        r"^simulated-cold:", r"^simulated-warm:", r"^HAC17: denied before worker spawn$",
         r"^HAC17: concurrent humans and signer wire isolation$",
     ]
     yield "iam_chat_attachments", common + config + cli + broker + ["--qualification","--profile"], {}, [
