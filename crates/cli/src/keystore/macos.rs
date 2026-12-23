@@ -274,25 +274,30 @@ pub(super) fn delete_memory_origin(name: &str) -> Result<(), &'static str> {
     }
 }
 
-const SESSION_SERVICE: &str = "org.tixology.cli.oidc.v1";
-
-pub(super) fn session(name: &str) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, &'static str> {
-    match current_keychain()?.find_generic_password(SESSION_SERVICE, name) {
+pub(super) fn session(
+    name: &str,
+    service: &str,
+) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>, &'static str> {
+    match current_keychain()?.find_generic_password(service, name) {
         Ok((data, _)) => Ok(Some(zeroize::Zeroizing::new(data.to_vec()))),
         Err(err) if err.code() == -25300 => Ok(None),
         Err(err) => Err(native_error(err)),
     }
 }
-pub(super) fn store_session(name: &str, value: Option<&[u8]>) -> Result<(), &'static str> {
+pub(super) fn store_session(
+    name: &str,
+    service: &str,
+    value: Option<&[u8]>,
+) -> Result<(), &'static str> {
     let kc = current_keychain()?;
     match value {
         Some(value) => kc
-            .set_generic_password(SESSION_SERVICE, name, value)
+            .set_generic_password(service, name, value)
             .map_err(native_error),
-        None => match kc.find_generic_password(SESSION_SERVICE, name) {
+        None => match kc.find_generic_password(service, name) {
             Ok((_, item)) => {
                 item.delete();
-                match kc.find_generic_password(SESSION_SERVICE, name) {
+                match kc.find_generic_password(service, name) {
                     Err(e) if e.code() == -25300 => Ok(()),
                     _ => Err("macOS Keychain session was not deleted"),
                 }

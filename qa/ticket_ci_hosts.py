@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 import subprocess
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -12,6 +13,7 @@ from time import monotonic, sleep, time
 from run import ROOT, cargo_target, native, suite_worker
 from signing import OPERATOR, build_signer
 from workflow_rework_profile import signed
+from workflow_handoff_notification import project_db
 
 
 def exercise(origin, signer, assignment_signer):
@@ -141,6 +143,25 @@ def exercise(origin, signer, assignment_signer):
     send("GET", route + "?limit=101", expect=400)
     assert len(send("GET", route + "?limit=100")["requests"]) == 3
     print(f"32-check plan approval and submission completed in {limit_time:.3f}s", flush=True)
+    send("POST", "/nodes", {"id": "ci-gate", "path": "/task/ci-gate/", "title": "CI completion gate"}, expect=201)
+    gate_plan = send("POST", "/ci/plans", {**configured, "policy_sha256": "0" * 64})
+    gate_lease = send("POST", "/tasks/ci-gate/claim", {"lease_seconds": 120})
+    gate_request = send("POST", "/tasks/ci-gate/ci/requests", {
+        "revision": gate_lease["revision"], "plan_sha256": gate_plan["plan_sha256"],
+        "check_ids": maximum_selection["check_ids"],
+    })
+    def assert_gate_blocks_completion():
+        closed = send("POST", "/tasks/ci-gate/complete", {"token": gate_lease["token"]}, expect=409)
+        assert closed["error"] == "required CI checks have not passed"
+
+    assert_gate_blocks_completion()
+    send("POST", f"/tasks/ci-gate/ci/requests/{gate_request['request_id']}/reruns",
+         {"run_id": "a" * 64}, expect=409)
+    send("POST", "/tasks/ci-gate/ci/requests", {
+        "revision": gate_lease["revision"], "plan_sha256": plan["plan_sha256"],
+        "check_ids": ["first", "second"],
+    })
+    assert_gate_blocks_completion()
     return dispatch_claims(send, assignment_signer, execution)
 
 
@@ -319,6 +340,21 @@ def main():
             with launch(Path(state), crash_on_exit=True) as origin:
                 print(label, flush=True)
                 recovery = exercise(origin, signer, assignment_signer)
+            if label == "sqlite":
+                with project_db(state) as db:
+                    try:
+                        with db:
+                            db.execute("INSERT INTO task_state(task_id,completed_at) VALUES ('ci-gate',1) "
+                                       "ON CONFLICT(task_id) DO UPDATE SET completed_at=1")
+                            db.execute("UPDATE nodes SET task_open=0 WHERE id='ci-gate'")
+                    except sqlite3.IntegrityError as error:
+                        assert str(error) == "required CI checks have not passed"
+                    else:
+                        raise AssertionError("ledger allowed direct closeout")
+                    assert db.execute("SELECT task_open FROM nodes WHERE id='ci-gate'").fetchone() == (1,)
+                    assert db.execute("SELECT completed_at FROM task_state WHERE task_id='ci-gate'").fetchone() in (
+                        None, (None,),
+                    )
             with launch(Path(state)) as origin:
                 recover_dispatch(origin, signer, assignment_signer, recovery)
 

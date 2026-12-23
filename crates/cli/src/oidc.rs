@@ -61,7 +61,7 @@ struct Tokens {
     id_token: Option<String>,
 }
 
-fn now() -> Result<i64> {
+pub(super) fn now() -> Result<i64> {
     i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -71,7 +71,7 @@ fn now() -> Result<i64> {
     .map_err(failure)
 }
 
-fn random() -> Result<String> {
+pub(super) fn random() -> Result<String> {
     let mut bytes = Zeroizing::new([0; 32]);
     getrandom::fill(bytes.as_mut())
         .map_err(|_| failure("could not generate authorization randomness"))?;
@@ -321,70 +321,79 @@ impl Config {
         audience: &str,
         access: bool,
     ) -> Result<serde_json::Value> {
-        let invalid = || input_error("invalid OIDC token");
-        let header = decode_header(token).map_err(|_| invalid())?;
-        if token.len() > 16384
-            || !matches!(header.alg, Algorithm::ES256 | Algorithm::RS256)
-            || (access
-                && (header.typ.as_deref() != Some("at+jwt") || header.alg != Algorithm::ES256))
-            || (!access
-                && header
-                    .typ
-                    .as_deref()
-                    .is_some_and(|t| !t.eq_ignore_ascii_case("JWT")))
-        {
-            return Err(invalid());
-        }
-        let kid = header.kid.as_deref().ok_or_else(invalid)?;
-        let mut candidates = keys
-            .keys
-            .iter()
-            .filter(|k| k.common.key_id.as_deref() == Some(kid));
-        let jwk = candidates.next().ok_or_else(invalid)?;
-        if candidates.next().is_some()
-            || keys.keys.len() > 16
-            || jwk
-                .common
-                .key_algorithm
-                .is_some_and(|a| a.to_string() != format!("{:?}", header.alg))
-        {
-            return Err(invalid());
-        }
-        use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
-        if jwk
-            .common
-            .public_key_use
-            .as_ref()
-            .is_some_and(|u| *u != PublicKeyUse::Signature)
-            || jwk
-                .common
-                .key_operations
-                .as_ref()
-                .is_some_and(|ops| ops != &[KeyOperations::Verify])
-        {
-            return Err(invalid());
-        }
-        let key = DecodingKey::from_jwk(jwk).map_err(|_| invalid())?;
-        let mut v = Validation::new(header.alg);
-        v.leeway = 0;
-        v.validate_nbf = true;
-        v.set_required_spec_claims(&["iss", "sub", "aud", "iat", "exp"]);
-        v.set_issuer(&[&self.issuer]);
-        v.set_audience(&[audience]);
-        let claims = decode::<serde_json::Value>(token, &key, &v)
-            .map_err(|_| invalid())?
-            .claims;
-        let iat = claims["iat"].as_i64().ok_or_else(invalid)?;
-        let exp = claims["exp"].as_i64().ok_or_else(invalid)?;
-        if claims["sub"].as_str().is_none_or(str::is_empty)
-            || iat > now()? + 60
-            || exp <= now()?
-            || exp <= iat
-        {
-            return Err(invalid());
-        }
-        Ok(claims)
+        verify_token(&self.issuer, keys, token, audience, access)
     }
+}
+
+pub(super) fn verify_token(
+    issuer: &str,
+    keys: &JwkSet,
+    token: &str,
+    audience: &str,
+    access: bool,
+) -> Result<serde_json::Value> {
+    let invalid = || input_error("invalid OIDC token");
+    let header = decode_header(token).map_err(|_| invalid())?;
+    if token.len() > 16384
+        || !matches!(header.alg, Algorithm::ES256 | Algorithm::RS256)
+        || (access && (header.typ.as_deref() != Some("at+jwt") || header.alg != Algorithm::ES256))
+        || (!access
+            && header
+                .typ
+                .as_deref()
+                .is_some_and(|t| !t.eq_ignore_ascii_case("JWT")))
+    {
+        return Err(invalid());
+    }
+    let kid = header.kid.as_deref().ok_or_else(invalid)?;
+    let mut candidates = keys
+        .keys
+        .iter()
+        .filter(|k| k.common.key_id.as_deref() == Some(kid));
+    let jwk = candidates.next().ok_or_else(invalid)?;
+    if candidates.next().is_some()
+        || keys.keys.len() > 16
+        || jwk
+            .common
+            .key_algorithm
+            .is_some_and(|a| a.to_string() != format!("{:?}", header.alg))
+    {
+        return Err(invalid());
+    }
+    use jsonwebtoken::jwk::{KeyOperations, PublicKeyUse};
+    if jwk
+        .common
+        .public_key_use
+        .as_ref()
+        .is_some_and(|u| *u != PublicKeyUse::Signature)
+        || jwk
+            .common
+            .key_operations
+            .as_ref()
+            .is_some_and(|ops| ops != &[KeyOperations::Verify])
+    {
+        return Err(invalid());
+    }
+    let key = DecodingKey::from_jwk(jwk).map_err(|_| invalid())?;
+    let mut v = Validation::new(header.alg);
+    v.leeway = 0;
+    v.validate_nbf = true;
+    v.set_required_spec_claims(&["iss", "sub", "aud", "iat", "exp"]);
+    v.set_issuer(&[issuer]);
+    v.set_audience(&[audience]);
+    let claims = decode::<serde_json::Value>(token, &key, &v)
+        .map_err(|_| invalid())?
+        .claims;
+    let iat = claims["iat"].as_i64().ok_or_else(invalid)?;
+    let exp = claims["exp"].as_i64().ok_or_else(invalid)?;
+    if claims["sub"].as_str().is_none_or(str::is_empty)
+        || iat > now()? + 60
+        || exp <= now()?
+        || exp <= iat
+    {
+        return Err(invalid());
+    }
+    Ok(claims)
 }
 
 fn callback(line: &str, host: &str, expected_host: &str, state: &str) -> Result<String> {
@@ -417,6 +426,15 @@ fn callback(line: &str, host: &str, expected_host: &str, state: &str) -> Result<
 }
 
 fn wait_callback(listener: TcpListener, state: &str) -> Result<String> {
+    wait_callback_with(listener, |request, actual, expected| {
+        callback(request, actual, expected, state)
+    })
+}
+
+pub(super) fn wait_callback_with<T>(
+    listener: TcpListener,
+    parse: impl FnOnce(&str, &str, &str) -> Result<T>,
+) -> Result<T> {
     let host = listener.local_addr().map_err(failure)?.to_string();
     listener.set_nonblocking(true).map_err(failure)?;
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -457,7 +475,7 @@ fn wait_callback(listener: TcpListener, state: &str) -> Result<String> {
         .filter_map(|l| l.split_once(':'))
         .filter(|(k, _)| k.eq_ignore_ascii_case("host"));
     let actual = hosts.next().map(|(_, v)| v.trim()).unwrap_or("");
-    let result = callback(request, actual, &host, state);
+    let result = parse(request, actual, &host);
     let ok = result.is_ok() && hosts.next().is_none();
     let status = if ok { "200 OK" } else { "400 Bad Request" };
     let _ = write!(

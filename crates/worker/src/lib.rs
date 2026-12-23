@@ -20,6 +20,7 @@ use worker::*;
 
 mod archive;
 mod ci_read;
+mod ci_upload;
 use tixology_domain::{
     deployment_projection_pending,
     ticket_archive_compaction::{self, CompactionAttempt, CompactionBatch, UploadFailure},
@@ -585,6 +586,72 @@ impl DurableObject for Project {
         use tixology_domain::ticket_ci_receipt::{self, Preparation as CiReceiptPreparation};
         if tixology_domain::ticket_ci_read::is_route(&input.method, &input.route) {
             return ci_read::logs(self, &input, &sql, &snapshot, projection_events, order).await;
+        }
+        if ticket_ci_receipt::is_log_route(&input.method, &input.route) {
+            if input.mechanism() != CredentialMechanism::Nostr {
+                return error_response("permission denied", 403);
+            }
+            let command = match ci_upload::Input::parse(&input.body) {
+                Ok(command) => command,
+                Err(error) => return failure_response(error),
+            };
+            let (run, generation) = command.binding();
+            let run = run.to_owned();
+            let authorize = |db: &dyn Db, snapshot: &AuthoritySnapshot| {
+                let now_micros = js_sys::Date::now() as i64 * 1000;
+                snapshot.reconcile(db, now_micros / 1_000_000)?;
+                ticket_ci_receipt::prepare_log_upload(
+                    db,
+                    &input.to_domain(now_micros / 1_000_000),
+                    &input.project,
+                    now_micros,
+                    input.credential_expires_at,
+                    &run,
+                    generation,
+                )
+            };
+            let db = Sqlite(&sql);
+            let (scope, limit) = match authorize(&db, &snapshot) {
+                Ok(scope) => scope,
+                Err(error) => return failure_response(error),
+            };
+            let Some(version) = archive::ci_upload_version(&self.env) else {
+                return error_response("CI archive unavailable", 503);
+            };
+            let prepared = match ci_upload::prepare(&db, command, version) {
+                Ok(prepared) => prepared,
+                Err(error) => return failure_response(error),
+            };
+            self.publish(&projection_events).await;
+            drop(order);
+            let stored = match ci_upload::write(&self.env, &scope, limit, prepared).await {
+                Ok(stored) => stored,
+                Err(error) => return failure_response(error),
+            };
+            let _order = self.transaction_order.lock().await;
+            let fresh = match self.current_deployment(&sql, &input.project).await {
+                Ok(snapshot) => snapshot,
+                Err(error) => return error.response(),
+            };
+            let (fresh, events) = self.persist_authority(fresh).await?;
+            if matches!(fresh, AuthoritySnapshot::Pending) {
+                return error_response("deployment authority synchronization pending", 503);
+            }
+            match authorize(&db, &fresh) {
+                Ok(binding) if binding == (scope, limit) => {}
+                Ok(_) => return error_response("CI log assignment changed", 409),
+                Err(error) => return failure_response(error),
+            }
+            let value = match ci_upload::commit(&db, &run, stored) {
+                Ok(value) => value,
+                Err(error) => return failure_response(error),
+            };
+            self.publish(&events).await;
+            let response = Response::from_json(&value)?;
+            response
+                .headers()
+                .set("Cache-Control", "private, no-store")?;
+            return Ok(response);
         }
         let receiving_ci = ticket_ci_receipt::is_route(&input.method, &input.route);
         let mut verified_ci_log = None;

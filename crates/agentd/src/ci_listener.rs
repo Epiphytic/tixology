@@ -318,9 +318,9 @@ impl State {
     }
 
     fn finish(&mut self, assignment: &Assignment, now: u64) -> Result<()> {
+        // Expiry ends authorization to execute, but the stopped guest still needs cleanup.
         if assignment.generation != self.generation
             || now < assignment.issued_at
-            || now >= assignment.expires_at
             || self.operations.get(&assignment.run) != Some(assignment)
         {
             return Err("CI execution is stale or unknown".into());
@@ -440,5 +440,85 @@ impl Registry {
         entry.state.apply(id, &entry.listener, operation, now)?;
         self.generation = self.generation.max(entry.state.generation);
         Ok(entry.state.status(id.into(), &entry.listener))
+    }
+}
+
+/// Check the exact reserved assignment in the daemon's private durable checkpoint.
+/// Supervisors must also check current issuer authorization and source refs.
+pub fn reservation_is_current(root: &std::path::Path, assignment: &Assignment) -> Result<bool> {
+    let root = crate::files::Root::open(root)?;
+    let Some(bytes) = root.ci_checkpoint()? else {
+        return Ok(false);
+    };
+    let registry: Registry = serde_json::from_slice(&bytes)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
+    Ok(registry
+        .listeners
+        .get(&assignment.listener)
+        .is_some_and(|entry| {
+            entry.state.mode != Mode::Recovering
+                && entry.state.generation == assignment.generation
+                && entry.state.operations.get(&assignment.run) == Some(assignment)
+                && now >= u128::from(assignment.issued_at)
+                && now < u128::from(assignment.expires_at)
+        }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_releases_only_the_exact_expired_assignment() {
+        let expired = Assignment {
+            listener: "listener".into(),
+            actor: "actor".into(),
+            audience: "host".into(),
+            generation: 2,
+            sequence: 1,
+            run: "expired".into(),
+            binding: Binding {
+                project: "project".into(),
+                policy_sha256: "policy".into(),
+                check: "check".into(),
+                platform: "platform".into(),
+                image: "image".into(),
+            },
+            request_sha256: "request".into(),
+            issued_at: 100,
+            expires_at: 200,
+        };
+        let active = Assignment {
+            run: "active".into(),
+            sequence: 2,
+            expires_at: 300,
+            ..expired.clone()
+        };
+        let mut state = State {
+            generation: 2,
+            sequence: 2,
+            operations: [
+                (expired.run.clone(), expired.clone()),
+                (active.run.clone(), active.clone()),
+            ]
+            .into(),
+            ..State::default()
+        };
+        let mismatched = Assignment {
+            expires_at: 201,
+            ..expired.clone()
+        };
+        assert!(state.finish(&mismatched, 200).is_err());
+        assert!(state.finish(&expired, 99).is_err());
+        assert_eq!(state.operations.len(), 2);
+        state.finish(&expired, 200).unwrap();
+        assert!(state.finish(&expired, 200).is_err());
+        assert_eq!(
+            state.operations,
+            BTreeMap::from([(active.run.clone(), active)])
+        );
+        assert_eq!(state.sequence, 2);
     }
 }

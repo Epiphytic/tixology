@@ -159,6 +159,33 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
             .to_string()
             .into_bytes(),
     };
+    let upload = Request {
+        method: "POST".into(),
+        route: "/ci/log".into(),
+        principal: signer.clone(),
+        event_id: "c".repeat(64),
+        now: NOW,
+        valid_until: NOW + 60,
+        operator: request.operator.clone(),
+        body: json!({"action":"append","run_id":run_id,"generation":1,"position":0,
+            "stream":"stderr","data":"ZXJyb3I="})
+        .to_string()
+        .into_bytes(),
+    };
+    let operation = Operation::new(&db, &upload, "example", NOW * 1_000_000);
+    let unsupported =
+        crate::dispatch_route(&operation, "/ci/log", &["ci", "log"], None).unwrap_err();
+    assert_eq!(unsupported.status, 503);
+    assert_eq!(
+        prepare_log_upload(&db, &upload, "example", NOW * 1_000_000, None, &run_id, 1).unwrap(),
+        (scope.clone(), 1),
+    );
+    assert_eq!(
+        prepare_log_upload(&db, &upload, "example", expiry * 1000, None, &run_id, 1)
+            .unwrap_err()
+            .status,
+        409,
+    );
     let prepare_receipt =
         |request: &Request| prepare(&db, request, "example", NOW * 1_000_000, None);
     let pending = match prepare_receipt(&request).unwrap() {

@@ -1,4 +1,7 @@
--- Undo migrations 128 through 146 before replaying the older schema.
+-- Undo migrations 128 through 147 before replaying the older schema.
+DROP TRIGGER IF EXISTS nodes_ticket_ci_completion_guard;
+DROP VIEW IF EXISTS ticket_ci_passing_requests;
+DROP TABLE IF EXISTS ticket_ci_reruns;
 DROP TABLE IF EXISTS ticket_ci_assignments;
 DROP TABLE IF EXISTS ticket_ci_listeners;
 DROP TABLE IF EXISTS ticket_ci_dispatch;

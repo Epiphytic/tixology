@@ -686,3 +686,23 @@ tx:lockedCiRunner a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/runner.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_runner.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml> .
+
+tx:ticketCheckContract rdfs:seeAlso tx:ciCommandDriver ;
+    rdfs:comment "After a profiled request, successful completion and workflow closeout require the current profiled request for the acknowledged revision and a verified pass on the latest attempt of every required check. A later legacy request cannot bypass this rule. Unsuccessful resolution remains available." .
+
+tx:ticketCiState rdfs:comment "An operator can authorize a fresh run for the current request's latest verified failure within the three-attempt limit." .
+
+tx:ciCommandDriver a tx:Capability ;
+    rdfs:label "Run a reserved command check and publish its signed receipt" ;
+    tx:partOf tx:ticketCheckContract ;
+    rdfs:comment "Run once or poll every five seconds with one check per slot. Separate issuer and listener signing profiles on the host. Use public inputs and outputs only. Upload at most 512 chunks of 16 KiB per attempt to the Worker. Preserve the private journal across outages and replay saved receipts byte for byte. Clean up the guest before acknowledging cancellation or reporting interruption. Require operator reconciliation on generation change." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/ci_upload.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_sign.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0147_ticket_ci_completion.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_driver_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs> .
+
+tx:cliReleasePublication rdfs:comment "CLI release inputs include the manifests and sources of agentd, agent-host, agent-journal and agent-upgrade for CI signing." .

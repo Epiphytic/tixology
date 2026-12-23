@@ -18,6 +18,7 @@ use crate::{
 const MAX_FRAME: usize = MAX_PROMPT * 6 + 4096;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_FRAMES: usize = 4096;
+const MAX_CHATGPT_TURN_FRAMES: usize = 16_384;
 const EOF_GRACE: Duration = Duration::from_millis(250);
 
 pub(crate) struct Budget {
@@ -32,6 +33,13 @@ impl Budget {
             deadline: Instant::now() + timeout,
             bytes: MAX_BYTES,
             frames: MAX_FRAMES,
+        }
+    }
+
+    pub(crate) fn chatgpt_turn(timeout: Duration) -> Self {
+        Self {
+            frames: MAX_CHATGPT_TURN_FRAMES,
+            ..Self::new(timeout)
         }
     }
 

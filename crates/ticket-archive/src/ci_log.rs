@@ -33,7 +33,8 @@ const MANIFEST_VERSION: u8 = 1;
 const CHUNK_READ_WINDOW: usize = 16;
 const ENTRY_BYTES: usize = 1 + 4 + 32 + 4 + 32;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
 #[repr(u8)]
 pub enum Stream {
     Stdout,
@@ -298,7 +299,9 @@ impl SummaryCollector {
     }
 }
 
-struct Chunk {
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Chunk {
     stream: Stream,
     length: u32,
     digest: [u8; 32],
@@ -620,6 +623,86 @@ async fn read_chunk(
         return Err(ArchiveError::Integrity);
     }
     Ok(bytes)
+}
+
+/// Store one bounded chunk from the authenticated, redacting host.
+pub async fn write_redacted_chunk(
+    store: &impl LogStore,
+    keys: &ArchiveKeyRing,
+    scope: &RunScope,
+    position: usize,
+    stream: Stream,
+    bytes: &[u8],
+) -> Result<Chunk, ArchiveError> {
+    if position >= MAX_CHUNKS || bytes.is_empty() || bytes.len() > MAX_CHUNK_BYTES {
+        return Err(ArchiveError::Invalid);
+    }
+    let digest = Sha256::digest(bytes).into();
+    let record = scope.record(&format!("chunk/{position}/{}", stream as u8), digest)?;
+    Ok(Chunk {
+        stream,
+        length: bytes.len() as u32,
+        digest,
+        object: put_verified(store, keys, &record, bytes).await?,
+    })
+}
+
+/// Finalize the durable ordered descriptors after authenticating every chunk.
+pub async fn finish_redacted(
+    store: &impl LogStore,
+    keys: &ArchiveKeyRing,
+    scope: &RunScope,
+    complete: bool,
+    chunks: Vec<Chunk>,
+    summary_limit: usize,
+) -> Result<(ManifestReference, LogSummary), ArchiveError> {
+    if chunks.len() > MAX_CHUNKS {
+        return Err(ArchiveError::Invalid);
+    }
+    let mut summary = SummaryCollector::new(summary_limit)?;
+    {
+        let reads = stream::iter(chunks.iter().enumerate())
+            .map(|(position, chunk)| async move {
+                if chunk.length == 0 || chunk.length as usize > MAX_CHUNK_BYTES {
+                    return Err(ArchiveError::Invalid);
+                }
+                let bytes = read_chunk(store, keys, scope, position, chunk).await?;
+                Ok((chunk.stream, bytes))
+            })
+            .buffered(CHUNK_READ_WINDOW);
+        futures_util::pin_mut!(reads);
+        while let Some(result) = reads.next().await {
+            let (stream, bytes) = result?;
+            summary.push(stream, &bytes);
+        }
+    }
+    let chunks = chunks.into_iter().map(Some).collect::<Vec<_>>();
+    let bytes = encode_manifest(scope, complete, &chunks)?;
+    let sha256 = Sha256::digest(&bytes).into();
+    let record = scope.record("manifest", sha256)?;
+    let object = put_verified(store, keys, &record, &bytes).await?;
+    Ok((
+        ManifestReference {
+            object,
+            sha256,
+            complete,
+        },
+        summary.finish(),
+    ))
+}
+
+async fn put_verified(
+    store: &impl LogStore,
+    keys: &ArchiveKeyRing,
+    record: &ArchiveRecord,
+    bytes: &[u8],
+) -> Result<ObjectReference, ArchiveError> {
+    let (reference, envelope) = keys.seal(record, bytes)?;
+    store.put_if_absent(&reference.key, envelope).await?;
+    if read_object(store, keys, record, &reference, bytes.len()).await? != bytes {
+        return Err(ArchiveError::Integrity);
+    }
+    Ok(reference)
 }
 
 fn encode_manifest(

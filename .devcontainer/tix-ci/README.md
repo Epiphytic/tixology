@@ -63,3 +63,46 @@ The binding includes the approved bundle digest (approval), lock plan digest
 (check), run ID (run), remaining lease seconds (remaining) and the frozen
 request_check object with check_id, kind, version and argv. The listener
 derives these from the accepted assignment, request and trusted qualification.
+
+## Run a listener slot
+
+Use a trusted installed copy of this directory and the CI setup skill. Run
+one driver per private slot from outside any checkout or Tix signing session.
+Use an operator-owned directory with mode 0700. Supply an absolute canonical
+path to a mode 0600 JSON file there. Run the native daemon and enroll a
+dedicated command listener before polling. Grant its profile read access to
+the assigned ticket for live cancellation checks. Keep the two signing
+profiles distinct and never mount any of these files in a guest.
+
+The configuration takes the following fields.
+
+* Set project, listener, actor (listener npub), audience and generation from
+  the signed enrollment. Set origin to the HTTPS deployment origin.
+* Set profile and issuer_profile to the names of the listener and issuer
+  signing profiles. Set enrollment to the absolute path described in
+  [local signing](../../docs/checks/local-signing.md).
+* Set tix and agentd to absolute trusted executable paths, root to the
+  daemon root, and state to a dedicated mode 0700 directory.
+* In source, pin repository, head, tree and plan_sha256 from the trusted
+  request. Set path to the corresponding read-only checkout and bundle
+  to the reviewed CI profile directory. Set approval to its independent
+  approval digest, image_id to the qualified local image ID and tools
+  to the verified tool/version map. Use absolute paths. Approve only public
+  test inputs and public output. This profile supplies no runtime secrets.
+
+~~~sh
+python3 -IB .devcontainer/tix-ci/driver.py "$CONFIG" --once
+~~~
+
+Omit --once for five-second polling. A slot handles one check at a time.
+Keep the journal if the issuer, archive or daemon becomes unavailable.
+After retry the listener resubmits a saved receipt byte-for-byte. It stops
+a journaled guest before reporting an interrupted run. A generation change
+requires operator reconciliation before the new enrollment resumes. Do not
+discard an unresolved journal. The production Worker upload accepts up to
+512 chunks of 16 KiB per attempt. Plan a lease long enough for the test,
+archive publication and receipt verification.
+
+For local qualification set TIX_CI_TEST_RECEIPT as above and run
+`uv run --no-project qa/ticket_ci_receipts.py`. This uses a disposable
+agentd, Podman, workerd and test-only signing identities.

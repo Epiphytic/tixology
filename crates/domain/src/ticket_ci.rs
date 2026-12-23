@@ -221,6 +221,10 @@ impl Operation<'_> {
                 self.ci_request(task, request)?;
                 self.ci_attempt(request, run, None)?.ok_or_else(not_found)?
             }
+            ("POST", ["requests", request, "reruns"]) if exact => {
+                self.require_ci_supervisor()?;
+                self.authorize_ci_rerun(task, request)?
+            }
             ("POST", ["requests", request, "attempts"]) if exact => {
                 self.require_ci_supervisor()?;
                 self.create_ci_attempt(task, request)?

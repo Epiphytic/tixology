@@ -504,3 +504,102 @@ fn drain_refuses_an_acknowledged_turn_without_a_completed_boundary() {
     assert!(matches!(session.drain(), Err(Error::Outstanding)));
     assert!(identity.verify_stopped().unwrap());
 }
+
+#[test]
+fn chatgpt_plan_pins_provider_and_resumes_only_the_selected_account() {
+    let mut fixture = Fixture::new(Engine::Codex, "normal");
+    fixture.launch.plugins.clear();
+    fs::write(
+        &fixture.launch.executable,
+        include_str!("fixtures/chatgpt.py"),
+    )
+    .unwrap();
+    let token = "synthetic-plan-first";
+    let mut session = Session::start_chatgpt(&fixture.launch, "account-a", token).unwrap();
+    assert_eq!(session.startup().session_id, "thread-chatgpt");
+    assert!(Session::start_chatgpt(&fixture.launch, "account-a", token).is_err());
+    let accepted = session.submit("test only").unwrap();
+    assert_eq!(
+        session.wait(&accepted).unwrap().outcome,
+        TurnOutcome::Succeeded
+    );
+    assert_eq!(session.chatgpt_output(), Some("Synthetic answer."));
+    session.drain().unwrap();
+
+    assert!(matches!(
+        Session::start_chatgpt(&fixture.launch, "account-b", token),
+        Err(Error::IdentityMismatch)
+    ));
+    let mut resumed =
+        Session::start_chatgpt(&fixture.launch, "account-a", "synthetic-plan-renewed").unwrap();
+    let accepted = resumed.submit("test only").unwrap();
+    assert_eq!(
+        resumed.wait(&accepted).unwrap().outcome,
+        TurnOutcome::Failed
+    );
+    assert_eq!(resumed.chatgpt_output(), None);
+    resumed.drain().unwrap();
+    let state = fs::read_to_string(fixture.launch.home.join("chatgpt-thread.json")).unwrap();
+    assert!(!state.contains("synthetic-plan"));
+    assert!(state.contains("thread-chatgpt"));
+}
+
+#[test]
+fn chatgpt_plan_completes_many_small_deltas_and_accepts_another_turn() {
+    let mut fixture = Fixture::new(Engine::Codex, "many-deltas");
+    fixture.launch.plugins.clear();
+    fs::write(
+        &fixture.launch.executable,
+        include_str!("fixtures/chatgpt.py"),
+    )
+    .unwrap();
+
+    let mut session =
+        Session::start_chatgpt(&fixture.launch, "account-a", "synthetic-plan-first").unwrap();
+    let accepted = session.submit("long streamed answer").unwrap();
+    assert_eq!(
+        session.wait(&accepted).unwrap().outcome,
+        TurnOutcome::Succeeded
+    );
+    let output = format!("Synthetic answer.{}", "x".repeat(4200));
+    assert_eq!(session.chatgpt_output(), Some(output.as_str()));
+
+    let accepted = session.submit("another turn").unwrap();
+    assert_eq!(
+        session.wait(&accepted).unwrap().outcome,
+        TurnOutcome::Succeeded
+    );
+    assert_eq!(session.chatgpt_output(), Some("Synthetic answer."));
+    session.drain().unwrap();
+}
+
+#[test]
+fn chatgpt_plan_does_not_accept_a_fallback_or_replay_an_outstanding_turn() {
+    let mut fallback = Fixture::new(Engine::Codex, "fallback");
+    fallback.launch.plugins.clear();
+    fs::write(
+        &fallback.launch.executable,
+        include_str!("fixtures/chatgpt.py"),
+    )
+    .unwrap();
+    assert!(matches!(
+        Session::start_chatgpt(&fallback.launch, "account-a", "synthetic-plan-first"),
+        Err(Error::IdentityMismatch)
+    ));
+
+    let mut fixture = Fixture::new(Engine::Codex, "normal");
+    fixture.launch.plugins.clear();
+    fs::write(
+        &fixture.launch.executable,
+        include_str!("fixtures/chatgpt.py"),
+    )
+    .unwrap();
+    let mut session =
+        Session::start_chatgpt(&fixture.launch, "account-a", "synthetic-plan-first").unwrap();
+    session.submit("outstanding synthetic turn").unwrap();
+    session.stop().unwrap();
+    assert!(matches!(
+        Session::start_chatgpt(&fixture.launch, "account-a", "synthetic-plan-renewed"),
+        Err(Error::Uncertain)
+    ));
+}

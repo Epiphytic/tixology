@@ -352,12 +352,11 @@ impl Account {
             if name
                 .to_str()
                 .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".revoke"))
+                && !self.marker_has_live_owner(&entry.path())?
             {
-                if !self.marker_has_live_owner(&entry.path())? {
-                    return Err(failure(
-                        "delegated revocation requires reconciliation before restart",
-                    ));
-                }
+                return Err(failure(
+                    "delegated revocation requires reconciliation before restart",
+                ));
             }
         }
         Ok(())
@@ -631,7 +630,7 @@ mod tests {
             Recipe {
                 version: "test".into(),
                 recipients: BTreeSet::new(),
-                provider: Provider::Delegated(helper),
+                provider: Provider::Delegated(Box::new(helper)),
                 revoke: None,
                 idempotent: false,
                 preemptive: false,
