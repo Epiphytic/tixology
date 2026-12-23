@@ -28,6 +28,14 @@ class QueueGuidance(unittest.TestCase):
                     self.assertIn(phrase, guide)
                 self.assertLess(guide.index("tix list"), guide.index("tix ready"))
 
+    def test_dependency_guidance_checks_readiness_and_mutability(self):
+        guide = " ".join(QUEUE_FILES[1].read_text().split())
+        for phrase in (
+            '--task', 'depends_on', '.stages.build.ready', 'HTTP 409',
+            'unleased', 'before claim', 'after member review', '--expected-revision',
+        ):
+            self.assertIn(phrase, guide)
+
     def test_graph_exit_table(self):
         self.assertIn("| `5` | The graph check found an infeasible milestone. |",
                       (ROOT / "crates/cli/README.md").read_text())
