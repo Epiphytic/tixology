@@ -8,25 +8,28 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+from hashlib import sha256
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 import os
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
-from time import perf_counter, time
+from time import perf_counter, sleep, time
 
 from coincurve import PrivateKey
 from run import ROOT, cargo_target, worker
 
 sys.path.insert(0, str(ROOT / "crates/native/scripts"))
 sys.path.insert(0, str(ROOT / "docs/checks"))
-from signing import OPERATOR, build_signer
+from signing import OPERATOR, authorize, build_signer
 from ticket_ci_hosts import ci_claim, npub
 from workflow_rework_profile import signed
 
 from vectors import canonical, seal
 
 
-def exercise(origin, signer, assignment_signer, restart):
+def exercise(origin, signer, assignment_signer, restart, archive_count=None):
     project = "ci-fixture"
     listener_key = PrivateKey.from_int(2)
     listener = listener_key.public_key_xonly.format().hex()
@@ -51,11 +54,42 @@ def exercise(origin, signer, assignment_signer, restart):
         "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
     })
     detail = request_route + "/" + request["request_id"]
-    retention = 600
+    evidence_enabled = bool(os.environ.get("TIX_CI_BUILD_EVIDENCE"))
+    long_retention = bool(os.environ.get("TIX_CI_EVIDENCE_LONG"))
+    retention = 30*86400 if long_retention else 18 if evidence_enabled else 600
+    evidence_files = {}
+    evidence_logs = {}
+
+    def proof(route, statement, actor=2):
+        payload = canonical(statement).decode()
+        return {"predicate": payload, "proof": authorize(
+            signer, origin, "PUT", f"/projects/{project}{route}", payload.encode(), f"{actor:064x}")}
+
+    def raw(method, route, body=None, actor=2, status=200):
+        url = f"/projects/{project}{route}"
+        header = authorize(signer, origin, method, url, body, f"{actor:064x}")
+        req = Request(origin + url, body, {"Authorization": header, "Content-Type":"application/octet-stream"},
+                      method=method)
+        try:
+            response = urlopen(req, timeout=10)
+        except HTTPError as exc:
+            response = exc
+        with response:
+            payload = response.read()
+            assert response.status == status, (method, route, response.status, payload[:200])
+            return payload
+
+    def statement(kind, id, run, attempt, digest, size):
+        iri = f"urn:tixology:artifact:{(origin + '/projects/' + project).encode().hex()}:{id}"
+        return {
+            "kind":kind, "project":project, "run_id":run, "attempt":attempt,
+            "revision":request["revision"], "head":request["head"], "tree":request["tree"],
+            "artifact_iri":iri, "sha256":digest, "size":size,
+        }
     send("POST", "/ci/listeners", {
         "id": "fixture-listener", "principal": listener, "npub": npub(listener),
         "issuer_principal": OPERATOR, "issuer_npub": npub(OPERATOR), "audience": "fixture-host",
-        "capacity": 1, "generation": 1, "archive_retention_seconds": retention, "lease_seconds": 60,
+        "capacity": 1, "generation": 1, "archive_retention_seconds": retention, "lease_seconds": 18 if evidence_enabled and not long_retention else 60,
         "bindings": [{"project": project, "policy_sha256": policy, "check": "check",
                       "platform": "fixture", "image": image}],
     })
@@ -67,6 +101,37 @@ def exercise(origin, signer, assignment_signer, restart):
         run = assignment["run"]
         send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
         send("POST", "/ci/update", {"run_id": run, "state": "running", "generation": 1}, actor=2)
+        if evidence_enabled and complete and not failed:
+            file_id = "f" + run[:31]
+            route = f"/ci/runs/{run}/evidence/{file_id}"
+            data = b"disposable provenance evidence fixture"
+            digest = sha256(data).hexdigest()
+            predicate = statement("provenance", file_id, run, offer["attempt"], digest, len(data))
+            send("PUT", route, proof(route, {**predicate, "head": "0" * 40}), actor=2, expect=409)
+            send("PUT", route, proof(route, predicate, actor=1), actor=2, expect=403)
+            send("PUT", route, proof(route, predicate), actor=3, expect=403)
+            published = send("PUT", route, proof(route, predicate), actor=2, expect=201)
+            assert published["retain_until"] - published["published_at"] == 90 * 86400
+            send("GET", route, actor=2, expect=404)
+            upload_route = "/artifact-uploads/" + file_id
+            manifest = {"size":len(data),"sha256":digest,"media_type":"application/json",
+                        "provenance":"synthetic fixture","retention_policy":"evidence"}
+            send("POST", upload_route, manifest, actor=3, expect=403)
+            send("POST", upload_route, {**manifest, "sha256":"0"*64}, actor=2, expect=409)
+            send("POST", upload_route, manifest, actor=2)
+            raw("PUT", upload_route + "/chunks/0", data, actor=2)
+            send("POST", upload_route + "/finalize", {}, actor=2)
+            assert send("GET", route, actor=2)["predicate"] == predicate
+            read_path = f"/artifacts/{file_id}/chunks/0"
+            assert raw("GET", read_path) == data
+            raw("GET", read_path, actor=3, status=404)
+            grant = f"/ci/runs/{run}/evidence-readers/reviewer"
+            reviewer = PrivateKey.from_int(3).public_key_xonly.format().hex()
+            reader = {"principal":reviewer, "expires_at":int(time())+600}
+            send("PUT", grant, reader, actor=2, expect=404)
+            assert send("PUT", grant, reader, expect=201) == send("PUT", grant, reader)
+            assert raw("GET", read_path, actor=3) == data
+            evidence_files[run] = (route, read_path, data, grant)
         def upload(action, actor=2, expect=200):
             return send("POST", "/ci/log", {"run_id": run, "generation": 1, **action}, actor=actor, expect=expect)
 
@@ -149,6 +214,39 @@ def exercise(origin, signer, assignment_signer, restart):
         send("GET", log_path + "?limit=5", expect=400)
         assert send("GET", detail + "/runs/" + run)["archive_sha256"] == digest
         assert (send("GET", detail + "/dispatch")["state"] == "passed") == (outcome == "passed")
+        if evidence_enabled:
+            id = run[:32]
+            route = f"/ci/runs/{run}/evidence/{id}"
+            predicate = statement("ci_log",id,run,offer["attempt"],digest,
+                len(b64decode(first["data"])) * chunks + len(b64decode(tail["data"])))
+            invalid_id = "0" + id[1:] if id[0] != "0" else "1" + id[1:]
+            invalid_route = f"/ci/runs/{run}/evidence/{invalid_id}"
+            substitution = statement("ci_log",invalid_id,run,offer["attempt"],"f"*64,predicate["size"])
+            send("PUT", invalid_route, proof(invalid_route,substitution), actor=2, expect=409)
+            send("PUT", invalid_route, proof(invalid_route,{**substitution,"run_id":"f"*64}), actor=2, expect=409)
+            item = proof(route,predicate)
+            count = archive_count() if archive_count else None
+            if archive_count:
+                assert count > 0, "fixture has no archived log objects"
+            published = send("PUT", route, item, actor=2, expect=201)
+            assert send("PUT", route, item, actor=2) == published
+            assert published["effective_deadline"] >= assignment["issued_at"] // 1000 + retention
+            assert send("GET", route)["predicate"] == predicate
+            assert send("GET", route)["logs"] == log_path
+            if archive_count:
+                assert archive_count() == count, "log publication copied archive objects"
+            send("GET", route, actor=3, expect=404)
+            send("PUT", route, proof(route,{**predicate,"sha256":"f"*64}), actor=2, expect=409)
+            pin = route + "/pins/release"
+            claim = {"artifact_iri":predicate["artifact_iri"],"sha256":digest,
+                     "expires_at":int(time())+(31 if long_retention else 8)*86400}
+            send("PUT", pin, {**claim,"sha256":"f"*64}, expect=409)
+            assert send("PUT", pin, claim, expect=201) == send("PUT", pin, claim)
+            assert send("GET", route)["effective_deadline"] == claim["expires_at"]
+            send("DELETE", pin, actor=3, expect=404)
+            send("DELETE", pin)
+            assert send("GET", route)["effective_deadline"] == published["retain_until"]
+            evidence_logs[run] = (route,predicate,published["retain_until"])
         print(f"{outcome}: {chunks + 1} chunks, {chunks * 243 * len(b'ordinary test output' + bytes([10])) + 19} bytes, admission {ms:.1f} ms")
         return run
 
@@ -175,6 +273,23 @@ def exercise(origin, signer, assignment_signer, restart):
     assert len(paged) == 3 and len(set(paged)) == 3 and paged[-1] == passed_run
     send("POST", detail + "/reruns", rerun, expect=409)
     send("POST", "/tasks/ticket/complete", completion)
+    if evidence_enabled:
+        file_route, read_path, data, grant = evidence_files[passed_run]
+        assert send("GET", file_route, actor=3)["predicate"]["kind"] == "provenance"
+        started = perf_counter()
+        if not long_retention:
+            sleep(retention + 1)
+        origin = restart()
+        route, expected, deadline = evidence_logs[passed_run]
+        assert send("GET", route)["predicate"] == expected
+        assert send("GET", route)["effective_deadline"] == deadline
+        assert send("GET", last_log + "?limit=1")["chunks"]
+        send("GET", last_log, actor=3, expect=404)
+        assert raw("GET", read_path, actor=3) == data
+        send("DELETE", grant)
+        raw("GET", read_path, actor=3, status=404)
+        print(f"Evidence: retained across deadline and restart in {perf_counter()-started:.2f}s",flush=True)
+
     send("POST", "/nodes", {"id": "review-ticket", "path": "/task/review-ticket/", "title": "Review fixture"},
          expect=201)
     request_route = "/tasks/review-ticket/ci/requests"
@@ -238,7 +353,8 @@ def sqlite_check(signer, assignment_signer):
             def restart():
                 stack.close()
                 return stack.enter_context(native(Path(state),environment=config))
-            project, log = exercise(restart(), signer, assignment_signer, restart)
+            project, log = exercise(restart(), signer, assignment_signer, restart,
+                archive_count=lambda: len(list(Path(archive).glob("ci-log-*"))))
         route = f"/projects/{project}{log}"
         with native(Path(state),environment={}) as origin:
             signed(origin,signer,"GET",route,expect=503)
@@ -297,7 +413,10 @@ def main():
             def restart():
                 stack.close()
                 return stack.enter_context(worker(Path(state), config=Path(settings.name)))
-            project, log = exercise(restart(), signer, assignment_signer, restart)
+            def count_r2_objects():
+                return sum(path.is_file() for path in Path(state).glob("**/r2/**/blobs/*"))
+            project, log = exercise(restart(), signer, assignment_signer, restart,
+                                    archive_count=count_r2_objects if os.environ.get("TIX_CI_BUILD_EVIDENCE") else None)
         if os.environ.get("TIX_CI_TEST_RECEIPT"):
             with TemporaryDirectory() as fresh, worker(Path(fresh), config=Path(settings.name)) as origin:
                 driver_check(origin,signer,assignment_signer)

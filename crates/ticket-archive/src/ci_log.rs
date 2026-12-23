@@ -732,9 +732,37 @@ pub async fn read_log_page(
     now: u64,
     range: std::ops::Range<usize>,
     authorized: impl FnOnce(&RunScope) -> bool,
+    visit: impl FnMut(Stream, &[u8]) -> Result<(), ArchiveError>,
+) -> Result<Option<usize>, LogError> {
+    read_log_page_until(
+        store,
+        keys,
+        scope,
+        reference,
+        now,
+        scope.retain_until,
+        range,
+        authorized,
+        visit,
+    )
+    .await
+}
+
+/// Read using a trusted retention deadline without altering the scope used
+/// to authenticate the historical archive records.
+#[allow(clippy::too_many_arguments)]
+pub async fn read_log_page_until(
+    store: &impl LogStore,
+    keys: &ArchiveKeyRing,
+    scope: &RunScope,
+    reference: &ManifestReference,
+    now: u64,
+    effective_deadline: u64,
+    range: std::ops::Range<usize>,
+    authorized: impl FnOnce(&RunScope) -> bool,
     mut visit: impl FnMut(Stream, &[u8]) -> Result<(), ArchiveError>,
 ) -> Result<Option<usize>, LogError> {
-    if now >= scope.retain_until || !authorized(scope) {
+    if now >= effective_deadline || !authorized(scope) {
         return Err(LogError::Denied);
     }
     let record = scope.record("manifest", reference.sha256)?;
@@ -809,6 +837,7 @@ pub async fn verify_complete(
 /// Evidence of an authenticated manifest and all of its ordered chunks.
 #[derive(Debug)]
 pub struct VerifiedLog {
+    size: u64,
     scope: RunScope,
     reference: ManifestReference,
     summary_limit: usize,
@@ -816,6 +845,10 @@ pub struct VerifiedLog {
 }
 
 impl VerifiedLog {
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
     pub fn scope(&self) -> &RunScope {
         &self.scope
     }
@@ -844,6 +877,7 @@ pub async fn verify_log(
     authorized: impl FnOnce(&RunScope) -> bool,
 ) -> Result<VerifiedLog, LogError> {
     let mut collector = SummaryCollector::new(summary_limit)?;
+    let mut size = 0u64;
     read_log(
         store,
         keys,
@@ -853,11 +887,13 @@ pub async fn verify_log(
         authorized,
         |stream, bytes| {
             collector.push(stream, bytes);
+            size += bytes.len() as u64;
             Ok(())
         },
     )
     .await?;
     Ok(VerifiedLog {
+        size,
         scope: scope.clone(),
         reference: reference.clone(),
         summary_limit,

@@ -1224,7 +1224,10 @@ impl DurableObject for Project {
                 } else {
                     Response::from_json(&reply.body)?.with_status(reply.status)
                 };
-                if receiving_ci || recovered_archive.is_some() {
+                if receiving_ci
+                    || recovered_archive.is_some()
+                    || tixology_domain::is_build_evidence_route(&input.route)
+                {
                     response
                         .headers()
                         .set("Cache-Control", "private, no-store")?;
