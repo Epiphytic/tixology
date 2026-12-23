@@ -111,6 +111,7 @@ jobs:
       - name: Check isolated CI runner and profile fixtures
         run: |
           python3 -B -m unittest discover -s .devcontainer/tix-ci
+          python3 -B -m unittest discover -s qa -p test_ci_qualification.py
           python3 -B -m unittest discover -s integrations/agent-turn/skills/ci-setup
       - name: Check agent-turn fixtures
         if: steps.changed.outputs.plugin == 'true'

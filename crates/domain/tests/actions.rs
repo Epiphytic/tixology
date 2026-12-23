@@ -617,8 +617,11 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
     assert!(envelope.is_object());
     host.conn
         .execute(
-            "INSERT INTO ticket_ci_receipts(run_id,envelope,archive_name,archive_sha256)
-         VALUES ('first',?1,'fixture.json',?2)",
+            "INSERT INTO ticket_ci_receipts(
+                run_id,envelope,archive_name,archive_sha256,verified_outcome,archive_key_version
+             ) VALUES
+                ('first',?1,'fixture.json',?2,'timeout',1),
+                ('second',?1,'legacy.json',?2,NULL,NULL)",
             [envelope.to_string(), "a".repeat(64)],
         )
         .unwrap();
@@ -626,6 +629,12 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
         host.call("GET", &completed_run, Value::Null, 200)["envelope"],
         *envelope
     );
+    let runs = format!("{route}/{}/runs", request["request_id"].as_str().unwrap());
+    host.call("GET", &format!("{runs}/second"), Value::Null, 404);
+    let page = host.call("GET", &runs, Value::Null, 200);
+    assert_eq!(page["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(page["runs"][0]["run_id"], "first");
+
     assert!(
         host.conn
             .execute("UPDATE ticket_ci_receipts SET archive_name='altered'", [])

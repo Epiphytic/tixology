@@ -1,6 +1,7 @@
 mod dispatch;
 pub mod read;
 pub mod receipt;
+pub mod upload;
 
 use std::collections::{BTreeMap, BTreeSet};
 

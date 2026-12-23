@@ -140,3 +140,53 @@ as `native-review` and binds the enrolled execution profile. Review
 approval requires a complete archive. Operator policies must still check
 the latest PR state at merge time. The local qualification uses a mock
 reviewer and disposable keys, with no access to provider services.
+
+### Qualify the whole path
+
+Use the setup skill to freeze a reviewed profile. Enroll the listener and
+issuer separately. Use an independently checked prebuild receipt matching
+the intended revision. Preload the image, build tools, public QA packages
+and locked dependencies before disconnecting external services. The
+disposable harness uses local fixture identities, a simulated reviewer and
+a loopback issuer. No release keys, GitHub workflow or model API is needed.
+
+Run each invocation serially. Start with the approved image present but no
+guest or compiler cache. Repeat with the same image to exercise warm image
+reuse. Every execution still gets a fresh container and workspace.
+
+~~~sh
+export PYTHONDONTWRITEBYTECODE=1
+export TIX_CI_TEST_RECEIPT="$RECEIPT"
+uv run --no-project qa/ticket_ci_receipts.py --sqlite
+uv run --no-project qa/ticket_ci_receipts.py
+TIX_CI_APPROVED="$APPROVED" uv run --no-project qa/ticket_ci_receipts.py --sqlite
+TIX_CI_APPROVED="$APPROVED" uv run --no-project qa/ticket_ci_receipts.py
+~~~
+
+The first pair checks failure, custom error tails, deadline, cancellation,
+recovery, a passing check, mock review and completion. The second pair
+builds the CLI from the exact Git commit in the receipt using its vendored
+lock and frozen Cargo. Each host checks signed archive admission, retry,
+grant denial, paging, restart and unavailability. The SQLite harness
+also corrupts disposable ciphertext and checks that retrieval fails.
+Run `python3 -B qa/ticket_ci_hosts.py` for concurrent duplicate requests,
+lease transitions and stale revisions. Check `podman ps -a --filter
+label=tix.ci.run` after the suite. Reconcile leftover runs by exact ID.
+
+Native storage is for local testing. The native process creates private
+version-one keys in the supplied directory. Keep the directory and the
+keys together and separate from the ticket database. This arrangement
+does not protect against an attacker who obtains the whole directory.
+For rollback, drain the listener, preserve unresolved journals, stop the
+server and unset `TIXOLOGY_LOCAL_CI_ARCHIVE_DIR`. Existing admitted metadata
+remains readable. New receipts and archived log reads fail closed. Restore
+the original directory and keys before re-enabling the listener.
+
+Local measurements used ARM64, Cargo 1.100.1, a 6 GiB Podman VM and a
+4 GiB guest limit. The earlier 2 GiB VM stopped responding under concurrent
+load. Two preparations produced identical receipts. Building 854 inputs from
+`e871fe7da252` took 111.348 seconds end to end on SQLite and 178.161 seconds
+with the reused image on workerd.
+These timings include separate clean compiles.
+The SQLite archive fixture occupied 345430 bytes. The largest workerd
+admission checked 65 chunks totaling 326611 bytes in 54.6 ms.

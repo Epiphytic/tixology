@@ -44,8 +44,11 @@ pub(crate) struct Listener {
 }
 
 impl Listener {
-    pub(crate) async fn new(json: &str) -> Result<Self, Error> {
+    pub(crate) async fn new(json: &str, loopback_only: bool) -> Result<Self, Error> {
         let config: Config = serde_json::from_str(json)?;
+        if loopback_only && !config.listen.ip().is_loopback() {
+            return Err("local CI archive requires a loopback X.509 listener".into());
+        }
         if !(1..=MAX_TRUST_DOMAINS).contains(&config.trust_domains.len()) {
             return Err("X.509 requires between 1 and 16 SPIFFE trust domains".into());
         }
