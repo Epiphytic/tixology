@@ -10,7 +10,7 @@ use crate::{Db, Failure, MAX_BODY_BYTES, is_nostr_principal};
 
 pub const PASSKEY_MIGRATION: &str = include_str!("../../../migrations/passkeys.sql");
 pub const PASSKEY_ASSET: &str = include_str!("../assets/passkeys.html");
-pub const PASSKEY_CSP: &str = "default-src 'none'; connect-src 'self'; script-src 'sha256-sV+xD5RZ2uEDcKkireCGrF5Bmsw90eEEESQI/VS+89Y='; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+pub const PASSKEY_CSP: &str = "default-src 'none'; connect-src 'self'; script-src 'sha256-SioAXT2+tfA18eiIX4YVppsjV6AjTkdkXBR1qyXfNs4='; style-src 'sha256-nqstTmPajo1wHK51VlKjlVQOE8AXHnnPUvEkx6rbuGU='; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 const COOKIE: &str = "tix_passkey";
 const CEREMONY_SECONDS: i64 = 180;
 const SESSION_SECONDS: i64 = 3600;

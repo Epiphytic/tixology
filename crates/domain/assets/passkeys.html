@@ -4,22 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tix passkeys</title>
+<style>
+:root {
+  color-scheme: light;
+  font: 100%/1.5 system-ui, sans-serif;
+  color: #192536;
+  background: #f0f4f8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: clamp(1rem, 5vw, 3rem); }
+main { max-width: 44rem; margin-inline: auto; }
+h1 { margin: 0; font-size: clamp(2rem, 6vw, 2.75rem); letter-spacing: -.025em; }
+h2 { margin-block: 0 .75rem; font-size: 1.25rem; }
+p { margin-block: .5rem 1rem; }
+section {
+  padding: clamp(1rem, 4vw, 1.5rem);
+  margin-block: 1rem;
+  border: 1px solid #c4cfdf;
+  border-radius: .75rem;
+  background: white;
+}
+label { display: block; font-weight: 650; margin-block: .75rem .35rem; }
+input, select, textarea {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .5rem .65rem;
+  border: 1px solid #8796ad;
+  border-radius: .4rem;
+  color: inherit;
+  background: white;
+  font: inherit;
+}
+input, textarea, output { font-family: ui-monospace, monospace; }
+output, code { overflow-wrap: anywhere; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block-start: .75rem; }
+button {
+  min-height: 2.75rem;
+  padding: .5rem .85rem;
+  border: 1px solid #8899b2;
+  border-radius: .4rem;
+  background: white;
+  color: #203451;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+}
+button.primary { background: #204d89; color: white; border-color: #204d89; }
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 3px solid #2a64b5; outline-offset: 3px; }
+#status { overflow-wrap: anywhere; }
+</style>
 </head>
 <body>
 <main>
 <h1>Tix passkeys</h1>
 <p>A passkey signs you into this site. Your Nostr signing key stays in the CLI.</p>
-<label for="account">Nostr account public key (64 lowercase hexadecimal characters)</label>
-<input id="account" type="text" maxlength="64" size="64" spellcheck="false" autocomplete="off">
-<p>
+<section aria-labelledby="account-heading">
+<h2 id="account-heading">Choose an account</h2>
+<label for="remembered-accounts">Remembered accounts</label>
+<select id="remembered-accounts" aria-describedby="account-storage-note"></select>
+<div class="actions">
+<button id="forget-account" type="button" disabled>Forget selected account</button>
+</div>
+<label for="account">Nostr account public key</label>
+<input id="account" type="text" maxlength="64" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="account-format account-storage-note">
+<p id="account-format">Enter 64 lowercase hexadecimal characters or choose a remembered account.</p>
+<div class="actions">
+<button id="remember-account" type="button">Remember this account</button>
+</div>
+<p id="account-storage-note">Remembering an account saves its public key in this browser only. It grants no access and is optional.</p>
+</section>
+<div class="actions">
+<button id="login" class="primary" type="button">Sign in with a passkey</button>
 <button id="register" type="button">Add a passkey</button>
-<button id="login" type="button">Sign in with a passkey</button>
 <button id="logout" type="button">Sign out</button>
-</p>
+</div>
 <p id="status" role="status"></p>
 <section id="handoff-panel" hidden>
 <h2>Confirm registration in Tix</h2>
-<p>Download the public handoff and pass it to <code>tix passkey register-finish</code> with your explicit profile and this site's origin.</p>
+<p>Download the public handoff and run <code>tix passkey register-finish</code> with your explicit profile and this site's origin. Compare the site origin, account, and credential fingerprint shown in Tix with this page before approving.</p>
 <p>Credential fingerprint <output id="fingerprint"></output></p>
 <label for="handoff">Registration handoff</label>
 <textarea id="handoff" rows="7" cols="60" readonly></textarea>
@@ -33,7 +96,75 @@ const accountField = element("account");
 const handoff = element("handoff");
 const panel = element("handoff-panel");
 const status = element("status");
-const controls = ["register", "login", "logout"].map(element);
+const controls = ["register", "login", "logout", "remember-account", "forget-account"].map(element);
+const remembered = element("remembered-accounts");
+const forget = element("forget-account");
+const storageKey = "tix.passkeys.remembered-accounts.v1";
+const maxAccounts = 12;
+const publicKey = /^[0-9a-f]{64}$/;
+
+function readAccounts() {
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey));
+    return Array.isArray(data)
+      ? [...new Set(data.filter(key => typeof key === "string" && publicKey.test(key)))].slice(0, maxAccounts)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+let accounts = readAccounts();
+
+function showAccounts(selected = "") {
+  remembered.replaceChildren(
+    new Option("Choose a remembered account", ""),
+    ...accounts.map(key => new Option(key, key)),
+  );
+  remembered.value = selected;
+  forget.disabled = !selected;
+}
+
+function storeAccounts(next, selected, message) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch {
+    status.textContent = "This browser could not update remembered accounts.";
+    return false;
+  }
+  accounts = next;
+  showAccounts(selected);
+  status.textContent = message;
+  return true;
+}
+
+showAccounts();
+remembered.addEventListener("change", () => {
+  const selected = remembered.value;
+  if (selected) accountField.value = selected;
+  forget.disabled = !selected;
+});
+
+element("remember-account").addEventListener("click", () => {
+  const key = accountField.value.trim();
+  if (!publicKey.test(key)) {
+    status.textContent = "Enter a 64-character lowercase hexadecimal account key.";
+  } else if (accounts.includes(key)) {
+    showAccounts(key);
+    status.textContent = "This account is already remembered.";
+  } else if (accounts.length === maxAccounts) {
+    status.textContent = "Forget a remembered account before adding another.";
+  } else {
+    storeAccounts([...accounts, key], key, "Account remembered in this browser.");
+  }
+});
+
+forget.addEventListener("click", () => {
+  const selected = remembered.value;
+  if (!selected) return;
+  const removed = storeAccounts(accounts.filter(key => key !== selected), "", "Account forgotten in this browser.");
+  if (removed && accountField.value.trim() === selected) accountField.value = "";
+});
 
 async function api(path, body, method = body === undefined ? "GET" : "POST") {
   const options = body === undefined
@@ -50,7 +181,7 @@ async function api(path, body, method = body === undefined ? "GET" : "POST") {
 
 function account() {
   const value = accountField.value.trim();
-  if (!/^[0-9a-f]{64}$/.test(value)) {
+  if (!publicKey.test(value)) {
     throw new Error("Enter a 64-character lowercase hexadecimal account key.");
   }
   return value;
@@ -72,6 +203,7 @@ function action(button, run) {
   element(button).addEventListener("click", async () => {
     for (const control of controls) control.disabled = true;
     accountField.disabled = true;
+    remembered.disabled = true;
     status.textContent = "";
     try {
       await run();
@@ -79,7 +211,9 @@ function action(button, run) {
       status.textContent = error instanceof Error ? error.message : "The passkey operation failed.";
     } finally {
       accountField.disabled = false;
+      remembered.disabled = false;
       for (const control of controls) control.disabled = false;
+      forget.disabled = !remembered.value;
     }
   });
 }
