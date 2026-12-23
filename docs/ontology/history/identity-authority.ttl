@@ -911,6 +911,28 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/crates/domain/src/iam_requests.rs>,
         <https://github.com/Epiphytic/tixology/blob/de80d53291b8984bde3bbe73c100e0346a5b5e4e/qa/iam_browser.py> .
 
+tx:history tx:includes tx:humanHomeProjectChange .
+
+tx:humanHomeProjectChange a tx:PullRequest ;
+    tx:number 706 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/706> ;
+    rdfs:label "feat(iam): open a private home project for each enrolled human" ;
+    tx:workItem "HAC-01" ;
+    tx:affects tx:privateHumanWorkspace, tx:humanHomeProject, tx:deploymentAuthority, tx:repositoryOntologies ;
+    rdfs:comment "Persist the project ID by owner so the same account can return after restart or from an approved device. Check the original device grant to prevent an independent grant from restoring revoked home access. Keep optional mount references on the device and recheck them at the issuing origin. Apply cache controls at the Worker boundary to include early denials and convert private dispatch failures into generic JSON responses. Record the merges of PRs 702, 703 and 705." ;
+    tx:verification "The signed lifecycle passed on SQLite and workerd. Sixteen opens with eight concurrent callers took 0.096 seconds on SQLite and 0.057 seconds on workerd. A subsequent header check exposed a workerd 403 response without the required cache controls. The expanded SQLite fixture passed with the CLI. It checks owner isolation, device approval and revocation across restart, flat self references and a revoked remote subtree mount. The browser fixture checks passkey eligibility, signed opening and bootstrap, clearing on account change and recovery of the original project. After integration with agent access, signed home and agent checks passed in Chrome on both hosts. CLI checks passed and sixteen home opens with eight concurrent callers took 0.060 seconds on SQLite and 0.051 seconds on workerd. The missing PROJECTS binding regression failed before the Worker fix and then returned JSON with HTTP 503 and private, no-store." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/706>,
+        <https://github.com/Epiphytic/tixology/blob/b17579137eded7f4b826873f596fb058b066d40a/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b17579137eded7f4b826873f596fb058b066d40a/qa/iam_home.py>,
+        <https://github.com/Epiphytic/tixology/blob/d7877eb8a6df9461473037101cf59d70100b3073/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/d7877eb8a6df9461473037101cf59d70100b3073/qa/iam_agents_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/qa/iam_requests.py>,
+        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/crates/domain/src/iam_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/qa/iam_home.py>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/docs/human-home.md> .
+
 tx:history tx:includes tx:crossClientAccessQualificationChange .
 
 tx:crossClientAccessQualificationChange a tx:PullRequest ;
@@ -940,7 +962,9 @@ tx:crossClientAccessQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:agentDirectoryAccessChange .
 
 tx:agentDirectoryAccessChange a tx:PullRequest ;
-    tx:number 705 ; tx:state "open" ;
+    tx:number 705 ; tx:state "merged" ;
+    tx:mergeCommit commit:d55f3d1e7ed91828b9779c1bc398cdceb2e1e1bd ;
+    tx:mergedAt "2026-12-23T06:13:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/705> ;
     rdfs:label "feat(iam): manage agent access through explicit directory grants" ;
     tx:workItem "HAC-02" ;

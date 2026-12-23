@@ -167,11 +167,17 @@ struct Server {
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
-    if request
-        .uri()
-        .path()
-        .strip_prefix("/v1/deployment")
-        .is_some_and(tixology_domain::iam_requests::is_private_route)
+    let path = request.uri().path();
+    let private_project = path
+        .strip_prefix("/projects/")
+        .and_then(|suffix| suffix.split_once('/'))
+        .is_some_and(|(project, route)| {
+            tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
+        });
+    if private_project
+        || path
+            .strip_prefix("/v1/deployment")
+            .is_some_and(tixology_domain::iam_requests::is_private_route)
     {
         let mut response = handle_request(server, request).await;
         response.headers_mut().insert(
@@ -479,6 +485,29 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         }
         if validate_id(project).is_err() {
             return error(StatusCode::BAD_REQUEST, "invalid project id");
+        }
+    }
+
+    if !deployment && tixology_domain::is_human_home_project(project) {
+        let store = server.store.clone();
+        let project = project.to_owned();
+        let actor = principal.clone();
+        match tokio::task::spawn_blocking(move || store.authorize_home(&project, &actor)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(failure)) => {
+                return (
+                    StatusCode::from_u16(failure.status)
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(failure.body),
+                )
+                    .into_response();
+            }
+            Err(_) => {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "deployment authority unavailable",
+                );
+            }
         }
     }
 
