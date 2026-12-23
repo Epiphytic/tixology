@@ -86,18 +86,16 @@ pub fn route(route: &str) -> bool {
 fn recipient_allowed(
     op: &Operation<'_>,
     cold: &str,
-    generation: i64,
     human: &str,
     recipient: &str,
     agent: &str,
-    project: &str,
 ) -> Result<(), Failure> {
     if !is_nostr_principal(recipient)
         || revoked(op.db, recipient)?
         || !op
             .query(
                 "SELECT 1 FROM deployment_agent_sessions WHERE worker=?1
-            UNION ALL SELECT 1 FROM deployment_listener_pairings WHERE worker=?1 LIMIT 1",
+            UNION ALL SELECT 1 FROM deployment_listener_pairings WHERE worker=?1 OR id=?1 LIMIT 1",
                 &[json!(recipient)],
             )?
             .is_empty()
@@ -114,19 +112,11 @@ fn recipient_allowed(
         {
             return Err(hidden());
         }
-        if op
-            .query(
-                "SELECT 1 FROM deployment_agents WHERE generation=?1 AND id=?2 AND owner=?3",
-                &[json!(generation), json!(agent), json!(recipient)],
-            )?
-            .is_empty()
-        {
-            return Err(hidden());
-        }
         let mut request = op.req.clone();
         request.principal = recipient.into();
-        super::require_agent_conversation(op.db, &request, cold, agent, Some(project))
-            .map_err(conceal)?;
+        // No project context means only the live owner or a principal-specific
+        // converse grant qualifies. The project catalog is authorized separately.
+        super::require_agent_conversation(op.db, &request, cold, agent, None).map_err(conceal)?;
     }
     Ok(())
 }
@@ -190,15 +180,7 @@ pub(crate) fn human_control(
                         .map_err(conceal)?;
                 }
             }
-            recipient_allowed(
-                op,
-                cold,
-                generation,
-                &person,
-                &input.recipient,
-                field(&row, "agent")?,
-                project,
-            )?;
+            recipient_allowed(op, cold, &person, &input.recipient, field(&row, "agent")?)?;
             let login = crate::passkeys::digest(req.session.as_deref().ok_or_else(hidden)?);
             let (_, login_expires) = live_login(db, &login, &req.origin, req.now)?;
             let expires = (req.now + input.ttl_seconds)
@@ -338,15 +320,7 @@ fn authorized(
         true,
     )
     .map_err(conceal)?;
-    recipient_allowed(
-        op,
-        cold,
-        generation,
-        person,
-        &op.req.principal,
-        field(&row, "agent")?,
-        project,
-    )?;
+    recipient_allowed(op, cold, person, &op.req.principal, field(&row, "agent")?)?;
     Ok(row)
 }
 

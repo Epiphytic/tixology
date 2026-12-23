@@ -402,6 +402,67 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                             assert api("detach",{"id":"delegated-"+key}) == {"id":"delegated-"+key,"detached":1}
                             send("POST", grants + "/" + delegation + "/revoke", {})
                             api("list",{},status=404)
+                    recipient = principal(signer, origin, 4)
+                    send("POST", DEPLOYMENT + "/roles", {
+                        "id":"delegated-reader","parent_id":"directory","recipient":recipient,
+                        "role":"viewer","project":"work",
+                    }, 3, 201)
+                    agent_grants = DEPLOYMENT + "/agents/assistant/grants"
+                    send("POST", agent_grants, {
+                        "id":"role-converse","project":"work","minimum_role":"viewer","actions":["converse"],
+                    }, 3, 201)
+                    send("POST", agent_grants, {
+                        "id":"discover-only","principal":recipient,"actions":["discover"],
+                    }, 3, 201)
+                    send("POST", DEPLOYMENT + "/agents", {"id":"other-agent","name":"Other"}, 3, 201)
+                    send("POST", DEPLOYMENT + "/agents/other-agent/grants", {
+                        "id":"different-agent","principal":recipient,"actions":["converse"],
+                    }, 3, 201)
+                    grant = {"id":"d"*32,"recipient":recipient,"ttl_seconds":120,"attachments":["shared"]}
+                    send("POST", grants + "/issue", grant, status=404)
+                    send("POST", agent_grants, {
+                        "id":"direct-recipient","principal":recipient,"actions":["converse"],
+                    }, 3, 201)
+                    send("POST", grants + "/issue", grant)
+                    base = f"/projects/work/conversation-attachments/{grant['id']}"
+                    with browser.new_context() as headless:
+                        def recipient_api(action, body, status=200):
+                            return fetch(headless, signer, origin, "POST", f"{base}/{action}",
+                                         body, actor=4, status=status)
+                        assert [item["id"] for item in recipient_api("list",{})["attachments"]] == ["shared"]
+                        attachment = {"id":"recipient-file","artifact":artifact}
+                        recipient_api("attach",attachment,status=404)
+                        send("POST", DEPLOYMENT + "/roles", {
+                            "id":"delegated-writer","parent_id":"directory","recipient":recipient,
+                            "role":"contributor","project":"work",
+                        }, 3, 201)
+                        assert recipient_api("attach",attachment)["id"] == attachment["id"]
+                        send("POST", DEPLOYMENT + "/grants/delegated-writer/revoke", {}, actor=3)
+                        assert {item["id"] for item in recipient_api("list",{})["attachments"]} == {
+                            "shared",attachment["id"],
+                        }
+                        recipient_api("detach",{"id":attachment["id"]},status=404)
+                        send("POST", agent_grants + "/direct-recipient/revoke", {}, actor=3)
+                        recipient_api("list",{},status=404)
+                        temporary_issuer = principal(signer, origin, 5)
+                        send("POST", DEPLOYMENT + "/epochs", {
+                            "id":"temporary-delegation-issuer","recipient":temporary_issuer,
+                        }, 1, 201)
+                        send("POST", agent_grants, {
+                            "id":"temporary-converse","principal":recipient,"actions":["converse"],
+                        }, 5, 201)
+                        recipient_api("list",{})
+                        send("POST", DEPLOYMENT + "/grants/temporary-delegation-issuer/revoke", {}, actor=1)
+                        recipient_api("list",{},status=404)
+
+                        expires = int(time()) + 3
+                        send("POST", agent_grants, {
+                            "id":"expiring-converse","principal":recipient,"actions":["converse"],
+                            "expires_at":expires,
+                        }, 3, 201)
+                        recipient_api("list",{})
+                        sleep(max(0, expires - time() + .1))
+                        recipient_api("list",{},status=404)
                 thread = ordinary_thread
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:

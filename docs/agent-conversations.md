@@ -186,10 +186,14 @@ Send a signed request from the current passkey login to
 }
 ```
 
-Use the same signer that owns the human account or the separately registered
-owner key of the conversation's agent. A personal conversation only supports
-the owner's signer and resolves to that person's private home project.
-The recipient needs its own project access. The response contains `id`,
+Use the human account's signer, the conversation agent's live owner key, or a
+separate signer explicitly named in a live `converse` grant for that exact
+agent. Project-role grants and `discover` grants cannot authorize a recipient.
+An independent recipient must use its own principal, separate from login
+devices, session workers, and listener pairings. A personal conversation only
+supports the owner's signer and
+resolves to that person's private home project. The recipient needs its own
+project catalog permissions. The response contains `id`,
 `project`, and `expires_at`. A delegation lasts at most five minutes and
 ends earlier when the issuing login or conversation expires. Sign out or
 call `POST /v1/passkeys/conversations/{thread}/attachment-delegations/{id}/revoke`
