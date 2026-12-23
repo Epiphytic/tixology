@@ -235,6 +235,26 @@ impl Simulator {
             .then_some(instance)
     }
 
+    /// Read whether the exact simulator instance is drained and has no outstanding loan.
+    pub fn idle_instance(&self, identity: &Identity, now: u64) -> Option<Instance> {
+        let entry = Entry::by_token(&self.connection, &identity.create_token)??;
+        let instance = entry.instance();
+        let loans = self
+            .connection
+            .query_row(
+                "SELECT count(*) FROM warm_loans WHERE token=?1",
+                [&identity.create_token],
+                |row| row.get::<_, i64>(0),
+            )
+            .ok()?;
+        (entry.state == State::Running
+            && instance.identity == *identity
+            && instance.drained
+            && loans == 0
+            && now < instance.placement.expires_at_ms)
+            .then_some(instance)
+    }
+
     fn warm_authority(&self, identity: &Identity, borrower: &Fence, drain: bool) -> Option<u64> {
         let now = self.clock()?;
         self.provider

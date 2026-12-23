@@ -40,6 +40,10 @@ struct Host {
     id: String,
 }
 
+fn host_digest(host: &Host) -> crate::Result<String> {
+    Ok(hex::encode(sha2::Sha256::digest(serde_json::to_vec(host)?)))
+}
+
 impl Host {
     fn identity(&self) -> Identity {
         Identity {
@@ -101,6 +105,15 @@ impl Profile {
     pub(in crate::human_listener) fn offered_project(root: &Path, origin: &str) -> Option<String> {
         let profile: Self = load(&root.join("simulator/profile.json")).ok()?;
         (profile.origin == origin).then_some(profile.provider.project)
+    }
+
+    pub(in crate::human_listener) fn availability(
+        root: &Path,
+        origin: &str,
+    ) -> (bool, Option<String>) {
+        Backend::open(root)
+            .and_then(|mut backend| backend.availability(origin, clock()?))
+            .unwrap_or_default()
     }
 
     pub(in crate::human_listener) fn init(
@@ -261,6 +274,42 @@ impl Backend {
         })
     }
 
+    fn availability(&mut self, origin: &str, now: u64) -> crate::Result<(bool, Option<String>)> {
+        if self.profile.origin != origin {
+            return Ok((false, None));
+        }
+        let budget = self.budget.status(now)?;
+        if budget.killed {
+            return Ok((false, None));
+        }
+        let policy = &self.profile.budget;
+        let cold = now < policy.definition.provision_until_ms
+            && now < policy.definition.instance_expiry_ms
+            && self.ledger.cold_ready(PROVIDER, 1, now)?
+            && budget.active < policy.max_concurrent
+            && budget
+                .infra_micros
+                .saturating_add(policy.definition.unit_cost)
+                <= policy.daily_infra_micros
+            && budget.model_micros < policy.daily_model_micros;
+        let warm = (|| -> crate::Result<Option<String>> {
+            let host: Host = load(&self.paths.dir.join(READY))?;
+            if host.fence.host_key != tixology_identity::public_key(&self.keys.host)?
+                || !self.ledger.warm_ready(&host.fence, &host.id, now)?
+            {
+                return Ok(None);
+            }
+            let present = self
+                .cloud
+                .api_mut()
+                .idle_instance(&host.identity(), now)
+                .is_some();
+            present.then(|| host_digest(&host)).transpose()
+        })()
+        .unwrap_or(None);
+        Ok((cold, warm))
+    }
+
     fn authorization(
         &self,
         shortage: &str,
@@ -332,6 +381,7 @@ impl Run {
         project: &str,
         control: &Value,
         mode: Mode,
+        expected_warm: Option<&str>,
         mut authorized: impl FnMut() -> bool,
     ) -> crate::Result<Self> {
         let mut backend = Backend::open(&local.root)?;
@@ -350,6 +400,11 @@ impl Run {
             Mode::Cold => None,
             Mode::Warm => Some(load::<Host>(&backend.paths.dir.join(READY))?),
         };
+        if let Some(expected) = expected_warm
+            && warm.as_ref().map(host_digest).transpose()?.as_deref() != Some(expected)
+        {
+            return Err(why("advertised warm host changed"));
+        }
         let pending = Pending {
             shortage: hex::encode(sha2::Sha256::digest(serde_json::to_vec(control)?)),
             profile: backend.profile.digest()?,
@@ -779,6 +834,25 @@ mod tests {
     }
 
     #[test]
+    fn pairing_reports_cold_window_boundary_and_no_unretained_warm_host() -> crate::Result<()> {
+        let dir = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let root = dir.path().canonicalize()?;
+        let origin = "http://127.0.0.1:12345";
+        Profile::init(&root, Path::new("/bin/sh"), origin, "demo")?;
+        let mut backend = Backend::open(&root)?;
+        let deadline = backend.profile.budget.definition.provision_until_ms;
+        assert_eq!(backend.availability(origin, deadline - 1)?, (true, None));
+        assert_eq!(backend.availability(origin, deadline)?, (false, None));
+        assert_eq!(
+            backend.availability("http://127.0.0.1:12346", deadline - 1)?,
+            (false, None)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn sweeper_recovers_each_interrupted_retirement_phase() -> crate::Result<()> {
         for cut in [Phase::Ready, Phase::Draining, Phase::Absent] {
             let dir = tempfile::Builder::new()
@@ -807,6 +881,7 @@ mod tests {
                 "demo",
                 &json!("first"),
                 Mode::Cold,
+                None,
                 || true,
             )?;
             run.settle(&path, true)?;
@@ -841,6 +916,7 @@ mod tests {
                 "demo",
                 &json!("second"),
                 Mode::Cold,
+                None,
                 || true,
             )?;
             run.settle(&path, false)?;

@@ -51,7 +51,8 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
       <label>Project scope<select id="chat-scope"><option value="personal">Personal project</option><option value="one">Specific project</option><option value="all">All discovered projects</option></select></label>
       <button id="chat-projects" type="button">Find eligible projects</button>
       <label id="chat-project-label" hidden>Project<select id="chat-project"></select></label>
-      <label>Placement<select id="chat-placement"><option value="local">Local listener</option><option value="simulated-cold" disabled>Cloud simulator · cold</option><option value="simulated-warm" disabled>Cloud simulator · warm</option></select></label>
+      <label>Placement<select id="chat-placement" aria-describedby="chat-placement-status"><option value="local">Local listener</option><option value="simulated-cold" disabled>Cloud simulator · cold</option><option value="simulated-warm" disabled>Cloud simulator · warm</option></select></label>
+      <p id="chat-placement-status" aria-live="polite"></p>
       <button type="submit">Review chat access</button>
     </form>
     <p id="chat-exclusions" hidden></p>

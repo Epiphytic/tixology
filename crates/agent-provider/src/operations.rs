@@ -112,6 +112,34 @@ enum Reservation<'a> {
 }
 
 impl Ledger {
+    /// Read the current capacity available to a fresh allocation.
+    pub fn cold_ready(&self, provider: &str, units: u32, now: u64) -> Result<bool> {
+        let data = self.read_at(now)?;
+        Ok(self.policy.providers.get(provider).is_some_and(|spec| {
+            spec.kind == Kind::Managed
+                && spec.features.contains(&Feature::Create)
+                && room(&data, provider, spec, None, units).is_ok()
+        }))
+    }
+
+    /// Read the same ready-owner eligibility used by an exact warm reservation.
+    pub fn warm_ready(&self, host: &Fence, resource: &str, now: u64) -> Result<bool> {
+        let data = self.read_at(now)?;
+        let Some(row) = data.rows.get(&host.shortage) else {
+            return Ok(false);
+        };
+        Ok(row.fence == *host
+            && row
+                .resource
+                .as_ref()
+                .is_some_and(|item| item.id == resource)
+            && idle(&self.policy, &data, &row.demand, now)
+                .iter()
+                .any(|(slot, provider)| {
+                    *slot == Idle::Managed(host.shortage.clone()) && provider == &host.provider
+                }))
+    }
+
     /// Reserve exactly one project shortage. The transaction chooses eligible
     /// idle capacity and also fences competing controllers before any effect.
     pub fn reserve(&mut self, auth: &Authorization, now: u64) -> Result<Allocation> {

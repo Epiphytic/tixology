@@ -68,11 +68,22 @@
   const pairing = (action, data = {}) => signed(pairingApi + action, {pairing: state.pairing, ...data});
   const placementText = placement => placement?.simulated
     ? "Cloud simulator · " + placement.simulated.mode : "Local listener";
-  function simulator(project) {
+  function simulator(project, ready = {}) {
     state.simulatorProject = typeof project === "string" ? project : undefined;
-    for (const value of ["simulated-cold", "simulated-warm"]) {
-      byId("chat-placement").querySelector('[value="' + value + '"]').disabled = !state.simulatorProject;
+    state.simulatorReady = ready;
+    const unavailable = [];
+    for (const mode of ["cold", "warm"]) {
+      const enabled = !!state.simulatorProject && ready[mode] === true;
+      byId("chat-placement").querySelector('[value="simulated-' + mode + '"]').disabled = !enabled;
+      if (!enabled) unavailable.push(mode === "cold" ? "Cold provisioning needs an open window and available capacity." : "No verified warm host is available.");
     }
+    byId("chat-placement-status").textContent = state.simulatorProject ? unavailable.join(" ") : "";
+    const blocked = !placementAvailable(state.intent?.placement);
+    byId("chat-send-button").disabled = blocked;
+    return blocked;
+  }
+  function placementAvailable(placement) {
+    return !placement?.simulated || state?.simulatorReady?.[placement.simulated.mode] === true;
   }
   function placementMatches(placement) {
     const expected = state.intent?.placement;
@@ -124,6 +135,8 @@
     byId("chat-start").reset();
     byId("chat-project-label").hidden = true;
     for (const option of byId("chat-placement").options) option.disabled = option.value !== "local";
+    byId("chat-placement-status").textContent = "";
+    byId("chat-send-button").disabled = false;
     resetHistory();
     attachments.reset();
     save();
@@ -176,6 +189,7 @@
           clear("Pairing expired. Open a new pairing link.");
         } else if (version === generation) {
           disconnected = true;
+          simulator(state.simulatorProject);
           errorMessage(error);
           status("Chat disconnected. Retrying while the session remains active.");
         }
@@ -197,7 +211,7 @@
   }
   async function loadAgents(project) {
     const data = await pairing("options", project ? {project} : {});
-    if (Object.hasOwn(data, "simulator_project")) simulator(data.simulator_project);
+    if (Object.hasOwn(data, "simulator_project")) simulator(data.simulator_project, state.simulatorReady);
     const agent = byId("chat-agent").value;
     setOptions("chat-agent", (data.agents || []).map(({id, name}) => [id, name]), agent);
     if (!byId("chat-agent").value) throw new Error("No eligible agent is available for this scope.");
@@ -331,8 +345,8 @@
       clear(current.state === "expired" ? "Pairing expired. Open a new pairing link." : "Chat stopped.");
       return;
     }
+    const unavailable = simulator(current.simulator_project, current.simulator_ready);
     if (current.state === "paired") {
-      if (Object.hasOwn(current, "simulator_project")) simulator(current.simulator_project);
       byId("chat-start").hidden = false;
       if (!byId("chat-agent").options.length) await loadAgents();
       status("Listener paired.");
@@ -376,8 +390,12 @@
     if (version !== generation || !state.session) return;
     if (["queued", "picked", "running"].includes(current.job?.state)) {
       status("Waiting for the agent’s reply.");
+    } else if (current.job?.state === "declined") {
+      status("The selected simulator became unavailable. The last message did not run.");
     } else if (current.job?.state === "held") {
       status("The last message has an uncertain outcome. It will not run again automatically.");
+    } else if (unavailable) {
+      status("The selected simulator placement is unavailable. Stop and pair again to change placement.");
     } else {
       status("Chat connected. Placement: " + placementText(state.intent?.placement) + ".");
     }
@@ -487,6 +505,7 @@
     const placement = selectedPlacement === "local" ? "local" : {
       simulated: {mode: selectedPlacement === "simulated-cold" ? "cold" : "warm"},
     };
+    if (!placementAvailable(placement)) throw new Error("The selected simulator placement is unavailable.");
     let projects;
     if (selection === "personal") {
       const project = await personalProject();
@@ -543,6 +562,7 @@
     schedule(0);
   }));
   byId("chat-send").addEventListener("submit", act(async () => {
+    if (!placementAvailable(state?.intent?.placement)) throw new Error("The selected simulator placement is unavailable.");
     const box = byId("chat-input");
     const text = box.value;
     const modelAccess = new Map(attachments.modelSelection());
@@ -635,6 +655,20 @@
       }
     }
   });
+  window.addEventListener("tix-chat-logout-pending", () => {
+    const retry = state?.stopping && {
+      pairing: state.pairing, account: state.account, pairingExpires: state.pairingExpires,
+      expires: state.expires, stopping: true,
+    };
+    clear();
+    if (retry) {
+      state = retry;
+      save();
+      byId("chat-config").hidden = true;
+      byId("chat-stop").hidden = false;
+      status("Stop could not be confirmed. Retry Stop chat.");
+    }
+  });
   window.addEventListener("tix-chat-reset", () => clear());
   window.addEventListener("tix-chat-account-input", () => {
     if (state || connected || sessionAccount) clear();
@@ -650,6 +684,7 @@
       const saved = JSON.parse(sessionStorage.getItem(storage));
       if (saved?.account !== sessionAccount) return;
       state = saved;
+      simulator(state.simulatorProject);
       save();
       if (state.stopping) {
         byId("chat-config").hidden = true;

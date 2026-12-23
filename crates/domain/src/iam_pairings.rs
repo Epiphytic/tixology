@@ -4,6 +4,7 @@ use crate::{PasskeyRequest, PasskeyResponse, passkeys::digest};
 
 const PREFIX: &str = "/listener-pairings/";
 const PAIRING_SECONDS: i64 = 600;
+const READINESS_SECONDS: i64 = 6;
 
 fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, Failure> {
     value[field]
@@ -18,6 +19,29 @@ fn parsed(value: &Value, field: &str) -> Result<Value, Failure> {
         .transpose()
         .map(|value| value.unwrap_or(Value::Null))
         .map_err(|_| Failure::internal())
+}
+
+fn simulator_ready(db: &dyn Db, pairing: &str, now: i64) -> Result<Value, Failure> {
+    let row = query(
+        db,
+        "SELECT cold,warm FROM deployment_listener_readiness WHERE pairing=?1 AND observed_at>?2",
+        &[json!(pairing), json!(now - READINESS_SECONDS)],
+    )?
+    .pop()
+    .unwrap_or_default();
+    Ok(json!({"cold":row["cold"] == 1,"warm":row["warm"] == 1}))
+}
+
+fn require_placement(ready: &Value, placement: &Value) -> Result<(), Failure> {
+    if let Some(mode) = placement["simulated"]["mode"].as_str()
+        && ready[mode] != true
+    {
+        return Err(Failure::new(
+            409,
+            "selected simulator placement is unavailable",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn control(
@@ -210,7 +234,35 @@ pub(crate) fn control(
         return reply(json!({"state":"stopped"}));
     }
     match verb {
-        "poll" | "status" => (),
+        "poll" => {
+            if row["simulator_project"].is_string()
+                && let Some(report) = input.get("simulator_ready")
+            {
+                let (Some(observed), Some(cold), Some(warm)) = (
+                    report["observed_at"].as_i64(),
+                    report["cold"].as_bool(),
+                    report["warm"].as_bool(),
+                ) else {
+                    return Err(Failure::bad_request("invalid listener readiness"));
+                };
+                if observed > req.now - READINESS_SECONDS && observed <= req.now + 1 {
+                    query(
+                        db,
+                        "INSERT INTO deployment_listener_readiness(pairing,observed_at,cold,warm)
+                        VALUES (?1,?2,?3,?4) ON CONFLICT(pairing) DO UPDATE SET
+                        observed_at=excluded.observed_at,cold=excluded.cold,warm=excluded.warm
+                        WHERE excluded.observed_at>deployment_listener_readiness.observed_at",
+                        &[
+                            json!(pairing),
+                            json!(observed),
+                            json!(i64::from(cold)),
+                            json!(i64::from(warm)),
+                        ],
+                    )?;
+                }
+            }
+        }
+        "status" => (),
         "stop" | "reject" => {
             operation.consume_event()?;
             query(
@@ -255,6 +307,7 @@ pub(crate) fn control(
                     return Err(Failure::forbidden());
                 }
             }
+            require_placement(&simulator_ready(db, pairing, req.now)?, &placement)?;
             let intent = json!({"agent":text(&input,"agent")?,"mode":text(&input,"mode")?,
                 "projects":input["projects"],"placement":placement});
             if !intent["projects"].is_object()
@@ -374,6 +427,10 @@ pub(crate) fn control(
             {
                 return reply(job);
             }
+            require_placement(
+                &simulator_ready(db, pairing, req.now)?,
+                &parsed(&row, "intent")?["placement"],
+            )?;
             let job = query(
                 db,
                 "INSERT INTO deployment_listener_jobs
@@ -420,15 +477,26 @@ pub(crate) fn control(
         "complete" => {
             let request = text(&input, "request")?;
             let state = text(&input, "state")?;
-            if !matches!(state, "done" | "held") {
+            if !matches!(state, "done" | "held" | "declined") {
                 return Err(Failure::bad_request("invalid disposition"));
             }
             operation.consume_event()?;
-            query(
+            let completed = query(
                 db,
-                "UPDATE deployment_listener_jobs SET state=?3 WHERE pairing=?1 AND request=?2 AND state='picked'",
-                &[json!(pairing), json!(request), json!(state)],
+                "UPDATE deployment_listener_jobs SET state=?3 WHERE pairing=?1 AND request=?2 AND state='picked' RETURNING request",
+                &[
+                    json!(pairing),
+                    json!(request),
+                    json!(if state == "declined" { "done" } else { state }),
+                ],
             )?;
+            if state == "declined" && !completed.is_empty() {
+                query(
+                    db,
+                    "UPDATE deployment_listener_readiness SET declined_request=?2 WHERE pairing=?1",
+                    &[json!(pairing), json!(request)],
+                )?;
+            }
             return reply(json!({"state":state}));
         }
         "offer" if row["intent"].is_string() => {
@@ -575,13 +643,20 @@ pub(crate) fn control(
         }
     }
     if !local {
-        let job = query(
+        body["simulator_ready"] = simulator_ready(db, pairing, req.now)?;
+        let mut job = query(
             db,
             "SELECT request,state FROM deployment_listener_jobs WHERE pairing=?1
             ORDER BY rowid DESC LIMIT 1",
             &[json!(pairing)],
         )?
         .pop();
+        if let Some(job) = &mut job
+            && !query(db,"SELECT 1 FROM deployment_listener_readiness WHERE pairing=?1 AND declined_request=?2",
+                &[json!(pairing),job["request"].clone()])?.is_empty()
+        {
+            job["state"] = json!("declined");
+        }
         body["job"] = json!(job);
     }
     if local {

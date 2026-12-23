@@ -710,7 +710,7 @@ fn handle(local: &Local, mut socket: UnixStream) {
                     placement::Placement::Simulated { mode } => Some(mode),
                 });
                 let mut reply = run(
-                    local, &worker, &session, &project, &request, input, simulated,
+                    local, &worker, &session, &project, &request, input, simulated, None,
                 )?;
                 if let Some(mode) = simulated {
                     reply["placement"] = json!({"provider":"simulator","mode":mode});
@@ -884,6 +884,7 @@ fn run(
     request: &str,
     input: RunInput<'_>,
     simulated: Option<placement::Mode>,
+    expected_warm: Option<&str>,
 ) -> crate::Result<Value> {
     if simulated.is_some() && !local.root.join("simulator/profile.json").is_file() {
         return Err(why("simulator is not enabled for this listener"));
@@ -1011,7 +1012,14 @@ fn run(
     let outcome = (|| -> crate::Result<Value> {
         if let Some(mode) = simulated {
             simulator = Some(placement::Run::start(
-                local, &path, origin, project, &control, mode, &mut live,
+                local,
+                &path,
+                origin,
+                project,
+                &control,
+                mode,
+                expected_warm,
+                &mut live,
             )?);
         }
         let mut execute = |text| {

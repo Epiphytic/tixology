@@ -229,6 +229,14 @@ impl Ledger {
         ))
     }
 
+    pub(crate) fn read_at(&self, now: u64) -> Result<Data> {
+        let data = self.read()?;
+        if data.blocked || now == 0 || now < data.clock {
+            return Err(Error::Authority);
+        }
+        Ok(data)
+    }
+
     fn read(&self) -> Result<Data> {
         load(&self.connection, &self.policy)
     }
