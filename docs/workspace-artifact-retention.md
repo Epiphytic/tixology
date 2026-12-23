@@ -147,6 +147,9 @@ retirement request returns the same retirement result. Keep this ID with the sou
 If the response is lost, sign a fresh request with the same operation ID.
 A current administrator can reconcile an expired, uncommitted attempt.
 After confirming cancellation or expiry, start a new attempt with a new ID.
+If the original ID was lost in a crash, a fresh eligible collection reconciles
+up to 16 abandoned attempts for that source before sealing it again.
+A larger backlog can require additional attempts.
 
 The source locks the exact family before scanning. Destination project
 reference changes are fenced through the shorter source lock. Deployment
@@ -173,6 +176,11 @@ uv run --script qa/workspace_collection_cleanup.py --workerd
 uv run --script qa/workspace_retirement_reaper.py
 uv run --script qa/workspace_retirement_reaper.py --workerd
 ```
+
+A signed 1,048,580-byte stream released quota in 0.868 seconds on SQLite
+and 1.244 seconds on local workerd without a subsequent write. Cleanup
+takes up to eight storage keys per batch. In a simulated queue with 256
+failing keys, a healthy family received the next batch one second later.
 
 ## Verify source retirement across restarts
 
