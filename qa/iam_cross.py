@@ -180,6 +180,8 @@ def exercise(browser, origin, signer, cli):
 
 
 def check_retained_files(root, secrets):
+    needles = {secret.encode() for secret in secrets}
+    needles.update(secret.replace("-", "").upper().encode() for secret in secrets if "-" in secret)
     checked = 0
     for path in root.rglob("*"):
         if path.is_file() and not path.is_symlink():
@@ -188,14 +190,27 @@ def check_retained_files(root, secrets):
                 tail = b""
                 while data := source.read(65536):
                     block = tail + data
-                    if any(secret.encode() in block for secret in secrets):
+                    if any(needle in block for needle in needles):
                         raise AssertionError("raw handoff retained in fixture state")
                     tail = block[-64:]
     assert checked > 0
     return checked
 
 
+def verify_scanner():
+    code = "AB12-CD34-AB12-CD34-AB12"
+    with TemporaryDirectory() as tmp:
+        for raw in (code, code.replace("-", ""), "b" * 64):
+            (Path(tmp) / "fixture").write_bytes(b"x" * 65533 + raw.encode())
+            try:
+                check_retained_files(Path(tmp), (code, "b" * 64))
+            except AssertionError:
+                continue
+            raise AssertionError("scanner missed a handoff across a block boundary")
+
+
 if __name__ == "__main__":
+    verify_scanner()
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"])
     args = parser.parse_args()

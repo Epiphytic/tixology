@@ -84,10 +84,13 @@ separate four-second elevation expires. The last administrator check
 includes a successor whose authority depends on the original grant.
 
 On the candidate containing `053a5776`, the two directions and lifecycle
-checks took 6.683 seconds on SQLite and 6.447 seconds on local workerd,
+checks took 6.857 seconds on SQLite and 6.464 seconds on local workerd,
 including the wait for expiration. After shutdown the harness scanned two
 SQLite fixture files and 28 workerd fixture files and their backup copies.
-It found no raw handoff code or link token. The scan checks literal bytes
+After decisions, it found no displayed or compact uppercase handoff code
+or raw link token. Pending requests intentionally retain their proofs
+for recovery until consumption. A positive control verifies detection
+across a 64 KiB block boundary. The scan checks literal bytes
 in fixture files. It cannot establish what an external telemetry collector
 or provider retains.
 
