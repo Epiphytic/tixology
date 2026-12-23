@@ -1975,15 +1975,19 @@ tx:browserRecordingChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workspaceRetentionPreviewChange .
 
-tx:workspaceRetentionPreviewChange a tx:Change ;
-    rdfs:label "Preview retention deadlines and pause published evidence collection" ;
+tx:workspaceRetentionPreviewChange a tx:PullRequest ;
+    tx:number 723 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/723> ;
+    rdfs:label "feat(retention): preview archive deadlines and protect published evidence" ;
     tx:workItem "HAC-16" ;
     tx:follows tx:buildEvidenceChange ;
     tx:supersedes tx:artifactSourceHoldsChange ;
     tx:affects tx:workspaceRetentionPreview, tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:buildEvidence, tx:repositoryOntologies ;
     rdfs:comment "A local scan cannot establish the absence of remote references. Replace automatic collection after the last hold with a preview, preserving source holds and access checks. Distinguish staged uploads from published evidence by the publication media record. Continue reclaiming eligible unfinished uploads. Record the merge of PR 722. Remove 18 parent links duplicated by inverse partOf paths." ;
-    tx:verification "At 5b712ef9 the signed artifact, media and CI receipt fixtures passed on SQLite and local workerd. The fixture exercises inherited defaults, overrides, pinning, explicit use, resolution, reopening and 30 signed previews. Thirty signed previews took 1,079 ms on SQLite and 267 ms on local workerd. The media fixture checked derivative protection. For a signed 65-chunk, 326,611-byte CI receipt, the restart and deadline phase including deliberate waits took 26.61 and 26.71 seconds respectively. After final detach the expired evidence remained stored but reads returned HTTP 404. The documented SPARQL query preserved all 3,071 navigation pairs during link removal." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_retention.rs>,
+    tx:verification "At 5b712ef9 the signed artifact, media and CI receipt fixtures passed on SQLite and local workerd. The fixture exercises inherited defaults, overrides, pinning, explicit use, resolution, reopening and 30 signed previews. Thirty signed previews took 1,079 ms on SQLite and 267 ms on local workerd. The media fixture checked derivative protection. For a signed 65-chunk, 326,611-byte CI receipt, the restart and deadline phase including deliberate waits took 26.61 and 26.71 seconds respectively. After final detach the expired evidence remained stored but reads returned HTTP 404. At 0a09d147 the corrected build evidence command selected and passed one test for live pins and paused cleanup. The previous filter selected zero tests. The documented SPARQL query preserved all 3,071 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/723>,
+        <https://github.com/Epiphytic/tixology/blob/0a09d147bca3c1f531222a4f2bc767d4b6c2d3ac/docs/workspace/build-evidence.md#verify-locally>,
+        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_retention.rs>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/build_evidence.rs>,
