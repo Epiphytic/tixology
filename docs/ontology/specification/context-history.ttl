@@ -568,3 +568,14 @@ tx:signedPathPolicy a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_knowledge_managed_brief.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py> .
+
+tx:watches rdfs:comment "GET /tasks/{id}/status adds dependency_blocked independently of open or claimed status. It is true for an unclosed ticket with an unsatisfied task or inherited phase prerequisite. An open or claimed task without prerequisites reports false. Workflow-pinned tickets use strict dependency checks even when a completed replacement would satisfy a retained review for an ordinary ticket. Return no prerequisite IDs. A false value leaves other claim requirements unchecked." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/status_ux.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/detached_review_disposition.py> .
+
+tx:cli rdfs:comment "The read, show and get commands accept --json explicitly and preserve the default JSON response and access recording rules. Status help explains that dependency state is unknown when an older server omits dependency_blocked." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/status_ux.py> .
+
+tx:crossHostUpgradeMatrix rdfs:comment "For the retained active claim with no prerequisites, preserve every predecessor status field and require dependency_blocked to be false. Reject any other added or changed field." .

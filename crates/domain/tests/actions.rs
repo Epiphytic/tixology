@@ -488,14 +488,14 @@ fn task_status_projects_only_the_unexpired_active_claim() {
     assert_eq!(
         status,
         json!({
-            "id":"task", "path":"/task/task/", "status":"claimed",
+            "id":"task", "path":"/task/task/", "status":"claimed", "dependency_blocked":false,
             "claimant":OPERATOR, "generation":binding["generation"], "expires_at":NOW+3600
         })
     );
     host.now = NOW + 3600;
     assert_eq!(
         host.call("GET", "/tasks/task/status", Value::Null, 200),
-        json!({"id":"task","path":"/task/task/","status":"open"})
+        json!({"id":"task","path":"/task/task/","status":"open","dependency_blocked":false})
     );
 }
 
@@ -617,8 +617,11 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
     assert!(envelope.is_object());
     host.conn
         .execute(
-            "INSERT INTO ticket_ci_receipts(run_id,envelope,archive_name,archive_sha256)
-         VALUES ('first',?1,'fixture.json',?2)",
+            "INSERT INTO ticket_ci_receipts(
+                run_id,envelope,archive_name,archive_sha256,verified_outcome,archive_key_version
+             ) VALUES
+                ('first',?1,'fixture.json',?2,'timeout',1),
+                ('second',?1,'legacy.json',?2,NULL,NULL)",
             [envelope.to_string(), "a".repeat(64)],
         )
         .unwrap();
@@ -626,6 +629,12 @@ fn ci_attempts_replay_and_fence_stale_transitions() {
         host.call("GET", &completed_run, Value::Null, 200)["envelope"],
         *envelope
     );
+    let runs = format!("{route}/{}/runs", request["request_id"].as_str().unwrap());
+    host.call("GET", &format!("{runs}/second"), Value::Null, 404);
+    let page = host.call("GET", &runs, Value::Null, 200);
+    assert_eq!(page["runs"].as_array().unwrap().len(), 1);
+    assert_eq!(page["runs"][0]["run_id"], "first");
+
     assert!(
         host.conn
             .execute("UPDATE ticket_ci_receipts SET archive_name='altered'", [])
@@ -892,6 +901,61 @@ fn ci_latest_request_does_not_depend_on_history_page_size() {
     assert_eq!(
         host.call("GET", &format!("{route}/latest"), Value::Null, 200),
         latest
+    );
+}
+
+#[test]
+fn signed_status_identifies_dependencies_without_replacing_open() {
+    let (mut host, _) = Host::new();
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"consumer","path":"/task/consumer/","title":"Consumer"}),
+        201,
+    );
+    let route = "/tasks/consumer/status";
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["dependency_blocked"],
+        false
+    );
+    host.call(
+        "POST",
+        "/nodes",
+        json!({"id":"dep","path":"/task/dep/","title":"Prerequisite"}),
+        201,
+    );
+    host.call(
+        "POST",
+        "/edges",
+        json!({"from_id":"consumer","to_id":"dep","kind":"depends_on"}),
+        201,
+    );
+    let status = host.call("GET", route, Value::Null, 200);
+    assert_eq!(status["dependency_blocked"], true);
+    assert_ne!(status["status"], "blocked");
+    assert!(!status.to_string().contains("Prerequisite"));
+    // Model the view after the retained review's replacement has completed.
+    host.conn
+        .execute_batch(
+            "DROP VIEW task_retained_review_satisfied;
+             CREATE VIEW task_retained_review_satisfied AS SELECT 'dep' AS task_id;",
+        )
+        .unwrap();
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["dependency_blocked"],
+        false
+    );
+    host.conn
+        .execute_batch(
+            "INSERT INTO workflow_packages(digest,workflow_id,version,turtle)
+             VALUES ('dependency-fixture','urn:fixture:workflow','1','');
+             INSERT INTO task_workflow_pins(task_id,digest,state)
+             VALUES ('consumer','dependency-fixture','fixture');",
+        )
+        .unwrap();
+    assert_eq!(
+        host.call("GET", route, Value::Null, 200)["dependency_blocked"],
+        true
     );
 }
 

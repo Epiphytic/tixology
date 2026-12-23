@@ -151,6 +151,16 @@ sequence, read the current state before you submit a new change.
 
 ## Explain dispatch eligibility
 
+Use `tix show TICKET_ID --json` to read the ticket record. The `read`
+and `get` aliases accept the same option.
+
+Use `tix status TICKET_ID` to read the task state and `dependency_blocked`.
+An open task can have an unfinished task or phase prerequisite. In that
+case, `status` stays `open` and `dependency_blocked` is `true`. The
+field has no prerequisite IDs. If an older server omits the field, the
+dependency state is unknown. Use the queue or the dispatch explanation
+to check other requirements before a claim.
+
 Use `tix ready --explain` to read the ready queue with its eligibility
 details. Use `tix blocked` to read blockers for visible open tix. Use
 `tix why TICKET_ID` to read a current explanation for one tix.

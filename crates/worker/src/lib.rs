@@ -591,7 +591,7 @@ impl DurableObject for Project {
             if input.mechanism() != CredentialMechanism::Nostr {
                 return error_response("permission denied", 403);
             }
-            let command = match ci_upload::Input::parse(&input.body) {
+            let command = match tixology_domain::ticket_ci_upload::Input::parse(&input.body) {
                 Ok(command) => command,
                 Err(error) => return failure_response(error),
             };
@@ -618,7 +618,7 @@ impl DurableObject for Project {
             let Some(version) = archive::ci_upload_version(&self.env) else {
                 return error_response("CI archive unavailable", 503);
             };
-            let prepared = match ci_upload::prepare(&db, command, version) {
+            let prepared = match tixology_domain::ticket_ci_upload::prepare(&db, command, version) {
                 Ok(prepared) => prepared,
                 Err(error) => return failure_response(error),
             };
@@ -642,7 +642,7 @@ impl DurableObject for Project {
                 Ok(_) => return error_response("CI log assignment changed", 409),
                 Err(error) => return failure_response(error),
             }
-            let value = match ci_upload::commit(&db, &run, stored) {
+            let value = match tixology_domain::ticket_ci_upload::commit(&db, &run, stored) {
                 Ok(value) => value,
                 Err(error) => return failure_response(error),
             };

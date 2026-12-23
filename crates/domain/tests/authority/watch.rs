@@ -174,7 +174,7 @@ fn status_refresh_checks_read_access_and_lease_expiry() {
     host.invoke(CHILD, "GET", route, Value::Null, 404);
     assert_eq!(
         host.invoke(ROOT, "GET", route, Value::Null, 200),
-        json!({"id": "legacy", "path": "/task/legacy/", "status": "open"})
+        json!({"id": "legacy", "path": "/task/legacy/", "status": "open", "dependency_blocked": false})
     );
     host.conn
         .execute(
@@ -184,7 +184,7 @@ fn status_refresh_checks_read_access_and_lease_expiry() {
         .unwrap();
     assert_eq!(
         host.invoke(ROOT, "GET", route, Value::Null, 200),
-        json!({"id": "legacy", "path": "/task/legacy/", "status": "claimed"})
+        json!({"id": "legacy", "path": "/task/legacy/", "status": "claimed", "dependency_blocked": false})
     );
     host.now = 11;
     assert_eq!(
