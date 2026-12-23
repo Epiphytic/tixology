@@ -39,8 +39,12 @@ byId("link-ready").hidden = !proof;
 select(proof ? "review" : "create");
 
 window.addEventListener("hashchange", () => {
-  const token = tokenPattern.exec(location.hash)?.[1];
-  if (location.hash) history.replaceState(null, "", pagePath);
+  const hash = location.hash;
+  const token = tokenPattern.exec(hash)?.[1];
+  if (hash) history.replaceState(null, "", pagePath);
+  if (hash.startsWith("#listener=")) {
+    window.dispatchEvent(new CustomEvent("tix-listener-fragment", {detail: hash.slice(1)}));
+  }
   if (!token) return;
   closeManual();
   resetReview();
@@ -176,6 +180,7 @@ button("connect", async () => {
   }
   accountField.value = account;
   connected = account;
+  window.dispatchEvent(new Event("tix-chat-signer"));
   message.textContent = "Browser signer connected.";
 });
 
@@ -203,6 +208,7 @@ button("logout", async () => {
   clearAgentSession();
   agentSessionProjects = undefined;
   await passkeyApi("logout", "POST");
+  window.dispatchEvent(new Event("tix-chat-reset"));
   connected = undefined;
   accountField.value = "";
   setSession(undefined);

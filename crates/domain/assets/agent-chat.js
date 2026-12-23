@@ -1,0 +1,334 @@
+"use strict";
+
+(() => {
+  const pairingApi = "/v1/passkeys/listener-pairings/";
+  const sessionApi = "/v1/passkeys/agent-sessions/";
+  const conversations = "/v1/passkeys/conversations/";
+  const panel = byId("agent-chat");
+  const toggle = byId("chat-toggle");
+  const fragment = new URLSearchParams(listenerFragment);
+  listenerFragment = "";
+  let invitation = fragment.has("listener") && fragment.has("code")
+    ? {pairing: fragment.get("listener"), code: fragment.get("code")} : null;
+  const storage = "tix-agent-chat";
+  let state = null;
+  let options;
+  let manifest;
+  let reviewed;
+  let pendingMessage;
+  let generation = 0;
+  let cursor = 0;
+  let busy = false;
+  let poll;
+  let polling = false;
+
+  const status = text => { byId("chat-status").textContent = text; };
+  const signed = (path, body, account = state?.account) => {
+    if (!account || account !== sessionAccount || connected !== account) {
+      throw new Error("Sign in with a passkey and connect the matching browser signer.");
+    }
+    return authorized("POST", path, body, account, "same-origin");
+  };
+  const pairing = (action, data = {}) => signed(pairingApi + action, {pairing: state.pairing, ...data});
+  function save() {
+    if (state) sessionStorage.setItem(storage, JSON.stringify(state));
+    else sessionStorage.removeItem(storage);
+  }
+  function resetHistory() {
+    cursor = 0;
+    pendingMessage = undefined;
+    byId("chat-input").value = "";
+    byId("chat-history").replaceChildren();
+  }
+  function clear(text = "") {
+    generation += 1;
+    clearTimeout(poll);
+    state = options = manifest = reviewed = null;
+    resetHistory();
+    save();
+    for (const id of ["chat-start", "chat-review", "chat-active", "chat-stop", "chat-access"]) byId(id).hidden = true;
+    byId("chat-config").hidden = false;
+    byId("chat-error").textContent = "";
+    status(text);
+  }
+  function errorMessage(error) {
+    byId("chat-error").textContent = error instanceof Error ? error.message : "Chat is unavailable.";
+    byId("chat-access").hidden = false;
+  }
+  function act(action) {
+    return async event => {
+      event?.preventDefault();
+      if (busy) return;
+      busy = true;
+      byId("chat-error").textContent = "";
+      byId("chat-access").hidden = true;
+      try { await action(); } catch (error) { errorMessage(error); }
+      finally { busy = false; }
+    };
+  }
+  function show(open) {
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (!open) clearTimeout(poll);
+    else schedule(0);
+  }
+  function schedule(delay = 1800) {
+    clearTimeout(poll);
+    if (!state || panel.hidden) return;
+    const version = generation;
+    poll = setTimeout(async () => {
+      if (busy || polling) return schedule();
+      polling = true;
+      try { await refresh(version); }
+      catch (error) {
+        if (version === generation) {
+          errorMessage(error);
+          status("Chat disconnected. Retrying while the session remains active.");
+        }
+      } finally {
+        polling = false;
+        if (version === generation) schedule();
+      }
+    }, delay);
+  }
+  function setOptions(id, values, chosen) {
+    const select = byId(id);
+    select.replaceChildren(...values.map(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      return option;
+    }));
+    if (values.some(([value]) => value === chosen)) select.value = chosen;
+  }
+  async function loadAgents(project) {
+    const data = await pairing("options", project ? {project} : {});
+    const agent = byId("chat-agent").value;
+    setOptions("chat-agent", (data.agents || []).map(({id, name}) => [id, name]), agent);
+    if (!byId("chat-agent").value) throw new Error("No eligible agent is available for this scope.");
+  }
+  async function listProjects() {
+    const agent = byId("chat-agent").value;
+    const mode = byId("chat-mode").value;
+    options = await signed(sessionApi + "projects", {agent, mode});
+    setOptions("chat-project", Object.keys(options.projects || {}).map(id => [id, id]), byId("chat-project").value);
+    byId("chat-project-label").hidden = byId("chat-scope").value !== "one";
+  }
+  async function personalProject() {
+    const home = await authorized("POST", "/v1/deployment/home", undefined, state.account);
+    if (!/^home-[0-9a-f]{32}$/.test(home.project)) throw new Error("Private home is unavailable.");
+    await authorized("POST", "/projects/" + home.project + "/bootstrap", undefined, state.account);
+    return home.project;
+  }
+  function showReview(exact) {
+    manifest = exact;
+    byId("chat-review-mode").textContent = exact.mode === "admin"
+      ? "Administrative access can change project settings and records. Review every branch before enabling it."
+      : exact.mode === "read-write" ? "Read and write" : "Read only";
+    byId("chat-admin").hidden = exact.mode !== "admin";
+    byId("chat-review-projects").replaceChildren(...Object.entries(exact.projects).map(([project, branches]) => {
+      const item = document.createElement("li");
+      item.textContent = project + " · " + branches.join(", ");
+      return item;
+    }));
+    byId("chat-review").hidden = false;
+    status("Review the listener’s exact access.");
+  }
+  function showActive() {
+    const projects = Object.keys(state.projects);
+    const selected = state.target || projects[0];
+    setOptions("chat-target", projects.map(project => [project, project]), selected);
+    renderBranches();
+    byId("chat-target-label").hidden = state.personal;
+    byId("chat-branch-label").hidden = state.personal;
+    byId("chat-config").hidden = byId("chat-review").hidden = true;
+    byId("chat-active").hidden = false;
+    byId("chat-expiry").textContent = "Session expires " + new Date(state.expires * 1000).toLocaleTimeString();
+  }
+  function renderBranches() {
+    const project = byId("chat-target").value;
+    setOptions("chat-branch", (state?.projects?.[project] || []).map(branch => [branch, branch]), state?.branch);
+  }
+  async function openSession(proof, version) {
+    const result = await signed(sessionApi + "open", {review: state.review, worker_proof: proof});
+    if (version !== generation) return;
+    state.session = result.session;
+    state.review = undefined;
+    save();
+    showActive();
+  }
+  async function refresh(version) {
+    if (state.expires && Date.now() >= state.expires * 1000) {
+      clear("Chat session expired. Pair again to continue.");
+      return;
+    }
+    const current = await pairing("status");
+    if (version !== generation) return;
+    if (["stopped", "expired", "denied"].includes(current.state)) {
+      clear(current.state === "expired" ? "Pairing expired. Open a new pairing link." : "Chat stopped.");
+      return;
+    }
+    if (current.state === "paired") {
+      byId("chat-start").hidden = false;
+      if (!byId("chat-agent").options.length) await loadAgents();
+      status("Listener paired.");
+    }
+    if (current.state === "pending") status("Waiting for the local listener.");
+    if (current.state === "review" && !state.review && !reviewed) {
+      const proposed = typeof current.manifest === "string" ? JSON.parse(current.manifest) : current.manifest;
+      const approval = await signed(sessionApi + "review", proposed);
+      if (version !== generation) return;
+      reviewed = approval;
+      showReview(JSON.parse(approval.manifest));
+    }
+    if (!state.session && current.session) {
+      state.session = current.session;
+      state.review = undefined;
+      if (current.expires_at) state.expires = current.expires_at;
+      save();
+      showActive();
+    } else if (current.state === "ready" && state.review && !state.session && current.worker_proof) {
+      await openSession(current.worker_proof, version);
+    }
+    if (version !== generation || !state.session) return;
+    status(current.job?.state === "running" || current.job?.state === "queued"
+      ? "Waiting for the agent’s reply." : "Chat connected to the local listener.");
+    if (state.thread) await readEvents(version);
+  }
+  async function readEvents(version) {
+    const thread = state.thread;
+    const page = await signed(conversations + thread + "/events", {after: cursor, limit: 32});
+    if (version !== generation || state.thread !== thread) return;
+    for (const event of page.events) {
+      if (!["human_message", "agent_message"].includes(event.kind)) continue;
+      const row = document.createElement("li");
+      row.textContent = (event.kind === "human_message" ? "You: " : "Agent: ") + event.body.text;
+      byId("chat-history").append(row);
+    }
+    cursor = page.after;
+  }
+  async function ensureThread(project, branch) {
+    if (state.thread && state.target === project && state.branch === branch) return;
+    const key = JSON.stringify([project, branch]);
+    const existing = state.threads?.[key];
+    const thread = existing || crypto.randomUUID();
+    if (!existing) {
+      await signed(conversations + "open", {
+        id: thread, agent: state.agent, retention_seconds: 86400,
+        ...(state.personal ? {} : {project, scope: branch}),
+      });
+    }
+    resetHistory();
+    state.thread = thread;
+    state.target = project;
+    state.branch = branch;
+    (state.threads ||= {})[key] = thread;
+    save();
+  }
+
+  toggle.addEventListener("click", () => show(panel.hidden));
+  for (const id of ["chat-scope", "chat-mode", "chat-agent"]) {
+    byId(id).addEventListener("change", () => {
+      options = null;
+      byId("chat-project-label").hidden = byId("chat-scope").value !== "one";
+    });
+  }
+  byId("chat-projects").addEventListener("click", act(listProjects));
+  byId("chat-target").addEventListener("change", renderBranches);
+  byId("chat-pair").addEventListener("click", act(async () => {
+    const account = selectedAccount();
+    if (!invitation) return;
+    if (state) throw new Error("Stop the current chat before pairing another listener.");
+    await signed(pairingApi + "claim", invitation, account);
+    state = {account, pairing: invitation.pairing};
+    invitation = null;
+    byId("chat-pair").hidden = byId("chat-code").hidden = true;
+    byId("chat-stop").hidden = false;
+    save();
+    schedule(0);
+  }));
+  byId("chat-start").addEventListener("submit", act(async () => {
+    const selection = byId("chat-scope").value;
+    const mode = byId("chat-mode").value;
+    const agent = byId("chat-agent").value;
+    let projects;
+    if (selection === "personal") {
+      const project = await personalProject();
+      projects = {[project]: ["/task/"]};
+    } else {
+      if (!options) await listProjects();
+      if (selection === "all") {
+        if (!options.fits_session) throw new Error("Choose a specific project to stay within the session limits.");
+        projects = options.projects;
+      } else {
+        const project = byId("chat-project").value;
+        if (!Object.hasOwn(options.projects, project)) throw new Error("Choose an eligible project.");
+        projects = {[project]: options.projects[project]};
+      }
+    }
+    if (!Object.keys(projects).length) throw new Error("No project is available for this session.");
+    await pairing("intent", {agent, mode, projects, placement: "local"});
+    state.personal = selection === "personal";
+    state.agent = agent;
+    save();
+    byId("chat-start").hidden = true;
+    status("Waiting for the local listener.");
+    schedule(0);
+  }));
+  byId("chat-approve").addEventListener("click", act(async () => {
+    if (!manifest) return;
+    const acknowledge = byId("chat-admin-confirm").checked;
+    if (manifest.mode === "admin" && !acknowledge) throw new Error("Confirm administrative access before continuing.");
+    await pairing("confirm", {review: reviewed.review, ...(acknowledge ? {acknowledge_admin: true} : {})});
+    state.review = reviewed.review;
+    state.projects = manifest.projects;
+    state.expires = manifest.expires_at;
+    save();
+    byId("chat-review").hidden = true;
+    status("Waiting for the listener’s signed confirmation.");
+    schedule(0);
+  }));
+  byId("chat-send").addEventListener("submit", act(async () => {
+    const box = byId("chat-input");
+    const text = box.value;
+    const project = byId("chat-target").value;
+    const branch = byId("chat-branch").value;
+    await ensureThread(project, branch);
+    if (!pendingMessage || pendingMessage.text !== text) pendingMessage = {id: crypto.randomUUID(), text};
+    await signed(conversations + state.thread + "/messages", pendingMessage);
+    await pairing("enqueue", {session: state.session, project, conversation: state.thread, message: pendingMessage.id});
+    pendingMessage = undefined;
+    box.value = "";
+    status("Waiting for the agent’s reply.");
+    schedule(0);
+  }));
+  byId("chat-stop").addEventListener("click", act(async () => {
+    await pairing("stop");
+    clear("Chat stopped. Open a new pairing link to change session scope.");
+  }));
+  window.addEventListener("tix-chat-reset", () => clear());
+  window.addEventListener("tix-chat-signer", () => {
+    if (state || !connected || connected !== sessionAccount) return;
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(storage));
+      if (saved?.account !== sessionAccount) return;
+      state = saved;
+      if (state.session) showActive();
+      byId("chat-stop").hidden = false;
+      show(true);
+    } catch { clear(); }
+  });
+  function showInvitation() {
+    if (!invitation) return;
+    byId("chat-code").textContent = "Compare this code with your listener: " + invitation.code;
+    byId("chat-code").hidden = byId("chat-pair").hidden = false;
+    show(true);
+  }
+  window.addEventListener("tix-listener-fragment", event => {
+    const link = new URLSearchParams(event.detail);
+    if (!link.has("listener") || !link.has("code")) return;
+    invitation = {pairing: link.get("listener"), code: link.get("code")};
+    showInvitation();
+  });
+  showInvitation();
+})();
