@@ -386,3 +386,26 @@ fn interactive_gc_rejects_signing_sessions() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("outside tix session run"), "{stderr}");
 }
+
+#[test]
+fn interactive_gc_limit_must_be_positive_and_explicitly_interactive() {
+    for (arguments, expected) in [
+        (&["--limit", "2"][..], "--interactive"),
+        (&["--dry-run", "--limit", "2"][..], "cannot be used"),
+        (&["--interactive", "--limit", "0"][..], "non-zero"),
+        (
+            &["--interactive", "--dry-run", "--limit", "2"][..],
+            "cannot be used",
+        ),
+    ] {
+        let output = cli()
+            .args(["credentials", "gc"])
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.contains(expected), "{stderr}");
+        assert!(!stderr.contains("unexpected argument"), "{stderr}");
+    }
+}

@@ -2603,16 +2603,17 @@ fn main() -> ExitCode {
             }
         };
     }
-    if matches!(
-        options.command,
-        Command::Credentials(lifecycle::Command::Gc {
-            interactive: true,
-            ..
-        })
-    ) {
-        return match lifecycle::collect_interactive().and_then(|report| {
+    if let Command::Credentials(lifecycle::Command::Gc {
+        interactive: true,
+        limit,
+        ..
+    }) = &options.command
+    {
+        return match lifecycle::collect_interactive(*limit).and_then(|report| {
             writeln!(io::stdout().lock(), "{report}").map_err(failure)?;
-            Ok(report["failed"].as_u64().unwrap_or_default() > 0)
+            Ok(report["failed"].as_u64().unwrap_or_default() > 0
+                || report["inspection_failed"].as_u64().unwrap_or_default() > 0
+                || report["remaining"].is_null())
         }) {
             Ok(true) => ExitCode::FAILURE,
             Ok(false) => ExitCode::SUCCESS,

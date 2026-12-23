@@ -100,12 +100,18 @@ impl Reason {
 }
 
 #[cfg(any(target_os = "macos", test))]
-pub(super) fn is_keychain_denial(error: &CliError) -> bool {
+pub(super) fn interactive_error_reason(error: &CliError) -> &'static str {
     let message = error.1.to_string();
     let reason = message
         .rsplit_once(": ")
         .map_or(message.as_str(), |(_, reason)| reason);
-    reason == "macOS Keychain locked or access denied"
+    match Reason::classify(reason) {
+        Reason::LockedOrDenied => "locked_or_denied",
+        Reason::ReplacedIdentity => "replaced_identity",
+        Reason::NotDeleted => "not_deleted",
+        Reason::StoreUnavailable => "store_unavailable",
+        Reason::Other => "other",
+    }
 }
 
 impl Pending {
@@ -480,6 +486,11 @@ pub(super) fn worker_reason(
     } else {
         PlanReason::AbandonedWorker
     })
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn short_worker_reference(name: &str) -> String {
+    plan_reference(Kind::Worker, name)[..12].to_owned()
 }
 
 fn plan_reference(kind: Kind, name: &str) -> String {

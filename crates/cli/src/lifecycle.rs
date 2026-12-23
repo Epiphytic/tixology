@@ -34,6 +34,9 @@ pub(crate) enum Command {
         /// Retry denied macOS worker removals with Keychain prompts
         #[arg(long, conflicts_with = "dry_run")]
         interactive: bool,
+        /// Maximum workers to attempt interactively (default: 1)
+        #[arg(long, requires = "interactive", conflicts_with = "dry_run")]
+        limit: Option<std::num::NonZeroUsize>,
     },
     /// Show which credential records the last sweep could not clean up
     CleanupStatus,
@@ -860,16 +863,21 @@ pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
     }))
 }
 
-pub(crate) fn collect_interactive() -> Result<serde_json::Value> {
+pub(crate) fn collect_interactive(
+    limit: Option<std::num::NonZeroUsize>,
+) -> Result<serde_json::Value> {
     if crate::session::active() {
         return Err(input_error(
             "run interactive cleanup outside tix session run",
         ));
     }
     #[cfg(not(target_os = "macos"))]
-    return Err(input_error(
-        "interactive credential cleanup is available only on macOS",
-    ));
+    {
+        let _ = limit;
+        Err(input_error(
+            "interactive credential cleanup is available only on macOS",
+        ))
+    }
     #[cfg(target_os = "macos")]
     {
         use std::io::IsTerminal;
@@ -890,44 +898,148 @@ pub(crate) fn collect_interactive() -> Result<serde_json::Value> {
         let path = inventory_path().ok_or_else(|| {
             input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
         })?;
-        let initial = cleanup::read_inventory(&path)?;
-        keystore::configure_interaction(true);
-        let workers = initial.workers.iter().filter(|(name, _)| {
-            initial
-                .cleanup_pending
-                .iter()
-                .any(|row| row.denied_worker() == Some(name))
-        });
-        Ok(run_interactive_retries(workers, |(name, worker)| {
-            let current = cleanup::read_inventory(&path)?;
-            if !interactive_candidate(&current, name, &worker.public_key, now()?)? {
-                return Ok(false);
+        let read_pending = || {
+            cleanup::read_inventory(&path)
+                .map_err(|_| failure("could not read the credential inventory"))
+        };
+        let initial = read_pending()?;
+        let pending = denied_worker_count(&initial);
+        let limit = limit.map_or(1, std::num::NonZeroUsize::get);
+        let time = now()?;
+        let mut workers = Vec::new();
+        let mut inspection_failed = 0;
+        for name in denied_workers(&initial) {
+            let Some(worker) = initial.workers.get(name) else {
+                continue;
+            };
+            match interactive_candidate(&initial, name, &worker.public_key, time) {
+                Ok(true) => workers.push((name, worker)),
+                Ok(false) => {}
+                Err(_) => inspection_failed += 1,
             }
-            let remove = keystore::inspect_worker(name, &worker.public_key)?;
-            inventory(false, |inv, _| {
-                Ok(retry_worker(inv, name, &worker.public_key, now()?, remove))
-            })?
-            .transpose()
-            .map(Option::unwrap_or_default)
-        }))
+        }
+        let selected = workers.len().min(limit);
+        eprintln!(
+            "Keychain cleanup has {pending} pending denied worker removals. Batch limit is {limit}. Selected {selected} of {} eligible workers.",
+            workers.len()
+        );
+        keystore::configure_interaction(true);
+        let mut report = run_interactive_retries(
+            workers,
+            limit,
+            |(name, worker)| {
+                interactive_candidate(&read_pending()?, name, &worker.public_key, now()?)
+            },
+            |(name, worker), attempt| {
+                eprintln!(
+                    "Worker attempt {attempt} of at most {selected}. Reference {}.",
+                    cleanup::short_worker_reference(name)
+                );
+                let remove = match keystore::inspect_worker(name, &worker.public_key) {
+                    Ok(remove) => remove,
+                    Err(error) => {
+                        let rotation = inventory(false, |inv, _| {
+                            defer_interactive_worker(inv, name, &worker.public_key, now()?)
+                        });
+                        if rotation.is_err()
+                            && cleanup::interactive_error_reason(&error) != "locked_or_denied"
+                        {
+                            return Err(failure("could not update the credential inventory"));
+                        }
+                        return Err(error);
+                    }
+                };
+                inventory(false, |inv, _| {
+                    Ok(retry_worker(inv, name, &worker.public_key, now()?, remove))
+                })?
+                .transpose()
+                .map(Option::unwrap_or_default)
+            },
+        );
+        report["pending"] = pending.into();
+        // The count is unknown if the refreshed inventory cannot be read.
+        report["remaining"] = read_pending()
+            .ok()
+            .map(|inv| denied_worker_count(&inv))
+            .into();
+        report["inspection_failed"] =
+            (inspection_failed + report["inspection_failed"].as_u64().unwrap_or_default()).into();
+        Ok(report)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn denied_worker_count(inv: &Inventory) -> usize {
+    denied_workers(inv).count()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn denied_workers(inv: &Inventory) -> impl Iterator<Item = &str> {
+    let mut seen = BTreeSet::new();
+    inv.cleanup_pending
+        .iter()
+        .filter_map(cleanup::Pending::denied_worker)
+        .filter(move |name| seen.insert(*name))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn defer_interactive_worker(
+    inv: &mut Inventory,
+    name: &str,
+    pinned: &str,
+    time: i64,
+) -> Result<()> {
+    if interactive_candidate(inv, name, pinned, time)?
+        && let Some(index) = inv
+            .cleanup_pending
+            .iter()
+            .position(|row| row.denied_worker() == Some(name))
+    {
+        let row = inv.cleanup_pending.remove(index);
+        inv.cleanup_pending.push(row);
+    }
+    Ok(())
 }
 
 #[cfg(any(target_os = "macos", test))]
 fn run_interactive_retries<T>(
-    workers: impl IntoIterator<Item = T>,
-    mut retry: impl FnMut(T) -> Result<bool>,
+    workers: Vec<T>,
+    limit: usize,
+    mut eligible_now: impl FnMut(&T) -> Result<bool>,
+    mut retry: impl FnMut(T, usize) -> Result<bool>,
 ) -> serde_json::Value {
     let (mut removed, mut skipped, mut failed) = (0, 0, 0);
     let mut stopped = None;
+    let eligible = workers.len();
+    let mut reasons = BTreeMap::<&str, usize>::new();
+    let mut attempted = 0;
+    let mut inspection_failed = 0;
+    let mut skipped_before_attempt = 0;
     for worker in workers {
-        match retry(worker) {
+        if attempted == limit {
+            break;
+        }
+        match eligible_now(&worker) {
+            Ok(true) => {}
+            Ok(false) => {
+                skipped_before_attempt += 1;
+                continue;
+            }
+            Err(_) => {
+                inspection_failed += 1;
+                continue;
+            }
+        }
+        attempted += 1;
+        match retry(worker, attempted) {
             Ok(true) => removed += 1,
             Ok(false) => skipped += 1,
             Err(error) => {
                 failed += 1;
-                if cleanup::is_keychain_denial(&error) {
-                    stopped = Some("locked_or_denied");
+                let reason = cleanup::interactive_error_reason(&error);
+                *reasons.entry(reason).or_default() += 1;
+                if reason == "locked_or_denied" {
+                    stopped = Some(reason);
                     break;
                 }
             }
@@ -935,6 +1047,9 @@ fn run_interactive_retries<T>(
     }
     serde_json::json!({
         "removed": removed, "skipped": skipped, "failed": failed, "stopped": stopped,
+        "attempted": attempted, "unattempted": eligible - attempted, "limit": limit,
+        "failure_reasons": reasons, "inspection_failed": inspection_failed,
+        "skipped_before_attempt": skipped_before_attempt,
     })
 }
 
@@ -952,10 +1067,17 @@ fn interactive_candidate(inv: &Inventory, name: &str, pinned: &str, time: i64) -
     {
         return Ok(false);
     }
-    Ok(
-        cleanup::worker_reason(name, worker, time, &cleanup::shared_workers(inv), |_| {})?
-            == cleanup::PlanReason::AbandonedWorker,
-    )
+    if cleanup::worker_reason(name, worker, time, &cleanup::shared_workers(inv), |_| {})?
+        != cleanup::PlanReason::AbandonedWorker
+    {
+        return Ok(false);
+    }
+    if let Some(worktree) = &worker.worktree
+        && worktree.registration_in_recovery(name, pinned)?
+    {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -989,7 +1111,10 @@ fn retry_worker(
                 .push(cleanup::Pending::worker(name, stage).with_error(&error));
             Err(error)
         }
-        Err((_, error)) => Err(error),
+        Err((_, error)) => {
+            defer_interactive_worker(inv, name, pinned, time)?;
+            Err(error)
+        }
     }
 }
 
@@ -1096,6 +1221,20 @@ fn sweep(
             }
         }
     });
+    #[cfg(any(target_os = "macos", test))]
+    {
+        // A background sweep can run between foreground retries. Keep the
+        // relative order of previously denied workers so it cannot undo rotation.
+        let ranks: BTreeMap<_, _> = denied_workers(inv)
+            .enumerate()
+            .map(|(index, name)| (name, index))
+            .collect();
+        pending.sort_by_key(|row| {
+            row.denied_worker()
+                .map(|name| (true, ranks.get(name).copied().unwrap_or(usize::MAX)))
+                .unwrap_or((false, 0))
+        });
+    }
     inv.last_sweep = time;
     inv.cleanup_pending = pending;
     count
@@ -1186,26 +1325,102 @@ mod worktree_tests {
     #[test]
     fn interactive_batch_reports_partial_success_and_stops_after_denial() {
         let mut visited = Vec::new();
-        let report = run_interactive_retries(0..5, |index| {
-            visited.push(index);
-            match index {
-                0 => Err(failure("refusing to remove a replaced signing identity")),
-                1 => Ok(false),
-                2 => Ok(true),
-                3 => Err(keystore::profile_error(
-                    "worker",
-                    "macOS Keychain locked or access denied",
-                )),
-                _ => panic!("attempt after denial"),
-            }
-        });
+        let report = run_interactive_retries(
+            (0..5).collect(),
+            5,
+            |_| Ok(true),
+            |index, _| {
+                visited.push(index);
+                match index {
+                    0 => Err(failure("refusing to remove a replaced signing identity")),
+                    1 => Ok(false),
+                    2 => Ok(true),
+                    3 => Err(keystore::profile_error(
+                        "worker",
+                        "macOS Keychain locked or access denied",
+                    )),
+                    _ => panic!("attempt after denial"),
+                }
+            },
+        );
         assert_eq!(visited, [0, 1, 2, 3]);
         assert_eq!(
             report,
             serde_json::json!({
-                "removed": 1, "skipped": 1, "failed": 2, "stopped": "locked_or_denied"
+                "removed": 1, "skipped": 1, "failed": 2, "stopped": "locked_or_denied",
+                "attempted": 4, "unattempted": 1, "limit": 5,
+                "failure_reasons": {"locked_or_denied": 1, "replaced_identity": 1},
+                "skipped_before_attempt": 0, "inspection_failed": 0
             })
         );
+    }
+
+    #[test]
+    fn interactive_batch_stops_at_limit_and_preserves_unattempted_count() {
+        let report = run_interactive_retries(
+            vec![1, 2, 3],
+            1,
+            |worker| Ok(*worker != 1),
+            |worker, attempt| {
+                assert_eq!((worker, attempt), (2, 1));
+                Ok(true)
+            },
+        );
+        assert_eq!(report["removed"], 1);
+        assert_eq!(report["attempted"], 1);
+        assert_eq!(report["unattempted"], 2);
+        assert_eq!(report["stopped"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn interactive_queue_advances_past_a_failed_item() {
+        let mut inv = Inventory::default();
+        let first = format!("agent-{:026x}", 2);
+        let second = format!("agent-{:026x}", 1);
+        for (name, pinned) in [(&first, "first"), (&second, "second")] {
+            inv.workers.insert(name.clone(), test_worker(pinned, None));
+            inv.cleanup_pending.push(
+                cleanup::Pending::worker(name, cleanup::Stage::WorkerRemoval)
+                    .with_error(&failure("macOS Keychain locked or access denied")),
+            );
+        }
+        assert_eq!(denied_workers(&inv).collect::<Vec<_>>(), [&first, &second]);
+        let time = LAUNCH_WINDOW + 1;
+        defer_interactive_worker(&mut inv, &first, "incorrect", time).unwrap();
+        assert_eq!(denied_workers(&inv).next(), Some(first.as_str()));
+        defer_interactive_worker(&mut inv, &first, "first", time).unwrap();
+        assert_eq!(denied_workers(&inv).collect::<Vec<_>>(), [&second, &first]);
+        defer_interactive_worker(&mut inv, &second, "second", time).unwrap();
+        sweep(
+            &mut inv,
+            time,
+            |_| panic!("no leases"),
+            |_, _| Err(failure("macOS Keychain locked or access denied")),
+        );
+        assert_eq!(denied_workers(&inv).collect::<Vec<_>>(), [&first, &second]);
+    }
+
+    #[test]
+    fn interactive_eligibility_excludes_enrollment_recovery_before_prompt() {
+        let directory = TestDirectory::new();
+        let worktree = directory.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let name = format!("tree-{:024x}", 1);
+        let mut inv = Inventory::default();
+        inv.workers
+            .insert(name.clone(), test_worker("pinned", Some(worktree.clone())));
+        inv.cleanup_pending.push(
+            cleanup::Pending::worker(&name, cleanup::Stage::WorkerRemoval)
+                .with_error(&failure("macOS Keychain locked or access denied")),
+        );
+        let time = LAUNCH_WINDOW + 1;
+        assert!(interactive_candidate(&inv, &name, "pinned", time).unwrap());
+        fs::write(
+            worktree.registration.with_extension("provision.env"),
+            format!("PROFILE='{name}'\n"),
+        )
+        .unwrap();
+        assert!(!interactive_candidate(&inv, &name, "pinned", time).unwrap());
     }
 
     #[test]

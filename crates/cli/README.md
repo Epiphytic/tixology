@@ -470,15 +470,20 @@ For a locked login Keychain, open the system unlock dialog using
 `security unlock-keychain -u "$HOME/Library/Keychains/login.keychain-db"`.
 If you selected a separate Keychain, supply its path instead.
 Run `tix credentials gc --interactive` from that terminal for pending
-`locked_or_denied` worker removals. Inspect and respond to the system prompts
-there. This command rechecks retirement and the pinned public key for
+`locked_or_denied` worker removals. The command attempts one eligible worker
+by default. Use `--limit N` with a positive count to request a larger batch.
+The terminal shows the pending count and batch limit before any dialog, then
+prints a short reference as each attempt starts. Keychain can prompt for
+access to each selected item. This command rechecks retirement and the pinned public key for
 each worker before deletion. A one-time **Allow** can be exhausted by the
 first read, in which case the noninteractive recheck leaves the credential
 in place. A canceled or denied prompt stops the pass. Other per-worker
 errors leave the worker in place and allow later workers to be checked.
-The JSON response reports removed, skipped and failed counts, and
-`stopped` records a denial when one occurs. Failures return a nonzero exit
-status. Lease credentials stay in the regular sweep. Run
+The JSON response includes the number of initially eligible workers left
+unattempted and the number of worker removals still marked `locked_or_denied`.
+It also reports removed, skipped and failed counts, grouped failure reasons,
+and whether a denial stopped the batch. A null `remaining` means the final
+inventory read failed. Failures return a nonzero exit status. Lease credentials stay in the regular sweep. Run
 `tix credentials cleanup-status` again to check what remains.
 Background cleanup runs without Keychain prompts.
 
