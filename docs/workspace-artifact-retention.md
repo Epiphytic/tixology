@@ -62,3 +62,31 @@ TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run --script qa/ticket_ci_recei
 uv run --script qa/workspace_media.py
 uv run --script qa/workspace_media.py --workerd
 ```
+
+## Project reference observations
+
+A signed project preview can consult known destination projects through
+private host dispatch. It combines the latest observed terminal time and
+coarse protection flags across the source family. Responses omit destination
+identities and link records. A scan covers up to 128 family members and 16
+known destination projects. Unavailable or ambiguous observations leave
+inventory unverified. A legacy chat reservation can share the literal name
+`conversations` with a project, so a project observation never establishes
+chat state.
+
+For retention, the database records when it observes a ticket close, including
+imports with older source timestamps. Reopen removes that observation. An
+archive document rewrite leaves it intact. For tickets already closed when
+the observation table is installed, the clock starts at migration time.
+Current graph revisions protect their source family until detach or verified
+revision retirement.
+
+These project observations are read-only. They do not authorize publication
+retirement or certify a complete deployment inventory. The signed remote
+fixture exercises the same project operations on both hosts.
+
+```sh
+PYTHONPATH=crates/native/scripts python3 -B qa/artifact_links.py --host sqlite --profile
+PYTHONPATH=crates/native/scripts python3 -B qa/artifact_links.py --host workerd --profile
+cargo test --locked --manifest-path crates/domain/Cargo.toml --lib destination_family_tracks_close_reopen_and_graph_retirement
+```
