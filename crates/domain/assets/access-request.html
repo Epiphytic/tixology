@@ -6,11 +6,13 @@
 <meta name="referrer" content="no-referrer">
 <title>Project access · Tix</title>
 <script>
+var listenerFragment = location.hash.startsWith("#listener=") ? location.hash.slice(1) : "";
 var accessFragment = /^#access=([0-9a-f]{64})$/.exec(location.hash)?.[1];
 if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
 </script>
 <link rel="stylesheet" href="/v1/deployment/request.css">
 <script src="/v1/deployment/request.js" defer></script>
+<script src="/v1/deployment/agent-chat.js" defer></script>
 </head>
 <body>
 <main>
@@ -30,6 +32,48 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
   </div>
   <p id="session"></p>
   <p id="home" hidden>Home project <output id="home-project"></output></p>
+</section>
+<button id="chat-toggle" type="button" aria-expanded="false" aria-controls="agent-chat">Agent chat</button>
+<section id="agent-chat" aria-labelledby="chat-heading" hidden>
+  <h2 id="chat-heading">Agent chat</h2>
+  <p id="chat-status" role="status" tabindex="-1"></p>
+  <p id="chat-error" role="alert"></p>
+  <p id="chat-access" hidden><a href="#request-form">Request project access</a></p>
+  <div id="chat-config">
+    <p>Open the pairing link from your local listener, then sign in with a passkey and connect your browser signer.</p>
+    <p id="chat-code" hidden>Use the one-time code printed by your local listener.</p>
+    <label id="chat-code-label" hidden>Listener code<input id="chat-compare-code" autocomplete="off" spellcheck="false" maxlength="32"></label>
+    <button id="chat-pair" type="button" hidden>Confirm matching code</button>
+    <form id="chat-start" hidden>
+      <label>Agent<select id="chat-agent" required></select></label>
+      <label>Permission<select id="chat-mode"><option value="read-only">Read only</option><option value="read-write">Read and write</option><option value="admin">Administrative</option></select></label>
+      <label>Project scope<select id="chat-scope"><option value="personal">Personal project</option><option value="one">Specific project</option><option value="all">All discovered projects</option></select></label>
+      <button id="chat-projects" type="button">Find eligible projects</button>
+      <label id="chat-project-label" hidden>Project<select id="chat-project"></select></label>
+      <label>Placement<select id="chat-placement"><option value="local">Local listener</option><option value="simulated-cold" disabled>Cloud simulator · cold</option><option value="simulated-warm" disabled>Cloud simulator · warm</option></select></label>
+      <button type="submit">Review chat access</button>
+    </form>
+    <p id="chat-exclusions" hidden></p>
+  </div>
+  <section id="chat-review" aria-labelledby="chat-review-heading" hidden>
+    <h3 id="chat-review-heading">Confirm session access</h3>
+    <p id="chat-review-mode"></p>
+    <ul id="chat-review-projects"></ul>
+    <label id="chat-admin" hidden class="check"><input id="chat-admin-confirm" type="checkbox">Allow administrative actions within the reviewed scope</label>
+    <button id="chat-approve" type="button">Approve and start chat</button>
+  </section>
+  <section id="chat-active" aria-labelledby="chat-active-heading" hidden>
+    <h3 id="chat-active-heading">Conversation</h3>
+    <p id="chat-expiry"></p>
+    <label id="chat-target-label">Chat project<select id="chat-target"></select></label>
+    <label id="chat-branch-label">Chat branch<select id="chat-branch"></select></label>
+    <ol id="chat-history" role="log" tabindex="-1" aria-live="polite" aria-relevant="additions" aria-label="Messages"></ol>
+    <form id="chat-send">
+      <label>Message<textarea id="chat-input" maxlength="8192" required rows="3"></textarea></label>
+      <button id="chat-send-button" type="submit">Send message</button>
+    </form>
+  </section>
+  <button id="chat-stop" type="button" hidden>Stop chat</button>
 </section>
 <details id="agent-session-controls">
   <summary>Delegate an agent session</summary>

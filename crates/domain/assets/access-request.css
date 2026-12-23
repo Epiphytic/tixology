@@ -44,3 +44,5 @@ a { color: #184c91; }
   .review > :last-child { border-inline-start: 1px solid #c3cfdd; padding-inline-start: 1rem; }
   .transfer { grid-template-columns: minmax(0, 1fr) 13rem; }
 }
+
+#agent-chat { overflow-wrap: anywhere; }

@@ -39,8 +39,12 @@ byId("link-ready").hidden = !proof;
 select(proof ? "review" : "create");
 
 window.addEventListener("hashchange", () => {
-  const token = tokenPattern.exec(location.hash)?.[1];
-  if (location.hash) history.replaceState(null, "", pagePath);
+  const hash = location.hash;
+  const token = tokenPattern.exec(hash)?.[1];
+  if (hash) history.replaceState(null, "", pagePath);
+  if (hash.startsWith("#listener=")) {
+    window.dispatchEvent(new CustomEvent("tix-listener-fragment", {detail: hash.slice(1)}));
+  }
   if (!token) return;
   closeManual();
   resetReview();
@@ -102,10 +106,15 @@ async function jsonResponse(path, options) {
     ...options, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
   });
   if (response.ok) return response.json();
-  if (response.status === 404) throw new Error("Request unavailable. Check the handoff and your access.");
+  if (response.status === 410 && (path.startsWith("/v1/passkeys/conversations/")
+    || path.startsWith("/v1/passkeys/listener-pairings/"))) {
+    const body = await response.json();
+    throw Object.assign(new Error(body.error), {status: 410, resumeAfter: body.resume_after});
+  }
+  if (response.status === 404) throw Object.assign(new Error("Request unavailable. Check the handoff and your access."), {status: 404});
   if (response.status === 403) throw new Error("This account does not have permission for that action.");
   if (response.status === 401) throw new Error("The signature was not accepted. Sign the exact request again.");
-  if (response.status === 409) throw new Error("The request or your access changed. Load it again before deciding.");
+  if (response.status === 409) throw Object.assign(new Error("The request or your access changed. Load it again before deciding."), {status: 409});
   if (response.status === 429) throw new Error("Request limit reached. Try again later.");
   throw new Error("The request failed (" + response.status + "). Check the fields and try again.");
 }
@@ -176,6 +185,7 @@ button("connect", async () => {
   }
   accountField.value = account;
   connected = account;
+  window.dispatchEvent(new Event("tix-chat-signer"));
   message.textContent = "Browser signer connected.";
 });
 
@@ -199,6 +209,7 @@ button("passkey", async () => {
 });
 
 button("logout", async () => {
+  window.dispatchEvent(new Event("tix-chat-reset"));
   clearHome();
   clearAgentSession();
   agentSessionProjects = undefined;
@@ -212,6 +223,7 @@ button("logout", async () => {
 });
 
 accountField.addEventListener("input", () => {
+  window.dispatchEvent(new Event("tix-chat-account-input"));
   clearHome();
   clearAgentSession();
   agentSessionProjects = undefined;
@@ -283,14 +295,16 @@ async function signedHeader(method, url, raw, account) {
   return "Nostr " + btoa(String.fromCharCode(...encoder.encode(JSON.stringify(event))));
 }
 
-async function authorized(method, path, data, account, credentials = "omit") {
+async function authorized(method, path, data, account, credentials = "omit", check = () => {}) {
   await initialSession;
+  check();
   if (selectedAccount() !== account) throw new Error("Select the original account and try again.");
   const raw = data === undefined ? undefined : JSON.stringify(data);
   const url = location.origin + path;
   const header = connected === account
     ? await signedHeader(method, url, raw, account)
     : await manualAuthorization(method, url, raw);
+  check();
   if (!header) throw new Error("Signing canceled.");
   let signedKey;
   try {

@@ -62,6 +62,15 @@ enum Control {
     },
     /// Sign the exact reviewed manifest with the prepared worker
     Proof { manifest: PathBuf },
+    /// Pair this listener to the authenticated browser workspace
+    Pair {
+        #[arg(long)]
+        allow_write: bool,
+        #[arg(long, requires = "allow_write")]
+        allow_admin: bool,
+        #[arg(long)]
+        print_url: bool,
+    },
     /// Start the local listener explicitly
     Serve,
     #[command(hide = true)]
@@ -391,6 +400,18 @@ impl Args {
                 );
                 Ok(())
             }
+            Control::Pair {
+                allow_write,
+                allow_admin,
+                print_url,
+            } => pairing::pair(
+                root,
+                config,
+                origin.ok_or_else(|| why("pair requires an explicit deployment origin"))?,
+                *allow_write,
+                *allow_admin,
+                *print_url,
+            ),
             Control::Serve => serve(root, config),
             Control::Supervise { directory, write } => {
                 let directory = private_dir(directory, false)?;
@@ -848,6 +869,9 @@ mod engine;
 #[path = "human_listener/placement.rs"]
 mod placement;
 
+#[path = "human_listener/pairing.rs"]
+mod pairing;
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     local: &Local,
@@ -885,7 +909,7 @@ fn run(
     let origin = manifest["origin"]
         .as_str()
         .ok_or_else(|| why("invalid local worker"))?;
-    let writable = manifest["mode"] == "read-write";
+    let writable = matches!(manifest["mode"].as_str(), Some("read-write" | "admin"));
     if manifest["projects"].get(project).is_none() {
         return Err(why("project outside the prepared manifest"));
     }

@@ -52,3 +52,59 @@ and 0.304 s with local workerd. The same run covered a 16,000-byte escaped
 payload through the Unix socket, dropped dispatch and result acknowledgments,
 competing inputs under one request ID, and delayed retirement after killing
 the supervisor while its adapter was still active.
+
+## Pair with the browser workspace
+
+After configuring a local adapter, run:
+
+```sh
+tix --origin "$deployment" human-listener --root "$listener" pair
+```
+
+The command opens the deployment workspace and prints a comparison code to the
+terminal. Compare the code when prompted within one minute. The launch link
+carries a signed public ticket in the URL fragment. The authenticated browser
+sends the code, ticket, and its enrolled-device signature to claim the pairing.
+For scripted local fixtures, `--print-url` writes the link to standard output and the comparison code separately to standard error.
+
+The foreground command owns the listener root for this pairing. A browser tab
+can refresh and recover the confirmed session from the deployment. A pairing
+lasts at most ten minutes, is tied to the original login and enrolled device,
+and admits a single worker session. Each human can hold four active pairings
+and up to sixteen unexpired pairings including stopped ones. A deployment
+supports up to 1,024 unexpired pairings. Stop a pairing before starting another for
+a different scope. If the foreground listener is killed, start a new pairing
+and review the new worker. Requests with an uncertain disposition are left
+held by the run ledger. The listener reconciles verified abandoned workspaces on
+startup and preserves state until it can verify process shutdown.
+
+The default pairing policy is read-only. Use `--allow-write` when the listener
+may offer a writable workspace and add `--allow-admin` when it may offer
+administrative mode. The browser still displays the canonical server review
+and asks for explicit approval, with a separate acknowledgement in admin mode.
+The selected project branches are fixed at confirmation. **All projects**
+means the accessible projects and branches displayed at review time. Discovery
+reports excluded counts and catalogue limits without naming inaccessible
+projects. Review an additional project explicitly if lifetime authority
+extends outside the enumerable catalogue.
+
+The listener makes outbound HTTPS requests to the deployment. The local harness
+may use HTTP on localhost. The browser does not connect to a socket or HTTP port
+on the listener. An offline simulator initialized with `--simulator-project PROJECT`
+offers cold and warm selection only for that exact project. The browser signs
+the chosen simulator mode with its intent. Local execution remains the default. The pairing queue carries only message identifiers and the
+listener reads the prompt through the existing signed, scoped conversation
+delivery. Messages and replies use the retained conversation stream. Closing
+the browser tab keeps the login active until logout or expiry. Stopping a
+pairing cancels its worker session. Logout, expiry, and revocation prevent
+further authorized work.
+
+Run the signed integration fixture with the same locally built binaries as the
+run-control fixture above:
+
+```sh
+for host in sqlite workerd; do
+  uv run --no-project --with playwright==1.66.1 python -B qa/iam_listener_pairing.py \
+    --host "$host" --native target/debug/tixology-native --cli target/debug/tix --profile
+done
+```
