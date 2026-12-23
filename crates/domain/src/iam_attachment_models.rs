@@ -67,7 +67,8 @@ fn attached(db: &dyn Db, key: &Value, id: &str, message: &str) -> Result<Value, 
 }
 
 fn eligible(row: &Value) -> bool {
-    row["media_type"] == "text/plain"
+    row["sensitive"] == 0
+        && row["media_type"] == "text/plain"
         && row["size_bytes"]
             .as_u64()
             .is_some_and(|size| size > 0 && size <= MAX_MODEL_ATTACHMENT_BYTES as u64)
@@ -172,7 +173,7 @@ pub(crate) fn control(
                ON a.conversation=g.conversation AND a.id=g.attachment
              WHERE g.conversation=?1 AND g.session=?2 AND g.message=?3 AND a.message=g.message
                AND a.detached=0 AND a.sha256=g.digest AND a.revision=g.revision
-               AND a.owner=?4 AND a.source_project=?5 AND a.media_type='text/plain'
+               AND a.owner=?4 AND a.source_project=?5 AND a.sensitive=0 AND a.media_type='text/plain'
                AND a.size_bytes BETWEEN 1 AND ?6 ORDER BY a.id LIMIT 4",
             &[
                 row["key"].clone(),

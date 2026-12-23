@@ -36,6 +36,14 @@ fn verify_text<'a>(value: &'a Value, selected: &Selection) -> crate::Result<&'a 
     Ok(text)
 }
 
+pub(super) fn advertised(prompt: &Value) -> crate::Result<bool> {
+    match prompt.get("attachment_model_version") {
+        None => Ok(false),
+        Some(version) if version == 1 => Ok(true),
+        _ => Err(why("unsupported model attachment delivery version")),
+    }
+}
+
 pub(super) fn deliver(
     origin: &str,
     secret: &str,
@@ -82,6 +90,13 @@ fn render(prompt: &str, data: Vec<Value>) -> crate::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_explicit_compatible_capability_enables_attachment_reads() {
+        assert!(!advertised(&json!({"text":"old host"})).unwrap());
+        assert!(advertised(&json!({"attachment_model_version":1})).unwrap());
+        assert!(advertised(&json!({"attachment_model_version":null})).is_err());
+    }
 
     #[test]
     fn fully_escaped_model_input_has_a_separate_bound() {

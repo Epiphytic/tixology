@@ -99,6 +99,8 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     assert {row["attachment"] for row in send("POST",model + "/list",delivery,actor=36)["attachments"]} == {
         "quota-1","quota-2","quota-3","quota-4"}
     send("POST",RUNS + "/result",{**control,"outcome":"succeeded"},actor=36)
+    send("POST","/v1/passkeys/agent-sessions/cancel",{"session":session})
+    assert send("POST",model + "/revoke",{**grant,"attachment":"quota-4"})["model_access"] is False
     if cli:
         exercise_listener(cli,send,origin,principal(signer,origin,2),thread,file_id,digest)
 
@@ -157,6 +159,34 @@ printf '%s\n' '{"text":"Scoped attachment accepted"}'
             assert result["outcome"] == "succeeded",result
             events = send("POST",thread + "/events",{"after":0})
             assert "Scoped attachment accepted" in json.dumps(events)
+            engine.write_text("""#!/bin/sh
+printf 'running' > "$HOME/in-flight"
+while :; do :; done
+""")
+            send("POST",thread + "/messages",{"id":"stall-message","text":"Check a stalled reader"})
+            for index in range(4):
+                attached_id = f"stall-large-{index}"
+                send("POST",thread + "/attachments/attach",{"id":attached_id,"source_project":"work",
+                    "artifact":large_id,"message":"stall-message"})
+                send("POST",thread + "/attachment-model/grant",{"attachment":attached_id,"session":session,
+                    "message":"stall-message","digest":large_hash})
+            with subprocess.Popen([*command,"run","--worker",draft["worker"],"--session",session,"--project","work",
+                    "--request","stall","--conversation","attachment-model-fixture","--message","stall-message"],
+                    stdout=subprocess.PIPE,stderr=subprocess.PIPE) as stalled:
+                try:
+                    path = data / "runs" / draft["worker"] / "work" / "stall"
+                    until = monotonic() + 8
+                    while not (path / "home" / "in-flight").exists() and stalled.poll() is None and monotonic() < until:
+                        sleep(0.025)
+                    assert (path / "home" / "in-flight").exists()
+                    send("POST","/v1/passkeys/agent-sessions/cancel",{"session":session})
+                    stdout, _ = stalled.communicate(timeout=8)
+                    assert stalled.returncode != 0 or json.loads(stdout)["outcome"] != "succeeded"
+                    assert not (path / "home").exists()
+                finally:
+                    if stalled.poll() is None:
+                        stalled.kill()
+                        stalled.wait(timeout=5)
         finally:
             if (data / "control.sock").exists():
                 invoke("drain")
