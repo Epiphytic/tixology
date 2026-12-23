@@ -69,3 +69,20 @@ browser assets, host and CLI together on a fresh disposable deployment.
 Preserve the failed instance until any held work is reconciled. Revalidate
 both an allowed and a revoked account before resuming. A software rollback
 does not revoke a grant or recover deleted archive bytes.
+
+## Run the automated checks
+
+From the repository root, use a machine with Chrome, the local Worker
+toolchain, Rust and the QA dependencies already cached. Run in the
+foreground so the harness can interrupt and clean up a timed-out fixture.
+
+```sh
+uv run --offline --no-project --with playwright==1.66.1 \
+  --with coincurve==21.0.0 --with bech32==1.2.0 --with jsonschema==4.25.1 \
+  python -B qa/hac17_qualification.py
+```
+
+The harness builds the host and CLI, selects the broker test executable and
+prepares a temporary Worker configuration. Check the per-host measurements
+and require the final suite result. Running an individual browser fixture
+without a paired worker can exercise only the sign-in page.
