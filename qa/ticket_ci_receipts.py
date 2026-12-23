@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -221,12 +222,64 @@ def exercise(origin, signer, assignment_signer, restart):
     return project, last_log
 
 
+def driver_check(origin, signer, assignment_signer):
+    import ci_driver_fixture
+    def send(method,path,body=None,**options):
+        return signed(origin,signer,method,"/projects/ci-fixture"+path,body,**options)
+    send("POST","/bootstrap",{"recipient":OPERATOR},expect=201)
+    ci_driver_fixture.exercise(send,assignment_signer)
+
+
+def sqlite_check(signer, assignment_signer):
+    from run import native
+    with TemporaryDirectory() as state, TemporaryDirectory() as archive:
+        config = {"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR":str(Path(archive).resolve())}
+        with ExitStack() as stack:
+            def restart():
+                stack.close()
+                return stack.enter_context(native(Path(state),environment=config))
+            project, log = exercise(restart(), signer, assignment_signer, restart)
+        route = f"/projects/{project}{log}"
+        with native(Path(state),environment={}) as origin:
+            signed(origin,signer,"GET",route,expect=503)
+            signed(origin,signer,"GET",route,actor=3,expect=404)
+            signed(origin,signer,"GET",route.removesuffix("/logs"))
+        with native(Path(state),environment=config) as origin:
+            assert signed(origin,signer,"GET",route)["complete"]
+        total = 0
+        for folder in (state,archive):
+            for path in Path(folder).rglob("*"):
+                if path.is_file():
+                    raw = path.read_bytes()
+                    assert b"ordinary test output" not in raw
+                    if folder == archive:
+                        total += len(raw)
+        assert total
+        for path in Path(archive).glob("ci-log-*"):
+            raw = path.read_bytes()
+            assert raw
+            path.write_bytes(raw[:-1]+bytes([raw[-1]^1]))
+        with native(Path(state),environment=config) as origin:
+            signed(origin,signer,"GET",route,expect=503)
+            signed(origin,signer,"GET",route,actor=3,expect=404)
+            signed(origin,signer,"GET",route.removesuffix("/logs"))
+        print(f"SQLite archive files: {total} bytes",flush=True)
+        if os.environ.get("TIX_CI_TEST_RECEIPT"):
+            with TemporaryDirectory() as fresh, native(Path(fresh),environment=config) as origin:
+                driver_check(origin,signer,assignment_signer)
+
+
 def main():
     signer = build_signer()
     manifest = ROOT / "qa/Cargo.toml"
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", manifest, "--example",
                     "ci_assignment_sign"], check=True)
     assignment_signer = cargo_target(manifest) / "debug/examples/ci_assignment_sign"
+    if sys.argv[1:] == ["--sqlite"]:
+        sqlite_check(signer,assignment_signer)
+        return
+    if sys.argv[1:]:
+        raise SystemExit("expected --sqlite or no arguments")
     directory = ROOT / "crates/worker"
     subprocess.run(["worker-build", "--release", "--locked", "--out-dir", "build/ci-receipts",
                     "--features", "storage-probe"], cwd=directory, check=True)
@@ -237,7 +290,6 @@ def main():
     config += '\n[vars]\nTIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION = "1"\n'
     config += f'TIXOLOGY_ARCHIVE_ENCRYPTION_KEY_1 = "{bytes([31] * 32).hex()}"\n'
     config += f'TIXOLOGY_ARCHIVE_NAMING_KEY_1 = "{bytes([51] * 32).hex()}"\n'
-    import os
     with NamedTemporaryFile(mode="w", suffix=".toml", dir=directory) as settings, TemporaryDirectory() as state:
         settings.write(config)
         settings.flush()
@@ -247,12 +299,8 @@ def main():
                 return stack.enter_context(worker(Path(state), config=Path(settings.name)))
             project, log = exercise(restart(), signer, assignment_signer, restart)
         if os.environ.get("TIX_CI_TEST_RECEIPT"):
-            import ci_driver_fixture
             with TemporaryDirectory() as fresh, worker(Path(fresh), config=Path(settings.name)) as origin:
-                def send(method,path,body=None,**options):
-                    return signed(origin,signer,method,"/projects/ci-fixture"+path,body,**options)
-                send("POST","/bootstrap",{"recipient":OPERATOR},expect=201)
-                ci_driver_fixture.exercise(send,assignment_signer)
+                driver_check(origin,signer,assignment_signer)
         settings.seek(0)
         settings.truncate()
         settings.write(config.split("[vars]", 1)[0])

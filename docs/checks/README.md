@@ -224,9 +224,10 @@ check contributes to CI status.
 
 The Worker uses the `TIXOLOGY_TICKET_ARCHIVE` bucket,
 `TIXOLOGY_ARCHIVE_ACTIVE_KEY_VERSION`, and the encryption and naming keys
-for that version. The native HTTP host returns 503 for new receipts until
-a CI archive storage adapter is available. The shared SQLite transaction
-is exercised with an authenticated local fixture. Run the Worker qualification
+for that version. The native HTTP host defaults to 503 for new receipts.
+For local qualification, set `TIXOLOGY_LOCAL_CI_ARCHIVE_DIR` to an absolute,
+private 0700 directory separate from the SQLite database and use loopback.
+See [offline qualification](../../.devcontainer/tix-ci/README.md#qualify-the-whole-path). Run the Worker qualification
 with `PYTHONDONTWRITEBYTECODE=1 uv run --no-project qa/ticket_ci_receipts.py`.
 
 ## Completion and reruns
