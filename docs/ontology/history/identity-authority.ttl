@@ -874,9 +874,12 @@ tx:accessRequestDecisionChange a tx:PullRequest ;
     tx:workItem "IAM-05" ;
     tx:follows tx:deploymentAccessRequestsChange, tx:scopedDeploymentRolesChange ;
     tx:affects tx:deploymentAccessRequests, tx:accessRequestDecision, tx:deploymentAuthority, tx:repositoryOntologies ;
-    rdfs:comment "Use the reviewer's own live authority to discover requests and narrow proposals. Couple proof consumption, grant issuance and immutable audit records so retries can recover the same outcome. Query current grant coverage separately from historical decisions. Record the merge of PR 694." ;
-    tx:verification "Signed SQLite and workerd checks passed. Four concurrent approvals produced one grant and identical receipts. Denial, expiry, revocation, rollback and audit immutability checks passed, along with 27 action tests and eight split QA tests." ;
+    rdfs:comment "Use the reviewer's own live authority to discover requests and narrow proposals. Couple proof consumption, grant issuance and immutable audit records so retries can recover the same outcome. Query current grant coverage separately from historical decisions. Require full scope and permission coverage for denial and reserve the iam- prefix for approval grants. Record the merge of PR 695. Reuse the paragraph consolidation from PR 697 to recover 26 specification statements while preserving every paragraph and link." ;
+    tx:verification "Initial signed SQLite and workerd checks passed. Four concurrent approvals produced one grant and identical receipts. Denial, expiry, revocation, rollback and audit immutability checks passed, along with 27 action tests and eight split QA tests. New regressions initially allowed a denial with partial authority and a grant with a reserved ID. The rollback test now seeds a synthetic ID collision only while each host is stopped." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/696>,
+        <https://github.com/Epiphytic/tixology/blob/82de0940bf1b9f2e147b6b0d9e1b0e9019e4b1d5/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/82de0940bf1b9f2e147b6b0d9e1b0e9019e4b1d5/crates/domain/src/iam_decisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/82de0940bf1b9f2e147b6b0d9e1b0e9019e4b1d5/qa/iam_requests.py>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/crates/domain/src/iam_decisions.rs>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/docs/iam-requests.md>,
