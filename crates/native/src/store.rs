@@ -48,7 +48,15 @@ pub struct Store {
 impl Store {
     #[cfg(test)]
     fn new(directory: PathBuf) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        Self::with_authority_archive(directory, None, None)
+        Self::with_authority(directory, None)
+    }
+
+    #[cfg(test)]
+    pub fn with_authority(
+        directory: PathBuf,
+        cold_root: Option<String>,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Self::with_authority_archive(directory, cold_root, None)
     }
 
     pub(crate) fn with_authority_archive(
