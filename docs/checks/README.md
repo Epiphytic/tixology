@@ -243,3 +243,34 @@ and the failed `run_id`. The run must be the latest verified failure for
 that check on the current request. The listener receives a fresh run ID
 through the usual pull and claim flow. The three-attempt limit also applies
 to operator-authorized reruns.
+
+## Host-side PR review launch
+
+The host supervisor invokes `tixology_agentd::ci_review::run` with the
+already reserved listener assignment, approved account and executable pins,
+frozen request, exact diff bytes, and preapproved public test evidence for
+the same head and tree. Use `render_prompt` before freezing the check to
+compute the exact prompt bytes and digest. The credential is retrieved by
+the supervisor from the pinned reviewer's native Claude credential custody
+and supplied only to the native CLI process.
+
+Use an owned 0700 directory for the durable attempt journal. The live
+callback checks the exact persisted listener reservation with
+`ci_listener::reservation_is_current` and checks the issuer's authorization
+and exact current PR base and head. The callback reports cancellation or
+staleness immediately. The launcher keeps an attempt marker and a run
+marker so retries require a new attempt number and run ID, even after a
+host restart.
+
+Claude runs in restricted mode, using an empty settings source list, a
+strict empty MCP configuration, a private home, and a private empty working
+directory. Use a trusted host and reviewer account whose administrator-managed
+settings do not install hooks or plugins. Restricted mode preserves native
+OAuth authentication and still honors administrator-managed settings.
+The launcher accepts only its pinned, tool-free native initialization,
+and ignores rate-limit and API retry progress for that session. Only the rendered prompt, including the diff data
+and public test evidence, goes on stdin. The launcher emits the verified
+native model and the bounded public decision to the supervisor after
+checking the session and terminal result. The supervisor controls archive
+and receipt publication. Antigravity stays unavailable until its effective
+Neon model can be independently verified from the native run.

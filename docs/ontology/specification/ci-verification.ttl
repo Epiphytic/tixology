@@ -628,3 +628,16 @@ tx:ciReceiptAdmission a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
+
+tx:ciListenerAdmission rdfs:seeAlso tx:reservedPrReview ;
+    rdfs:comment "The supervisor can check an exact unexpired review assignment against the daemon checkpoint. It must also check issuer authority and current PR base and head." .
+
+tx:reservedPrReview a tx:Capability ;
+    rdfs:label "Launch a restricted PR review for a reserved CI assignment" ;
+    tx:partOf tx:ciListenerAdmission ;
+    rdfs:seeAlso tx:ticketCheckContract, <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md#host-side-pr-review-launch> ;
+    rdfs:comment "Match the frozen request, reviewer, executable, diff and prompt including public test evidence. Journal run and attempt identifiers before launch. Run pinned Claude Code Opus with private directories and require tool-free initialization. Reject stale or cancelled work, model substitutions and ambiguous output. Accept thinking_tokens progress only for the initialized session with a valid event identifier and two unsigned counters. Exclude progress and private reasoning from public events. Return a bounded public decision matching the native terminal result. Approval requires zero blocking findings. The supervisor handles archival and receipt publication. Neon remains unavailable." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_review/process.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/ci_review.rs> .
