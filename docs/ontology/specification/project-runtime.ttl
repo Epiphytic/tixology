@@ -1269,6 +1269,11 @@ tx:ticketArchiveObjects rdfs:seeAlso tx:workspaceArtifacts ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/objects.rs> .
 
 tx:workspaceArtifacts a tx:Capability ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/headless-artifacts.md> ;
+    rdfs:comment "Report bytes or chunks as the download mode for archived files. The project CLI verifies the size and SHA-256 before publishing a private temporary file atomically at an absent destination. Never download an inert URL reference." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/artifact_links/transfer.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/headless_artifacts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_artifact_exchange.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_links.py> ;
     rdfs:label "Register and resolve reusable project artifacts" ;
@@ -1283,6 +1288,8 @@ tx:workspaceArtifacts a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_artifacts.py> .
 
 tx:workspaceArtifactLinks a tx:Capability ;
+    rdfs:comment "List up to 16 visible links on one node or exact graph revision per page. Recheck source and destination access on each page. Restart after a destination conflict and retry the same page after source unavailability. The CLI can list and reconcile either target." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_artifact_exchange.py> ;
     rdfs:comment "In the browser select an existing archive object, inert HTTPS reference or file of 1 byte through 16 MiB. Upload in signed 1 MiB chunks and reconcile each selected destination independently after a lost reply. Keep file bytes and claim tokens out of tab retry storage." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/workspace-attachments.js>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/artifact-links.html> ;
@@ -1305,6 +1312,9 @@ tx:workspaceArtifactLinks a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_uploads.py> .
 
 tx:workspaceArtifactUploads a tx:Capability ;
+    rdfs:comment "Resume CLI uploads by repeating the original reservation with identical bytes and metadata. Retry the same chunk position after a lost acknowledgement. Allow explicit abort. Report unresolved write outcomes with exit 3 even if a later retry is denied. A direct 403 or 429 exits 1." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/artifact_links/transfer.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/headless_artifacts.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> ;
     rdfs:label "Resume and publish authenticated artifact uploads" ;

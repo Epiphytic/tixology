@@ -1921,3 +1921,25 @@ tx:artifactSourceHoldsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/8a568521f805c6623bd6720c445a030bb173d93d/qa/artifact_links.py>,
         <https://github.com/Epiphytic/tixology/blob/8a568521f805c6623bd6720c445a030bb173d93d/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/8a568521f805c6623bd6720c445a030bb173d93d/docs/workspace/artifacts.md#attachment-retention> .
+
+tx:history tx:includes tx:projectArtifactTransferChange .
+
+tx:projectArtifactTransferChange a tx:Change ;
+    rdfs:label "Exchange verified archive files with scoped project signers" ;
+    tx:follows tx:conversationAttachmentsChange, tx:artifactSourceHoldsChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactLinks, tx:workspaceArtifactUploads, tx:signingSession, tx:repositoryOntologies ;
+    rdfs:comment "Keep large payloads outside signing broker frames by accepting a digest only for an exact project upload chunk. Require the original reservation to validate media options before resume. Preserve uncertainty after a lost write response and verify bytes before publishing downloads. Recheck both projects during link discovery. Record the merge of PR 719." ;
+    tx:verification "Signed headless transfer, independent signer exchange, artifact link and upload checks passed on SQLite and local workerd. A 1,048,589-byte broker upload with a dropped chunk response took 1.456 and 0.465 seconds respectively. Verified downloads took 0.274 and 0.090 seconds. With two signers and 1,048,613 bytes, uploads took 1.017 and 0.354 seconds and downloads took 0.262 and 0.095 seconds. The second signer lost access after source revocation. At 6a73422d five simulated finalize failures verified exit 3 for HTTP 500, HTTP 408 and a lost reply followed by HTTP 403, and exit 1 for direct HTTP 403 and 429." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/cli/src/artifact_links/transfer.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/cli/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/cli/src/session.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/qa/headless_artifacts.py>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/qa/iam_artifact_exchange.py>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/qa/workspace_uploads.py>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/docs/headless-artifacts.md>,
+        <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/docs/workspace-artifact-links.md> .

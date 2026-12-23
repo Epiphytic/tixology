@@ -1140,7 +1140,9 @@ tx:pairedAgentChatChange a tx:PullRequest ;
 tx:history tx:includes tx:conversationAttachmentsChange .
 
 tx:conversationAttachmentsChange a tx:PullRequest ;
-    tx:number 719 ; tx:state "open" ;
+    tx:number 719 ; tx:state "merged" ;
+    tx:mergeCommit commit:3c1ece6241897ceb91f4215ff905302dd7cd7538 ;
+    tx:mergedAt "2026-12-23T09:43:34Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/719> ;
     rdfs:label "feat(workspace): attach archive objects to conversations and approve text per message" ;
     tx:workItem "HAC-12" ;
