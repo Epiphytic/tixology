@@ -206,7 +206,7 @@ fn parse<T: DeserializeOwned>(reader: impl Read) -> Output<T> {
     serde_json::from_slice(&bytes).map_err(|_| rejected())
 }
 
-fn enrollment_file(path: &Path) -> Output<fs::File> {
+pub(crate) fn private_operator_file(path: &Path) -> Output<fs::File> {
     let cwd = std::env::current_dir().map_err(|_| rejected())?;
     if !path.is_absolute()
         || path.canonicalize().map_err(|_| rejected())? != path
@@ -265,7 +265,7 @@ impl Action {
                 enrollment
             }
         };
-        let config: Enrollment = parse(enrollment_file(enrollment)?)?;
+        let config: Enrollment = parse(private_operator_file(enrollment)?)?;
         let input = io::stdin().lock();
         let bytes = match self {
             Self::Project(_) => return Err(rejected()),
