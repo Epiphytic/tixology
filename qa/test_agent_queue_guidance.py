@@ -33,6 +33,7 @@ class QueueGuidance(unittest.TestCase):
         for phrase in (
             '--task', 'depends_on', '.stages.build.ready', 'HTTP 409',
             '{visibility, truncated, blockers:', 'hidden blockers',
+            'until `next_cursor` is null', 'incomplete even after the last page',
             'unleased', 'before claim', 'after member review', '--expected-revision',
         ):
             self.assertIn(phrase, guide)

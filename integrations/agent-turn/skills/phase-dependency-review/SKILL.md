@@ -162,7 +162,8 @@ tix graph dependencies --task demo-17 --depth 1 --limit 25 --json |
 ```
 
 With `scoped` visibility, hidden blockers may exist even if the list is empty.
-If truncated, continue with the same filters and `--cursor`. Use
+Continue with the same filters and `--cursor` until `next_cursor` is null.
+If `truncated` is true, report the result as incomplete even after the last page. Use
 `tix phase status PHASE --json | jq '.stages.build.ready'` for the phase
 build count. If visibility is incomplete, report the gap. Use the
 dispatch queue to select a specific eligible tix.
