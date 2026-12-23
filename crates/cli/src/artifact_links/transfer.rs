@@ -118,7 +118,7 @@ impl<'a> Transfer<'a> {
                 Ok(response) => {
                     let status = response.status();
                     prior_unknown |= status.as_u16() == 408 || status.is_server_error();
-                    if attempt == 2 || !matches!(status.as_u16(), 502 | 503 | 504) {
+                    if attempt == 2 || !matches!(status.as_u16(), 502..=504) {
                         let detail = format!("artifact request returned HTTP {status}");
                         return Err(if request.method != Method::GET && prior_unknown {
                             crate::unknown_outcome(detail)

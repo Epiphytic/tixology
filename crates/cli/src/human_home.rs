@@ -64,7 +64,7 @@ impl Args {
                 crate::nostr_public_key(owner).map_err(input_error)?;
                 exchange(
                     &credentials,
-                    &origin,
+                    origin,
                     Method::POST,
                     &format!("{HOME}/enroll"),
                     Some(json!({"owner":owner})),
@@ -74,7 +74,7 @@ impl Args {
                 crate::nostr_public_key(device).map_err(input_error)?;
                 exchange(
                     &credentials,
-                    &origin,
+                    origin,
                     Method::POST,
                     &format!("{HOME}/devices/{device}"),
                     None,
@@ -83,7 +83,7 @@ impl Args {
             action => {
                 let home: Home = serde_json::from_value(exchange(
                     &credentials,
-                    &origin,
+                    origin,
                     Method::POST,
                     HOME,
                     None,
@@ -101,7 +101,7 @@ impl Args {
                 }
                 exchange(
                     &credentials,
-                    &origin,
+                    origin,
                     Method::POST,
                     &format!("/projects/{}/bootstrap", home.project),
                     None,

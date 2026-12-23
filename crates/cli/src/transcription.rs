@@ -479,7 +479,7 @@ pub(crate) fn run(
                 let bytes = Zeroizing::new(connection.artifact_bytes(&artifact, MAX_TRANSCRIPT)?);
                 Ok(serde_json::from_slice(&bytes)?)
             }
-            Command::FixtureDigest => return Err("fixture digest handled locally".into()),
+            Command::FixtureDigest => Err("fixture digest handled locally".into()),
         }
     })()
     .map_err(failure)?;

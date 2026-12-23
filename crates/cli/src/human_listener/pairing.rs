@@ -46,13 +46,13 @@ pub(super) fn pair(
     let post = |verb: &str, mut body: Value| {
         body["pairing"] = json!(pairing);
         let url = format!("{API}/{verb}");
-        let mut result = signed_post(&origin, &secret, &url, &body);
+        let mut result = signed_post(origin, &secret, &url, &body);
         for _ in 0..2 {
             if result.is_ok() {
                 break;
             }
             thread::sleep(Duration::from_millis(250));
-            result = signed_post(&origin, &secret, &url, &body);
+            result = signed_post(origin, &secret, &url, &body);
         }
         result
     };
@@ -221,16 +221,16 @@ pub(super) fn pair(
         Ok(())
     })();
     let remote_stopped = post("reject", json!({})).is_ok_and(|reply| reply["state"] == "stopped");
-    if remote_stopped || now()? >= until {
-        if let Some(worker) = worker {
-            let (_, secret) = prepared(&local.root, &worker)?;
-            let runs = local.root.join("runs").join(&worker);
-            if !runs.exists() || retire_requests(&local.root, &runs, &origin, &secret, true)? {
-                if runs.exists() {
-                    fs::remove_dir_all(runs)?;
-                }
-                fs::remove_dir_all(key_dir(&local.root, &worker)?)?;
+    if (remote_stopped || now()? >= until)
+        && let Some(worker) = worker
+    {
+        let (_, secret) = prepared(&local.root, &worker)?;
+        let runs = local.root.join("runs").join(&worker);
+        if !runs.exists() || retire_requests(&local.root, &runs, origin, &secret, true)? {
+            if runs.exists() {
+                fs::remove_dir_all(runs)?;
             }
+            fs::remove_dir_all(key_dir(&local.root, &worker)?)?;
         }
     }
     run_pairing
