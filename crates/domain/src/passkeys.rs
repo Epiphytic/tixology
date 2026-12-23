@@ -36,7 +36,7 @@ pub struct PasskeyResponse {
 
 impl PasskeyRequest {
     pub fn verified_account(&mut self, authorization: Option<&str>) {
-        if self.route.starts_with("/agent-sessions/") {
+        if self.route.starts_with("/agent-sessions/") || self.route.starts_with("/conversations/") {
             self.session_authorization = authorization.map(str::to_owned);
             return;
         }
@@ -447,6 +447,13 @@ pub fn dispatch_passkey_with_deployment(
         return Err(Failure::new(413, "request body too large"));
     }
     let rp = rp(&req.origin)?;
+    if req.route.starts_with("/conversations/") {
+        return crate::deployment::iam_conversations::control(
+            db,
+            req,
+            cold.ok_or_else(Failure::forbidden)?,
+        );
+    }
     if req.route.starts_with("/agent-sessions/") {
         return crate::deployment::iam_sessions::control(
             db,

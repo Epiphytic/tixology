@@ -25,7 +25,7 @@ pub use deployment::{
     authorize_human_home, deployment_projection_pending, deployment_snapshot,
     deployment_snapshot_page, deployment_snapshot_since, deployment_version, dispatch_deployment,
     is_human_home_project, reconcile_deployment, require_agent_conversation,
-    require_legacy_authority, require_passkey_signer,
+    require_legacy_authority, require_passkey_signer, require_queued_message,
 };
 mod archive_consumers;
 pub mod artifact_links;

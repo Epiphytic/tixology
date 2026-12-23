@@ -338,3 +338,54 @@ CREATE TABLE IF NOT EXISTS deployment_agent_session_audit (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS deployment_agent_session_audit_session ON deployment_agent_session_audit(session);
+
+CREATE TABLE IF NOT EXISTS deployment_conversations (
+    id TEXT PRIMARY KEY,
+    origin TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    human TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    project TEXT,
+    scope TEXT,
+    expires_at INTEGER NOT NULL,
+    cancelled INTEGER NOT NULL DEFAULT 0 CHECK (cancelled IN (0,1)),
+    last_sequence INTEGER NOT NULL DEFAULT 0,
+    pruned_through INTEGER NOT NULL DEFAULT 0,
+    CHECK ((project IS NULL AND scope IS NULL) OR (project IS NOT NULL AND scope IS NOT NULL)),
+    CHECK (last_sequence >= pruned_through)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_conversations_owner
+    ON deployment_conversations (origin,human,generation);
+
+CREATE TABLE IF NOT EXISTS deployment_conversation_events (
+    thread TEXT NOT NULL REFERENCES deployment_conversations(id),
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (thread,seq)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_conversation_receipts (
+    thread TEXT NOT NULL REFERENCES deployment_conversations(id),
+    id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY (thread,id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_conversation_actions (
+    thread TEXT NOT NULL REFERENCES deployment_conversations(id),
+    id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    intent TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    approved_by TEXT,
+    expires_at INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending','ready','finished','held')),
+    PRIMARY KEY (thread,id)
+) STRICT;

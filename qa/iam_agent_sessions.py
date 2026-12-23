@@ -89,6 +89,61 @@ def exercise(browser, origin, listener, signer, profile=False):
         expect(page.locator("#session")).to_contain_text(human)
         page.get_by_role("button", name="Connect browser signer").click()
 
+        if os.environ.get("TIX_CONVERSATIONS"):
+            conversation = "/v1/passkeys/conversations"
+            opened = send("POST", conversation + "/open", {
+                "id":"thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3600,
+            })
+            assert opened["id"] == "thread" and opened["project"] == "work"
+            thread = conversation + "/thread"
+            send("POST", thread + "/events", {"after":0}, 3, 403)
+            send("POST", conversation + "/open", {
+                "id":"personal","agent":"assistant","retention_seconds":3600,
+            })
+            send("POST", conversation + "/personal/actions",
+                 {"id":"no-context","action":{"kind":"read_ticket","id":"record"}}, status=400)
+            message = {"id":"first","text":"Review the current ticket"}
+            initial = send("POST", thread + "/messages", message)
+            assert initial == {"id":"first","seq":1}
+            assert send("POST", thread + "/messages", message) == initial
+            send("POST", thread + "/messages", {**message,"text":"conflict"}, status=409)
+            count = 32 if profile else 3
+            started = perf_counter()
+            for seq in range(2,count+1):
+                assert send("POST", thread + "/messages",
+                            {"id":f"message-{seq}","text":"Follow-up"})["seq"] == seq
+            assert send("POST", thread + "/events", {"after":0,"limit":1})["more"]
+            events = send("POST", thread + "/events", {"after":1})["events"]
+            assert [item["seq"] for item in events] == list(range(2,count+1))
+            assert [item["actor"] for item in events] == [human] * (count-1)
+            assert send("POST", thread + "/prune", {"through":1}) == {"pruned_through":1}
+            stale = send("POST", thread + "/events", {"after":0}, status=410)
+            assert stale["resume_after"] == 1
+            assert send("POST", thread + "/messages", message) == initial
+            readonly = {"id":"read","action":{"kind":"read_ticket","id":"record"}}
+            assert send("POST", thread + "/actions", readonly)["state"] == "ready"
+            mutation = {"id":"title","action":{
+                "kind":"edit_ticket_title","id":"record","expected_version":1,"title":"Reviewed title",
+            }}
+            compiled = send("POST", thread + "/actions", mutation)
+            assert compiled["state"] == "pending"
+            send("POST", thread + "/actions/title/approve", {"digest":"f"*64}, status=409)
+            approval = {"digest":compiled["digest"]}
+            approved = send("POST", thread + "/actions/title/approve", approval)
+            assert approved == send("POST", thread + "/actions/title/approve", approval)
+            assert approved["state"] == "ready"
+            assert send("GET", "/projects/work/nodes/record", actor=3)["title"] == "work"
+            send("POST", thread + "/actions", {"id":"hidden","action":{
+                "kind":"propose_ontology_patch","destination":"/spec/hidden/","source":"test",
+                "expected_version":0,"add":"<urn:a> <urn:b> <urn:c> .","retract":"",
+            }}, status=404)
+            if profile:
+                print(f"Conversation fixture wrote {count-1} messages and checked paging in {perf_counter()-started:.3f}s",
+                      flush=True)
+            assert send("POST", thread + "/cancel", {}) == {"cancelled":True}
+            send("POST", thread + "/messages", {"id":"too-late","text":"Cancelled"}, status=409)
+
+
         def manifest(actor, projects, mode=None):
             data = {
                 "origin": origin, "human": human, "device": human, "worker": principal(signer, origin, actor),
@@ -284,6 +339,15 @@ def exercise(browser, origin, listener, signer, profile=False):
         assert blocked == {"error":"project policy requires human review before submission"}
 
         assert context.request.post(origin + "/v1/passkeys/logout").status == 200
+        if os.environ.get("TIX_CONVERSATIONS"):
+            send("POST", thread + "/events", {"after":1}, status=403)
+            assert page.goto(origin + "/v1/deployment/request").ok
+            page.locator("#account").fill(human)
+            page.get_by_role("button", name="Sign in with a passkey").click()
+            expect(page.locator("#session")).to_contain_text(human)
+            send("POST", thread + "/info", {}, status=403)
+            assert send("POST", conversation + "/personal/info", {})["project"] is None
+
         send("GET", second + "/nodes/record", actor=22, status=403)
         return read, cancel_headers["Authorization"]
 

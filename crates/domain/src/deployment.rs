@@ -1,8 +1,11 @@
 #[path = "iam_agents.rs"]
 mod iam_agents;
+#[path = "iam_conversations.rs"]
+pub(crate) mod iam_conversations;
 #[path = "iam_sessions.rs"]
 pub(super) mod iam_sessions;
 pub use iam_agents::require_agent_conversation;
+pub use iam_conversations::require_queued_message;
 #[path = "iam_decisions.rs"]
 pub(super) mod iam_decisions;
 #[path = "iam_devices.rs"]

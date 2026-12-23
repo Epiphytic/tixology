@@ -394,6 +394,67 @@ fn discover(
     Ok(json!({"projects":projects,"fits_session":complete}))
 }
 
+pub(super) fn conversation_signer(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    cold: &str,
+) -> Result<(Request, String, i64), Failure> {
+    if req.method != "POST" || revoked(db, cold)? {
+        return Err(Failure::forbidden());
+    }
+    let login = crate::passkeys::digest(req.session.as_deref().ok_or_else(Failure::forbidden)?);
+    let (human, _) = live_login(db, &login, &req.origin, req.now)?;
+    let header = req
+        .session_authorization
+        .as_deref()
+        .ok_or_else(Failure::forbidden)?;
+    let verified = proof(req, header, &req.route, &req.body)?;
+    let request = domain_request(req, verified);
+    let generation = configure(db, cold, req.now)?;
+    require_device(db, generation, &human, &request.principal, req.now)?;
+    Ok((request, human, generation))
+}
+
+pub(super) fn conversation_scope(
+    operation: &Operation<'_>,
+    cold: &str,
+    human: &str,
+    generation: i64,
+    agent: &str,
+    context: Option<(&str, &str)>,
+    write: bool,
+) -> Result<(), Failure> {
+    let mut request = operation.req.clone();
+    request.principal = human.into();
+    super::require_agent_conversation(
+        operation.db,
+        &request,
+        cold,
+        agent,
+        context.map(|(project, _)| project),
+    )?;
+    if let Some((project, scope)) = context {
+        let mode = if write {
+            Mode::ReadWrite
+        } else {
+            Mode::ReadOnly
+        };
+        for actor in [human, operation.req.principal.as_str()] {
+            require_scope(
+                operation.db,
+                cold,
+                generation,
+                actor,
+                project,
+                scope,
+                mode,
+                operation.req.now,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn control(
     db: &dyn Db,
     req: &PasskeyRequest,
