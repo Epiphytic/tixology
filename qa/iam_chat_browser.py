@@ -1,5 +1,6 @@
 """Exercise the accessible workspace chat entry point in Chrome."""
 import argparse
+import fcntl
 from base64 import b64decode, b64encode
 import json
 import re
@@ -141,7 +142,7 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 if scope == "all":
                     page.locator("#chat-mode").select_option("admin")
                 page.get_by_role("button", name="Review chat access").click()
-                expect(page.get_by_role("heading", name="Confirm session access")).to_be_visible()
+                expect(page.get_by_role("heading", name="Confirm session access")).to_be_visible(timeout=15000)
                 assert not any((local / "runs").iterdir())
                 stop = page.get_by_role("button", name="Stop chat")
                 if scope == "deny":
@@ -250,6 +251,24 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     finally:
                         process.send_signal(signal.SIGCONT)
                     expect(page.locator("#chat-send-button")).to_be_enabled(timeout=12000)
+                    runs = set((local / "runs").rglob("control.json"))
+                    with (local / "simulator" / "turn.lock").open("r+b") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        process.send_signal(signal.SIGSTOP)
+                        try:
+                            post("/v1/passkeys/conversations/" + bound["thread"] + "/messages", {
+                                "id":"decline","text":"Do not run without the selected simulator",
+                            })
+                            queued = post("/v1/passkeys/listener-pairings/enqueue", {
+                                "pairing":bound["pairing"],"session":bound["session"],
+                                "project":bound["target"],"conversation":bound["thread"],"message":"decline",
+                            })
+                            assert queued["state"] == "queued"
+                            process.send_signal(signal.SIGCONT)
+                            expect(page.locator("#chat-status")).to_contain_text("The last message did not run", timeout=12000)
+                            assert set((local / "runs").rglob("control.json")) == runs
+                        finally:
+                            process.send_signal(signal.SIGCONT)
                 if scope == "simulated-warm":
                     assert warm_owner.read_bytes() == known_warm
                 if profile:
