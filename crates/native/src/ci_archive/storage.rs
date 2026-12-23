@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use tixology_ticket_archive::{ArchiveError, ci_log::LogStore};
+use tixology_ticket_archive::{ArchiveError, ci_log::LogStore, objects::workspace_digest};
 
 const KEY_FILE: &str = "keys-v1";
 const PREFIX: &str = "ci-log-";
@@ -173,15 +173,7 @@ impl LocalLog<'_> {
     }
 
     fn name(&self, key: &str) -> Result<String, ArchiveError> {
-        let digest = key
-            .strip_prefix("v1/")
-            .filter(|value| {
-                value.len() == 64
-                    && value
-                        .bytes()
-                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            })
-            .ok_or(ArchiveError::Invalid)?;
+        let digest = workspace_digest(key)?;
         Ok(format!("{PREFIX}{}-{digest}", self.partition))
     }
 }
