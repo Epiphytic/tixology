@@ -52,7 +52,7 @@ async fn archive_io(
                 return Err(artifacts::unavailable());
             }
             let verified = deadline(adapter.put_verified(&record, &write.bytes)).await?;
-            Ok(Archived::Write(write, verified.reference().clone()))
+            Ok(Archived::Write(*write, verified.reference().clone()))
         }
         Prepared::Read(pointer) => {
             let output = async {

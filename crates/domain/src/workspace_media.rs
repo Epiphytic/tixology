@@ -373,7 +373,10 @@ impl Png {
             b"IHDR" if self.count == 1 && size == 13 => true,
             _ if self.count == 1 => return truncated(),
             b"PLTE"
-                if !self.pixels && !self.palette && (1..=768).contains(&size) && size % 3 == 0 =>
+                if !self.pixels
+                    && !self.palette
+                    && (1..=768).contains(&size)
+                    && size.is_multiple_of(3) =>
             {
                 self.palette = true;
                 true
@@ -617,7 +620,7 @@ fn wave(bytes: &[u8]) -> Result<Inspection, Failure> {
         if rest.is_empty() {
             let (rate, align) = sample.ok_or_else(invalid)?;
             let length: usize = audio.ok_or_else(invalid)?;
-            if length % align != 0 {
+            if !length.is_multiple_of(align) {
                 return truncated();
             }
             output.duration_ms = Some(length as u64 * 1000 / u64::from(rate));
@@ -678,21 +681,26 @@ fn exif_orientation(exif: &[u8]) -> Option<u16> {
     } as usize;
     let ifd = tiff.get(offset..)?;
     let count = usize::from(word(ifd.get(..2)?)).min(256);
-    ifd.get(2..)?.chunks_exact(12).take(count).find_map(|row| {
-        if word(&row[..2]) != 0x0112 || word(&row[2..4]) != 3 {
-            return None;
-        }
-        let count = if big_endian {
-            [0, 0, 0, 1]
-        } else {
-            [1, 0, 0, 0]
-        };
-        if row[4..8] != count {
-            return None;
-        }
-        let value = word(&row[8..10]);
-        (1..=8).contains(&value).then_some(value)
-    })
+    ifd.get(2..)?
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .take(count)
+        .find_map(|row| {
+            if word(&row[..2]) != 0x0112 || word(&row[2..4]) != 3 {
+                return None;
+            }
+            let count = if big_endian {
+                [0, 0, 0, 1]
+            } else {
+                [1, 0, 0, 0]
+            };
+            if row[4..8] != count {
+                return None;
+            }
+            let value = word(&row[8..10]);
+            (1..=8).contains(&value).then_some(value)
+        })
 }
 
 fn exif_capture_time(exif: &[u8]) -> Option<String> {
@@ -726,9 +734,11 @@ fn exif_capture_time(exif: &[u8]) -> Option<String> {
         }
         bytes
             .get(2..)?
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .take(count)
-            .find(|row| u16_at(row) == tag)
+            .find(|row| u16_at(*row) == tag)
     };
     let exif_ifd = row(u32_at(tiff.get(4..8)?) as usize, 0x8769)?;
     if u16_at(&exif_ifd[2..]) != 4 || u32_at(&exif_ifd[4..]) != 1 {
@@ -952,7 +962,7 @@ fn mp4(bytes: &[u8]) -> Result<Inspection, Failure> {
 }
 
 fn count_format(data: &[u8]) -> bool {
-    data.len() >= 8 && data.len() % 4 == 0
+    data.len() >= 8 && data.len().is_multiple_of(4)
 }
 
 fn boxes(

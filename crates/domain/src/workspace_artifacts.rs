@@ -11,7 +11,7 @@ use crate::{
     authority::{READ, WRITE},
 };
 
-pub const MAX_BODY: usize = (MAX_PAYLOAD + 2) / 3 * 4 + 4096;
+pub const MAX_BODY: usize = MAX_PAYLOAD.div_ceil(3) * 4 + 4096;
 const SCOPE: &str = "/task/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +86,7 @@ pub struct Write {
 pub enum Prepared {
     Reply(Reply),
     Read(Read),
-    Write(Write),
+    Write(Box<Write>),
 }
 
 pub(super) fn id_valid(id: &str) -> bool {
@@ -642,12 +642,12 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
         }
         return Err(mismatch());
     }
-    Ok(Prepared::Write(Write {
+    Ok(Prepared::Write(Box::new(Write {
         project: operation.project.into(),
         metadata,
         proof: input.transcription,
         bytes,
-    }))
+    })))
 }
 
 impl Write {

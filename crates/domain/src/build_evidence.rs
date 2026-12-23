@@ -600,10 +600,10 @@ pub(super) fn upload_manifest(
     size: usize,
     digest: &str,
 ) -> Result<(), Failure> {
-    if let Some(item) = evidence(op, id)? {
-        if item["size"] != size || item["sha256"] != digest {
-            return Err(mismatch());
-        }
+    if let Some(item) = evidence(op, id)?
+        && (item["size"] != size || item["sha256"] != digest)
+    {
+        return Err(mismatch());
     }
     Ok(())
 }
