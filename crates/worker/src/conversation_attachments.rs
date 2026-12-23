@@ -298,9 +298,9 @@ impl Project {
         })?;
         rearm(
             &self.storage,
-            project_deadline(&db, None)?,
+            project_deadline(&db, self.compaction_wake_floor())?,
             self.next_watch_deadline(),
-            self.mirror.as_ref().map(|m| m.interval),
+            self.mirror_interval(),
         )
         .await?;
         Response::from_json(&serde_json::json!({}))

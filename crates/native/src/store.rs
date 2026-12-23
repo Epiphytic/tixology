@@ -265,13 +265,14 @@ impl Store {
             now: fresh.now,
             operator: operator.into(),
         };
+        let project_url = format!("{}/projects/{}", req.origin, binding.source_project);
         let read = |route| {
             self.bound_request(
                 &binding.source_project,
                 make_request(route),
                 None,
                 Some(SecretTransport::Http {
-                    deployment: &req.origin,
+                    deployment: &project_url,
                 }),
                 None,
                 CredentialMechanism::Nostr,
@@ -308,7 +309,6 @@ impl Store {
             return Err(project_failure(404, "attachment not found"));
         }
         let bytes = if storage.1 {
-            let project_url = format!("{}/projects/{}", req.origin, binding.source_project);
             let stream = self
                 .streaming_request(
                     &binding.source_project,
