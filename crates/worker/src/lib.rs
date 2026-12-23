@@ -186,6 +186,62 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             body.extend(chunk);
         }
     }
+    if target == "/passkeys" && method == "GET" {
+        let mut response = Response::ok(tixology_domain::PASSKEY_ASSET)?;
+        response
+            .headers_mut()
+            .set("content-type", "text/html; charset=utf-8")?;
+        response
+            .headers_mut()
+            .set("content-security-policy", tixology_domain::PASSKEY_CSP)?;
+        response.headers_mut().set("cache-control", "no-store")?;
+        return Ok(response);
+    }
+    if let Some(route) = target.strip_prefix("/v1/passkeys/") {
+        if request
+            .headers()
+            .get("origin")?
+            .is_some_and(|value| value != origin)
+        {
+            return error_response("permission denied", 403);
+        }
+        if root.is_none() {
+            let mode = Request::new("https://project.internal/authority-mode", Method::Get)?;
+            let mut response = deployment_fetch(&env, mode).await?;
+            if response.status_code() != 200 || response.json::<bool>().await? {
+                return error_response("deployment authority unavailable", 503);
+            }
+        }
+        let mut command = tixology_domain::PasskeyRequest {
+            method,
+            route: format!("/{route}"),
+            body,
+            origin,
+            now: unix_seconds(),
+            signed_account: None,
+            session: None,
+            client: request
+                .cf()
+                .and_then(|edge| edge.asn().map(|asn| format!("edge:{asn}:{}", edge.colo()))),
+        };
+        command.verified_account(request.headers().get("authorization")?.as_deref());
+        command.read_cookie(request.headers().get("cookie")?.as_deref());
+        let stub = env
+            .durable_object("PROJECTS")?
+            .id_from_name(if root.is_some() {
+                DEPLOYMENT_OBJECT
+            } else {
+                "/v1/passkeys"
+            })?
+            .get_stub()?;
+        let internal = Request::new_with_init(
+            "https://project.internal/passkey-operation",
+            RequestInit::new()
+                .with_method(Method::Post)
+                .with_body(Some(serde_json::to_string(&command)?.into())),
+        )?;
+        return stub.fetch_with_request(internal).await;
+    }
     let now = unix_seconds();
     let selection = target
         .strip_prefix("/projects/")
@@ -461,6 +517,81 @@ impl DurableObject for Project {
 
     async fn fetch(&self, mut request: Request) -> Result<Response> {
         let path = request.path();
+        if path == "/passkey-operation" {
+            let namespace = self.env.durable_object("PROJECTS")?;
+            let root = cold_root(&self.env)?;
+            let object = if root.is_some() {
+                DEPLOYMENT_OBJECT
+            } else {
+                "/v1/passkeys"
+            };
+            if self.state.id() != namespace.id_from_name(object)? {
+                return error_response("route not found", 404);
+            }
+            let command: tixology_domain::PasskeyRequest = request.json().await?;
+            let operator = self
+                .env
+                .var("TIXOLOGY_OPERATOR")
+                .ok()
+                .map(|value| value.to_string());
+            let _order = self.transaction_order.lock().await;
+            let sql = self.storage.sql();
+            let outcome = std::cell::RefCell::new(None);
+            let commit = transaction_sync(&self.storage, || {
+                if root.is_some() && !self.initialized.get() {
+                    sql.exec(
+                        "CREATE TABLE IF NOT EXISTS tixology_deployment_mode (installed INTEGER)",
+                        None,
+                    )?;
+                    sql.exec(tixology_domain::DEPLOYMENT_MIGRATION, None)?;
+                }
+                sql.exec(tixology_domain::PASSKEY_MIGRATION, None)?;
+                let db = Sqlite(&sql);
+                match tixology_domain::dispatch_passkey(&db, &command, |account| {
+                    if let Some(root) = root.as_deref() {
+                        tixology_domain::require_passkey_signer(&db, root, account, unix_seconds())
+                    } else if operator.as_deref() == Some(account) {
+                        Ok(())
+                    } else {
+                        Err(tixology_domain::Failure {
+                            status: 403,
+                            body: serde_json::json!({"error": "permission denied"}),
+                        })
+                    }
+                }) {
+                    Ok(reply) => {
+                        outcome.replace(Some(Ok(reply)));
+                        Ok(())
+                    }
+                    Err(failure) => {
+                        outcome.replace(Some(Err(failure)));
+                        Err(Error::from("Passkey request rejected"))
+                    }
+                }
+            });
+            let mut response = match outcome.into_inner() {
+                Some(Ok(reply)) => {
+                    commit?;
+                    if root.is_some() {
+                        self.initialized.set(true);
+                    }
+                    let mut response = Response::from_json(&reply.body)?;
+                    if let Some(cookie) = reply.cookie {
+                        response.headers_mut().set("set-cookie", &cookie)?;
+                    }
+                    response
+                }
+                Some(Err(failure)) => {
+                    Response::from_json(&failure.body)?.with_status(failure.status)
+                }
+                None => {
+                    commit?;
+                    return error_response("passkey storage unavailable", 503);
+                }
+            };
+            response.headers_mut().set("cache-control", "no-store")?;
+            return Ok(response);
+        }
         if federation::internal_trust_path(&path) {
             return self.trust_fetch(request).await;
         }

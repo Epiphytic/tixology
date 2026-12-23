@@ -20,7 +20,7 @@ pub use deployment::{
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
     deployment_projection_pending, deployment_snapshot, deployment_snapshot_page,
     deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
-    require_legacy_authority,
+    require_legacy_authority, require_passkey_signer,
 };
 mod archive_consumers;
 mod claim_eligibility;
@@ -2250,3 +2250,9 @@ fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
     serde_json::from_slice(body)
         .map_err(|error| Failure::bad_request(format!("invalid request body: {error}")))
 }
+
+mod passkeys;
+pub use passkeys::{
+    PASSKEY_ASSET, PASSKEY_CSP, PASSKEY_MIGRATION, PasskeyRequest, PasskeyResponse,
+    dispatch_passkey,
+};

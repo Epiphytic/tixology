@@ -3712,3 +3712,248 @@ mod managed_status;
 
 #[path = "authority/planning_maturity.rs"]
 mod planning_maturity;
+
+#[test]
+fn passkey_challenges_are_bound_to_exact_account_origin_and_ceremony() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let db = Sql(&conn, None);
+    let mut req = PasskeyRequest {
+        method: "POST".into(),
+        route: "/register/begin".into(),
+        body: serde_json::to_vec(&json!({"account": ROOT})).unwrap(),
+        origin: "https://tix.test".into(),
+        now: 100,
+        signed_account: None,
+        session: None,
+        client: None,
+    };
+    let response = dispatch_passkey(&db, &req, |_| Ok(())).ok().unwrap();
+    let challenge = response.body["challenge"].clone();
+    assert_eq!(
+        response.body["public_key"]["authenticatorSelection"]["userVerification"],
+        "required"
+    );
+    req.route = "/register/finish".into();
+    req.body =
+        serde_json::to_vec(&json!({"account":ROOT,"challenge":challenge,"credential":{}})).unwrap();
+    assert_eq!(
+        dispatch_passkey(&db, &req, |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        403
+    );
+    req.signed_account = Some(ROOT.into());
+    req.origin = "https://other.test".into();
+    assert_eq!(
+        dispatch_passkey(&db, &req, |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        403
+    );
+    req.origin = "https://tix.test".into();
+    req.route = "/login/finish".into();
+    assert_eq!(
+        dispatch_passkey(&db, &req, |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        403
+    );
+    req.route = "/register/finish".into();
+    req.now = 400;
+    assert_eq!(
+        dispatch_passkey(&db, &req, |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        403
+    );
+}
+
+#[test]
+fn passkey_nostr_proof_binds_the_exact_registration_body_and_route() {
+    use tixology_domain::PasskeyRequest;
+    let key = format!("{:064x}", 2);
+    let account = tixology_identity::public_key(&key).unwrap();
+    let mut request = PasskeyRequest {
+        method: "POST".into(),
+        route: "/register/finish".into(),
+        body: serde_json::to_vec(&json!({"account":account,"challenge":"fixture","credential":{}}))
+            .unwrap(),
+        origin: "https://tix.test".into(),
+        now: 100,
+        signed_account: None,
+        session: None,
+        client: None,
+    };
+    let proof = tixology_identity::sign(
+        &key,
+        "https://tix.test/v1/passkeys/register/finish",
+        "POST",
+        &request.body,
+        request.now,
+        "passkey-test",
+    )
+    .unwrap();
+    request.verified_account(Some(&proof));
+    assert_eq!(request.signed_account.as_deref(), Some(account.as_str()));
+    request.body.push(b' ');
+    request.verified_account(Some(&proof));
+    assert!(request.signed_account.is_none());
+    request.body.pop();
+    request.origin = "https://other.test".into();
+    request.verified_account(Some(&proof));
+    assert!(request.signed_account.is_none());
+}
+
+#[test]
+fn passkey_ceremony_capacity_reserves_login_and_limits_single_clients() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let db = Sql(&conn, None);
+    let req = |route: &str| PasskeyRequest {
+        method: "POST".into(),
+        route: route.into(),
+        body: serde_json::to_vec(&json!({"account":ROOT})).unwrap(),
+        origin: "https://tix.test".into(),
+        now: 100,
+        signed_account: None,
+        session: None,
+        client: None,
+    };
+    for _ in 0..32 {
+        dispatch_passkey(&db, &req("/register/begin"), |_| Ok(()))
+            .unwrap_or_else(|_| panic!("quota reached early"));
+    }
+    assert_eq!(
+        dispatch_passkey(&db, &req("/register/begin"), |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        429
+    );
+    let mut another_client = req("/register/begin");
+    another_client.client = Some("socket:192.0.2.20".into());
+    assert!(dispatch_passkey(&db, &another_client, |_| Ok(())).is_ok());
+
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2048)
+         INSERT INTO passkey_challenges SELECT printf('padding-%d',i), 'https://tix.test',
+         printf('%064x',i), 'register', 200 FROM n",
+    )
+    .unwrap();
+    another_client.client = Some("socket:192.0.2.21".into());
+    assert_eq!(
+        dispatch_passkey(&db, &another_client, |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        429
+    );
+    dispatch_passkey(&db, &req("/login/begin"), |_| Ok(()))
+        .unwrap_or_else(|_| panic!("login capacity unavailable"));
+}
+
+#[test]
+fn passkey_credential_limits_reject_growth_for_one_account_and_globally() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let db = Sql(&conn, None);
+    let origin = "https://tix.test";
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<16383)
+        INSERT INTO passkey_credentials SELECT printf('fixture-%d', i), 'https://tix.test',
+        CASE WHEN i<=16 THEN printf('%064x', 8) WHEN i<=48 THEN printf('%064x', 9) ELSE printf('%064x', i+8) END,
+        CASE WHEN i BETWEEN 17 AND 48 THEN '' ELSE '{}' END FROM n",
+    )
+    .unwrap();
+    for account in [
+        format!("{:064x}", 8),
+        format!("{:064x}", 9),
+        ROOT.to_owned(),
+    ] {
+        let mut req = PasskeyRequest {
+            method: "POST".into(),
+            route: "/register/begin".into(),
+            body: serde_json::to_vec(&json!({"account":account})).unwrap(),
+            origin: origin.into(),
+            now: 100,
+            signed_account: Some(account.clone()),
+            session: None,
+            client: None,
+        };
+        let started = dispatch_passkey(&db, &req, |_| Ok(())).ok().unwrap();
+        req.route = "/register/finish".into();
+        req.body = serde_json::to_vec(
+            &json!({"account":account,"challenge":started.body["challenge"],"credential":{}}),
+        )
+        .unwrap();
+        assert_eq!(
+            dispatch_passkey(&db, &req, |_| Ok(()))
+                .err()
+                .unwrap()
+                .status,
+            429
+        );
+        if account == format!("{:064x}", 9) {
+            conn.execute(
+                "INSERT INTO passkey_credentials VALUES ('global-filler', ?1, ?2, '{}')",
+                rusqlite::params![origin, CHILD],
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn passkey_revocation_removes_only_the_owned_credential_and_its_account_sessions() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let origin = "https://tix.test";
+    for (id, account) in [("YQ", ROOT), ("Yg", ROOT), ("Yw", CHILD)] {
+        conn.execute(
+            "INSERT INTO passkey_credentials VALUES (?1,?2,?3,'{}')",
+            rusqlite::params![id, origin, account],
+        )
+        .unwrap();
+    }
+    for account in [ROOT, CHILD] {
+        conn.execute(
+            "INSERT INTO passkey_sessions VALUES (?1,?2,?1,200)",
+            rusqlite::params![account, origin],
+        )
+        .unwrap();
+    }
+    let mut req = PasskeyRequest {
+        method: "POST".into(),
+        route: "/revoke".into(),
+        body: serde_json::to_vec(&json!({"account":ROOT,"credential_id":"YQ"})).unwrap(),
+        origin: origin.into(),
+        now: 100,
+        signed_account: Some(CHILD.into()),
+        session: None,
+        client: None,
+    };
+    assert_eq!(
+        dispatch_passkey(&Sql(&conn, None), &req, |_| Ok(()))
+            .err()
+            .unwrap()
+            .status,
+        403
+    );
+    req.signed_account = Some(ROOT.into());
+    assert!(dispatch_passkey(&Sql(&conn, None), &req, |_| Ok(())).is_ok());
+    let check = |sql| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(
+        check("SELECT count(*) FROM passkey_credentials WHERE credential<>''"),
+        2
+    );
+    assert_eq!(check("SELECT count(*) FROM passkey_sessions"), 1);
+}
