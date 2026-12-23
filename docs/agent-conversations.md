@@ -83,6 +83,14 @@ reply under the exact run and message binding, then reports the run outcome.
 The command returns the reply event ID and sequence. Exact retries reuse the
 confirmed local receipt, which contains only the event reference.
 
+The listener sends prompts through an anonymous pipe and captures adapter
+output in an unlinked file. Before dispatch it records an intent to recover the
+run if the listener stops. On startup and periodic cleanup, it verifies the
+adapter has exited, erases its workspace and retires the exact run. Cleanup
+works after the thread is deleted, cancelled, pruned or expired. The
+interrupted dispatch stays recorded as uncertain, and another message can
+acquire the released scope.
+
 ## Typed project actions
 
 The supported action kinds are `read_ticket`, `read_ontology`,
@@ -118,7 +126,8 @@ uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py
 Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`.
 Add `--conversation-cli /absolute/path/to/target/debug/tix` to either fixture
 command to run the signed prompt through the local sandbox and verify reply
-delivery, an exact retry, and removal of temporary prompt and reply files.
+delivery, an exact retry, and listener recovery after a forced stop. The fixture
+covers deletion, cancellation, pruning and an actual 60-second expiry.
 
 The signed fixture writes 31 follow-up messages and checks paging, pruning,
 ownership isolation, grant withdrawal, logout and reconnect. It also checks

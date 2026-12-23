@@ -110,6 +110,17 @@ pub(super) fn execute(
 }
 
 pub(super) fn supervise(engine: &Path, directory: &Path, writable: bool) -> crate::Result<()> {
+    let result = supervise_adapter(engine, directory, writable);
+    if result.is_err()
+        && !directory.join("spawn-intent").exists()
+        && !directory.join("supervisor-stopped").exists()
+    {
+        write_private(&directory.join("supervisor-stopped"), b"not started")?;
+    }
+    result
+}
+
+fn supervise_adapter(engine: &Path, directory: &Path, writable: bool) -> crate::Result<()> {
     let mut stdin = std::io::stdin();
     let mut length = [0; 4];
     stdin.read_exact(&mut length)?;

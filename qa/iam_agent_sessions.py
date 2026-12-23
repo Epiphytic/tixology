@@ -147,6 +147,13 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                         listener_process.wait(timeout=5)
                         if interrupted.poll() is None:
                             interrupted.kill()
+                if removal == "delete":
+                    # Upgrade recovery has to recognize a legacy named payload
+                    # even when the old listener never recorded cleanup intent.
+                    legacy = abandoned / "engine-in"
+                    legacy.write_text(thread)
+                    legacy.chmod(0o600)
+                    (abandoned / "cleanup-needed").unlink()
                 if removal == "expiry":
                     sleep(max(0, expires - time() + 1))
                     send("POST", route + "/info", {}, status=410)
@@ -160,6 +167,9 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                 next_run = [*run[:-6],"--request",thread + "-next","--conversation","cli","--message",thread]
                 send("POST", conversation + "/cli/messages", {"id":thread,"text":preface})
                 assert json.loads(command(*next_run))["outcome"] == "succeeded"
+                retired = json.loads(command("cancel", "--worker", manifest["worker"],
+                                             "--project", "second", "--request", thread))
+                assert (retired["state"], retired["outcome"]) == ("cancelled", "uncertain")
         finally:
             if (data / "control.sock").exists():
                 command("drain")
