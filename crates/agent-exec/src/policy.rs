@@ -43,11 +43,15 @@ impl Request {
 #[serde(deny_unknown_fields)]
 struct Choice {
     choice: String,
+    #[serde(default)]
+    definition_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Definition {
+    #[serde(skip)]
+    digest: String,
     commands: BTreeMap<String, Command>,
     pub timeout_seconds: u32,
     pub stdout_bytes: usize,
@@ -100,7 +104,7 @@ impl Definition {
     }
 
     pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
-        let definition: Self =
+        let mut definition: Self =
             serde_json::from_slice(bytes).map_err(|_| Error("invalid trusted definition JSON"))?;
         if !(1..=32).contains(&definition.commands.len())
             || !(1..=300).contains(&definition.timeout_seconds)
@@ -121,16 +125,50 @@ impl Definition {
                 return Err(Error("invalid trusted command definition"));
             }
         }
+        definition.digest = format!("{:x}", Sha256::digest(bytes));
         Ok(definition)
     }
 
-    pub(crate) fn select(&self, request: &Request) -> Result<Selection<'_>> {
+    fn choice(&self, request: &Request) -> Result<Choice> {
         let choice: Choice = serde_json::from_str(&request.payload)
             .map_err(|_| Error("invalid command choice payload"))?;
+        if choice
+            .definition_sha256
+            .as_deref()
+            .is_some_and(|digest| digest != self.digest)
+        {
+            return Err(Error(
+                "trusted definition does not match the signed build choice",
+            ));
+        }
+        Ok(choice)
+    }
+
+    pub(crate) fn select(&self, request: &Request) -> Result<Selection<'_>> {
+        let choice = self.choice(request)?;
         let command = self
             .commands
             .get(&request.command)
             .ok_or(Error("command is not allowed"))?;
+        if choice.definition_sha256.is_some()
+            && !matches!(
+                command
+                    .argv
+                    .iter()
+                    .take(2)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                [
+                    "/usr/bin/cargo" | "/usr/local/cargo/bin/cargo",
+                    "build" | "check" | "test"
+                ]
+            )
+        {
+            return Err(Error(
+                "signed build requires an approved Cargo build entrypoint",
+            ));
+        }
         let extra = command
             .choices
             .get(&choice.choice)

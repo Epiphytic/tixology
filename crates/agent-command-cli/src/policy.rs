@@ -31,6 +31,8 @@ pub(crate) struct Policy {
     pub(crate) command: String,
     pub(crate) generation: String,
     pub(crate) executor_definition_sha256: Option<String>,
+    #[serde(default)]
+    pub(crate) isolated_build: bool,
 }
 
 impl Policy {
@@ -162,7 +164,7 @@ fn trusted_owner(owner: u32) -> bool {
     owner == 0 || owner == uid()
 }
 
-fn uid() -> u32 {
+pub(crate) fn uid() -> u32 {
     // SAFETY: geteuid has no arguments or memory preconditions.
     unsafe { libc::geteuid() }
 }

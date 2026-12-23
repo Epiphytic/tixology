@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -51,6 +51,8 @@ pub(super) enum Fence {
 #[serde(deny_unknown_fields)]
 struct Choice {
     choice: String,
+    #[serde(default)]
+    definition_sha256: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -61,6 +63,8 @@ struct Definition {
 
 #[derive(Deserialize)]
 struct DefinitionCommand {
+    #[serde(default)]
+    argv: Vec<String>,
     choices: BTreeMap<String, Vec<String>>,
 }
 
@@ -122,16 +126,73 @@ impl Prepared {
         })
     }
 
-    pub(super) fn allows_choice(&self, payload: &str) -> bool {
-        payload.trim_start().starts_with('{')
-            && serde_json::from_str::<Choice>(payload)
-                .is_ok_and(|choice| self.choices.contains(&choice.choice))
+    pub(super) fn lock_admission(&self) -> Result<File> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.state.join("bridge-admission.lock"))?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file()
+            || metadata.uid() != crate::policy::uid()
+            || metadata.nlink() != 1
+            || metadata.mode() & 0o7777 != 0o600
+        {
+            return Err(invalid("unsafe executor admission lock"));
+        }
+        file.try_lock()
+            .map_err(|_| invalid("executor is busy; retry the same operation"))?;
+        Ok(file)
     }
 
-    pub(super) fn run(&self, record: &Record, fence: impl FnMut() -> Fence) -> Option<Outcome> {
+    pub(super) fn check_journal(&self, policy: &Policy, record: &Record) -> Result<()> {
+        if journal_metadata(&self.state, &record.operation)?.is_some() {
+            return Err(invalid(
+                "legacy executor journal requires offline reconciliation",
+            ));
+        }
+        match journal_metadata(&self.state, &scoped_operation(policy, record))? {
+            Some(_) if !self.recover => {
+                Err(invalid("executor journal already exists; use recovery"))
+            }
+            Some(metadata)
+                if !metadata.is_file()
+                    || metadata.uid() != crate::policy::uid()
+                    || metadata.nlink() != 1
+                    || metadata.mode() & 0o7777 != 0o600 =>
+            {
+                Err(invalid("unsafe executor recovery journal"))
+            }
+            None if self.recover => Err(invalid("executor recovery journal is missing")),
+            _ => Ok(()),
+        }
+    }
+
+    pub(super) fn allows_choice(&self, policy: &Policy, payload: &str) -> bool {
+        payload.trim_start().starts_with('{')
+            && serde_json::from_str::<Choice>(payload).is_ok_and(|choice| {
+                let pinned = policy.executor_definition_sha256.as_deref();
+                self.choices.contains(&choice.choice)
+                    && if policy.isolated_build {
+                        pinned.is_some() && choice.definition_sha256.as_deref() == pinned
+                    } else {
+                        choice.definition_sha256.is_none()
+                    }
+            })
+    }
+
+    pub(super) fn run(
+        &self,
+        policy: &Policy,
+        record: &Record,
+        fence: impl FnMut() -> Fence,
+    ) -> Option<Outcome> {
         let mut request = json!({
             "command": record.command,
-            "operation": record.operation,
+            "operation": scoped_operation(policy, record),
             "digest": record.digest,
             "payload": record.payload,
         })
@@ -252,6 +313,34 @@ impl Prepared {
     }
 }
 
+fn journal_metadata(state: &Path, operation: &str) -> Result<Option<fs::Metadata>> {
+    let filename = format!("tix-exec-{:x}.json", Sha256::digest(operation.as_bytes()));
+    match fs::symlink_metadata(state.join(filename)) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn scoped_operation(policy: &Policy, record: &Record) -> String {
+    let scope = json!([
+        "tixology/executor-operation/v1",
+        policy.origin,
+        policy.project,
+        policy.task,
+        record.grant,
+        record.issuer,
+        record.target,
+        record.audience,
+        record.command,
+        record.generation,
+        record.operation,
+        record.expires_at,
+        record.digest,
+    ]);
+    format!("{:x}", Sha256::digest(scope.to_string()))
+}
+
 fn trusted_path(path: &Path, owner: u32) -> Result<()> {
     if !path.is_absolute() || path.canonicalize()?.as_os_str() != path.as_os_str() {
         return Err(invalid(
@@ -286,6 +375,25 @@ pub(super) fn definition_binding(policy: &Policy, bytes: &[u8]) -> Result<Defini
         .commands
         .remove(&policy.command)
         .ok_or_else(|| invalid("executor definition does not contain the pinned command"))?;
+    if policy.isolated_build
+        && !matches!(
+            command
+                .argv
+                .iter()
+                .take(2)
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice(),
+            [
+                "/usr/bin/cargo" | "/usr/local/cargo/bin/cargo",
+                "build" | "check" | "test"
+            ]
+        )
+    {
+        return Err(invalid(
+            "isolated build requires an approved Cargo build entrypoint",
+        ));
+    }
     if !(1..=32).contains(&command.choices.len())
         || !command.choices.keys().all(|choice| identifier(choice, 64))
     {

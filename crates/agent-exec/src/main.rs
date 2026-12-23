@@ -99,7 +99,6 @@ fn run() -> Result<()> {
     if uid == 0 || uid != unsafe { libc::getuid() } {
         return Err(Error("executor requires a dedicated non-root account"));
     }
-    let definition = Definition::load(&args.definition)?;
     let mut stdin = BufReader::new(io::stdin());
     let request = read_request(&mut stdin)?;
     let ledger = Ledger::open(&args.state, uid)?;
@@ -108,6 +107,7 @@ fn run() -> Result<()> {
     let result = if args.recover {
         supervisor::recover(&runtime, &ledger, &request, uid)?
     } else {
+        let definition = Definition::load(&args.definition)?;
         let cancelled = Arc::new(AtomicBool::new(false));
         let notify = Arc::clone(&cancelled);
         std::thread::Builder::new()
