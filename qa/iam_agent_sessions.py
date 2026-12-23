@@ -289,6 +289,7 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 "id":"thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3601,
             }, status=409)
             thread = conversation + "/thread"
+            assert send("POST", thread + "/attachments/list", {}) == {"attachments":[]}
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:
                 visitor = outsider.new_page()

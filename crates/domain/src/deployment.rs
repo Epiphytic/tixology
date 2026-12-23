@@ -2,6 +2,8 @@
 mod iam_agents;
 #[path = "iam_conversations.rs"]
 pub(crate) mod iam_conversations;
+#[path = "iam_conversation_attachments.rs"]
+pub mod iam_conversation_attachments;
 #[path = "iam_human_runs.rs"]
 pub(super) mod iam_human_runs;
 #[path = "iam_pairings.rs"]
