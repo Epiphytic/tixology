@@ -1075,3 +1075,50 @@ fn legacy_working_epoch_cannot_revoke_a_parented_superuser_key() {
         200,
     );
 }
+
+#[test]
+fn passkey_admission_tracks_live_deployment_grant_and_current_root() {
+    use tixology_domain::require_passkey_signer;
+    let mut ledger = Connection::open_in_memory().unwrap();
+    ledger.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let admit = |ledger: &Connection, cold: &str, principal: &str, time| {
+        require_passkey_signer(&Sql(ledger, None), cold, principal, time).is_ok()
+    };
+    assert!(admit(&ledger, OP, OP, 10));
+    assert!(!admit(&ledger, OP, ROOT, 10));
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            OP,
+            "/epochs",
+            json!({"id":"working","recipient":ROOT,"expires_at":20}),
+            101,
+        ),
+        201,
+    );
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(
+            ROOT,
+            "/grants",
+            json!({"id":"scoped","parent_id":"working","project":"red","branch":"/task/","actions":["read"],"recipient":CHILD}),
+            102,
+        ),
+        201,
+    );
+    assert!(admit(&ledger, OP, ROOT, 19));
+    assert!(admit(&ledger, OP, CHILD, 19));
+    assert!(!admit(&ledger, OP, CHILD, 20));
+    command(
+        &mut ledger,
+        OP,
+        &deployment_req(OP, "/grants/scoped/revoke", json!({}), 103),
+        200,
+    );
+    assert!(!admit(&ledger, OP, CHILD, 11));
+    assert!(admit(&ledger, GRANDCHILD, GRANDCHILD, 12));
+    assert!(!admit(&ledger, GRANDCHILD, ROOT, 12));
+    assert!(!admit(&ledger, GRANDCHILD, OP, 12));
+}

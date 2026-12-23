@@ -27,6 +27,7 @@ mod keystore;
 mod knowledge;
 mod lifecycle;
 mod oidc;
+mod passkey;
 mod phase_register;
 mod rdf_import;
 mod rdf_preflight;
@@ -554,6 +555,9 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Request or track access to a deployment
     #[command(subcommand)]
     Access(access_request::Command),
+    /// Confirm a browser passkey registration with a local Nostr signing profile
+    #[command(subcommand)]
+    Passkey(passkey::Command),
     /// Create a Nostr signing identity in native credential storage
     #[command(subcommand)]
     Key(KeyCommand),
@@ -1384,6 +1388,7 @@ impl Command {
             | Self::Whoami
             | Self::Join(_)
             | Self::Access(_)
+            | Self::Passkey(_)
             | Self::Key(_)
             | Self::Login
             | Self::Logout
@@ -2257,6 +2262,7 @@ fn main() -> ExitCode {
     });
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
     let ci_profile_explicit = given("profile");
+    let origin_explicit = given("origin");
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
     let access_target_explicit = given("origin") && given("project") && ci_profile_explicit;
@@ -2282,6 +2288,19 @@ fn main() -> ExitCode {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
         return match access.run(&options, access_target_explicit) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Passkey(action) = &options.command {
+        let explicit_origin = options.origin.as_deref().filter(|_| origin_explicit);
+        let explicit_profile = options.profile.as_deref().filter(|_| ci_profile_explicit);
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match action.run(&options, explicit_origin, explicit_profile) {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));

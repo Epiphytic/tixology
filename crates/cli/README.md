@@ -985,3 +985,49 @@ never assert effective access. After approval, the CLI checks that a live
 grant covers the requested scope and permissions for the pinned signer.
 If coverage cannot be established, it reports `approved_unverified` or an
 endpoint error. The wait command returns success only when access is verified.
+
+## Browser passkeys
+
+Open `/passkeys` at your Tix site and enter the hexadecimal `public_key` from
+`tix --profile NAME whoami`. Choose **Add a passkey** and download the public
+registration handoff. Before confirming, check that the origin, account, and
+credential fingerprint in the terminal match the site, your account, and the
+fingerprint shown by the browser.
+
+```sh
+tix --profile NAME --origin https://tix.example.org passkey register-finish tix-passkey-registration.json
+```
+
+Type `yes` in the terminal to authorize the registration. Keep the handoff
+file as downloaded and use it before the browser challenge expires. The CLI
+signs the file's exact bytes for the site's registration endpoint. It reads the
+Nostr key through the selected local profile. The browser receives no signing
+key. Repeat the process to add a second passkey. Use **Sign in with a passkey**
+and **Sign out** on the page to start and end the site's identity session.
+That session does not authorize signed Tix operations.
+Registration and sign-in have separate challenge quotas. A native listener groups
+requests by the socket IPv4 address or IPv6 /64, and the Worker groups them by Cloudflare's network
+and edge location metadata. Clients behind the same proxy or network can share
+a quota. The server accepts up to 16 passkeys per account and 16,384 across
+the installation, and up to 32 active sessions per account.
+
+Passkeys can sign in only while their account holds current deployment
+authority. On a standalone server, only the configured operator can register
+and sign in. Revoking a passkey signs out every browser session for that
+account at the current origin. Supply the credential's base64url ID from the
+registration handoff's `credential.id` field, rather than its displayed
+fingerprint. Use a Nostr authorization over the exact JSON body and URL. For
+example, with the local `tixology-sign` helper configured for the account:
+
+```sh
+printf '%s' '{"account":"<account-public-key>","credential_id":"<credential-id>"}' > revoke.json
+url=https://tix.example.org/v1/passkeys/revoke
+authorization=$(tixology-sign sign POST "$url" < revoke.json)
+curl --fail-with-body -H "Authorization: $authorization" \
+  -H 'Content-Type: application/json' --data-binary @revoke.json "$url"
+```
+
+Revocation deletes the credential's verification material and retains its ID
+to prevent rebinding. Retired IDs count toward the lifetime limits of 32 per
+account and 16,384 per installation. An account can have at most 16 active
+passkeys at one origin.
