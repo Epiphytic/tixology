@@ -529,6 +529,8 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertIn("'codex-cli ${{ matrix.codex }}'", commands)
         self.assertIn("qa/codex_release_launch_native.py", commands)
         self.assertIn("qa/codex_release_registry_native.py", commands)
+        self.assertIn("qa/codex_hook_marketplace_native.py", commands)
+        self.assertIn("--require-hashes", commands)
 
         root = WORKFLOWS.parents[1]
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()

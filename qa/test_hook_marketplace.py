@@ -100,6 +100,15 @@ class HookMarketplace(unittest.TestCase):
         self.configure(dict(source, ref="manual"))
         self.assertIn("pin or customized", setup.install())
 
+    def test_protection_retry_keeps_verified_selection(self):
+        with patch.dict(FILES, {"scripts/codex_hook_marketplace.py": b"# example"}):
+            self.prepare()
+        self.configure(self.tool.prepare(self.home, "0.177.4"))
+        before = self.config.read_bytes()
+        with patch.object(self.tool, "native_rpc", side_effect=AssertionError):
+            self.tool.configure(self.home, {}, enable=True)
+        self.assertEqual(self.config.read_bytes(), before)
+
     def test_private_native_cache_preserves_signed_content_and_execution(self):
         with patch.dict(FILES, {"scripts/codex_hook_marketplace.py": b"# example"}):
             self.prepare()
