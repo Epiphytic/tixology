@@ -54,3 +54,11 @@ On the local macOS development host, the profiled fixture recorded the following
 | --- | ---: | ---: |
 | Native SQLite, debug build | 3.322 s | 0.185 s |
 | Local workerd, release Wasm | 4.011 s | 0.254 s |
+
+Use Chrome with two isolated browser contexts to verify that a visitor sees
+the agent only between grant and revocation on SQLite and local workerd.
+The fixture signs requests with synthetic accounts.
+
+```sh
+PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B qa/iam_agents_browser.py
+```
