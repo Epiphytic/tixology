@@ -728,9 +728,13 @@ tx:ownerSigningDevicesChange a tx:PullRequest ;
     tx:workItem "IAM-09" ;
     tx:follows tx:browserPasskeyIdentityChange, tx:accessRequestDecisionChange ;
     tx:affects tx:deploymentAuthority, tx:ownerSigningDevices, tx:browserPasskeyIdentity, tx:accessRequestDecision, tx:repositoryOntologies ;
-    rdfs:comment "Require device proof and separate owner authorization. Preserve owner attribution through rotation to prevent related signers from reviewing their own requests. Expose passkey inventory and replace account-wide session invalidation on passkey removal with credential-specific revocation. Continue invalidating legacy sessions without attribution. Record the merge of PR 696 and consolidate adjacent specification comments to recover 29 statements while preserving paragraphs and links." ;
-    tx:verification "Two Rust tests passed including legacy session handling. Signed device lifecycle, revocation and rotation checks passed. Chrome virtual passkey checks passed in 1.991 seconds on SQLite and 1.586 seconds on workerd." ;
+    rdfs:comment "Require device proof and separate owner authorization. Preserve owner attribution through rotation to prevent related signers from reviewing their own requests. Expose passkey inventory and replace account-wide session invalidation on passkey removal with credential-specific revocation. Continue invalidating legacy sessions without attribution. Protect a device promoted to cold root from its previous owner’s revocation authority. Include device checks in both host conformance targets. Record the merge of PR 696 and consolidate adjacent specification comments to recover 29 statements while preserving paragraphs and links." ;
+    tx:verification "Two Rust tests passed including legacy session handling. Signed device lifecycle, revocation and rotation checks passed. Chrome virtual passkey checks passed in 1.991 seconds on SQLite and 1.586 seconds on workerd. Before the fix, revoking a promoted root returned HTTP 200. Signed SQLite and workerd regressions passed with HTTP 403 and an active root. Eight split QA tests passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/698>,
+        <https://github.com/Epiphytic/tixology/blob/43ca3d8352ef7797dc90fe7909c5656e030dfea8/crates/domain/src/iam_devices.rs>,
+        <https://github.com/Epiphytic/tixology/blob/43ca3d8352ef7797dc90fe7909c5656e030dfea8/qa/iam_devices.py>,
+        <https://github.com/Epiphytic/tixology/blob/43ca3d8352ef7797dc90fe7909c5656e030dfea8/qa/test_split_qa.py>,
+        <https://github.com/Epiphytic/tixology/blob/43ca3d8352ef7797dc90fe7909c5656e030dfea8/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/docs/iam-devices.md>,
         <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/crates/domain/src/iam_devices.rs>,
         <https://github.com/Epiphytic/tixology/blob/5cbe0b6e9d7948f41cf55bd850864dceef5a001f/crates/domain/src/iam_device_tests.rs>,

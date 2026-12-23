@@ -368,7 +368,7 @@ tx:deploymentAuthority rdfs:seeAlso tx:ownerSigningDevices ;
 tx:ownerSigningDevices a tx:Capability ;
     rdfs:label "Owner enrollment and revocation of signing devices" ;
     tx:partOf tx:deploymentAuthority ;
-    rdfs:comment "The owner prepares a five-minute challenge and the device signs proof of possession. The owner enrolls the device under an active parent grant with explicit scope, bounded rights and lifetime. Delegation defaults to false. Signed inventory exposes public identities, lineage and proof references. Revoking a device invalidates its descendant grants and browser sessions while preserving unrelated devices. Reject reenrollment after revocation. Keep signing secrets and recovery backups with the owner." ;
+    rdfs:comment "The owner prepares a five-minute challenge and the device signs proof of possession. The owner enrolls the device under an active parent grant with explicit scope, bounded rights and lifetime. Delegation defaults to false. Signed inventory exposes public identities, lineage and proof references. Revoking a device invalidates its descendant grants and browser sessions while preserving unrelated devices. Reject reenrollment after revocation. If rotation promotes an enrolled device to the current cold root, return HTTP 403 on device revocation and preserve the root. Keep signing secrets and recovery backups with the owner." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_devices.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_decisions.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
