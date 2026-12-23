@@ -976,14 +976,18 @@ tx:prReviewEvidenceChange a tx:PullRequest ;
 
 tx:history tx:includes tx:localCiQualificationChange .
 
-tx:localCiQualificationChange a tx:Change ;
-    rdfs:label "Qualify frozen Tix builds and signed CI on SQLite and workerd" ;
+tx:localCiQualificationChange a tx:PullRequest ;
+    tx:number 688 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/688> ;
+    rdfs:label "feat(ci): qualify offline builds and authenticated SQLite archives" ;
     tx:workItem "CI-12" ;
     tx:follows tx:ciCommandDriverChange, tx:prReviewEvidenceChange, tx:ticketCiSurfaceChange ;
     tx:affects tx:ticketCheckContract, tx:ciReceiptAdmission, tx:localCiQualification, tx:ciCommandDriver, tx:repositoryOntologies ;
-    rdfs:comment "Share upload checks and provide an opt-in local archive for SQLite. Exercise clean offline builds with an approved image and disposable identities. Record the merges of PRs 684, 685 and 686." ;
-    tx:verification "36 native tests passed. The local suite covered failure, timeout, cancellation, recovery, simulated review and completion. Podman and agentd built 752 inputs from a855969a0cef on ARM64 with frozen Cargo 1.100.1 in 75.957 seconds on SQLite and 81.852 seconds on workerd with a reused image and clean compile. The VM had 6 GiB and guests had a 4 GiB limit. The SQLite archive used 345430 bytes. Workerd admitted 326611 bytes in 65 chunks in 51.1 ms." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/12f02e6d0b1241720b3b2fb8ccdd51a9b70ee542/.devcontainer/tix-ci/README.md#qualify-the-whole-path>,
-        <https://github.com/Epiphytic/tixology/blob/12f02e6d0b1241720b3b2fb8ccdd51a9b70ee542/crates/native/src/ci_archive.rs>,
-        <https://github.com/Epiphytic/tixology/blob/12f02e6d0b1241720b3b2fb8ccdd51a9b70ee542/qa/ci_qualification.py>,
-        <https://github.com/Epiphytic/tixology/blob/12f02e6d0b1241720b3b2fb8ccdd51a9b70ee542/qa/ticket_ci_receipts.py> .
+    rdfs:comment "Share upload checks and provide an opt-in local archive for SQLite. Exercise clean offline builds with an approved image and disposable identities. Check both listener addresses and test archive authentication by altering the last sealed byte. Record the merges of PRs 684, 685 and 686." ;
+    tx:verification "36 native tests passed. The local suite covered failure, timeout, cancellation, recovery, simulated review and completion. Podman and agentd built 752 inputs from a855969a0cef on ARM64 with frozen Cargo 1.100.1 in 75.957 seconds on SQLite and 81.852 seconds on workerd with a reused image and clean compile. The VM had 6 GiB and guests had a 4 GiB limit. The SQLite archive used 345430 bytes. Workerd admitted 326611 bytes in 65 chunks in 51.1 ms. Twelve loopback tests passed. Signed native Podman qualification took 2.093 seconds. Combined SQLite merge verification issued one simulated PUT." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/688>,
+        <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/.devcontainer/tix-ci/README.md#qualify-the-whole-path>,
+        <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/crates/native/src/ci_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/qa/ticket_ci_receipts.py> .
