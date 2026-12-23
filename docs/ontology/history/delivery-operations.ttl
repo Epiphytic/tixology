@@ -4868,14 +4868,17 @@ tx:accessAdminCliChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workerAccessRecoveryChange .
 
-tx:workerAccessRecoveryChange a tx:Change ;
-    rdfs:label "Recover scoped deployment access with the original worker signer" ;
+tx:workerAccessRecoveryChange a tx:PullRequest ;
+    tx:number 701 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/701> ;
+    rdfs:label "feat(agent-turn): guide workers through scoped access recovery" ;
     tx:workItem "IAM-10" ;
     tx:follows tx:accessRequestCliChange, tx:accessAdminCliChange ;
     tx:affects tx:cli, tx:accessRequestCli, tx:accessAdminCli, tx:repositoryOntologies ;
-    rdfs:comment "Guide workers through private handoff recovery without changing identity or duplicating requests. Separate transient failures from missing authority. Verify current grant details before repeating blocked work and reconcile uncertain writes. Classify unreadable administrator replies as unknown outcomes. Record the merge of PR 699." ;
-    tx:verification "Six requester tests, seven administrator tests, nine plugin discovery tests and seven assignment telemetry tests passed. The earlier guest lacked the headless recovery hint. In the guest combined with 1a30b92d, requester checks passed in 1.013 seconds for new and existing keys, including the recovery hint, private output and unchanged request ID. Administration checks passed in 1.955 seconds." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/ff3ee0e06f3bf5f29c07db8c5df9c143726ddb73/qa/iam_request_cli.py>,
+    rdfs:comment "Guide workers through private handoff recovery without changing identity or duplicating requests. Separate transient failures from missing authority. Verify current grant details before repeating blocked work and reconcile uncertain writes. Classify unreadable administrator replies as unknown outcomes. Record the merge of PR 699. Consolidate comments by capability to recover 36 specification statements for upcoming changes." ;
+    tx:verification "Six requester tests, seven administrator tests, nine plugin discovery tests and seven assignment telemetry tests passed. The earlier guest lacked the headless recovery hint. In the guest combined with 1a30b92d, requester checks passed in 1.013 seconds for new and existing keys, including the recovery hint, private output and unchanged request ID. Administration checks passed in 1.955 seconds. RDF comparison verified every comment paragraph and all other triples including links remained unchanged during consolidation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/701>,
+        <https://github.com/Epiphytic/tixology/blob/ff3ee0e06f3bf5f29c07db8c5df9c143726ddb73/qa/iam_request_cli.py>,
         <https://github.com/Epiphytic/tixology/blob/ff3ee0e06f3bf5f29c07db8c5df9c143726ddb73/qa/iam_admin_cli.py>,
         <https://github.com/Epiphytic/tixology/blob/481a98d746d7f3bbace0b3a8214aed32103e4b22/integrations/agent-turn/skills/access-recovery/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/ec4539236ed1c41f9debd835e36b9c3ec4db1548/crates/cli/src/access_request.rs>,
