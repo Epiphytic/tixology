@@ -100,6 +100,8 @@ struct Config {
     listener: String,
     engine: PathBuf,
     auto: bool,
+    #[serde(default)]
+    placement: placement::Placement,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -280,6 +282,7 @@ impl Args {
                     listener: random()?,
                     engine,
                     auto: *enable_autostart,
+                    placement: placement::Placement::Local,
                 })?,
             );
         }
@@ -724,6 +727,8 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
 
 #[path = "human_listener/engine.rs"]
 mod engine;
+#[path = "human_listener/placement.rs"]
+mod placement;
 
 fn run(
     local: &Local,
@@ -878,3 +883,20 @@ fn confirmed_reply(receipt: &Value, pending: Value) -> crate::Result<Value> {
 }
 
 use sha2::Digest;
+
+#[cfg(test)]
+mod placement_contract {
+    use super::*;
+
+    #[test]
+    fn listener_placement_is_explicit_and_fails_closed() {
+        let legacy = r#"{"listener":"listener","engine":"/bin/false","auto":false}"#;
+        let config: Config = serde_json::from_str(legacy).unwrap();
+        assert_eq!(serde_json::to_value(config).unwrap()["placement"], "local");
+        for route in ["gcp", "remote-podman", "cloud", "simulated"] {
+            let mut value: Value = serde_json::from_str(legacy).unwrap();
+            value["placement"] = json!(route);
+            assert!(serde_json::from_value::<Config>(value).is_err(), "{route}");
+        }
+    }
+}
