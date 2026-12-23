@@ -760,7 +760,7 @@ fn dashboard_browser_fixture() {
     std::thread::spawn(move || {
         let mut view = View::new(&fixture.origin, PROJECT, "phase", None);
         let mut inserted = 0;
-        let _ = serve(listener, session, |path| match path {
+        let _ = serve(listener, session, |path, _| match path {
             "fixture/append" => {
                 inserted += 1;
                 fixture.append_commands(
@@ -812,7 +812,7 @@ fn dashboard_browser_signed_commands() {
         let viewer = Credentials::Nostr(Zeroizing::new(format!("{:064x}", 3)));
         let mut view = View::new(&origin, "dashboard-command-fixture", "first", None);
         view.projection.pin_root("/task/visible/first/");
-        serve(listener, session, |path| view.reply(path, Some(&viewer))).unwrap();
+        serve(listener, session, |path, _| view.reply(path, Some(&viewer))).unwrap();
     });
     run_chrome(&json!({"launch": launch_url.as_str()}).to_string());
 }

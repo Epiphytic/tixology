@@ -89,6 +89,22 @@ impl Projection {
         }
     }
 
+    pub(super) fn authorize_ci_task(
+        &self,
+        id: &str,
+        mut read: impl FnMut(Request) -> ReadResult,
+    ) -> Result<(), u16> {
+        let raw_root = read_node(&mut read, &self.root)?;
+        let root = Node::read(&raw_root)
+            .filter(|root| root.id == self.root && self.root_path.as_deref() == Some(root.path))
+            .ok_or(404u16)?;
+        let raw_task = read_node(&mut read, id)?;
+        Node::read(&raw_task)
+            .filter(|node| node.id == id && node.path.starts_with(root.path))
+            .map(|_| ())
+            .ok_or(404u16)
+    }
+
     pub(super) fn pin_root(&mut self, path: &str) {
         self.root_path = Some(path.into());
     }

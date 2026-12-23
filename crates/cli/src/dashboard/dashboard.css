@@ -82,3 +82,7 @@ pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; 
 .managed h3, .managed button { overflow-wrap: anywhere; }
 .managed .controls { margin-top: 12px; }
 .managed h3 { font-family: ui-monospace, monospace; }
+
+.ci-selection { display: grid; gap: .55rem; margin-block: .75rem; }
+.ci-selection label { display: grid; gap: .25rem; }
+.ci-selection input { max-width: 100%; width: 100%; font: inherit; }

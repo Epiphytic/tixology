@@ -92,3 +92,27 @@ rejection of a reader write, sibling isolation and denial after revocation.
 On Apple Silicon ten sequential signed reads of a single observation took
 316.8 ms on SQLite and 68.2 ms on local workerd, including signer startup
 for each request. These timings exclude compilation and server startup.
+
+## Inspect ticket checks
+
+Open **CI checks** from the ticket view. Request, attempt, and run history
+have separate page controls. Open a run to see its admitted receipt metadata
+and error tail. **Verify receipt** checks current ledger admission and the
+request digest. **Export signed JSON** saves the signed envelope. **Load
+authorized logs** requests one archive page under the current reader grant.
+
+The dashboard starts read-only by default. Add `--ci-actions` to allow a
+viewer with task write permission to submit **Ready for CI**. Enter the
+approved plan digest, acknowledged work revision, and check IDs in execution
+order. The server checks the submitted selection against the approved plan.
+
+Cancellation and failed-check reruns use the explicit local single-user CI
+mode. Start it with the operator's own Nostr profile and the project target.
+
+```sh
+tix dashboard builds --origin https://tix.example.org --project demo \
+  --ci-actions --local-ci-profile operator
+```
+
+The project still checks operator authority when each cancellation or rerun
+arrives. Close the dashboard when the operator session is finished.
