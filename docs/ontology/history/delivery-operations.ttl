@@ -4820,3 +4820,20 @@ tx:localHumanSignupChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/src/keystore.rs>,
         <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/src/human_identity_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/6ded6dc42ed82d94f24a0e2067ad3993db397bdc/crates/cli/tests/human_identity.rs> .
+
+tx:history tx:includes tx:accessRequestCliChange .
+
+tx:accessRequestCliChange a tx:PullRequest ;
+    tx:number 697 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/697> ;
+    rdfs:label "feat(cli): request and verify scoped access" ;
+    tx:workItem "IAM-06" ;
+    tx:follows tx:accessRequestDecisionChange, tx:deploymentAccessRequestsChange, tx:localHumanSignupChange ;
+    tx:affects tx:cli, tx:accessRequestCli, tx:deploymentAccessRequests, tx:repositoryOntologies ;
+    rdfs:comment "Separate resumable request state from private approval material. Check live access before reporting success. Check the handoff destination before submission and bound transient retries by the wait deadline. Record the merge of PR 696." ;
+    tx:verification "Four unit and two integration tests passed, including signed replay, private handoff preflight and retries on disconnect, 429 and 503 that stop on 403. Offline Linux QA against IAM-05 used SQLite and a disposable Secret Service on a private D-Bus session. The locked Linux guest rerun passed cancellation, denial, unverified narrow approval, verified full approval, wait and revocation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/697>,
+        <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/qa/iam_request_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/crates/cli/README.md#request-deployment-access>,
+        <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/crates/cli/src/access_request.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/crates/cli/tests/access_request.rs> .
