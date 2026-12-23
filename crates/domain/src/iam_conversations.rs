@@ -127,10 +127,10 @@ impl Action {
     }
 }
 
-struct Human<'a> {
-    op: Operation<'a>,
+pub(super) struct Human<'a> {
+    pub(super) op: Operation<'a>,
     cold: &'a str,
-    owner: &'a str,
+    pub(super) owner: &'a str,
     origin: &'a str,
     generation: i64,
 }
@@ -173,7 +173,7 @@ fn summary(row: &Value) -> Value {
       "pruned_through":row["pruned_through"]})
 }
 
-fn thread_key(origin: &str, human: &str, generation: i64, id: &str) -> String {
+pub(super) fn thread_key(origin: &str, human: &str, generation: i64, id: &str) -> String {
     hash(&json!(["conversation-v1", origin, human, generation, id]))
 }
 
@@ -189,6 +189,7 @@ fn purge_expired(op: &Operation<'_>) -> Result<(), Failure> {
 }
 
 fn erase_content(op: &Operation<'_>, key: &Value) -> Result<(), Failure> {
+    super::iam_conversation_attachments::mark_detached(op, key, None)?;
     let args = std::slice::from_ref(key);
     op.query(
         "DELETE FROM deployment_conversation_events WHERE thread=?1",
@@ -300,7 +301,7 @@ fn thread_scope(human: &Human<'_>, row: &Value, write: bool) -> Result<(), Failu
     )
 }
 
-fn thread_for_removal(human: &Human<'_>, id: &str) -> Result<Value, Failure> {
+pub(super) fn thread_for_removal(human: &Human<'_>, id: &str) -> Result<Value, Failure> {
     let row = owned_thread(human, id)?;
     if human.op.req.principal != human.owner {
         thread_scope(human, &row, false)?;
@@ -308,13 +309,13 @@ fn thread_for_removal(human: &Human<'_>, id: &str) -> Result<Value, Failure> {
     Ok(row)
 }
 
-fn thread(human: &Human<'_>, id: &str, write: bool) -> Result<Value, Failure> {
+pub(super) fn thread(human: &Human<'_>, id: &str, write: bool) -> Result<Value, Failure> {
     let row = owned_thread(human, id)?;
     thread_scope(human, &row, write)?;
     Ok(row)
 }
 
-fn retained(row: &Value, now: i64) -> Result<(), Failure> {
+pub(super) fn retained(row: &Value, now: i64) -> Result<(), Failure> {
     if row["purged"] == 1 || number(row, "expires_at")? <= now {
         return Err(Failure::new(410, "conversation retention expired"));
     }
@@ -429,6 +430,7 @@ fn prune(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
         .min(latest)
         .max(number(row, "pruned_through")?);
     op.consume_event()?;
+    super::iam_conversation_attachments::mark_detached(op, &row["key"], Some(through))?;
     op.query(
         "DELETE FROM deployment_conversation_events WHERE thread=?1 AND seq<=?2",
         &[row["key"].clone(), json!(through)],
@@ -544,6 +546,23 @@ fn approve(op: &Operation<'_>, row: &Value, id: &str) -> Result<Value, Failure> 
     Ok(json!({"id":id,"digest":action["digest"],"state":"ready"}))
 }
 
+pub(super) fn human<'a>(
+    db: &'a dyn Db,
+    request: &'a crate::Request,
+    cold: &'a str,
+    owner: &'a str,
+    origin: &'a str,
+    generation: i64,
+) -> Human<'a> {
+    Human {
+        op: Operation::new(db, request, "", 0),
+        cold,
+        owner,
+        origin,
+        generation,
+    }
+}
+
 pub(crate) fn control(
     db: &dyn Db,
     req: &PasskeyRequest,
@@ -639,10 +658,10 @@ pub(crate) fn control(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Delivery {
-    binding: HumanRunRef,
-    request: String,
-    message: String,
+pub(super) struct Delivery {
+    pub(super) binding: HumanRunRef,
+    pub(super) request: String,
+    pub(super) message: String,
 }
 
 #[derive(Deserialize)]
@@ -689,7 +708,7 @@ pub(super) fn require_run_message(
     )
 }
 
-fn running_delivery(
+pub(super) fn running_delivery(
     op: &Operation<'_>,
     cold: &str,
     origin: &str,

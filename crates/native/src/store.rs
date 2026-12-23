@@ -236,6 +236,64 @@ impl Store {
         }
     }
 
+    pub(crate) fn attachment_step(
+        &self,
+        req: &tixology_domain::PasskeyRequest,
+        step: tixology_domain::iam_conversation_attachments::Step,
+    ) -> Result<Reply, Failure> {
+        use tixology_domain::iam_conversation_attachments::{Step, phase};
+        let cold = self
+            .cold_root
+            .as_deref()
+            .ok_or_else(|| project_failure(404, "route not found"))?;
+        match step {
+            Step::Deployment(action) => self.authority_transaction(|db| {
+                let mut fresh = req.clone();
+                fresh.now = crate::unix_seconds();
+                phase(db, &fresh, cold, action)
+            }),
+            Step::Project { project, request } => {
+                if tixology_domain::is_human_home_project(&project) {
+                    self.authorize_home(&project, &request.principal)?;
+                }
+                self.bound_request(
+                    &project,
+                    request,
+                    None,
+                    None,
+                    None,
+                    CredentialMechanism::Nostr,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))?
+            }
+        }
+    }
+
+    pub(crate) fn maintain_conversation_attachments(&self) -> Result<(), Failure> {
+        use tixology_domain::iam_conversation_attachments::{
+            acknowledge, due, release_source,
+        };
+        let items = self.authority_transaction(|db| due(db, crate::unix_seconds()))?;
+        for item in items {
+            let release = (|| -> StoreResult<()> {
+                let path = self.path(&item.source_project);
+                let mut connection = open_project(&path, OPEN_PROJECT)?;
+                self.migrate_project(&mut connection, &path)?;
+                let transaction =
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let result = release_source(&Sqlite(&transaction), &item);
+                if result.is_ok() {
+                    self.commit_changes(transaction, &path)?;
+                }
+                Ok(result)
+            })();
+            if matches!(release, Ok(Ok(()))) {
+                self.authority_transaction(|db| acknowledge(db, &item))?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn passkey_request(
         &self,
         request: &tixology_domain::PasskeyRequest,
