@@ -296,9 +296,11 @@ ordered, nonoverlapping timestamps against the inspected duration and limits
 the serialized transcript to 128 KiB. Language tags support BCP 47 language,
 script, region, and variant subtags and are stored in lowercase.
 
-Starting with the same source digest, language, consent revision, and engine
-digest returns the same job across budget or lease edits. Jobs reserve source bytes and rounded-up seconds against the
-project-wide budget. Published transcripts continue to count against that
+Starting with the same source ID and digest, language, consent revision,
+and engine digest returns the same job across budget or lease edits.
+Identical bytes under a different artifact ID create a separate job.
+Jobs reserve source bytes and rounded-up seconds against the project-wide
+budget. Published transcripts continue to count against that
 budget. A job has up to three attempts. An abandoned lease can be reclaimed,
 and an adapter failure may release the current attempt for retry. Exhausted
 leases become failed and release their reservations. Cancellation fences
