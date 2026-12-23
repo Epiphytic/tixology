@@ -20,7 +20,7 @@ pub use deployment::{
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
     deployment_projection_pending, deployment_snapshot, deployment_snapshot_page,
     deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
-    require_legacy_authority, require_passkey_signer,
+    require_agent_conversation, require_legacy_authority, require_passkey_signer,
 };
 mod archive_consumers;
 mod claim_eligibility;

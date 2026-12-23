@@ -88,9 +88,7 @@ tx:deterministicTurtleEncoding a tx:Capability ;
     rdfs:label "Document-scoped Turtle encoding for CLI imports" ;
     rdfs:comment "The CLI preflights each UTF-8 Turtle document before sending it. Relative IRIs require an absolute base supplied by the document or by --base. Base and prefix directives take effect in order. With --base the CLI sends resolved N-Triples in the signed Turtle import envelope. With a self-contained document and no flag it sends the original text. The envelope limit is 64 KiB. The v1 codec emits one UTF-8 N-Triples statement per parser emission, ending each with LF. It numbers blank nodes _:b0, _:b1 and so on at first encounter, including anonymous nodes and collection cells. Literal encoding uses fixed escapes, lowercase language tags and preserves numeric lexical forms. Duplicate statements count toward the statement and encoded-byte limits. The signed legacy import allows up to 2,048 statements and 256 distinct blank nodes. The first parse or limit error terminates the stream. A separate helper computes SHA-256 over the original input bytes." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/README.md>,
-        tx:cli,
-        tx:orderedRdfPackingV1,
-        tx:rdfPublicationPreflightV1 ;
+        tx:cli ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_preflight.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/src/rdf.rs> ;
@@ -165,7 +163,6 @@ tx:resumableRdfPublication a tx:Capability ;
     rdfs:seeAlso tx:rdfStagingQuotaDiagnostics ;
     rdfs:label "Publish large Turtle sources in resumable signed parts" ;
     rdfs:seeAlso tx:boundHostIntake,
-        tx:explicitRdfSourceVersionPublication,
         tx:boundedRdfStagingChange,
         tx:currentOntologyIntake,
         tx:immutableRdfRevisionIndex,
@@ -174,8 +171,7 @@ tx:resumableRdfPublication a tx:Capability ;
         tx:repositoryOntologyChecksumPublication,
         tx:resumableRdfPublicationChange,
         tx:stagedRdfCliRecoveryChange,
-        tx:stagedRdfProposals,
-        tx:stagedRdfValidation ;
+        tx:stagedRdfProposals ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/rdf_import.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs>,
@@ -218,20 +214,13 @@ tx:rdfImports a tx:Capability ;
     rdfs:label "Source-owned RDF assertions and scoped Turtle export" ;
     rdfs:comment "A Turtle source owns one graph in its destination branch. A replacement removes only that source's previous assertions. History destinations are append-only, and an existing history source cannot be replaced. Compare graphs up to blank-node isomorphism, with graph-local blank-node identities. Canonical local node IRIs require readable targets, and local subjects require mutation authority within the destination. Foreign project node IRIs are rejected. Other RDF terms are inert. POST /exports/turtle with mode import, destination and source returns the readable source graph as text/turtle on both hosts. A triple is omitted if any local subject, predicate, object or datatype IRI is unreadable. The export preserves RDF terms, including language tags, typed literals and blank nodes. Each legacy import request accepts up to 2,048 parsed triples, 256 KiB of expanded terms, 256 blank nodes and 256 distinct local references. Large sources may use resumable staged publication. Graph matching allows up to 65,536 weighted search steps. The CLI validates the document before submitting a signed Turtle import.\n\nThe direct import skips an equivalent graph and keeps its source version. Statement order, duplicate statements and blank-node labels do not change equivalence. The named statements must be equal as sets. Each connected blank-node component must match one isomorphic component of the other graph, so an extra copy of a component changes the graph. A comparison accepts up to 256 blank nodes per graph. All components share one budget of 65,536 weighted search steps, and long RDF terms use more steps. The result and budget use do not depend on hash order. If the comparison exceeds a limit, the service returns HTTP 413 with RDF graph exceeds processing limits. The active source version and its assertions stay in effect.\n\nApproval of an inline RDF proposal advances the source version, even if the proposed graph is equivalent and no mirror binding is active. Direct and staged writes and approved RDF proposals can add graph snapshots or opaque withdrawals to an active RDF mirror queue.\n\nA source can import and export reference triples on subjects that it owns. Direct and staged imports give HTTP 403 for a predicate in the urn:tixology:external-reference: vocabulary on a Tixology node or project IRI.\n\nCompare full signed exports of the specification, vocabulary, reconstructed history and pinned Geas fixture by RDF graph isomorphism. Preserve literal spelling. Replaying exact or reordered statements and renaming blank nodes under the default policy must preserve source versions and checksums." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
-        tx:deterministicTurtleEncoding,
         tx:externalRecordReferences,
-        tx:geasProjectionQualification,
-        tx:immutableRdfRevisionIndex,
         tx:planAtomicRdfPublication,
         tx:planRepeatableRdfUpload,
         tx:proposeExternalRecordReferences,
         tx:proposeOutboundGitHubMirror,
-        tx:committedRdfSourceChecksum,
-        tx:rdfNeighborhood,
-        tx:rdfMirrorCapture,
         tx:rdfMirrorDelivery,
         tx:rdfPublicationE1Change,
-        tx:resumableRdfPublication,
         tx:scopedKnowledgePlan,
         tx:semanticRdfRevisionComparisonChange,
         tx:stagedRdfProposals,
@@ -338,7 +327,6 @@ tx:rdfMirrorCapture a tx:Capability ;
         tx:migrations,
         tx:proposeOutboundGitHubMirror,
         tx:rdfMirrorCaptureChange,
-        tx:rdfMirrorDelivery,
         tx:rdfMirrorOperations,
         tx:withdrawUnreadableCapturedMirrorSource ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf.rs>,
@@ -374,7 +362,6 @@ tx:rdfMirrorDelivery a tx:Capability ;
     rdfs:comment "The background publisher starts with the binding's baseline. It then sends one Git commit per queue event in sequence order. Each commit applies all file changes for the event together.\n\nThe publisher derives a stable Turtle file path from the destination and source names. A deletion or withdrawal removes a file that an earlier confirmed event added. The receipt identifies the queue event, sequence, operation and source versions. It gives the SHA-256 digest of each added Turtle file and records the accepting identity when that information is available.\n\nBefore sending a commit, the publisher records the commit marker in the project database. The GitHub mutation requires the last confirmed SHA as its expected parent. If the result is unknown, the publisher reads the remote branch head. It confirms the event if the parent and commit marker match the recorded values. Two successive observations of the same unexpected head stop delivery for that binding. An observation of the expected state clears the first unexpected observation.\n\nAfter branch divergence, restore the expected head. Request a signed retry to resume the same coverage interval. Use the configured base SHA before the first confirmation. Use the last confirmed SHA after confirmation. To start coverage on a different branch, use signed unbind to end the current coverage interval. Configure a new dedicated branch and its initial commit as branch and base_sha. The tixology path must be absent at that commit. Bind the scope to the new branch to start a new baseline. Earlier commits stay on the old branch.\n\nConfirmation releases the event charge, the RDF bytes and the publication pins. The quota still includes the charge for the current source markers in the confirmed tree.\n\nThe publisher refreshes deployment authority and checks the publishing identity's current binding scope and graph read authority before sending RDF bytes. If scope authority is absent or a queued snapshot is unreadable or unavailable, the publisher records a fixed diagnostic code. An invalid stored graph also blocks delivery. The blocked event and each later event stay in the queue, including a later withdrawal. Restore access or restore the original stored snapshot to let delivery continue. RDF reads and writes can continue while a GitHub request is pending.\n\nThe native host scans configured project databases at startup and at intervals. On the Worker, the Durable Object schedules its next alarm before sending GitHub requests. Both hosts send requests outside the project write transaction. Each pass processes up to eight events per binding. Both hosts resume delivery from the project database after restart.\n\nA baseline uses one mutation for up to 1,024 sources. Each event has a 4 MiB charge limit. The binding quota for retained data is 16 MiB. If a baseline exceeds the event limit, bind returns HTTP 429. If a later event exceeds the limit, the RDF write continues and capture stops at the last captured sequence. The request uses base64 for new files. Each request has a 10-second timeout. If a request fails, the event stays queued and the publisher checks the branch head before it retries.\n\nDelivery is available only in disposable mirror-fixture builds. The fixture applies rdf_mirror_delivery_fixture.sql only to a fresh project database with an explicit TIXOLOGY_GITHUB_MIRROR_FIXTURE_URL of the form http://127.0.0.1:PORT/graphql. Set TIXOLOGY_GITHUB_MIRROR_TARGETS to supply the fixture targets. Both hosts use fixture tokens. A target must match the binding project, repository and branch. Both fixture SQL files are outside the production migration sequence. Both hosts keep schema 64 and add retry storage only in fixture builds with delivery storage.\n\nPreserve the parent chain and accepted event order through retries and restarts. The mixed delivery fixture checks that retracting the last local assertion leaves an empty Turtle file and that deleting a source removes its file.\n\nHash the original Turtle bytes for the schema file receipt. The registry digest identifies the compiled schema." ;
     rdfs:seeAlso tx:migrations,
         tx:rdfMirrorDeliveryChange,
-        tx:rdfMirrorOperations,
         tx:rdfMirrorOperationsChange,
         tx:rdfMirrorStatusReadOnlyChange,
         tx:runtime ;

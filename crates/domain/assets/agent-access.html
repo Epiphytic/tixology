@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent directory</title>
+  <link rel="stylesheet" href="/v1/deployment/request.css">
+  <script defer src="/v1/deployment/agent-access.js"></script>
+</head>
+<body>
+<main>
+  <h1>Agent directory</h1>
+  <form id="directory">
+    <label>Project context <input name="context"></label>
+    <button>List agents</button>
+  </form>
+  <form id="agent">
+    <label>Agent ID <input name="agent" required></label>
+    <label>Name <input name="name" maxlength="128"></label>
+    <button name="operation" value="details">Inspect agent</button>
+    <button name="operation" value="register">Register agent</button>
+    <button name="operation" value="configure">Update name</button>
+    <button name="operation" value="grants">Inspect grants</button>
+  </form>
+  <form id="grant">
+    <label>Agent ID <input name="agent" required></label>
+    <label>Grant ID <input name="id" required></label>
+    <fieldset>
+      <legend>Grant recipient</legend>
+      <label>User public key <input name="principal"></label>
+      <label>Project <input name="project"></label>
+      <label>Minimum project role
+        <select name="minimum_role">
+          <option value="">Select a role for a project grant</option>
+          <option value="viewer">Viewer</option>
+          <option value="contributor">Contributor</option>
+          <option value="maintainer">Maintainer</option>
+          <option value="project-administrator">Project administrator</option>
+        </select>
+      </label>
+    </fieldset>
+    <fieldset>
+      <legend>Agent actions</legend>
+      <label><input type="checkbox" name="actions" value="discover"> Discover</label>
+      <label><input type="checkbox" name="actions" value="converse"> Converse</label>
+      <label><input type="checkbox" name="actions" value="configure"> Configure</label>
+      <label><input type="checkbox" name="actions" value="administer"> Administer grants</label>
+    </fieldset>
+    <label>Expires at (local time) <input type="datetime-local" name="expiry"></label>
+    <button name="operation" value="grant">Issue grant</button>
+    <button name="operation" value="revoke">Revoke grant</button>
+  </form>
+  <p id="status" role="status"></p>
+  <pre id="result" tabindex="0"></pre>
+</main>
+</body>
+</html>

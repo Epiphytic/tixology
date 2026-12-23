@@ -936,3 +936,20 @@ tx:crossClientAccessQualificationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/053a5776521525357a2daf8eaaf8d3639329276c/crates/domain/src/iam_devices.rs>,
         <https://github.com/Epiphytic/tixology/blob/053a5776521525357a2daf8eaaf8d3639329276c/qa/iam_browser.py>,
         <https://github.com/Epiphytic/tixology/blob/053a5776521525357a2daf8eaaf8d3639329276c/qa/iam_devices.py> .
+
+tx:history tx:includes tx:agentDirectoryAccessChange .
+
+tx:agentDirectoryAccessChange a tx:PullRequest ;
+    tx:number 705 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/705> ;
+    rdfs:label "feat(iam): manage agent access through explicit directory grants" ;
+    tx:workItem "HAC-02" ;
+    tx:affects tx:deploymentAuthority, tx:agentDirectoryAccess, tx:repositoryOntologies ;
+    rdfs:comment "Separate directory visibility from conversation admission. Resolve project membership from live named roles so a custom branch grant or another project cannot satisfy the threshold. Keep the admission guard in the domain layer so hosts can check it alongside their admission writes. Record the merges of PRs 702, 703 and 704. Keep the specification within the single upload limit by removing 211 parent seeAlso links whose children point back through partOf. Document inverse navigation." ;
+    tx:verification "The domain test rejects a project grant missing its role and checks denial before simulated queue, worker and budget effects. Signed HTTP checks cover withdrawal, expiration and project isolation on SQLite and local workerd. The CLI fixture exercises registration through revocation on SQLite. On SQLite and local workerd, two isolated Chrome contexts signed requests and confirmed that the visitor saw the agent only between grant and revocation. With 256 agents and 256 grants, setup and overflow checks took 3.322 seconds on SQLite and 4.011 seconds on workerd. Thirty signed reads took 0.185 and 0.254 seconds respectively. The specification fell from 10,244 to 10,033 statements. The union of seeAlso and inverse partOf returned the same 3,022 distinct pairs. Every removed triple had a retained inverse partOf edge." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/705>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md#find-child-capabilities>,
+        <https://github.com/Epiphytic/tixology/blob/eacef01c12a572f0e24cc8b9988bb223b65e168b/qa/iam_agents_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/crates/domain/src/iam_agents.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b2924bf0176fb6274ccbb39d34d5b3914275f47a/qa/iam_agents.py>,
+        <https://github.com/Epiphytic/tixology/blob/eacef01c12a572f0e24cc8b9988bb223b65e168b/docs/iam-agents.md> .

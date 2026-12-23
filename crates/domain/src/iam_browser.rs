@@ -15,6 +15,14 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
             "text/css; charset=utf-8",
             include_str!("../assets/access-request.css"),
         )),
+        "/v1/deployment/agent-access" => Some((
+            "text/html; charset=utf-8",
+            include_str!("../assets/agent-access.html"),
+        )),
+        "/v1/deployment/agent-access.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/agent-access.js"),
+        )),
         _ => None,
     }
 }

@@ -264,8 +264,7 @@ tx:migrations a tx:Capability ;
 tx:nodes a tx:Capability ;
     rdfs:label "Immutable node identity and versioned content" ;
     rdfs:comment "Creating or reading a task node exposes its top-level priority. Authorized priority-only updates use the current expected_version and increment the node version independently of any work revision.\n\nPOST /nodes creates a unique ID and canonical path, a title and an optional JSON document. GET /nodes/{id} returns ID, path, title, tree, document and version when readable. PUT or PATCH /nodes/{id} updates title or document and leaves the path immutable. Ordinary edits require expected_version. Claimed edits require the tix revision and follow the claim contract. A stale version or duplicate ID or path returns 409. A write-only update returns just ID and version. Generic history nodes are append-only. Reads of imported tix documents omit dependency metadata for unreadable targets. IDs contain 1 to 128 ASCII letters, digits, hyphens or underscores. Paths use leading and trailing slashes, the task, spec or history tree and lowercase ASCII segments, up to 1,024 bytes. Titles contain non-whitespace text without control characters, up to 512 UTF-8 bytes." ;
-    rdfs:seeAlso tx:externalRecordReferences,
-        tx:proposeExternalRecordReferences,
+    rdfs:seeAlso tx:proposeExternalRecordReferences,
         tx:taskPriority ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0001_initial.sql>,
@@ -840,7 +839,6 @@ tx:projectPurpose a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-06-current-intent-at-claim.md>,
         tx:claimContext,
         tx:currentOntologyIntake,
-        tx:managedResourceModel,
         tx:repositoryOntologies,
         tx:reviewedProposals ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md>,
@@ -1281,8 +1279,6 @@ tx:ticketArchiveQuarantine a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_worker.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_workflow_working_role_schema.py> .
-
-tx:managedModelSessions rdfs:seeAlso tx:modelAccessGrants .
 
 tx:modelAccessGrants a tx:Capability ;
     rdfs:label "Limit model access to an approved claim and placement" ;

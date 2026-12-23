@@ -235,8 +235,7 @@ tx:recoverNativeSlotAfterDetachedSuccessor a tx:Capability ;
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:recheckNativePoolDetachedReassignmentBeforeLaunch,
         tx:runExactHeldNativeProvider,
-        tx:ordinaryDetachedWorkerHandoff,
-        tx:recoverNativeSlotAfterDetachedHold ;
+        tx:ordinaryDetachedWorkerHandoff ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/agent-turn/scripts/worker_loop.py#L23>,
@@ -255,8 +254,7 @@ tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
         tx:nativePoolHeldReassignmentLoopInitializationChange,
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:nativePoolTerminalActivityReattachmentChange,
-        tx:reviewHistoricalNativeActivity,
-        tx:runExactHeldNativeProvider ;
+        tx:reviewHistoricalNativeActivity ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
         <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/integrations/agent-turn/scripts/worker_loop.py#L23> ;
@@ -424,7 +422,6 @@ tx:nativePoolRetainedStructuredReviewAdmission a tx:Capability ;
         tx:claimantArtifactReviewReadiness,
         tx:exactProjectGrantReplay,
         tx:nativePoolImplementationReviewerRegistration,
-        tx:nativePoolRetainedAdmissionFixtureIsolation,
         tx:nativePoolRetainedClaimantEnrollmentEndorsement,
         tx:nativePoolRetainedStructuredReviewAdmissionChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
@@ -447,7 +444,6 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeNativeBoundHostLiveness,
         tx:observeRetainedNativeCheckoutHost,
-        tx:qualifySlotTwoReservedAdmission,
         tx:recoverExactClaimBinding ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
@@ -494,10 +490,8 @@ tx:nativePoolSubmittedArtifactReview a tx:Capability ;
     rdfs:label "Review the signed submitted commit in the native pool implementation listener" ;
     rdfs:comment "A passing preflight does not qualify the installed listener. Deployed qualification requires matching installed digests, a check for open submissions, a reviewed branch policy and a signed canary on dev.\n\nFor a live claim with a different slot checkout head, the listener reviews the submitted commit only through exactly one same-repository pull request to main in Epiphytic/tixology. Its source branch must be permitted for the tix. The listener permits fix/native-build-pool/<tix ID>. The reviewer can permit more feature branches for a tix in implementation-branches.json in the reviewer directory. That file must be a regular file owned by the listener user, without group or other write permission, and each name must match the feature branch pattern. Otherwise the scan stops with an error. For an open pull request, the pull request ref and the source branch ref must both identify the submitted commit. For a merged pull request, the pull request ref must identify the commit. The listener fetches these refs into a new temporary repository without global or inherited Git configuration and uses a detached checkout. A fork, a branch that is not permitted, a missing pull request or a ref with a different commit defers the review with reason exact_hosted_artifact_unavailable. The default slot checkout and its untracked files stay unchanged. The hosted review starts Claude Code with --safe-mode, --setting-sources user and --strict-mcp-config. The review receipt records the pull request number in hosted_pr. A receipt for a merged pull request has no release title and does not start standard publication.\n\nFor a retained submission, the retained admission check also verifies the Python bytecode in the managed plugin installation. If the source grant covers an ancestor of the task leaf, the check also requires an enrollment confirmation from the original claimant.\n\nFor a structured claim, a marker without a valid turn ID causes local_review_deferred with reason native_readiness_required. If there is no protocol sidecar, a native review fence blocks a legacy marker without a valid turn ID with reason native_readiness_already_bound. The listener writes these events to the local log. This check does not acquire a review, change a receipt or record a signed disposition. For a live claim, only a structured update can select an off-slot commit. A later structured update can start review under its own turn ID.\n\nIf a structured claim has no eligible review_ready update, the listener looks for a READY FOR REVIEW marker for the current slot head. The marker must agree with the active claimant, claim and generation. The listener checks the original receipt if the marker has a review-ready turn ID. The receipt must agree with the tix, slot, head, claimant, claim, generation, comment sequence and readiness turn. Its readiness revision must be a positive integer. An exact receipt causes a local_review_reconciled event with reason existing_native_review_receipt. Without an exact receipt, the listener records local_review_deferred with reason signed_artifact_required.\n\nThe detached review procedure uses the route for the claim generation. It checks the submitted files in an isolated test environment. When the service supports builder feedback, the automated detached reviewer gives the next builder instructions with a changes_requested decision. The installer keeps the five-slot identity and roster checks.\n\nThe listener checks that the readiness is current and has no disposition before it acquires the review and again before it writes the receipt. A replacement or a disposition during review stops the review without a receipt. The receipt name includes the readiness turn, so a receipt for an earlier turn of the same head does not block a new review. When the receipt for the current turn exists, a repeat scan returns before it reads readiness again, so a later disposition does not cause a second review. A structured submission whose head agrees with the slot checkout uses the slot path without hosted_pr. In ordinary slot discovery without a protocol sidecar, the listener uses only the slot checkout head and a READY FOR REVIEW marker that contains that head and the claim generation. If that marker has a review-ready turn ID, the listener checks its readiness and records it in the receipt. Signed review_ready with a different head stops the review. This slot discovery path cannot select a different commit. A legacy submission without a turn ID does not read the readiness record. The operations service keeps its own publication and disposition checks.\n\nThe listener confirms the tix ID, task path, claimed status, slot signer and generation from signed status before it reads readiness comments. A routed tix uses its exact project reviewer identity. If the listener finds an eligible comment, it reads status again and checks that these fields still agree. When an unrouted binding has no structured claim record and the pool status read returns HTTP 404 with node not found, the listener records local_review_deferred with reason pool_task_unavailable and continues the scan. This case does not give the reviewer new authority. Other signed read failures remain errors.\n\nThe listener keeps only signed comment-feed items from a slot identity for the bound claim in the in-progress state. Each item must have review_ready or a READY FOR REVIEW line. For a structured submission, the latest turn update with review_ready from the current claimant selects the commit. Text in the signed comment cannot supply the commit, a path or a command. The review_ready value must be an object with a 40-character head string and the live claim generation. The update must have an integer revision and a review-ready turn ID. Any other value stops the review with ReviewUnavailable. The signed readiness record for the turn must show the same task, owner, claim, generation, artifact head and revision. A malformed readiness response also stops the review with ReviewUnavailable. The claim protocol record and the slot binding must agree with the signed status for the task, path, signer, generation and claim. The binding must state the signer and generation.\n\nThe repository holds the reviewed patch, the helper and the synthetic suite. The preflight command checks the SHA-256 digests of four baseline operator sources. It keeps a private copy of the original listener and applies the patch to a second copy. The suite uses local Git fixtures and simulated signed responses to check both listeners. It tests upgrade and rollback with the same receipt directory. The preflight prints the two output digests." ;
     rdfs:seeAlso tx:lostTixInvestigation,
-        tx:nativePoolDetachedSubmissionReview,
         tx:nativePoolImplementationReviewerRegistration,
         tx:nativePoolImplementationReviewerRegistrationChange,
-        tx:nativePoolRetainedStructuredReviewAdmission,
         tx:nativePoolSubmittedArtifactReviewChange,
         tx:ordinaryDetachedWorkerHandoff,
         tx:supervisedWorkerLoop ;
@@ -517,7 +511,6 @@ tx:observeNativePoolSignedReads a tx:Capability ;
     rdfs:comment "A deferred tix can retain a pending queue alert only while current signed ready and idle-capacity checks continue to pass. The sentry requires another distinct open status sample before raising that incident. A replacement snapshot is checked once before the next wait.\n\nThe observer keeps a read failure record for each tix and operation. A read failure at least 180 seconds after the first failure in that record starts a read outage.\n\nThe observer limits each signed tix status or comments read to five seconds. The tix reads have a total limit of 90 seconds per observation. The next observation starts with the first tix that this limit deferred. If that tix is absent, the observation starts with the next tix in sort order.\n\nThe observer records a fixed error code for each failed read and continues with the other tix. A failed status read gives unknown status. A failed comments read keeps its cursor. A review handoff alert requires a complete comments read.\n\nThe observer records status sample times independently of the health snapshot time. The watch and periodic observation continue after a read failure.\n\nThe sentry uses a snapshot that is no more than 180 seconds old. A stable snapshot with a read outage can start an investigation once per outage while that sentry runs. The general signed_ticket_reads_degraded signal is diagnostic.\n\nTwo successive successful reads clear the record and any outage for that tix and operation. A read failure between successful reads resets the count of successful reads. A sweep that does not try the read does not change the record. The observer removes the records for a tix when it removes the tix from the sweep.\n\nWhen capacity is unknown, host exit and no-output alerts require a fresh signed status row with the bound tix ID, signer, generation, a valid task path and an unexpired integer lease. Match the path if the binding has one. A receipt with a different binding gives unknown liveness." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/143/files>,
         tx:nativePoolObserverExactClaimJoinChange,
-        tx:nativePoolObserverSweepRollback,
         tx:nativePoolSignedSweepChange,
         tx:observeScopedNativeQueueEligibility ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
@@ -569,7 +562,6 @@ tx:nativePoolRolloverReleaseReceipt a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/8b29d019f3dc01faf58924a8d4eecec8030ffebb/docs/slot-3-idle-recovery.md>,
         <https://github.com/Epiphytic/tixology/blob/8ef267c4d522a74f69635261522e70595103127e/docs/ontology/specification.ttl>,
         tx:detachedReleaseReceiptByClaim,
-        tx:nativePoolIsolatedReleaseRollover,
         tx:nativePoolSlotThreeIdleRecoveryDispositionChange,
         tx:observeRetainedNativeCheckoutHost,
         tx:ordinaryDetachedWorkerHandoff,
@@ -612,10 +604,7 @@ tx:observeScopedBuildActivity a tx:Capability ;
     rdfs:comment "A read-only scoped observer compares registered local process births, current tix status, approval queues, proposal outcomes and PR heads. Its phase ledger distinguishes submitted, observed pending and settled suggestions and records resulting tix or graph revisions. It deduplicates evidenced tix creations, claims, completions and informational comments while reporting scope and telemetry gaps. Its progress count also includes nonempty in-progress turn updates with the requested tix and well-formed claim and signer references. Tix IDs in resulting revisions, creation receipts and lifecycle traces follow the server grammar of 1 to 128 ASCII letters, digits, hyphens or underscores, including leading hyphens and underscores. Validate the revisions of a recorded outcome before adding its ledger entry or counting its created tix. When an entry fails validation during a proposal scan, skip it, report the invalid entry count and incomplete coverage, and continue through later entries and pages within the configured limit. Tix probes share their wall-clock timeout with the native recovery budget and allow one initial read at zero.\n\nIf a reviewer registration exists, the restart command starts a replacement only after it confirms that the recorded process group is absent.\n\nThe native pool observer reads the current implementation reviewer registration on each sweep.\n\nThe reviewer registration installer does a signer check in a new session before it pauses the observer.\n\nThe reviewer registration installer does the observer signer check before it pauses the observer." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/pull/37>,
         tx:agentWorkflows,
-        tx:nativePoolImplementationReviewerRegistration,
-        tx:nativePoolObserverSignerRestartability,
         tx:nodes,
-        tx:observeSignedNativeSlotCapacity,
         tx:reviewedProposals ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/scripts/build-observer.py>,
         <https://github.com/Epiphytic/tixology/blob/cba387d1610950495cc5f84454555ee9aa8c74d2/integrations/agent-turn/skills/phase-dependency-review/SKILL.md#observe-active-builds-and-keep-a-phase-ledger>,
@@ -636,13 +625,6 @@ tx:hourlyBuildSupervision a tx:Capability ;
     rdfs:label "Hourly supervision of native build work" ;
     rdfs:comment "An unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.\n\nThe check records verified pending role work separately from role verification failures. Either issue keeps the check unresolved. The builder productivity count uses only evidence from builder slots.\n\nThe check keeps pre-recovery and post-recovery summaries. For each productive slot, the result records the tix, claimant, generation, lease expiry, host process ID and start time, operation and command time. It does not record the claim ID. The result has a verification version. A result from an earlier version starts a new check. A manual observation uses the same lock as the hourly check. It reads the recovery report for the repository with the recovery run ID. It reads the recovery report for each other checkout from the recovery start time, because a running worker can have an earlier run ID. The summary counts unresolved and repeated recovered failures. More than one active binding in a slot is a duplicate claim. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.\n\nThe check reads signed release evidence for the old claim even after the tix is completed. The receipt must match the tix, signer, claim ID and claim generation. If the retained binding has an armed handoff, the receipt must also match its operation ID and revision. Signed status for the same tix can show that a different claim generation has an active lease. This evidence can resolve a claim or lease issue. A completion in the signed effective revision of the same tix can resolve an earlier claim or handoff issue. The completion must identify the claim generation and its signer.\n\nThe check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result. A productive replacement claim for the same tix can clear an expired claim. Its host must start after the problem started. Progress on a different tix does not resolve the problem.\n\nThe configured builder capacity sets the slots. The default capacity is 3. The check observes a configured slot also before its directory exists. Each configured slot must have one row. A productive pool result requires productive work in each configured slot. Each productive slot must have its own live host process and its own signed tix. An idle slot, a human block or a missing slot is a shortfall while another slot has work. A slot with a pending review is a shortfall unless the check verifies the test for the current signed milestone assignment. On the five-slot roster, the held provider alias in physical Slot 6 can supply work evidence only for logical Slot 3. A shortfall keeps the result unresolved and starts a recovery attempt. An idle pool needs a current signed queue summary for the full project. An unresolved claim or handoff can require recovery even when the queue is complete.\n\nThe hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Each work event must be in the last 20 minutes and after the host process start. A work event is a completed or failed build, test or diagnostic command item in the transcript of the live host. The command must run in the slot worktree or in a registered checkout for the current claim. The command output must show the operation. A work event can also be a signed file change action for the same run, worktree, claim generation and signer. The check finds the transcript from the open files of the host. If that fails, it uses the thread marker in the slot event output and the start time and directory of that session. Lease renewal, status polling, version and help output, compound commands and declined commands do not show work.\n\nThe hourly check, manual observation and installer use the same lock. A separate process keeps the lock while the operator runs, even if the hourly check stops. The operator starts with the lock file descriptor closed. Background processes from the operator cannot keep the lock open after the operator exits." ;
     rdfs:seeAlso tx:hourlyBuildSupervisionChange,
-        tx:hourlyDistinctMilestoneWork,
-        tx:hourlyEnrolledBuildActivity,
-        tx:hourlyHeldProviderAliasActivity,
-        tx:hourlyProjectQueueEvidence,
-        tx:hourlyRecoveryReport,
-        tx:hourlyRoleQueueEvidence,
-        tx:hourlyVerifierWatchdog,
         tx:leaseRecovery,
         tx:lostTixInvestigation,
         tx:phasedCoordinatorGuidance,
@@ -679,7 +661,6 @@ tx:observeNativeBoundHostLiveness a tx:Capability ;
     rdfs:seeAlso tx:exclusiveBoundHostLaunch,
         tx:nativeBoundHostReceiptIdentityChange,
         tx:observeCoordinatorReservedNativeSlot,
-        tx:observeRetainedNativeCheckoutHost,
         tx:observeScopedNativeQueueEligibility,
         tx:supervisedWorkerLoop ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/build-observer.py>,
@@ -700,11 +681,6 @@ tx:observeSignedNativeSlotCapacity a tx:Capability ;
     rdfs:seeAlso tx:detachedReviewRoleEnrollmentChange,
         tx:hourlyHeldProviderAliasActivity,
         tx:nativePoolObserverSweepRollback,
-        tx:observeCoordinatorReservedNativeSlot,
-        tx:observeNativeBoundHostLiveness,
-        tx:observeNativeDetachedReservation,
-        tx:observeNativePoolSignedReads,
-        tx:observeScopedNativeQueueEligibility,
         tx:signedNativeSlotCapacityChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor-roster.patch>,
@@ -738,9 +714,7 @@ tx:recoverExpiredReassignedNativeCheckout a tx:Capability ;
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:nativePoolRolloverReleaseReceipt,
         tx:observeNativeBoundHostLiveness,
-        tx:ordinaryDetachedWorkerHandoff,
-        tx:recoverNativeSlotAfterDetachedSuccessor,
-        tx:settleAcknowledgedSelectorArchive ;
+        tx:ordinaryDetachedWorkerHandoff ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py>,
@@ -756,8 +730,7 @@ tx:attendedOriginalSignerRecovery a tx:Capability ;
     rdfs:comment "Use attended recovery for a stopped host with a current ordinary work lease. Keep the original checkout, binding and host receipt. Prepare the artifact in a separate clean checkout at the exact commit that passed independent review. Use a private archive outside the artifact checkout.\n\nThe single-checkpoint proof is the default. The preservation commit must have the saved base as its only parent. It must be an ancestor of the reviewed commit. The binary full-index diff must match the saved authored diff. The command checks reversal of the saved diff in a temporary index at the reviewed commit. It verifies a Git bundle for that commit. The evidence identifies the attendee, review, saved diff digest, preservation commit, and bundle location and digest.\n\nAn independently reviewed transformation can use the optional two-checkpoint proof. Both proofs use the same signed approval, original binding, submission, receipt replay, and lease retirement.\n\nA different signer with current scoped read and approve authority verifies the attendance and artifact evidence. POST /tasks/{id}/detached-review/recovery-approval records this approval. Its scope includes the task path, original signer, claim ID, generation, work revision, artifact head and evidence SHA-256. Use the selected project and task in the request route. GET /tasks/{id}/detached-review/recovery-approval/{operation} returns the signed record to the original owner or a scoped approver with read access.\n\nRun submit in the original managed signing session with --attended-recovery and the original turn binding. The command checks the retained host receipt under the host lock. It stops for a live bound host or an unresolved or competing delivery in the original outbox. It checks the signed approval and the exact current claim. A pending work revision, a managed workflow pin, an existing detached state or legacy readiness prevents fresh submission. The service checks the current lease and approver authority before release. The command saves the exact operation and approval in the private binding.json.attended-recovery record before submission.\n\nThe signed submit releases the original lease and records the artifact as awaiting_review. The receipt includes the exact recovery approval. After a lost response, repeat the same command and arguments. A fresh broker can replay the retained operation after release and verify the original receipt. The CLI retires the matching managed lease after receipt verification. Replay can return the same receipt after review and closeout. Approval authorizes submission only. Independent detached review and operations closeout require separate signed actions." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/integrations/agent-turn/README.md#submit-an-attended-recovery>,
         tx:detachedReleaseReceiptByClaim,
-        tx:slot5AttendedOriginalSignerRecoveryChange,
-        tx:attendedRecoveryReviewedTransformation ;
+        tx:slot5AttendedOriginalSignerRecoveryChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/cli/src/session.rs>,
         <https://github.com/Epiphytic/tixology/blob/8ef1aa834e42ca91d8ab8d17dcf8665e20f9a926/crates/domain/src/task_detached_review.rs>,
@@ -792,21 +765,14 @@ tx:ordinaryDetachedWorkerHandoff a tx:Capability ;
         <https://github.com/Epiphytic/tixology/pull/123/files>,
         <https://github.com/Epiphytic/tixology/pull/89/files>,
         tx:acceptedTurnOutboxSelectorRecovery,
-        tx:attendedOriginalSignerRecovery,
         tx:claimantArtifactReviewReadiness,
-        tx:taskProgressHandoffs,
-        tx:detachedReleaseReceiptByClaim,
-        tx:detachedReviewFeedbackIntake,
-        tx:detachedReviewRoleEnrollment,
         tx:historicalDetachedReleaseMigrationFixtureChange,
         tx:interruptedWorkerSupervisionRecoveryChange,
         tx:legacyChangesRequestedDetachedHoldChange,
-        tx:linkedWorktreeHandoffCheckpoint,
         tx:nativePoolLegacyClaimHelpFixtureChange,
         tx:nativePoolRolloverReleaseReceipt,
         tx:ordinaryWorkerHandoffReleaseChange,
         tx:queue,
-        tx:rejectedDetachedReviewRecovery,
         tx:retainedReviewClaimsEvidenceChange,
         tx:slot1DetachedReceiptHeldQualification,
         tx:slot1DetachedReplayEvidenceChange,
@@ -867,31 +833,20 @@ tx:supervisedWorkerLoop a tx:Capability ;
     rdfs:seeAlso tx:managedPoolUpdate ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_pool_rollout.py> ;
     rdfs:label "Start a fresh headless session after acknowledged completion" ;
-    rdfs:seeAlso tx:acknowledgedStopRecovery,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-supervisor-recovery.md>,
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/native-pool-supervisor-recovery.md>,
         tx:acceptedTurnOutboxSelectorRecovery,
         tx:boundHostActivity,
         tx:boundHostIntake,
         tx:boundHostLeaseRenewal,
-        tx:enrolledWorkerSignerCheck,
-        tx:exclusiveBoundHostLaunch,
         tx:interruptedWorkerSupervisionRecoveryChange,
-        tx:managedCodexHookPreflight,
-        tx:nativePoolBuilderRoster,
         tx:nativePoolLegacyClaimHelpFixtureChange,
-        tx:nativePoolPhasedPluginCutover,
-        tx:nativePoolQuickStart,
-        tx:nativePoolRolloverReleaseReceipt,
         tx:nativePoolSupervisorTimeoutIncidentChange,
         tx:observeRetainedNativeCheckoutHost,
         tx:ordinaryDetachedWorkerHandoff,
         tx:proposeStageDispatch,
-        tx:recoverExpiredReassignedNativeCheckout,
-        tx:recoverNativeProviderCapacityHold,
         tx:retainedReviewClaimsEvidenceChange,
         tx:settleAcknowledgedSelectorArchive,
-        tx:slot1EvidenceOnlyExitQualification,
-        tx:verifyRetainedNativeHeartbeat ;
+        tx:slot1EvidenceOnlyExitQualification ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md#run-a-headless-worker>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
