@@ -38,6 +38,11 @@ COLD = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"
 REQUESTER = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
 
 
+def fixture_principal(signer, actor):
+    proof = authorize(signer, ORIGIN, "GET", "/v1/deployment/requests", None, f"{actor:064x}")
+    return json.loads(base64.b64decode(proof.split()[1]))["pubkey"]
+
+
 def exercise(origin, signer):
     path = "/v1/deployment/requests"
 
@@ -101,8 +106,7 @@ def exercise(origin, signer):
         for state in ("approved", "denied")
     }
     for actor in range(4, 9):
-        proof = authorize(signer, ORIGIN, "GET", path, None, f"{actor:064x}")
-        principal = json.loads(base64.b64decode(proof.split()[1]))["pubkey"]
+        principal = fixture_principal(signer, actor)
         send("POST", body={**enrollment, "operation_id": "source-quota", "principal": principal},
              actor=actor, expect=201 if actor < 8 else 429)
     return decided
@@ -170,11 +174,12 @@ def check_reserved_capacity(listener, signer):
     }, actor=2, expect=201)
     body = {
         "operation_id": "reserved", "kind": "elevation", "origin": ORIGIN,
-        "project": "iam-fixture", "principal": REQUESTER, "scope": "/task/example/",
+        "project": "iam-fixture", "principal": fixture_principal(signer, 9), "scope": "/task/example/",
         "permissions": ["read"], "duration_seconds": 600, "delegable": False,
         "reason": "Exercise reserved capacity",
     }
-    signed(listener, signer, "POST", path, body, actor=2, expect=429)
+    denied = signed(listener, signer, "POST", path, body, actor=9, expect=429)
+    assert denied["error"] == "access request quota reached", denied
     signed(listener, signer, "POST", path, {**body, "principal": OPERATOR}, actor=1, expect=201)
 
 

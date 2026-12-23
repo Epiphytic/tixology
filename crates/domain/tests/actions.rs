@@ -1197,3 +1197,49 @@ fn iam_revoked_anchor_cannot_request_or_participate_in_a_decision() {
         assert_eq!(state, "pending");
     }
 }
+
+#[test]
+fn iam_source_quota_groups_ipv6_prefixes_and_mapped_ipv4() {
+    use tixology_domain::{DEPLOYMENT_MIGRATION, iam_requests as iam};
+
+    for (first, same, different) in [
+        ("2001:db8:1:2::1", "2001:db8:1:2::2", "2001:db8:1:3::1"),
+        ("192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"),
+    ] {
+        let connection = Connection::open_in_memory().unwrap();
+        connection.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+        let db = Sqlite(&connection);
+        let origin = "https://fixture.example";
+        let create = |ordinal: i64, peer: &str| {
+            let now = NOW.div_euclid(3600) * 3600 + ordinal * 2;
+            let request = Request {
+                method: "POST".into(),
+                route: "/requests".into(),
+                body: json!({
+                    "operation_id": format!("source-{ordinal}"), "kind": "enrollment",
+                    "origin": origin, "project": "example", "principal": OPERATOR,
+                    "scope": "/task/fixture/", "permissions": ["read"], "duration_seconds": 600,
+                    "delegable": false, "reason": "Fixture", "request_ttl_seconds": 1,
+                })
+                .to_string()
+                .into_bytes(),
+                principal: OPERATOR.into(),
+                event_id: format!("{ordinal:064x}"),
+                now,
+                valid_until: now + 60,
+                operator: String::new(),
+            };
+            iam::dispatch_from(
+                &db,
+                &request,
+                origin,
+                Some(iam::Source::Peer(peer.parse().unwrap())),
+            )
+        };
+        for ordinal in 1..=16 {
+            assert_eq!(create(ordinal, first).unwrap().status, 201);
+        }
+        assert_eq!(create(17, same).err().map(|error| error.status), Some(429));
+        assert_eq!(create(18, different).unwrap().status, 201);
+    }
+}

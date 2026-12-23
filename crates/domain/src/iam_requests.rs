@@ -204,7 +204,13 @@ fn charge_source(op: &Operation<'_>, source: Option<Source>) -> Result<(), Failu
     let mut hash = Sha256::new();
     hash.update(salt.as_str().ok_or_else(Failure::internal)?.as_bytes());
     match source {
-        Some(Source::Peer(ip)) => hash.update(ip.to_canonical().to_string().as_bytes()),
+        Some(Source::Peer(ip)) => match ip.to_canonical() {
+            IpAddr::V4(ip) => hash.update(ip.to_string().as_bytes()),
+            IpAddr::V6(ip) => {
+                hash.update(b"ipv6-prefix:");
+                hash.update(&ip.octets()[..8]);
+            }
+        },
         Some(Source::Network(asn)) => {
             hash.update(b"asn:");
             hash.update(asn.to_be_bytes());
