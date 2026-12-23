@@ -569,7 +569,7 @@ fn explicit_warm_reservation_never_creates_capacity() {
 
 #[test]
 fn warm_simulator_reuse_requires_a_verified_exact_lease_and_drains_again() {
-    let mut f = Fixture::new();
+    let mut f = Fixture::with_capacity(2);
     let (auth, create) = f.prepare();
     let mut cloud = f.cloud(f.setup());
     let row = f.ledger.provision(&auth, NOW, &mut cloud).unwrap();
@@ -600,6 +600,25 @@ fn warm_simulator_reuse_requires_a_verified_exact_lease_and_drains_again() {
     f.ledger
         .lifecycle(&f.sign("idle", Action::Release), NOW)
         .unwrap();
+    let cold = f.sign_for(
+        "cold",
+        "reserve",
+        Action::Reserve(Demand {
+            shortage: "cold".into(),
+            units: 1,
+            capabilities: enrollment.capabilities.clone(),
+            host_key: create.owner.host_key.clone(),
+        }),
+    );
+    let fresh = f.ledger.reserve_cold(&cold, NOW).unwrap();
+    assert_eq!(fresh.phase, Phase::Reserved);
+    assert!(fresh.reused_host.is_none());
+    let retry_warm = f.sign_for("cold", "retry-warm", cold.intent.action.clone());
+    assert!(
+        f.ledger
+            .reserve_warm(&retry_warm, NOW, &create.owner)
+            .is_err()
+    );
     let warm = f.sign_for(
         "warm",
         "reserve",
@@ -611,6 +630,8 @@ fn warm_simulator_reuse_requires_a_verified_exact_lease_and_drains_again() {
         }),
     );
     let borrower = f.ledger.reserve_warm(&warm, NOW, &create.owner).unwrap();
+    let retry_cold = f.sign_for("warm", "retry-cold", warm.intent.action.clone());
+    assert!(f.ledger.reserve_cold(&retry_cold, NOW).is_err());
     let mut sim = cloud.into_api();
     let mut foreign = borrower.fence.clone();
     foreign.generation += 1;
@@ -618,6 +639,12 @@ fn warm_simulator_reuse_requires_a_verified_exact_lease_and_drains_again() {
         sim.resume_warm(&instance.identity, &foreign, deadline())
             .is_none()
     );
+    f.budget.set_kill_switch(true, NOW).unwrap();
+    assert!(
+        sim.resume_warm(&instance.identity, &borrower.fence, deadline())
+            .is_none()
+    );
+    f.budget.set_kill_switch(false, NOW).unwrap();
     assert!(
         sim.resume_warm(&instance.identity, &borrower.fence, deadline())
             .is_some()

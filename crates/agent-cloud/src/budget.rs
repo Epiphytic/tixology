@@ -625,6 +625,25 @@ impl BudgetLedger {
         })
     }
 
+    /// Request settlement of this exact retired simulator reservation.
+    /// An undispatched hold is permanently closed against future dispatch.
+    pub fn retire(&mut self, create: &Create, now: u64) -> Result<()> {
+        self.mutate(now, |state, policy| {
+            let entry = state
+                .entries
+                .get_mut(&create.token)
+                .ok_or(BudgetError::Conflict)?;
+            if entry.create(policy)? != *create {
+                return Err(BudgetError::Conflict);
+            }
+            entry.sweeping = true;
+            if !entry.dispatched {
+                entry.terminal = true;
+            }
+            Ok(())
+        })
+    }
+
     pub fn touch(&mut self, token: &str, now: u64) -> Result<()> {
         self.mutate(now, |state, policy| {
             let entry = state.entries.get_mut(token).ok_or(BudgetError::Conflict)?;

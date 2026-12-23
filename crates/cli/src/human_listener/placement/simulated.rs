@@ -9,7 +9,8 @@ use tixology_agent_provider::{
 };
 use tixology_identity::managed_authority::{Grant, Permission, sign_grant, sign_request};
 
-const SLOT_LIFETIME: u64 = 120_000;
+const SLOT_IDLE: u64 = 120_000;
+const PROFILE_LIFETIME: u64 = 65 * 60 * 1000;
 const IO_LIMIT: Duration = Duration::from_secs(2);
 const PROVIDER: &str = "simulator";
 
@@ -102,6 +103,16 @@ impl Profile {
         identifier(project)?;
         let (origin, _) = crate::canonical_origin(origin)?;
         let dir = private_dir(&root.join("simulator"), true)?;
+        let mut copied = tempfile::NamedTempFile::new_in(&dir)?;
+        let mut source = File::open(engine)?;
+        std::io::copy(&mut source, &mut copied)?;
+        copied
+            .as_file()
+            .set_permissions(fs::Permissions::from_mode(0o500))?;
+        copied.as_file().sync_all()?;
+        let engine = pin_engine(copied.path())?;
+        copied.persist_noclobber(dir.join("adapter"))?;
+        File::open(&dir)?.sync_all()?;
         let mut keys = Keys {
             operator: random()?,
             provisioner: random()?,
@@ -109,7 +120,6 @@ impl Profile {
             access: [0; 32],
         };
         getrandom::fill(&mut keys.access).map_err(|_| why("simulator randomness unavailable"))?;
-        let engine = pin_engine(engine)?;
         let now = clock()?;
         let definition = Definition {
             provider: PROVIDER.into(),
@@ -123,7 +133,7 @@ impl Profile {
             max_total_cost: 2,
             max_concurrency: 2,
             provision_until_ms: now + 60 * 60 * 1000,
-            instance_expiry_ms: now + 65 * 60 * 1000,
+            instance_expiry_ms: now + PROFILE_LIFETIME,
             resize: false,
         };
         let profile = Self {
@@ -144,8 +154,8 @@ impl Profile {
                 daily_model_micros: 64,
                 max_model_per_launch_micros: 1,
                 max_concurrent: 2,
-                max_lifetime_ms: SLOT_LIFETIME,
-                idle_ms: SLOT_LIFETIME,
+                max_lifetime_ms: PROFILE_LIFETIME,
+                idle_ms: SLOT_IDLE,
             },
         };
         let paths = Paths::new(dir);
@@ -320,7 +330,7 @@ impl Run {
         // image or engine, even if a separate run credential is valid there.
         if backend.profile.origin != origin
             || backend.profile.provider.project != project
-            || backend.profile.engine != pin_engine(&local.config.engine)?
+            || backend.profile.engine != pin_engine(&backend.paths.dir.join("adapter"))?
         {
             return Err(why("run does not match the pinned simulator profile"));
         }
@@ -399,7 +409,7 @@ impl Run {
                 fence: host.fence.clone(),
                 resource_id: host.id.clone(),
                 capabilities: row.demand.capabilities,
-                expires_at: (now + SLOT_LIFETIME).min(instance.placement.expires_at_ms),
+                expires_at: (now + SLOT_IDLE).min(instance.placement.expires_at_ms),
             };
             let proof = sign_request(&backend.keys.host, enrollment.request()?)
                 .map_err(|_| why("simulator host could not sign"))?;
@@ -453,6 +463,23 @@ impl Run {
         let pending = load(&path.join(PENDING))?;
         Backend::open(root)?.settle(path, pending, false)?;
         Ok(true)
+    }
+
+    pub(in crate::human_listener) fn engine(
+        root: &Path,
+        path: &Path,
+    ) -> crate::Result<Option<PathBuf>> {
+        if !path.join(PENDING).exists() {
+            return Ok(None);
+        }
+        let dir = private_dir(&root.join("simulator"), false)?;
+        let profile: Profile = load(&dir.join("profile.json"))?;
+        let intent: Pending = load(&path.join(PENDING))?;
+        let executable = dir.join("adapter");
+        if profile.digest()? != intent.profile || profile.engine != pin_engine(&executable)? {
+            return Err(why("simulator adapter changed"));
+        }
+        Ok(Some(executable))
     }
 
     pub(in crate::human_listener) fn sweep(root: &Path) -> crate::Result<()> {
@@ -539,6 +566,17 @@ impl Backend {
                     .as_ref()
                     .ok_or_else(|| why("missing simulated owner"))?;
                 self.release_cold(shortage, row, create, warm_ready)?;
+            }
+        }
+        if let Some(create) = captured.as_ref() {
+            let retained = self
+                .ledger
+                .allocation(shortage)?
+                .is_some_and(|row| row.phase == Phase::Ready);
+            if !retained {
+                let now = clock()?;
+                self.budget.retire(create, now)?;
+                self.sweep(now)?;
             }
         }
         save(&path.join(RELEASED), &pending.profile)

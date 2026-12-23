@@ -396,7 +396,9 @@ impl Args {
                 if !directory.starts_with(root.join("runs")) {
                     return Err(why("invalid supervisor workspace"));
                 }
-                engine::supervise(&config.engine, &directory, *write)
+                let executable =
+                    placement::Run::engine(&root, &directory)?.unwrap_or(config.engine);
+                engine::supervise(&executable, &directory, *write)
             }
             Control::Status => {
                 let status = send(&root, &Message::Status)
@@ -622,6 +624,7 @@ fn retire_requests(
                 continue;
             }
             let reconciled = (|| -> crate::Result<()> {
+                mark_cleanup(&request)?;
                 release_execution(root, &request, None, false)?;
                 let control = serde_json::from_slice(&read_private(&control)?)?;
                 authority(origin, secret, "retire", &control)?;
@@ -792,12 +795,26 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
         .ok_or_else(|| why("invalid local worker"))?;
     let path = request_dir(local, worker, project, request)?;
     let control: Value = serde_json::from_slice(&read_private(&path.join("control.json"))?)?;
+    let release = || -> crate::Result<()> {
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(path.join("request.lock"))?;
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(why("run still owns its resources"));
+        }
+        release_execution(&local.root, &path, None, false)
+    };
     let reply = match authority(origin, &secret, "cancel", &control) {
         Ok(reply) => reply,
         Err(error) => {
             let reply = match authority(origin, &secret, "status", &control) {
                 Ok(reply) => reply,
-                Err(_) if release_execution(&local.root, &path, None, false).is_ok() => {
+                Err(_) if release().is_ok() => {
                     return authority(origin, &secret, "retire", &control);
                 }
                 Err(_) => return Err(error),
@@ -810,7 +827,7 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
     };
     if reply["state"] == "held" {
         mark_cleanup(&path)?;
-        if release_execution(&local.root, &path, None, false).is_ok() {
+        if release().is_ok() {
             return authority(origin, &secret, "retire", &control);
         }
     }
@@ -1044,7 +1061,7 @@ fn run(
     if label == "uncertain" && stopped && receipt["state"] == "held" {
         return authority(origin, &secret, "retire", &control);
     }
-    if conversation && label == "succeeded" {
+    if label == "succeeded" {
         fs::remove_file(path.join("cleanup-needed"))?;
     }
     confirmed_reply(&receipt, pending)

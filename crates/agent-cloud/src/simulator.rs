@@ -4,7 +4,7 @@ mod store;
 
 use std::{path::Path, time::Instant};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use tixology_agent_provider::{Effect, Fence, Ledger, Phase, Policy};
 
 use crate::{
@@ -251,27 +251,34 @@ impl Simulator {
         borrower: &Fence,
         deadline: Instant,
     ) -> Option<Instance> {
-        let now = self.warm_authority(identity, borrower, false)?;
-        let borrower = serde_json::to_vec(borrower).ok()?;
-        self.transact(|tx| {
-            let mut entry = Entry::by_token(tx, &identity.create_token)??;
-            if Instant::now() >= deadline
-                || entry.instance().identity != *identity
-                || entry.state != State::Running
-                || !entry.drained
-                || now >= entry.request.placement.expires_at_ms
-            {
-                return None;
-            }
-            tx.execute(
-                "INSERT INTO warm_loans VALUES (?1,?2)",
-                params![identity.create_token, borrower],
-            )
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .ok()?;
-            entry.drained = false;
-            entry.store(tx)?;
-            Some(entry.instance())
-        })
+        let now = store::clock(&tx)?;
+        let mut entry = Entry::by_token(&tx, &identity.create_token)??;
+        if Instant::now() >= deadline
+            || !self
+                .provider
+                .authorizes_warm(&identity.fence, &identity.id, borrower, now, false)
+                .ok()?
+            || self.budget.status(now).ok()?.killed
+            || entry.instance().identity != *identity
+            || entry.state != State::Running
+            || !entry.drained
+            || now >= entry.request.placement.expires_at_ms
+        {
+            return None;
+        }
+        tx.execute(
+            "INSERT INTO warm_loans VALUES (?1,?2)",
+            params![identity.create_token, serde_json::to_vec(borrower).ok()?],
+        )
+        .ok()?;
+        entry.drained = false;
+        entry.store(&tx)?;
+        tx.commit().ok()?;
+        Some(entry.instance())
     }
 
     pub fn warm_instance(
