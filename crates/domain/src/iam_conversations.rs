@@ -96,7 +96,10 @@ impl Action {
                 title,
             } => {
                 validate_id(id)?;
-                if *expected_version < 1 || !bounded(title, 512) {
+                if *expected_version < 1
+                    || !bounded(title, 512)
+                    || title.chars().any(char::is_control)
+                {
                     return Err(Failure::bad_request("invalid ticket title action"));
                 }
                 Ok(())
@@ -168,6 +171,34 @@ fn summary(row: &Value) -> Value {
       "pruned_through":row["pruned_through"]})
 }
 
+fn thread_key(origin: &str, human: &str, generation: i64, id: &str) -> String {
+    hash(&json!(["conversation-v1", origin, human, generation, id]))
+}
+
+fn purge_expired(op: &Operation<'_>) -> Result<(), Failure> {
+    let expired = op.query(
+        "SELECT key FROM deployment_conversations WHERE expires_at<=?1 AND purged=0 ORDER BY expires_at,key LIMIT 8",
+        &[json!(op.req.now)],
+    )?;
+    for entry in expired {
+        let key = entry["key"].clone();
+        op.query(
+            "DELETE FROM deployment_conversation_events WHERE thread=?1",
+            &[key.clone()],
+        )?;
+        op.query(
+            "DELETE FROM deployment_conversation_actions WHERE thread=?1",
+            &[key.clone()],
+        )?;
+        op.query(
+            "DELETE FROM deployment_conversation_receipts WHERE thread=?1",
+            &[key.clone()],
+        )?;
+        op.query("UPDATE deployment_conversations SET purged=1,pruned_through=last_sequence WHERE key=?1",&[key])?;
+    }
+    Ok(())
+}
+
 fn open(human: &Human<'_>) -> Result<Value, Failure> {
     let op = &human.op;
     let input: Open = op.parse()?;
@@ -194,10 +225,12 @@ fn open(human: &Human<'_>) -> Result<Value, Failure> {
         context,
         false,
     )?;
+    purge_expired(op)?;
+    let key = thread_key(human.origin, human.owner, human.generation, &input.id);
     if let Some(row) = op
         .query(
-            "SELECT * FROM deployment_conversations WHERE id=?1",
-            &[json!(input.id)],
+            "SELECT * FROM deployment_conversations WHERE key=?1",
+            &[json!(key)],
         )?
         .pop()
     {
@@ -207,7 +240,9 @@ fn open(human: &Human<'_>) -> Result<Value, Failure> {
         {
             return Err(hidden());
         }
-        if row["agent"] != input.agent
+        retained(&row, op.req.now)?;
+        if row["retention_seconds"] != input.retention_seconds
+            || row["agent"] != input.agent
             || row["project"] != json!(input.project)
             || row["scope"] != json!(input.scope)
         {
@@ -219,12 +254,15 @@ fn open(human: &Human<'_>) -> Result<Value, Failure> {
     }
     op.consume_event()?;
     let row = op.query(
-        "INSERT INTO deployment_conversations (id,origin,generation,human,agent,project,scope,expires_at)
-         SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE (
-            SELECT count(*) FROM deployment_conversations WHERE origin=?2 AND generation=?3 AND human=?4
-         )<?9 RETURNING *",
-        &[json!(input.id),json!(human.origin),json!(human.generation),json!(human.owner),json!(input.agent),
-          json!(input.project),json!(input.scope),json!(op.req.now+input.retention_seconds),json!(MAX_THREADS)],
+        "INSERT INTO deployment_conversations
+          (key,id,origin,generation,human,agent,project,scope,expires_at,retention_seconds)
+         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10 WHERE (
+            SELECT count(*) FROM deployment_conversations WHERE origin=?3 AND generation=?4 AND human=?5
+                AND cancelled=0 AND expires_at>?11
+         )<?12 RETURNING *",
+        &[json!(key),json!(input.id),json!(human.origin),json!(human.generation),json!(human.owner),
+          json!(input.agent),json!(input.project),json!(input.scope),json!(op.req.now+input.retention_seconds),
+          json!(input.retention_seconds),json!(op.req.now),json!(MAX_THREADS)],
     )?.pop().ok_or_else(|| conflict("conversation inventory is full"))?;
     Ok(summary(&row))
 }
@@ -232,8 +270,8 @@ fn open(human: &Human<'_>) -> Result<Value, Failure> {
 fn thread(human: &Human<'_>, id: &str, write: bool) -> Result<Value, Failure> {
     validate_id(id)?;
     let row = human.op.query(
-        "SELECT * FROM deployment_conversations WHERE id=?1 AND origin=?2 AND generation=?3 AND human=?4",
-        &[json!(id),json!(human.origin),json!(human.generation),json!(human.owner)],
+        "SELECT * FROM deployment_conversations WHERE key=?1 AND origin=?2 AND generation=?3 AND human=?4",
+        &[json!(thread_key(human.origin,human.owner,human.generation,id)),json!(human.origin),json!(human.generation),json!(human.owner)],
     )?.pop().ok_or_else(hidden)?;
     conversation_scope(
         &human.op,
@@ -267,7 +305,7 @@ fn append(
     let digest = hash(body);
     if let Some(receipt) = op.query(
         "SELECT kind,actor,digest,seq FROM deployment_conversation_receipts WHERE thread=?1 AND id=?2",
-        &[row["id"].clone(),json!(id)],
+        &[row["key"].clone(),json!(id)],
     )?.pop() {
         if receipt["kind"] != kind || receipt["actor"] != actor || receipt["digest"] != digest {
             return Err(conflict("conversation operation ID already used"));
@@ -281,8 +319,8 @@ fn append(
     let seq = number(
         &op.query(
             "UPDATE deployment_conversations SET last_sequence=last_sequence+1
-                   WHERE id=?1 AND last_sequence<?2 RETURNING last_sequence",
-            &[row["id"].clone(), json!(MAX_EVENTS)],
+                   WHERE key=?1 AND last_sequence<?2 RETURNING last_sequence",
+            &[row["key"].clone(), json!(MAX_EVENTS)],
         )?
         .pop()
         .ok_or_else(|| conflict("conversation event limit reached"))?,
@@ -291,7 +329,7 @@ fn append(
     op.query(
         "INSERT INTO deployment_conversation_events VALUES(?1,?2,?3,?4,?5,?6)",
         &[
-            row["id"].clone(),
+            row["key"].clone(),
             json!(seq),
             json!(kind),
             json!(actor),
@@ -302,7 +340,7 @@ fn append(
     op.query(
         "INSERT INTO deployment_conversation_receipts VALUES(?1,?2,?3,?4,?5,?6)",
         &[
-            row["id"].clone(),
+            row["key"].clone(),
             json!(id),
             json!(actor),
             json!(kind),
@@ -330,7 +368,7 @@ fn page(op: &Operation<'_>, row: &Value) -> Result<Value, Failure> {
     let mut events = op.query(
         "SELECT seq,kind,actor,body,created_at FROM deployment_conversation_events
          WHERE thread=?1 AND seq>?2 ORDER BY seq LIMIT ?3",
-        &[row["id"].clone(), json!(input.after), json!(limit + 1)],
+        &[row["key"].clone(), json!(input.after), json!(limit + 1)],
     )?;
     let more = events.len() > limit as usize;
     events.truncate(limit as usize);
@@ -354,17 +392,17 @@ fn prune(op: &Operation<'_>, row: &Value) -> Result<Value, Failure> {
     op.consume_event()?;
     op.query(
         "DELETE FROM deployment_conversation_events WHERE thread=?1 AND seq<=?2",
-        &[row["id"].clone(), json!(through)],
+        &[row["key"].clone(), json!(through)],
     )?;
     if through == number(row, "last_sequence")? && row["cancelled"] == 1 {
         op.query(
             "DELETE FROM deployment_conversation_actions WHERE thread=?1",
-            &[row["id"].clone()],
+            &[row["key"].clone()],
         )?;
     }
     op.query(
-        "UPDATE deployment_conversations SET pruned_through=?2 WHERE id=?1",
-        &[row["id"].clone(), json!(through)],
+        "UPDATE deployment_conversations SET pruned_through=?2 WHERE key=?1",
+        &[row["key"].clone(), json!(through)],
     )?;
     Ok(json!({"pruned_through":through}))
 }
@@ -384,6 +422,9 @@ fn action(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
     if let Action::ProposeOntologyPatch { destination, .. } = &input.action
         && !destination.starts_with(scope)
     {
+        return Err(hidden());
+    }
+    if matches!(input.action, Action::EditTicketTitle { .. }) && !scope.starts_with("/task/") {
         return Err(hidden());
     }
     if input.action.mutation() {
@@ -406,7 +447,7 @@ fn action(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
         intent
     ]));
     let old = op.query("SELECT id,digest,state,expires_at FROM deployment_conversation_actions WHERE thread=?1 AND id=?2",
-        &[row["id"].clone(),json!(input.id)])?.pop();
+        &[row["key"].clone(),json!(input.id)])?.pop();
     if let Some(old) = old {
         return if old["digest"] == digest {
             Ok(old)
@@ -425,7 +466,7 @@ fn action(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
          SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE
           (SELECT count(*) FROM deployment_conversation_actions WHERE thread=?1)<?8
          RETURNING id,digest,state,expires_at",
-        &[row["id"].clone(),json!(input.id),json!(digest),json!(intent.to_string()),json!(op.req.principal),
+        &[row["key"].clone(),json!(input.id),json!(digest),json!(intent.to_string()),json!(op.req.principal),
           json!((op.req.now+600).min(number(row,"expires_at")?)),json!(state),json!(MAX_ACTIONS)],
     )?.pop().ok_or_else(|| conflict("conversation action inventory is full"))
 }
@@ -441,7 +482,7 @@ fn approve(op: &Operation<'_>, row: &Value, id: &str) -> Result<Value, Failure> 
         .query(
             "SELECT id,digest,state,expires_at,approved_by FROM deployment_conversation_actions
                            WHERE thread=?1 AND id=?2",
-            &[row["id"].clone(), json!(id)],
+            &[row["key"].clone(), json!(id)],
         )?
         .pop()
         .ok_or_else(hidden)?;
@@ -456,7 +497,7 @@ fn approve(op: &Operation<'_>, row: &Value, id: &str) -> Result<Value, Failure> 
     }
     op.consume_event()?;
     op.query("UPDATE deployment_conversation_actions SET state='ready',approved_by=?3 WHERE thread=?1 AND id=?2",
-        &[row["id"].clone(),json!(id),json!(op.req.principal)])?;
+        &[row["key"].clone(),json!(id),json!(op.req.principal)])?;
     Ok(json!({"id":id,"digest":action["digest"],"state":"ready"}))
 }
 
@@ -509,8 +550,8 @@ pub(crate) fn control(
             if row["cancelled"] != 1 {
                 op.consume_event()?;
                 op.query(
-                    "UPDATE deployment_conversations SET cancelled=1 WHERE id=?1",
-                    &[json!(id)],
+                    "UPDATE deployment_conversations SET cancelled=1 WHERE key=?1",
+                    &[row["key"].clone()],
                 )?;
             }
             json!({"cancelled":true})
@@ -535,6 +576,7 @@ pub fn require_queued_message(
     human: &str,
     agent: &str,
     project: Option<&str>,
+    scopes: &[String],
     generation: i64,
     now: i64,
 ) -> Result<(), Failure> {
@@ -543,8 +585,8 @@ pub fn require_queued_message(
     let matches = db
         .query(
             "SELECT 1 FROM deployment_conversations t
-         JOIN deployment_conversation_receipts r ON r.thread=t.id
-         WHERE t.id=?1 AND r.id=?2 AND t.origin=?3 AND t.human=?4 AND t.agent=?5
+         JOIN deployment_conversation_receipts r ON r.thread=t.key
+         WHERE t.key=?1 AND r.id=?2 AND t.origin=?3 AND t.human=?4 AND t.agent=?5
            AND t.project IS ?6 AND t.generation=?7 AND t.expires_at>?8 AND t.cancelled=0
            AND r.actor=t.human AND r.kind='human_message' AND r.seq>t.pruned_through",
             &[
@@ -564,4 +606,172 @@ pub fn require_queued_message(
     } else {
         Ok(())
     }
+}
+
+/// Trusted deployment-to-project envelope. The client's body cannot choose the
+/// intent, target scope, or approval used for execution.
+#[derive(Deserialize, Serialize)]
+pub(super) struct ProjectAction {
+    pub(super) thread: String,
+    pub(super) id: String,
+    pub(super) digest: String,
+    pub(super) scope: String,
+    pub(super) run: String,
+    pub(super) epoch: i64,
+    pub(super) authorized_until: i64,
+    intent: Action,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RequiredPath {
+    path: String,
+    action: u8,
+}
+
+fn require_path(
+    op: &Operation<'_>,
+    access: &super::iam_sessions::AgentSessionAccess,
+    permit: &ProjectAction,
+    path: &str,
+    actions: u8,
+) -> Result<(), Failure> {
+    if !path.starts_with(&permit.scope) {
+        return Err(hidden());
+    }
+    super::iam_sessions::check_project_scope(op, access, path, actions).map_err(|error| {
+        if matches!(error.status, 403 | 404) {
+            hidden()
+        } else {
+            error
+        }
+    })
+}
+
+pub(super) fn execute(
+    op: &Operation<'_>,
+    access: &super::iam_sessions::AgentSessionAccess,
+    permit: &ProjectAction,
+) -> Result<crate::Reply, Failure> {
+    use crate::authority::{READ, SUGGEST, WRITE};
+
+    if op.req.now >= permit.authorized_until {
+        return Err(Failure::forbidden());
+    }
+    let keys = [json!(permit.thread), json!(permit.id)];
+    if let Some(row) = op
+        .query(
+            "SELECT digest,human,required_paths,response FROM conversation_action_receipts
+         WHERE thread=?1 AND action_id=?2",
+            &keys,
+        )?
+        .pop()
+    {
+        if row["digest"] != permit.digest || row["human"] != access.human {
+            return Err(conflict("conversation action receipt conflicts"));
+        }
+        let paths: Vec<RequiredPath> =
+            serde_json::from_str(required_string(&row, "required_paths")?)
+                .map_err(|_| Failure::internal())?;
+        for path in paths {
+            require_path(op, access, permit, &path.path, path.action)?;
+        }
+        let body = serde_json::from_str(required_string(&row, "response")?)
+            .map_err(|_| Failure::internal())?;
+        return Ok(crate::Reply { status: 200, body });
+    }
+    let mut required_paths = Vec::new();
+    let mut authorize = |path: &str, action: u8| {
+        require_path(op, access, permit, path, action)?;
+        required_paths.push(RequiredPath {
+            path: path.into(),
+            action,
+        });
+        Ok::<(), Failure>(())
+    };
+    let result = match &permit.intent {
+        Action::ReadTicket { id } | Action::ReadOntology { id } => {
+            let node = op.load_node(id)?;
+            let tree = if matches!(permit.intent, Action::ReadTicket { .. }) {
+                "task"
+            } else {
+                "spec"
+            };
+            if crate::forest::tree(&node.path) != tree {
+                return Err(hidden());
+            }
+            authorize(&node.path, READ)?;
+            json!({"id":node.id,"path":node.path,"version":node.version,"title":node.title,"tree":tree})
+        }
+        Action::EditTicketTitle {
+            id,
+            expected_version,
+            title,
+        } => {
+            let node = op.load_node(id)?;
+            if crate::forest::tree(&node.path) != "task" {
+                return Err(hidden());
+            }
+            authorize(&node.path, READ | WRITE)?;
+            let mut request = op.req.clone();
+            request.body = json!({"expected_version":expected_version,"title":title})
+                .to_string()
+                .into_bytes();
+            let changed =
+                Operation::new(op.db, &request, op.project, op.now_micros).update_node(id)?;
+            json!({"id":changed["id"],"path":changed["path"],"version":changed["version"],"title":changed["title"]})
+        }
+        Action::ProposeOntologyPatch {
+            destination,
+            source,
+            expected_version,
+            add,
+            retract,
+        } => {
+            let mut edit = crate::imports::RdfEdit {
+                destination: destination.clone(),
+                source: source.clone(),
+                expected_version: *expected_version,
+                content: String::new(),
+            };
+            authorize(destination, READ | SUGGEST)?;
+            edit.content = op.patch_content(&edit, add, retract)?;
+            let prepared = op.prepare_rdf_edit(&edit)?;
+            for path in &prepared.read_paths {
+                authorize(path, READ)?;
+            }
+            for path in &prepared.review_paths {
+                authorize(path, SUGGEST)?;
+            }
+            let mut request = op.req.clone();
+            request.body = serde_json::to_vec(&permit.intent).map_err(|_| Failure::internal())?;
+            // Keep the existing ontology proposal and approval workflow. A
+            // conversation approval permits submission, never application.
+            let mut body: Value =
+                serde_json::from_slice(&request.body).map_err(|_| Failure::internal())?;
+            body["kind"] = json!("ontology_patch");
+            request.body = body.to_string().into_bytes();
+            let proposal = Operation::new(op.db, &request, op.project, op.now_micros).propose()?;
+            json!({"proposal":proposal["id"],"destination":destination,"source":source,"expected_version":expected_version})
+        }
+    };
+    let body = json!({"thread":permit.thread,"id":permit.id,"digest":permit.digest,
+        "run":permit.run,"epoch":permit.epoch,"human":access.human,"worker":access.worker,"project":op.project,"result":result});
+    op.query(
+        "INSERT INTO conversation_action_receipts
+            (thread,action_id,digest,human,worker,run,epoch,required_paths,response,completed_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+        &[
+            keys[0].clone(),
+            keys[1].clone(),
+            json!(permit.digest),
+            json!(access.human),
+            json!(access.worker),
+            json!(permit.run),
+            json!(permit.epoch),
+            json!(serde_json::to_string(&required_paths).map_err(|_| Failure::internal())?),
+            json!(body.to_string()),
+            json!(op.req.now),
+        ],
+    )?;
+    Ok(crate::Reply { status: 200, body })
 }

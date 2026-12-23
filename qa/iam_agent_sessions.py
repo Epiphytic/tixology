@@ -95,6 +95,9 @@ def exercise(browser, origin, listener, signer, profile=False):
                 "id":"thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3600,
             })
             assert opened["id"] == "thread" and opened["project"] == "work"
+            send("POST", conversation + "/open", {
+                "id":"thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3601,
+            }, status=409)
             thread = conversation + "/thread"
             send("POST", thread + "/events", {"after":0}, 3, 403)
             send("POST", conversation + "/open", {
@@ -125,6 +128,9 @@ def exercise(browser, origin, listener, signer, profile=False):
             mutation = {"id":"title","action":{
                 "kind":"edit_ticket_title","id":"record","expected_version":1,"title":"Reviewed title",
             }}
+            send("POST", thread + "/actions", {"id":"control-char","action":{
+                "kind":"edit_ticket_title","id":"record","expected_version":1,"title":"First\nsecond",
+            }}, status=400)
             compiled = send("POST", thread + "/actions", mutation)
             assert compiled["state"] == "pending"
             send("POST", thread + "/actions/title/approve", {"digest":"f"*64}, status=409)

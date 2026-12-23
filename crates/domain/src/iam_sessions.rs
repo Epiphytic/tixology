@@ -67,6 +67,8 @@ pub struct AgentSessionAccess {
     pub authorized_at: i64,
     pub scopes: Vec<String>,
     mode: Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) conversation_action: Option<super::iam_conversations::ProjectAction>,
 }
 
 fn proof(
@@ -741,6 +743,7 @@ pub fn authorize_agent_session(
         authorized_at: req.now,
         scopes,
         mode: manifest.mode,
+        conversation_action: None,
     })
 }
 
@@ -778,7 +781,7 @@ struct EditPriority {
     priority: u8,
 }
 
-fn check_project_scope(
+pub(super) fn check_project_scope(
     op: &Operation<'_>,
     access: &AgentSessionAccess,
     path: &str,
@@ -836,6 +839,9 @@ pub fn dispatch_agent_session_project(
     let op = Operation::new(db, &request, project, now_micros);
     if op.key_revoked(&request.principal)? {
         return Err(Failure::forbidden());
+    }
+    if let Some(action) = &access.conversation_action {
+        return super::iam_conversations::execute(&op, access, action);
     }
     match (req.method.as_str(), route.split_once('/')) {
         ("GET", Some(("nodes", id))) if req.body.is_empty() => {
