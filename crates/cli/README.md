@@ -949,7 +949,45 @@ recipes and local worker sessions.
 For environment bundles, pass `--env NAME` once for each variable the
 consumer expects. Scalar bundles are delivered on standard input.
 
-### Browser passkeys
+## Request deployment access
+
+Use `join` to create or reuse a named local Nostr profile and request enrollment
+on a deployment. Use `access request` to submit with a profile you already have.
+Add `--elevation` to `access request` when you need additional rights.
+
+```sh
+tix --origin https://tix.example.org --project demo --profile operator join \
+  --state ./demo-access.json --scope /task/demo/ --permission read \
+  --reason "Review work in the demo project"
+tix access status --state ./demo-access.json
+tix access wait --state ./demo-access.json --timeout-seconds 60
+tix access cancel --state ./demo-access.json
+```
+
+Each submission requires an explicit origin, project, and profile. The private
+state file pins the signer and request, including its operation ID, before the
+first network request. Keep that file to resume after a lost response or a new
+terminal. Repeat the original command with that same file and unchanged inputs
+to recover a pending handoff. Give each recovered handoff a fresh
+`--handoff-file` path. Use a new state file for a new request. The
+pending request defaults to 900 seconds and the requested grant defaults to
+3,600 seconds. Both can be changed at submission.
+
+The CLI writes the approval URL, human code, and locally rendered QR to a
+direct foreground terminal. To save them, use `--handoff-file FILE` with a
+new filename. That private JSON file contains the URL, code, QR, expiry, and
+request fingerprint. Treat the URL, code, and QR as private and share them
+only with the intended reviewer. They are omitted from redirected stdout
+and from the restart state file.
+
+Stdout JSON includes `request_id`, `request_sha256`, `expires_at`, `state`,
+and `access_verified`. Pending, expired, denied, and cancelled receipts
+never assert effective access. After approval, the CLI checks that a live
+grant covers the requested scope and permissions for the pinned signer.
+If coverage cannot be established, it reports `approved_unverified` or an
+endpoint error. The wait command returns success only when access is verified.
+
+## Browser passkeys
 
 Open `/passkeys` at your Tix site and enter the hexadecimal `public_key` from
 `tix --profile NAME whoami`. Choose **Add a passkey** and download the public

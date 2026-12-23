@@ -1360,3 +1360,16 @@ tx:isolatedCargoBuild a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/policy.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/tests.rs> .
+
+tx:cli rdfs:seeAlso tx:accessRequestCli ;
+    rdfs:comment "Use join to create or reuse a named Nostr profile for enrollment. Use access request with an existing profile for enrollment or elevation." .
+
+tx:accessRequestCli a tx:Capability ;
+    rdfs:label "Resume a signed deployment access request from private local state" ;
+    tx:partOf tx:cli ;
+    rdfs:seeAlso tx:deploymentAccessRequests ;
+    rdfs:comment "Require explicit origin, project and profile. Save the signer, operation ID and request before submission. Reuse unchanged inputs to recover a pending handoff after response loss. Reject an existing handoff destination before submission, including on replay. Deliver the link, code and QR only to a foreground terminal or a new private handoff file. Omit them from restart state and redirected output. Resume status, wait or cancellation with --state. After approval verify effective grant coverage for the pinned signer. Report approved_unverified when a narrower grant leaves required coverage missing. Wait succeeds only for verified access. Retry transient wait failures within the original deadline, allowing at least 250 ms and respecting Retry-After. Stop on forbidden responses. A subsequent status check clears access_verified after revocation." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_request.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_request_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/access_request.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_request.rs> .
