@@ -1345,6 +1345,7 @@ tx:workspaceArtifactUploads a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_uploads.py> .
 
 tx:workspaceMedia a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_transcription.py> ;
     rdfs:label "Inspect uploaded media and control access to sensitive originals" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#media-inspection-and-location-controls> ;
@@ -1355,3 +1356,15 @@ tx:workspaceMedia a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0152_workspace_media.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_media.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py> .
+
+tx:workspaceTranscription a tx:Capability ;
+    rdfs:label "Transcribe consented workspace media with a local adapter" ;
+    tx:partOf tx:workspaceMedia ;
+    rdfs:seeAlso tx:workspaceArtifacts, tx:workspaceArtifactUploads, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#local-transcription> ;
+    rdfs:comment "Require an enabled project policy, explicit owner consent and current access to inspected WAV or MP4. Reserve source bytes and rounded-up seconds against project limits, including published jobs. Reuse the same job for identical source, policy, consent revision and normalized language. Limit sources to 8 MiB and jobs to three leased attempts. Run only on explicit request. The CLI verifies the selected local engine and source digests. The synthetic adapter supplies fixed test text. Reject stale generations and overlapping or out-of-range segments. Publish at most 1,000 segments in a JSON artifact of at most 128 KiB with source ID and digest, engine digest, language and inherited retention. Recheck policy, source access and consent before publication and on transcript reads. Consent withdrawal hides the transcript without removing the original." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0154_workspace_transcription.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_transcription.py> .

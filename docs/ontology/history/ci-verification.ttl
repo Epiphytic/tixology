@@ -1256,7 +1256,9 @@ tx:profiledMergeGateChange a tx:PullRequest ;
 tx:history tx:includes tx:buildEvidenceChange .
 
 tx:buildEvidenceChange a tx:PullRequest ;
-    tx:number 711 ; tx:state "open" ;
+    tx:number 711 ; tx:state "merged" ;
+    tx:mergeCommit commit:11b27618e02db11e1597ae7f889267023e579edd ;
+    tx:mergedAt "2026-12-23T07:14:40Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/711> ;
     rdfs:label "feat(archive): publish scoped build evidence with independent retention" ;
     tx:workItem "HAC-15" ;
