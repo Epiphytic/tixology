@@ -1320,10 +1320,11 @@ tx:workspaceArtifactUploads a tx:Capability ;
     rdfs:label "Resume and publish authenticated artifact uploads" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#streaming-uploads> ;
-    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Recheck authority before publication and before returning each authenticated chunk. Retire abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers." ;
+    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Recheck authority before publication and before returning each authenticated chunk. Retire abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers. Replace retired chunks with zero-byte markers in batches of at most eight keys per upload. Keep the full reservation charged until storage confirms all markers. Reject late conditional writes and reject markers as archive content." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0150_workspace_uploads.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/workspace_uploads.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_uploads.py> .
