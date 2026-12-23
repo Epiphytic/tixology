@@ -68,12 +68,14 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 assert link.startswith(origin + deployment + "/request#listener="), link
                 if scope == "one":
                     link, compare = link.rsplit("&code=", 1)
-                    assert page.goto(link).ok
+                    response = page.goto(link)
+                    assert response is None or response.ok
                     code_box = page.get_by_role("textbox", name="Listener code")
                     expect(code_box).to_have_value("")
                     code_box.fill(compare)
                 else:
-                    assert page.goto(link).ok
+                    response = page.goto(link)
+                    assert response is None or response.ok
                     expect(page.get_by_role("textbox", name="Listener code")).to_have_value(
                         re.compile(r"^[0-9a-f]{32}$"))
                 assert "#listener" not in page.url

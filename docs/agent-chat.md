@@ -2,7 +2,7 @@
 
 Start your trusted local coding listener and open its pairing link in the
 browser. Tix removes the one-time pairing material from the address bar.
-Compare the displayed code with your listener before confirming it. Sign in
+Enter the one-time code printed in your listener terminal before confirming it. Sign in
 with a passkey and connect a browser Nostr signer for the same account.
 
 Open **Agent chat** and select an eligible agent, permission level and scope.
@@ -32,4 +32,8 @@ uv run --no-project --with playwright==1.66.1 python -B qa/iam_chat_browser.py -
 ```
 
 The fixture exercises the small-screen workspace and keyboard activation in
-Chrome.
+Chrome. Build the CLI with
+`cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix` and pass
+`--cli /absolute/path/to/tix --profile` for end-to-end signed pairing and an
+actual sandboxed reply. This runs the personal, specific and all-project
+workflows, denied review, reload recovery and sign-out.
