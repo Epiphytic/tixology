@@ -913,16 +913,21 @@ tx:browserAccessRequestsChange a tx:PullRequest ;
 
 tx:history tx:includes tx:humanHomeProjectChange .
 
-tx:humanHomeProjectChange a tx:Change ;
-    rdfs:label "feat(iam): open private human home projects" ;
+tx:humanHomeProjectChange a tx:PullRequest ;
+    tx:number 706 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/706> ;
+    rdfs:label "feat(iam): open a private home project for each enrolled human" ;
     tx:workItem "HAC-01" ;
     tx:affects tx:privateHumanWorkspace, tx:humanHomeProject, tx:deploymentAuthority, tx:repositoryOntologies ;
-    rdfs:comment "Persist the project ID by owner so the same account can return after restart or from an approved device. Check the original device grant to prevent an independent grant from restoring revoked home access. Keep optional mount references on the device and recheck them at the issuing origin. Record the merges of PRs 702 and 703." ;
-    tx:verification "The signed fixture checks 16 opens with eight concurrent callers, owner isolation, device approval and revocation across restart, flat self references and a revoked remote subtree mount. The browser fixture checks passkey eligibility, signed opening and bootstrap, clearing on account change and recovery of the original project." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/crates/domain/src/iam_home.rs>,
-        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/qa/iam_home.py>,
-        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/qa/iam_browser.py>,
-        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/docs/human-home.md> .
+    rdfs:comment "Persist the project ID by owner so the same account can return after restart or from an approved device. Check the original device grant to prevent an independent grant from restoring revoked home access. Keep optional mount references on the device and recheck them at the issuing origin. Apply cache controls at the Worker boundary to include early denials. Record the merges of PRs 702 and 703." ;
+    tx:verification "The signed lifecycle passed on SQLite and workerd. Sixteen opens with eight concurrent callers took 0.096 seconds on SQLite and 0.057 seconds on workerd. A subsequent header check exposed a workerd 403 response without the required cache controls. The expanded SQLite fixture passed with the CLI. It checks owner isolation, device approval and revocation across restart, flat self references and a revoked remote subtree mount. The browser fixture checks passkey eligibility, signed opening and bootstrap, clearing on account change and recovery of the original project." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/706>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/qa/iam_requests.py>,
+        <https://github.com/Epiphytic/tixology/blob/83d6041e176e44d06f21b8e339900bb91c2e9f29/crates/domain/src/iam_home.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/qa/iam_home.py>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/ee5158040d7b6b5b9807fd736215103a6705d3ae/docs/human-home.md> .
 
 tx:history tx:includes tx:crossClientAccessQualificationChange .
 
