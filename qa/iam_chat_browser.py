@@ -1,5 +1,6 @@
 """Exercise the accessible workspace chat entry point in Chrome."""
 import argparse
+import re
 import subprocess
 from time import perf_counter
 from functools import partial
@@ -65,8 +66,16 @@ printf '%s\n' '{"text":"Signed adapter response"}'
             try:
                 link = process.stdout.readline().strip()
                 assert link.startswith(origin + deployment + "/request#listener="), link
-                assert page.goto(link).ok
-                expect(page.locator("#chat-code")).to_contain_text("Compare")
+                if scope == "one":
+                    link, compare = link.rsplit("&code=", 1)
+                    assert page.goto(link).ok
+                    code_box = page.get_by_role("textbox", name="Listener code")
+                    expect(code_box).to_have_value("")
+                    code_box.fill(compare)
+                else:
+                    assert page.goto(link).ok
+                    expect(page.get_by_role("textbox", name="Listener code")).to_have_value(
+                        re.compile(r"^[0-9a-f]{32}$"))
                 assert "#listener" not in page.url
                 page.get_by_role("button", name="Connect browser signer").click()
                 page.get_by_role("button", name="Confirm matching code").press("Enter")

@@ -106,6 +106,10 @@ async function jsonResponse(path, options) {
     ...options, redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
   });
   if (response.ok) return response.json();
+  if (response.status === 410 && path.startsWith("/v1/passkeys/conversations/")) {
+    const body = await response.json();
+    throw Object.assign(new Error(body.error), {status: 410, resumeAfter: body.resume_after});
+  }
   if (response.status === 404) throw new Error("Request unavailable. Check the handoff and your access.");
   if (response.status === 403) throw new Error("This account does not have permission for that action.");
   if (response.status === 401) throw new Error("The signature was not accepted. Sign the exact request again.");

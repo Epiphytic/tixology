@@ -6,10 +6,16 @@
   const conversations = "/v1/passkeys/conversations/";
   const panel = byId("agent-chat");
   const toggle = byId("chat-toggle");
-  const fragment = new URLSearchParams(listenerFragment);
+  function invitationFrom(value) {
+    const link = new URLSearchParams(value);
+    const pairing = link.get("listener");
+    const ticket = link.get("ticket");
+    const code = link.get("code") || "";
+    if (!/^[0-9a-f]{64}$/.test(pairing || "") || !/^[A-Za-z0-9_-]{1,4096}$/.test(ticket || "")) return null;
+    return {pairing, ticket, code: /^[0-9a-f]{32}$/.test(code) ? code : ""};
+  }
+  let invitation = invitationFrom(listenerFragment);
   listenerFragment = "";
-  let invitation = fragment.has("listener") && fragment.has("code")
-    ? {pairing: fragment.get("listener"), code: fragment.get("code")} : null;
   const storage = "tix-agent-chat";
   let state = null;
   let options;
@@ -62,7 +68,10 @@
       busy = true;
       byId("chat-error").textContent = "";
       byId("chat-access").hidden = true;
-      try { await action(); } catch (error) { errorMessage(error); }
+      const version = generation;
+      try { await action(); } catch (error) {
+        if (version === generation) errorMessage(error);
+      }
       finally { busy = false; }
     };
   }
@@ -149,6 +158,17 @@
     const project = byId("chat-target").value;
     setOptions("chat-branch", (state?.projects?.[project] || []).map(branch => [branch, branch]), state?.branch);
   }
+  function switchThread() {
+    const target = byId("chat-target").value;
+    const branch = byId("chat-branch").value;
+    if (state.target === target && state.branch === branch) return;
+    resetHistory();
+    state.target = target;
+    state.branch = branch;
+    state.thread = state.threads?.[JSON.stringify([target, branch])];
+    save();
+    schedule(0);
+  }
   async function openSession(proof, version) {
     const result = await signed(sessionApi + "open", {review: state.review, worker_proof: proof});
     if (version !== generation) return;
@@ -184,7 +204,7 @@
     if (!state.session && current.session) {
       state.session = current.session;
       state.review = undefined;
-      if (current.expires_at) state.expires = current.expires_at;
+      if (current.session_expires_at) state.expires = current.session_expires_at;
       save();
       showActive();
     } else if (current.state === "ready" && state.review && !state.session && current.worker_proof) {
@@ -197,7 +217,26 @@
   }
   async function readEvents(version) {
     const thread = state.thread;
-    const page = await signed(conversations + thread + "/events", {after: cursor, limit: 32});
+    let page;
+    try {
+      page = await signed(conversations + thread + "/events", {after: cursor, limit: 32});
+    } catch (error) {
+      if (version !== generation || state.thread !== thread) return;
+      if (error.status !== 410) throw error;
+      byId("chat-history").replaceChildren();
+      if (Number.isSafeInteger(error.resumeAfter)) {
+        cursor = error.resumeAfter;
+      } else {
+        for (const key of Object.keys(state.threads || {})) {
+          if (state.threads[key] === thread) delete state.threads[key];
+        }
+        state.thread = undefined;
+        cursor = 0;
+        save();
+      }
+      status("Earlier conversation messages are no longer retained.");
+      return;
+    }
     if (version !== generation || state.thread !== thread) return;
     for (const event of page.events) {
       if (!["human_message", "agent_message"].includes(event.kind)) continue;
@@ -234,15 +273,25 @@
     });
   }
   byId("chat-projects").addEventListener("click", act(listProjects));
-  byId("chat-target").addEventListener("change", renderBranches);
+  byId("chat-target").addEventListener("change", () => {
+    renderBranches();
+    switchThread();
+  });
+  byId("chat-branch").addEventListener("change", switchThread);
   byId("chat-pair").addEventListener("click", act(async () => {
     const account = selectedAccount();
     if (!invitation) return;
     if (state) throw new Error("Stop the current chat before pairing another listener.");
-    await signed(pairingApi + "claim", invitation, account);
-    state = {account, pairing: invitation.pairing};
+    const code = byId("chat-compare-code").value.trim().toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(code)) throw new Error("Enter the 32-character code shown by the listener.");
+    const version = generation;
+    const {pairing: id, ticket} = invitation;
+    await signed(pairingApi + "claim", {pairing: id, code, ticket}, account);
+    if (version !== generation) return;
+    state = {account, pairing: id};
     invitation = null;
-    byId("chat-pair").hidden = byId("chat-code").hidden = true;
+    byId("chat-compare-code").value = "";
+    byId("chat-pair").hidden = byId("chat-code").hidden = byId("chat-code-label").hidden = true;
     byId("chat-stop").hidden = false;
     save();
     schedule(0);
@@ -320,14 +369,13 @@
   });
   function showInvitation() {
     if (!invitation) return;
-    byId("chat-code").textContent = "Compare this code with your listener: " + invitation.code;
-    byId("chat-code").hidden = byId("chat-pair").hidden = false;
+    byId("chat-compare-code").value = invitation.code;
+    byId("chat-code").hidden = byId("chat-pair").hidden = byId("chat-code-label").hidden = false;
     show(true);
   }
   window.addEventListener("tix-listener-fragment", event => {
-    const link = new URLSearchParams(event.detail);
-    if (!link.has("listener") || !link.has("code")) return;
-    invitation = {pairing: link.get("listener"), code: link.get("code")};
+    invitation = invitationFrom(event.detail);
+    if (!invitation) return;
     showInvitation();
   });
   showInvitation();

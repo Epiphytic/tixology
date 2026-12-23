@@ -41,7 +41,8 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
   <p id="chat-access" hidden><a href="#request-form">Request project access</a></p>
   <div id="chat-config">
     <p>Open the pairing link from your local listener, then sign in with a passkey and connect your browser signer.</p>
-    <p id="chat-code" hidden></p>
+    <p id="chat-code" hidden>Use the one-time code printed by your local listener.</p>
+    <label id="chat-code-label" hidden>Listener code<input id="chat-compare-code" autocomplete="off" spellcheck="false" maxlength="32"></label>
     <button id="chat-pair" type="button" hidden>Confirm matching code</button>
     <form id="chat-start" hidden>
       <label>Agent<select id="chat-agent" required></select></label>
