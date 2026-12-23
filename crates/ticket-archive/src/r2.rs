@@ -1,6 +1,9 @@
 use worker::{Bucket, Conditional};
 
-use crate::ci_log::{LogError, LogStore, RunScope};
+use crate::{
+    ci_log::{LogError, LogStore, RunScope},
+    objects::WorkspaceNamespace,
+};
 
 use super::{
     ArchiveError, ArchiveKeyRing, ArchiveKeys, ArchiveRecord, MAX_PAYLOAD, OVERHEAD,
@@ -194,35 +197,33 @@ async fn read_envelope(bucket: &Bucket, key: &str, limit: usize) -> Result<Vec<u
 /// Project upload chunks use an isolated namespace and opaque authenticated keys.
 pub struct UploadBucket<'a>(pub &'a Bucket);
 
+/// Durably retire one exact workspace key. An empty object cannot decode as
+/// an archive envelope and prevents already-issued conditional writes.
+pub async fn fence_workspace(
+    bucket: &Bucket,
+    namespace: WorkspaceNamespace,
+    key: &str,
+) -> Result<(), ArchiveError> {
+    let key = namespace.bucket_key(key)?;
+    bucket
+        .put(&key, Vec::<u8>::new())
+        .execute()
+        .await
+        .map_err(|_| ArchiveError::Storage)?;
+    let marker = bucket.head(&key).await.map_err(|_| ArchiveError::Storage)?;
+    if !marker.is_some_and(|object| object.size() == 0) {
+        return Err(ArchiveError::Integrity);
+    }
+    Ok(())
+}
+
 impl UploadBucket<'_> {
-    /// Atomically replace a retired object with an empty marker. Conditional
-    /// puts can no longer place payload at this key even after a client timeout.
     pub async fn fence(&self, key: &str) -> Result<(), ArchiveError> {
-        let key = Self::key(key)?;
-        self.0
-            .put(&key, Vec::<u8>::new())
-            .execute()
-            .await
-            .map_err(|_| ArchiveError::Storage)?;
-        let marker = self.0.head(&key).await.map_err(|_| ArchiveError::Storage)?;
-        if !marker.is_some_and(|object| object.size() == 0) {
-            return Err(ArchiveError::Integrity);
-        }
-        Ok(())
+        fence_workspace(self.0, WorkspaceNamespace::Upload, key).await
     }
 
     fn key(key: &str) -> Result<String, ArchiveError> {
-        let Some(digest) = key.strip_prefix("v1/") else {
-            return Err(ArchiveError::Invalid);
-        };
-        if digest.len() != 64
-            || !digest
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            return Err(ArchiveError::Invalid);
-        }
-        Ok(format!("artifact-uploads/{key}"))
+        WorkspaceNamespace::Upload.bucket_key(key)
     }
 }
 

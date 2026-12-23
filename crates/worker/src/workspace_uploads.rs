@@ -5,7 +5,11 @@ use futures_util::{
 };
 use std::{future::Future, time::Duration};
 use tixology_domain::workspace_uploads as uploads;
-use tixology_ticket_archive::{ArchiveError, objects::ObjectStore, r2::UploadBucket};
+use tixology_ticket_archive::{
+    ArchiveError,
+    objects::{ObjectStore, WorkspaceNamespace},
+    r2::{self, UploadBucket},
+};
 use worker::{Delay, Response, Result, SqlStorage, js_sys};
 
 use crate::{
@@ -185,15 +189,25 @@ pub(super) async fn dispatch(
     }
 }
 
+/// Fence exact storage keys only after the domain has authorized retirement.
+pub(super) async fn fence_workspace(
+    bucket: &worker::Bucket,
+    namespace: WorkspaceNamespace,
+    key: &str,
+) -> std::result::Result<(), ArchiveError> {
+    storage_deadline(r2::fence_workspace(bucket, namespace, key)).await
+}
+
 pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) {
     let bucket = project.env.bucket(archive::BUCKET).ok();
     for (generation, keys) in due {
         let expected = keys.len();
         let fenced = if let Some(bucket) = &bucket {
-            let store = UploadBucket(bucket);
-            stream::iter(keys.into_iter().map(|key| {
-                let store = &store;
-                async move { storage_deadline(store.fence(&key)).await.ok().map(|()| key) }
+            stream::iter(keys.into_iter().map(|key| async move {
+                fence_workspace(bucket, WorkspaceNamespace::Upload, &key)
+                    .await
+                    .ok()
+                    .map(|()| key)
             }))
             .buffer_unordered(8)
             .filter_map(std::future::ready)
@@ -240,15 +254,56 @@ pub(super) async fn probe_marker(
     let store = UploadBucket(&bucket);
     let object = format!("artifact-marker-fixture/{event_id}");
     let record = ArchiveRecord::new(project, &object, 1, b"").map_err(invalid)?;
-    let pointer = put_verified(&store, &keys, &record, b"")
+    let ordinary = tixology_ticket_archive::r2::ArchiveBucket::with_key_ring(&bucket, &keys);
+    let pointer = keys.reference(&record).map_err(invalid)?;
+    let raw_key = WorkspaceNamespace::Artifact
+        .bucket_key(&pointer.key)
+        .map_err(invalid)?;
+    let upload_key = WorkspaceNamespace::Upload
+        .bucket_key(&pointer.key)
+        .map_err(invalid)?;
+    if bucket
+        .head(&raw_key)
+        .await?
+        .is_some_and(|object| object.size() == 0)
+        && bucket
+            .head(&upload_key)
+            .await?
+            .is_some_and(|object| object.size() == 0)
+    {
+        let late_raw = ordinary.put_verified(&record, b"").await;
+        let late_upload = put_verified(&store, &keys, &record, b"").await;
+        return Response::from_json(&serde_json::json!({
+            "reopened_raw_denied": matches!(late_raw,Err(ArchiveError::Integrity)),
+            "reopened_upload_denied": matches!(late_upload,Err(ArchiveError::Integrity)),
+        }));
+    }
+    put_verified(&store, &keys, &record, b"")
         .await
         .map_err(invalid)?;
-    store.fence(&pointer.key).await.map_err(invalid)?;
+    ordinary.put_verified(&record, b"").await.map_err(invalid)?;
+    fence_workspace(&bucket, WorkspaceNamespace::Upload, &pointer.key)
+        .await
+        .map_err(invalid)?;
     let late = put_verified(&store, &keys, &record, b"").await;
     let read = read_object(&store, &keys, &record, &pointer, 0).await;
-    store.delete(&pointer.key).await.map_err(invalid)?;
+    let single_before = ordinary.read(&record, &pointer).await.is_ok();
+    let (fenced, _) = futures_util::future::join(
+        fence_workspace(&bucket, WorkspaceNamespace::Artifact, &pointer.key),
+        ordinary.put_verified(&record, b""),
+    )
+    .await;
+    fenced.map_err(invalid)?;
+    fence_workspace(&bucket, WorkspaceNamespace::Artifact, &pointer.key)
+        .await
+        .map_err(invalid)?;
+    let late_single = ordinary.put_verified(&record, b"").await;
+    let read_single = ordinary.read(&record, &pointer).await;
     Response::from_json(&serde_json::json!({
         "late_put_denied": matches!(late, Err(ArchiveError::Integrity)),
         "marker_denied": matches!(read, Err(ArchiveError::Integrity)),
+        "single_untouched_by_upload_fence": single_before,
+        "single_late_put_denied": matches!(late_single,Err(ArchiveError::Integrity)),
+        "single_marker_denied": matches!(read_single,Err(ArchiveError::Integrity)),
     }))
 }
