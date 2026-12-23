@@ -1368,7 +1368,8 @@ tx:accessRequestCli a tx:Capability ;
     rdfs:label "Resume a signed deployment access request from private local state" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:deploymentAccessRequests ;
-    rdfs:comment "Require explicit origin, project and profile. Save the signer, operation ID and request before submission. Reuse unchanged inputs to recover a pending handoff after response loss. Deliver the link, code and QR only to a foreground terminal or a new private handoff file. Omit them from restart state and redirected output. Resume status, wait or cancellation with --state. After approval verify effective grant coverage for the pinned signer. Wait succeeds only for verified access." ;
+    rdfs:comment "Require explicit origin, project and profile. Save the signer, operation ID and request before submission. Reuse unchanged inputs to recover a pending handoff after response loss. Deliver the link, code and QR only to a foreground terminal or a new private handoff file. Omit them from restart state and redirected output. Resume status, wait or cancellation with --state. After approval verify effective grant coverage for the pinned signer. Wait succeeds only for verified access. A subsequent status check clears access_verified after revocation." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_request.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/access_request.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_request_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/access_request.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_request.rs> .
