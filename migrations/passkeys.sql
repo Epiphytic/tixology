@@ -20,3 +20,13 @@ CREATE TABLE IF NOT EXISTS passkey_sessions (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS passkey_sessions_expiry ON passkey_sessions(expires_at);
+CREATE TABLE IF NOT EXISTS passkey_ceremony_limits (
+    bucket TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    window INTEGER NOT NULL,
+    issued INTEGER NOT NULL,
+    PRIMARY KEY(bucket, purpose, window)
+);
+CREATE INDEX IF NOT EXISTS passkey_ceremony_limits_window ON passkey_ceremony_limits(window);
+CREATE INDEX IF NOT EXISTS passkey_challenges_purpose ON passkey_challenges(purpose);
+CREATE INDEX IF NOT EXISTS passkey_sessions_account ON passkey_sessions(origin, account);

@@ -211,6 +211,9 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             now: unix_seconds(),
             signed_account: None,
             session: None,
+            client: request
+                .cf()
+                .and_then(|edge| edge.asn().map(|asn| format!("edge:{asn}:{}", edge.colo()))),
         };
         command.verified_account(request.headers().get("authorization")?.as_deref());
         command.read_cookie(request.headers().get("cookie")?.as_deref());

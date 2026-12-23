@@ -137,11 +137,20 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if let Some(x509) = x509 {
         println!("TLS {}", x509.address()?);
         tokio::try_join!(
-            axum::serve(listener, app.clone()).into_future(),
+            axum::serve(
+                listener,
+                app.clone()
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>()
+            )
+            .into_future(),
             x509.serve(app)
         )?;
     } else {
-        axum::serve(listener, app).await?;
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -267,6 +276,10 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             now,
             signed_account: None,
             session: None,
+            client: parts
+                .extensions
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|peer| format!("socket:{}", peer.0.ip())),
         };
         if parts.headers.get_all("authorization").iter().count() <= 1 {
             request.verified_account(header("authorization"));

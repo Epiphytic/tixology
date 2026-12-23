@@ -24,6 +24,7 @@ pub struct PasskeyRequest {
     pub now: i64,
     pub signed_account: Option<String>,
     pub session: Option<String>,
+    pub client: Option<String>,
 }
 
 pub struct PasskeyResponse {
@@ -113,12 +114,41 @@ fn rp(origin: &str) -> Result<RelyingParty, Failure> {
     Ok(rp)
 }
 
+fn reserve_ceremony(db: &dyn Db, req: &PasskeyRequest, purpose: &str) -> Result<(), Failure> {
+    let window = req.now.div_euclid(CEREMONY_SECONDS);
+    let client = req.client.as_deref().unwrap_or("unclassified");
+    let limit = if client.starts_with("edge:") { 128 } else { 32 };
+    query(
+        db,
+        "DELETE FROM passkey_ceremony_limits WHERE window < ?1",
+        &[json!(window)],
+    )?;
+    if query(
+        db,
+        "INSERT INTO passkey_ceremony_limits VALUES (?1, ?2, ?3, 1)
+         ON CONFLICT(bucket, purpose, window) DO UPDATE SET issued=issued+1
+         WHERE issued < ?4 RETURNING issued",
+        &[
+            json!(digest(client)),
+            json!(purpose),
+            json!(window),
+            json!(limit),
+        ],
+    )?
+    .is_empty()
+    {
+        return Err(Failure::new(429, "passkey ceremony rate limit reached"));
+    }
+    Ok(())
+}
+
 fn begin(
     db: &dyn Db,
     req: &PasskeyRequest,
     rp: &RelyingParty,
     purpose: &str,
 ) -> Result<PasskeyResponse, Failure> {
+    reserve_ceremony(db, req, purpose)?;
     let Account { account } = serde_json::from_slice(&req.body)
         .map_err(|_| Failure::bad_request("invalid passkey account"))?;
     if !is_nostr_principal(&account) {
@@ -133,7 +163,7 @@ fn begin(
     if query(
         db,
         "INSERT INTO passkey_challenges
-                  SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM passkey_challenges) < 4096
+                  SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM passkey_challenges WHERE purpose=?4) < 2048
                   RETURNING challenge",
         &[
             json!(challenge),
@@ -196,6 +226,15 @@ fn finish(
     }
     let challenge = from_base64url(&input.challenge).map_err(|_| Failure::forbidden())?;
     if purpose == "register" {
+        let capacity = query(
+            db,
+            "SELECT 1 WHERE (SELECT count(*) FROM passkey_credentials) < 16384
+              AND (SELECT count(*) FROM passkey_credentials WHERE origin=?1 AND account=?2) < 16",
+            &[json!(req.origin), json!(input.account)],
+        )?;
+        if capacity.is_empty() {
+            return Err(Failure::new(429, "passkey credential capacity reached"));
+        }
         let response: RegistrationResponse =
             serde_json::from_value(input.credential).map_err(|_| Failure::forbidden())?;
         let user_handle = hex::decode(&input.account).map_err(|_| Failure::forbidden())?;
@@ -256,16 +295,23 @@ fn finish(
     )?;
     let token = random()?;
     let expires_at = req.now + SESSION_SECONDS;
-    query(
+    if query(
         db,
-        "INSERT INTO passkey_sessions VALUES (?1,?2,?3,?4)",
+        "INSERT INTO passkey_sessions SELECT ?1,?2,?3,?4
+         WHERE (SELECT count(*) FROM passkey_sessions) < 32768
+           AND (SELECT count(*) FROM passkey_sessions WHERE origin=?2 AND account=?3) < 32
+         RETURNING token_digest",
         &[
             json!(digest(&token)),
             json!(req.origin),
             json!(input.account),
             json!(expires_at),
         ],
-    )?;
+    )?
+    .is_empty()
+    {
+        return Err(Failure::new(429, "passkey session capacity reached"));
+    }
     Ok(PasskeyResponse {
         body: json!({"account":input.account,"expires_at":expires_at}),
         cookie: Some(req.cookie(&token, SESSION_SECONDS)),

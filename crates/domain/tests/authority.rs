@@ -3727,6 +3727,7 @@ fn passkey_challenges_are_bound_to_exact_account_origin_and_ceremony() {
         now: 100,
         signed_account: None,
         session: None,
+        client: None,
     };
     let response = dispatch_passkey(&db, &req).ok().unwrap();
     let challenge = response.body["challenge"].clone();
@@ -3763,6 +3764,7 @@ fn passkey_nostr_proof_binds_the_exact_registration_body_and_route() {
         now: 100,
         signed_account: None,
         session: None,
+        client: None,
     };
     let proof = tixology_identity::sign(
         &key,
@@ -3782,4 +3784,91 @@ fn passkey_nostr_proof_binds_the_exact_registration_body_and_route() {
     request.origin = "https://other.test".into();
     request.verified_account(Some(&proof));
     assert!(request.signed_account.is_none());
+}
+
+#[test]
+fn passkey_ceremony_capacity_reserves_login_and_limits_single_clients() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let db = Sql(&conn, None);
+    let req = |route: &str| PasskeyRequest {
+        method: "POST".into(),
+        route: route.into(),
+        body: serde_json::to_vec(&json!({"account":ROOT})).unwrap(),
+        origin: "https://tix.test".into(),
+        now: 100,
+        signed_account: None,
+        session: None,
+        client: None,
+    };
+    for _ in 0..32 {
+        dispatch_passkey(&db, &req("/register/begin"))
+            .unwrap_or_else(|_| panic!("quota reached early"));
+    }
+    assert_eq!(
+        dispatch_passkey(&db, &req("/register/begin"))
+            .err()
+            .unwrap()
+            .status,
+        429
+    );
+    let mut another_client = req("/register/begin");
+    another_client.client = Some("socket:192.0.2.20".into());
+    assert!(dispatch_passkey(&db, &another_client).is_ok());
+
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2048)
+         INSERT INTO passkey_challenges SELECT printf('padding-%d',i), 'https://tix.test',
+         printf('%064x',i), 'register', 200 FROM n",
+    )
+    .unwrap();
+    another_client.client = Some("socket:192.0.2.21".into());
+    assert_eq!(
+        dispatch_passkey(&db, &another_client).err().unwrap().status,
+        429
+    );
+    dispatch_passkey(&db, &req("/login/begin"))
+        .unwrap_or_else(|_| panic!("login capacity unavailable"));
+}
+
+#[test]
+fn passkey_credential_limits_reject_growth_for_one_account_and_globally() {
+    use tixology_domain::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(PASSKEY_MIGRATION).unwrap();
+    let db = Sql(&conn, None);
+    let origin = "https://tix.test";
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<16383)
+        INSERT INTO passkey_credentials SELECT printf('fixture-%d', i), 'https://tix.test',
+        CASE WHEN i<=16 THEN printf('%064x', 8) ELSE printf('%064x', i+8) END, '{}' FROM n",
+    )
+    .unwrap();
+    for account in [format!("{:064x}", 8), ROOT.to_owned()] {
+        let mut req = PasskeyRequest {
+            method: "POST".into(),
+            route: "/register/begin".into(),
+            body: serde_json::to_vec(&json!({"account":account})).unwrap(),
+            origin: origin.into(),
+            now: 100,
+            signed_account: Some(account.clone()),
+            session: None,
+            client: None,
+        };
+        let started = dispatch_passkey(&db, &req).ok().unwrap();
+        req.route = "/register/finish".into();
+        req.body = serde_json::to_vec(
+            &json!({"account":account,"challenge":started.body["challenge"],"credential":{}}),
+        )
+        .unwrap();
+        assert_eq!(dispatch_passkey(&db, &req).err().unwrap().status, 429);
+        if account != ROOT {
+            conn.execute(
+                "INSERT INTO passkey_credentials VALUES ('global-filler', ?1, ?2, '{}')",
+                rusqlite::params![origin, CHILD],
+            )
+            .unwrap();
+        }
+    }
 }
