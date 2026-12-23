@@ -7,7 +7,7 @@ import base64
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import sleep
+from time import sleep, time
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -141,7 +141,12 @@ def exercise(browser, origin, signer):
         fetch(operator, signer, origin, "POST", "/v1/deployment/epochs", {
             "id": "browser-reviewer", "recipient": reviewer,
         }, status=201)
+        parent_expiry = int(time()) + 90
+        fetch(operator, signer, origin, "POST", "/v1/deployment/epochs", {
+            "id": "browser-expiring", "recipient": reviewer, "expires_at": parent_expiry,
+        }, status=201)
         reviewer_page = operator.new_page()
+        reviewer_page.add_init_script("Date.now = (() => { const real = Date.now; return () => real() + 30_000; })();")
         register_passkey(reviewer_page, operator, signer, origin, reviewer)
         page = applicant.new_page()
         install_browser_signer(page, signer, origin, requester, 3)
@@ -212,11 +217,21 @@ def exercise(browser, origin, signer):
         for value in (origin, "browser-fixture", requester, "runner-a", "read, claim", "/task/example/"):
             expect(reviewer_page.locator("#request-info")).to_contain_text(value)
         assert fetch(operator, signer, origin, "GET", request_path, actor=3)["state"] == "pending"
+        reviewer_page.locator("#parent").select_option("browser-reviewer")
         reviewer_page.locator("#proposal-form [name=permissions]").fill("read")
         reviewer_page.locator("#proposal-form [name=scope]").fill("/task/example/child/")
         reviewer_page.get_by_role("button", name="Preview grant").click()
         sign_manually(reviewer_page, signer, origin, 2)
         expect(reviewer_page.locator("#proposal-info")).to_contain_text("/task/example/child/")
+        reviewer_page.locator("#parent").select_option("browser-expiring")
+        expect(reviewer_page.locator("#parent-expiry")).to_contain_text("UTC")
+        duration = reviewer_page.locator("#proposal-form [name=duration]")
+        assert 0 < int(duration.input_value()) <= 90
+        assert duration.input_value() == duration.get_attribute("max")
+        reviewer_page.get_by_role("button", name="Preview grant").click()
+        with reviewer_page.expect_response(origin + REQUESTS + "/preview") as capped:
+            sign_manually(reviewer_page, signer, origin, 2)
+        assert capped.value.json()["proposed_grant"]["expires_at"] <= parent_expiry
         reviewer_page.get_by_role("button", name="Grant access").click()
         sign_manually(reviewer_page, signer, origin, 2)
         expect(reviewer_page.locator("#message")).to_have_text("Access granted.")

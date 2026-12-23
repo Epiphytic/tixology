@@ -87,7 +87,8 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
     <div>
       <h3>Proposed grant</h3>
       <form id="proposal-form">
-        <label>Delegating grant<select id="parent" name="parent" required></select></label>
+        <label>Delegating grant<select id="parent" name="parent" required aria-describedby="parent-expiry"></select></label>
+        <p id="parent-expiry"></p>
         <label>Scope<input name="scope" required></label>
         <label>Permissions<input name="permissions" required></label>
         <label>Grant duration in seconds<input name="duration" type="number" min="1" max="604800" required></label>

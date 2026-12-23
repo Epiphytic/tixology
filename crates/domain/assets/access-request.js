@@ -461,6 +461,8 @@ form("lookup-form", async () => {
   resetReview();
   const requestedProof = proof;
   const result = await authorized("POST", requests + "/preview", {proof: requestedProof}, account);
+  const receivedAt = performance.now();
+  if (!Number.isSafeInteger(result.server_time)) throw new Error("The preview did not include a server clock. Load it again.");
   if (result.request.request.origin !== location.origin || result.requester !== result.request.request.principal
       || !hexKey.test(result.requester)) throw new Error("The review identity or deployment origin does not match.");
   const keyBytes = Uint8Array.from(result.requester.match(/../g), byte => parseInt(byte, 16));
@@ -469,8 +471,32 @@ form("lookup-form", async () => {
     : undefined;
   if (proof !== requestedProof || selectedAccount() !== account) throw new Error("The review changed. Load it again.");
   describeReview(result, fingerprint);
-  review = {account, id: result.request.request_id};
+  review = {
+    account, id: result.request.request_id, serverTime: result.server_time, receivedAt,
+    parents: result.eligible_parents, duration: result.request.request.duration_seconds,
+  };
+  capProposalDuration();
   reviewProof = requestedProof;
+});
+
+function serverNow() {
+  return review.serverTime + Math.floor((performance.now() - review.receivedAt) / 1000);
+}
+
+function capProposalDuration(now = serverNow()) {
+  const fields = byId("proposal-form").elements;
+  const expiry = review.parents.find(parent => parent.id === fields.parent.value)?.expires_at;
+  const limit = expiry == null ? review.duration : Math.max(0, Math.min(review.duration, expiry - now));
+  byId("parent-expiry").textContent = expiry == null
+    ? "Parent grant has no expiry."
+    : "Parent grant expires " + dateText(expiry) + ".";
+  fields.duration.max = limit;
+  if (Number(fields.duration.value) > limit) fields.duration.value = limit;
+  return limit;
+}
+
+byId("parent").addEventListener("change", () => {
+  if (review) capProposalDuration();
 });
 
 byId("proposal-form").addEventListener("input", resetConfirmation);
@@ -479,10 +505,13 @@ form("proposal-form", async fields => {
   resetConfirmation();
   const activeReview = review;
   const revision = proposalRevision;
+  const now = serverNow();
+  const limit = capProposalDuration(now);
+  if (!limit) throw new Error("The parent grant expired. Load the request again.");
   const proposal = {
     parent_id: fields.get("parent"), scope: fields.get("scope").trim(),
     permissions: permissions(fields.get("permissions")),
-    expires_at: Math.floor(Date.now() / 1000) + Number(fields.get("duration")),
+    expires_at: now + Math.min(limit, Number(fields.get("duration"))),
     delegable: fields.has("delegable"),
   };
   const result = await authorized("POST", requests + "/preview", {proof: reviewProof, proposal}, activeReview.account);

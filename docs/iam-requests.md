@@ -115,6 +115,8 @@ SHA-256 fingerprint prefix, project, scope, reported requester type and
 ticket, reason, current access and requested change. Choose a live
 delegating grant and preview the proposed scope, permissions, expiry
 and delegation before signing **Grant access** or **Deny request**.
+The proposal uses the deployment clock and caps the duration at the
+selected parent grant's displayed expiry.
 Denial is available when the selected parent covers the entire request.
 
 Run the disposable Chrome conformance fixture against both local hosts.
