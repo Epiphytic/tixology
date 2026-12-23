@@ -99,3 +99,47 @@ class HookMarketplace(unittest.TestCase):
         self.assertIn("Pending review", setup.install())
         self.configure(dict(source, ref="manual"))
         self.assertIn("pin or customized", setup.install())
+
+    def test_protection_retry_keeps_verified_selection(self):
+        with patch.dict(FILES, {"scripts/codex_hook_marketplace.py": b"# example"}):
+            self.prepare()
+        self.configure(self.tool.prepare(self.home, "0.177.4"))
+        before = self.config.read_bytes()
+        with patch.object(self.tool, "native_rpc", side_effect=AssertionError):
+            self.tool.configure(self.home, {}, enable=True)
+        self.assertEqual(self.config.read_bytes(), before)
+
+    def test_private_native_cache_preserves_signed_content_and_execution(self):
+        with patch.dict(FILES, {"scripts/codex_hook_marketplace.py": b"# example"}):
+            self.prepare()
+        modes = {"scripts/start": 0o700, "hooks/hooks.json": 0o600}
+        for name, mode in modes.items():
+            (self.package / name).chmod(mode)
+        before = self.config.read_bytes()
+        self.tool.prepare(self.home, "0.177.4")
+        self.assertEqual(before, self.config.read_bytes())
+        for name, mode in modes.items():
+            path = self.package / name
+            self.assertEqual(path.stat().st_mode & 0o777, mode)
+            for unsafe in (mode ^ 0o100, mode | 0o020, mode | 0o4000):
+                path.chmod(unsafe)
+                with self.assertRaises(ValueError):
+                    self.tool.prepare(self.home, "0.177.4")
+            path.chmod(mode)
+        staged = self.state / ("release-" + fixture.FIRST) / "integrations/agent-turn/scripts/start"
+        staged.chmod(0o700)
+        with self.assertRaises(ValueError):
+            self.tool.prepare(self.home, "0.177.4")
+
+    def test_setup_protection_refuses_a_pin_before_launch(self):
+        self.prepare()
+        self.configure(dict(self.source, ref="pinned"))
+        before = self.config.read_bytes()
+        result = subprocess.run(
+            ["bash", str(ROOT / "setup.sh"), "--protect-codex-hooks"], cwd=self.home,
+            env={"HOME": str(self.home), "CODEX_HOME": str(self.home),
+                 "PATH": str(Path(sys.executable).parent) + ":/usr/bin:/bin"},
+            text=True, capture_output=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("operator pin", result.stderr)
+        self.assertEqual(self.config.read_bytes(), before)

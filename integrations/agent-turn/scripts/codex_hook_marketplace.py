@@ -24,7 +24,7 @@ def check_cache(home, row, files):
     if {p.name for p in cache.iterdir()} != {root.name}:
         raise ValueError("expected one installed agent-turn version")
     # Python writes bytecode beneath the installed package during ordinary hooks.
-    releases.inventory(root, files, allow_bytecode=True)
+    releases.inventory(root, files, native_cache=True)
 
 
 def prepare(home, version):
@@ -95,6 +95,8 @@ def configure(home, env, *, enable):
         default = {"source_type": "git", "source": UPSTREAM}
         if before["plugins"]["agent-turn@tixology"].get("enabled") is not True:
             raise ValueError("enable agent-turn first")
+        if enable and releases.hook_marketplace(home, source):
+            return
         if (enable and source != default) or (not enable and not releases.hook_marketplace(home, source)):
             raise ValueError("refusing to replace a custom marketplace or operator pin")
         require_idle(home)

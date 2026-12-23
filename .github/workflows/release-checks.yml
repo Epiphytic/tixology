@@ -187,3 +187,14 @@ jobs:
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_launch_native.py
           env -i PATH="$native:$PATH" HOME="$scratch/home" \
             PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=qa python3 -B qa/codex_release_registry_native.py
+          if [[ '${{ matrix.codex }}' == '0.179.0' ]]; then
+            env -i PATH="$PATH" HOME="$scratch/home" python3 -m pip --isolated install \
+              --disable-pip-version-check --only-binary=:all: --require-hashes \
+              --target "$scratch/terminal" -r /dev/stdin <<'REQUIREMENTS'
+          ptyprocess==0.7.0 --hash=sha256:4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35
+          pyte==0.8.2 --hash=sha256:85db42a35798a5aafa96ac4d8da78b090b2c933248819157fc0e6f78876a0135
+          wcwidth==0.2.13 --hash=sha256:3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859
+          REQUIREMENTS
+            env -i PATH="$native:$PATH" HOME="$scratch/home" \
+              PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="qa:$scratch/terminal" python3 -B qa/codex_hook_marketplace_native.py
+          fi

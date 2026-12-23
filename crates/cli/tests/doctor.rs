@@ -61,6 +61,110 @@ fn code(data: &Value, expected: &str) -> bool {
         .any(|item| item["code"] == expected)
 }
 
+#[test]
+fn offline_doctor_recommends_protection_only_for_canonical_enabled_codex_marketplace() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.toml");
+    let canonical = r#"
+        [plugins."agent-turn@tixology"]
+        enabled = true
+        [marketplaces.tixology]
+        source_type = "git"
+        source = "https://github.com/Epiphytic/tixology.git"
+    "#;
+    let check_code = "codex_hook_marketplace_unprotected";
+    for (configuration, expected) in [
+        (canonical.to_owned(), true),
+        (canonical.replace("true", "false"), false),
+        (canonical.replace("Epiphytic", "example"), false),
+        (canonical.replace("\"git\"", "\"local\""), false),
+        (format!("{canonical}\nref = \"stable\""), false),
+        (format!("{canonical}\nrev = \"abcdef\""), false),
+        ("invalid [".to_owned(), false),
+    ] {
+        fs::write(&path, &configuration).unwrap();
+        let output = doctor()
+            .arg("--offline")
+            .env("CODEX_HOME", home.path())
+            .output()
+            .unwrap();
+        let data = report(&output);
+        assert_eq!(code(&data, check_code), expected, "{configuration}");
+        if expected {
+            let warning = data["checks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|entry| entry["code"] == check_code)
+                .unwrap();
+            assert_eq!(warning["severity"], "warning");
+            let message = warning["message"].as_str().unwrap();
+            assert!(
+                message.contains("bash setup.sh --protect-codex-hooks"),
+                "{message}"
+            );
+            assert!(message.contains("verified"), "{message}");
+            assert!(message.contains("Close all Codex sessions"), "{message}");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), configuration);
+    }
+
+    fs::write(&path, canonical).unwrap();
+    for options in [
+        vec!["--plugin-version", "0.1.0"],
+        vec!["--plugin-dir", home.path().to_str().unwrap()],
+    ] {
+        let output = doctor()
+            .arg("--offline")
+            .args(options)
+            .env("CODEX_HOME", home.path())
+            .output()
+            .unwrap();
+        assert!(!code(&report(&output), check_code));
+    }
+    for variable in [
+        "TIXOLOGY_CODEX_RELEASE_PIN",
+        "TIXOLOGY_CODEX_RELEASE_HOOK_SOURCE",
+        "CLAUDE_PLUGIN_ROOT",
+    ] {
+        let output = doctor()
+            .arg("--offline")
+            .env("CODEX_HOME", home.path())
+            .env(variable, "fixture")
+            .output()
+            .unwrap();
+        assert!(!code(&report(&output), check_code));
+    }
+
+    let fake_home = tempfile::tempdir().unwrap();
+    let default_home = fake_home.path().join(".codex");
+    fs::create_dir(&default_home).unwrap();
+    fs::write(default_home.join("config.toml"), canonical).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .env_clear()
+        .args(["doctor", "--offline"])
+        .env("HOME", fake_home.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        text.contains("bash setup.sh --protect-codex-hooks"),
+        "{text}"
+    );
+    assert!(!text.contains("github.com"), "{text}");
+
+    let symlink = fake_home.path().join("linked");
+    fs::create_dir(&symlink).unwrap();
+    std::os::unix::fs::symlink(&path, symlink.join("config.toml")).unwrap();
+    let output = doctor()
+        .arg("--offline")
+        .env("CODEX_HOME", symlink)
+        .output()
+        .unwrap();
+    assert!(!code(&report(&output), check_code));
+}
+
 const BROKER_KEY: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
 const OTHER_KEY: &str = "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9";
 const TEST_CAPABILITY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

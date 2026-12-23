@@ -93,6 +93,12 @@ its hook check and interactive review. Use Python 3.11 or later for
 these installer operations. If the installer cannot verify the
 marketplace path, it reports that hook readiness is unknown.
 
+Run `tix doctor --offline` outside a plugin session to check the default
+configuration. The warning `codex_hook_marketplace_unprotected` means the
+enabled plugin uses the standard Git source without a ref. The check skips
+explicit plugin selections and custom sources. Absence of this warning
+does not verify that a session can survive a refresh.
+
 To protect plain Codex launches, you can select a local copy of the
 verified hook marketplace. This setting applies to one Codex home.
 Use Python 3.11 or later and install `lsof`. Use a standard Git marketplace
@@ -107,10 +113,13 @@ version as the verified stable release. Review its native hooks in Codex.
 3. Run the enrollment command from that checkout.
 
 ```sh
-python3 -B integrations/agent-turn/scripts/codex_hook_marketplace.py enable
+bash setup.sh --protect-codex-hooks
 ```
 
-The command checks the installed files against the staged release. It
+This explicit enrollment checks the installed files against the staged
+release. A private umask can remove group and other permissions from
+cached files. Their owner permissions and content must still match.
+The staged release must retain the exact signed modes. It
 uses the Codex configuration service to change only the marketplace
 source and source type. It keeps the original hook registration, cache
 and trust settings. The local copy stays under
@@ -124,6 +133,14 @@ Compatible hooks use the latest verified installation. For changed hook
 registrations and new skills, use a reviewed release with `tix codex`.
 Native review is still required. An explicit plugin replacement or manual
 cache removal can still interrupt active sessions.
+
+If a running session already reports a missing `turn-update.py`, interrupt
+it and close affected sessions. Check `tix status ID` and `tix comments ID`
+from the enrolled worktree before retrying work. The Stop hook may never
+have recorded the outcome. Verify the installed version and complete the
+steps above before opening a fresh session. Use managed resume only with
+a matching retained session receipt. A new symlink or a second cache copy
+cannot restore native trust in a missing entry point.
 
 To restore the original Git marketplace, close all sessions again. Run
 the following command from a verified release checkout. The next plain
