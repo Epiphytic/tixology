@@ -76,6 +76,62 @@ def reject_unverified_download(cli, directory):
             task.join()
 
 
+def qualify_mutation_outcomes(cli, directory):
+    artifact = "26"*16
+    route = ROUTE + "/artifact-uploads/" + artifact
+    source = directory / "outcome-fixture"
+    source.write_bytes(b"small fixture")
+
+    class Finalization(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def reply(self,status,body):
+            encoded = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("content-type","application/json")
+            self.send_header("content-length",str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def do_GET(self):
+            self.reply(200,{**self.server.manifest,"id":artifact,"chunk_size":CHUNK,"next_position":0})
+
+        def do_POST(self):
+            payload = self.rfile.read(int(self.headers.get("Content-Length",0)))
+            if self.path == route:
+                self.server.manifest = json.loads(payload)
+                self.reply(200,{})
+            else:
+                assert self.path == route + "/finalize"
+                status = self.server.outcomes.pop(0)
+                if status is None:
+                    self.close_connection = True
+                else:
+                    self.reply(status,{"error":"fixture response"})
+
+        def do_PUT(self):
+            self.rfile.read(int(self.headers.get("Content-Length",0)))
+            self.reply(200,{})
+
+    with ThreadingHTTPServer(("127.0.0.1",0),Finalization) as server:
+        task = Thread(target=server.serve_forever,daemon=True)
+        task.start()
+        try:
+            for responses,expected in [([500],3),([408],3),([None,403],3),([403],1),([429],1)]:
+                server.outcomes = responses.copy()
+                result = subprocess.run([str(cli.resolve()),"--origin",f"http://127.0.0.1:{server.server_port}",
+                    "--project",PROJECT,"artifact","upload",artifact,str(source),"--media-type","text/plain",
+                    "--provenance","fixture","--retention-policy","fixture"],
+                    env={"HOME":str(directory),"PATH":os.environ["PATH"],"TIXOLOGY_SECRET_KEY":f"{2:064x}"},
+                    capture_output=True,text=True,timeout=8)
+                assert result.returncode == expected,(responses,result.returncode,result.stderr)
+                assert not server.outcomes,server.outcomes
+        finally:
+            server.shutdown()
+            task.join()
+
+
 def verify(origin, signer, cli, broker, directory, dropped):
     identity = subprocess.check_output([signer,"pubkey"],text=True,
         env={**os.environ,"TIXOLOGY_SECRET_KEY":f"{2:064x}"}).strip()
@@ -157,6 +213,7 @@ def verify(origin, signer, cli, broker, directory, dropped):
     command("artifact","detach","fixture","file")
     assert command("artifact","list-links","--node","fixture")["links"] == []
     reject_unverified_download(cli,directory)
+    qualify_mutation_outcomes(cli,directory)
     print(f"{len(payload)} bytes: upload {upload_elapsed:.3f}s, verified download {download_elapsed:.3f}s",flush=True)
 
 

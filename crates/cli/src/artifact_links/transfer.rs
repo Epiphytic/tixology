@@ -75,7 +75,7 @@ impl<'a> Transfer<'a> {
         let url = request
             .url(self.origin, self.project)
             .map_err(input_error)?;
-        let mut dispatched = false;
+        let mut prior_unknown = false;
         for attempt in 0..3 {
             let proof = match self.credentials.sign_nostr(
                 &url,
@@ -89,7 +89,7 @@ impl<'a> Transfer<'a> {
                 }
                 Err((code, error)) => {
                     let detail = format!("could not sign {} {}: {error}", request.method, path);
-                    return Err(if dispatched && request.method != Method::GET {
+                    return Err(if prior_unknown && request.method != Method::GET {
                         crate::unknown_outcome(detail)
                     } else {
                         (code, detail.into())
@@ -110,40 +110,35 @@ impl<'a> Transfer<'a> {
                     },
                 );
             }
-            dispatched = true;
             let result = self
                 .agent
                 .run(builder.body(body.unwrap_or_default()).map_err(failure)?);
             match result {
                 Ok(response) if response.status().is_success() => return Ok(response),
-                Ok(response) if !matches!(response.status().as_u16(), 502 | 503 | 504) => {
-                    return Err(failure(format!(
-                        "artifact request returned HTTP {}",
-                        response.status()
-                    )));
+                Ok(response) => {
+                    let status = response.status();
+                    prior_unknown |= status.as_u16() == 408 || status.is_server_error();
+                    if attempt == 2 || !matches!(status.as_u16(), 502 | 503 | 504) {
+                        let detail = format!("artifact request returned HTTP {status}");
+                        return Err(if request.method != Method::GET && prior_unknown {
+                            crate::unknown_outcome(detail)
+                        } else {
+                            failure(detail)
+                        });
+                    }
                 }
-                Ok(response) if attempt == 2 => {
-                    return Err(if request.method == Method::GET {
-                        failure(format!(
-                            "artifact request returned HTTP {}",
-                            response.status()
-                        ))
-                    } else {
-                        crate::unknown_outcome(format!(
-                            "artifact request returned HTTP {}",
-                            response.status()
-                        ))
-                    });
+                Err(error) => {
+                    prior_unknown = true;
+                    if attempt == 2 {
+                        return Err(if request.method == Method::GET {
+                            failure(error)
+                        } else {
+                            crate::unknown_outcome(error)
+                        });
+                    }
                 }
-                Err(error) if attempt == 2 => {
-                    return Err(if request.method == Method::GET {
-                        failure(error)
-                    } else {
-                        crate::unknown_outcome(error)
-                    });
-                }
-                _ => thread::sleep(Duration::from_millis(150)),
             }
+            thread::sleep(Duration::from_millis(150));
         }
         unreachable!("retry loop returns on its final attempt")
     }
@@ -245,7 +240,9 @@ pub(crate) fn upload(
     }
     let result = client.json(Method::POST, &format!("{route}/finalize"), Some(b"{}"))?;
     if result["id"] != args.id || result["sha256"] != hash || result["size"] != size {
-        return Err(failure("finalized artifact does not match the local file"));
+        return Err(crate::unknown_outcome(
+            "finalized artifact does not match the local file",
+        ));
     }
     writeln!(io::stdout().lock(), "{result}").map_err(failure)
 }
