@@ -1298,3 +1298,16 @@ tx:modelAccessGrants a tx:Capability ;
     rdfs:comment "Check readiness and issue a grant only within capacity. Match the user, tenant, provider, model, host, task, claim generation and access mode. Require local placement for a native subscription. Keep delegated OAuth and API access separate.\n\nLimit the grant lifetime to both the claim and the approval. Check the binding before use or revocation. Renew only a live grant for a later expiration with the same placement. Exclude revoked and expired grants from the active count." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs> .
+
+tx:deploymentAuthority rdfs:seeAlso tx:scopedDeploymentRoles ;
+    rdfs:comment "The cold root can bootstrap or recover an independent permanent deployment superuser. Existing epochs and raw grants retain their authority. Exclude named superusers from working epoch status and initialization. A legacy working epoch cannot revoke a live superuser key, including one enrolled by delegation. After enrollment, preserve a live permanent superuser during key and grant revocation. The configured cold root can still revoke itself to shut down the generation." .
+
+tx:scopedDeploymentRoles a tx:Capability ;
+    rdfs:label "Delegate scoped deployment roles and revoke grant lineages" ;
+    tx:partOf tx:deploymentAuthority ;
+    rdfs:comment "Signed POST /v1/deployment/roles supports deployment-superuser, project-administrator, maintainer, contributor, viewer and custom roles. Check the parent holder, delegation, remaining depth, scope, actions and expiry. Require explicit branch and actions for custom grants. Permit superuser delegation only from a superuser. Signed POST /v1/deployment/grants/{id}/revoke lets the cold root, a live superuser or the holder of the live delegable parent revoke a grant and descendants. Preserve independent grants to the same recipient. Check surviving lineages transactionally and audit enrollments and revocations." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/tests/local.py> .

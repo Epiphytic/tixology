@@ -187,6 +187,49 @@ fn cold_project(dir: &Path) -> (Server, String) {
 }
 
 #[test]
+fn concurrent_deployment_role_revocations_keep_a_superuser() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = Server::start_configured(directory.path(), None, Some(OPERATOR));
+    for (id, key) in [("primary", 2), ("recovery", 3)] {
+        let recipient = tixology_identity::public_key(&format!("{key:064x}")).unwrap();
+        let (status, body) = server.request(
+            "POST",
+            "/v1/deployment/roles",
+            &json!({"id":id,"recipient":recipient,"role":"deployment-superuser"}).to_string(),
+        );
+        assert_eq!(status, 201, "{body}");
+    }
+    let mut statuses = std::thread::scope(|scope| {
+        let revoke =
+            |id| server.request("POST", &format!("/v1/deployment/grants/{id}/revoke"), "{}");
+        let first = scope.spawn(move || revoke("primary"));
+        let second = scope.spawn(move || revoke("recovery"));
+        [first.join().unwrap().0, second.join().unwrap().0]
+    });
+    statuses.sort_unstable();
+    assert_eq!(statuses, [200, 409]);
+
+    let ledger = Connection::open(directory.path().join("deployment-authority.sqlite3")).unwrap();
+    let mut audit = ledger
+        .prepare("SELECT action FROM deployment_role_audit ORDER BY rowid")
+        .unwrap();
+    let actions = audit
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(actions, ["bootstrap", "recover"]);
+    let revocations: i64 = ledger
+        .query_row(
+            "SELECT count(*) FROM deployment_grant_revocations",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(revocations, 1);
+}
+
+#[test]
 fn cold_authority_outage_blocks_cached_project_permissions_until_restored() {
     let dir = tempfile::tempdir().unwrap();
     let (server, epoch_secret) = cold_project(dir.path());

@@ -47,6 +47,28 @@ CREATE TABLE IF NOT EXISTS deployment_revocations (
 );
 CREATE INDEX IF NOT EXISTS deployment_revocations_version ON deployment_revocations(version);
 
+CREATE TABLE IF NOT EXISTS deployment_grant_revocations (
+    generation INTEGER NOT NULL,
+    grant_id TEXT NOT NULL,
+    revoked_at INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    PRIMARY KEY (generation, grant_id),
+    FOREIGN KEY (generation, grant_id) REFERENCES deployment_grants(generation, id)
+);
+
+CREATE TABLE IF NOT EXISTS deployment_role_audit (
+    generation INTEGER NOT NULL,
+    grant_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('bootstrap', 'recover', 'enroll')),
+    actor TEXT NOT NULL,
+    event_id TEXT NOT NULL UNIQUE,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (generation, grant_id),
+    FOREIGN KEY (generation, grant_id) REFERENCES deployment_grants(generation, id)
+);
+
 CREATE TABLE IF NOT EXISTS consumed_events (
     id TEXT NOT NULL PRIMARY KEY,
     valid_until INTEGER NOT NULL
@@ -68,15 +90,18 @@ INSERT INTO deployment_schema VALUES (1) ON CONFLICT(version) DO NOTHING;
 
 -- Adapt unrestricted deployment grant lineages to the same read-only authority
 -- queries that enforce scoped manager operations inside a project.
-CREATE VIEW IF NOT EXISTS grants AS
+DROP VIEW IF EXISTS grants;
+CREATE VIEW grants AS
 SELECT 'deployment-' || d.token || '-task' AS id,
        'deployment-' || parent.token || '-task' AS parent_id,
        d.issuer, d.recipient, 'task' AS tree, '/task/' AS branch,
        64 AS actions, d.expires_at, d.delegable, d.depth,
-       d.depth AS deployment_depth, anchor.revoked_at
+       d.depth AS deployment_depth, coalesce(anchor.revoked_at, revocation.revoked_at) AS revoked_at
 FROM deployment_grants d
 JOIN deployment_anchors anchor USING (generation)
 LEFT JOIN deployment_grants parent ON parent.generation=d.generation AND parent.id=d.parent_id
+LEFT JOIN deployment_grant_revocations revocation
+    ON revocation.generation=d.generation AND revocation.grant_id=d.id
 WHERE d.project IS NULL AND d.branch IS NULL AND d.actions IS NULL
   AND d.generation=(SELECT max(generation) FROM deployment_anchors);
 
