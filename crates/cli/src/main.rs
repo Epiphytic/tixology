@@ -18,6 +18,9 @@ mod execution_trace;
 mod federation;
 mod graph_check;
 pub mod human_custody_platform;
+mod human_identity;
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod human_identity_tests;
 mod init;
 mod keystore;
 mod knowledge;
@@ -541,6 +544,10 @@ produce draft JSON. Use tix add to create a task."#)]
     Authority(AuthorityCommand),
     /// Print the selected Nostr signing identity's public key
     Pubkey,
+    /// Create or reuse a local Nostr identity in an explicit named profile
+    Signup(human_identity::Signup),
+    /// Print public identity information for the selected Nostr signer
+    Whoami,
     /// Create a Nostr signing identity in native credential storage
     #[command(subcommand)]
     Key(KeyCommand),
@@ -1358,6 +1365,8 @@ impl Command {
             | Self::Approvals { .. }
             | Self::TurnUpdate { .. }
             | Self::Pubkey
+            | Self::Signup(_)
+            | Self::Whoami
             | Self::Key(_)
             | Self::Login
             | Self::Logout
@@ -2206,6 +2215,10 @@ fn main() -> ExitCode {
             execution_trace::begin_recovery(vec!["parse".into()], false);
             execution_trace::finish_recovery(clock, code, true);
         }
+        if code != 0 && arguments.iter().skip(1).any(|arg| arg == "signup") {
+            eprintln!("Invalid signup arguments. See tix signup --help.");
+            std::process::exit(error.exit_code());
+        }
         if trace_store::TraceStore::might_be_enabled() {
             execution_trace::parse_exit(clock, &error);
         }
@@ -2384,6 +2397,8 @@ fn main() -> ExitCode {
             | Command::Init(_)
             | Command::Setup(_)
             | Command::Dashboard(_)
+            | Command::Signup(_)
+            | Command::Whoami
             | Command::Registry(_)
             | Command::Workflow(WorkflowCommand::Catalog(_) | WorkflowCommand::Validate { .. })
     );
@@ -2429,6 +2444,8 @@ fn allows_keychain_ui(command: &Command, terminal: bool) -> bool {
             terminal && !session::active()
         }
         Command::Key(_)
+        | Command::Signup(_)
+        | Command::Whoami
         | Command::Init(_)
         | Command::Setup(_)
         | Command::Authority(_)
@@ -2591,6 +2608,7 @@ fn run(
         let blocked = match &options.command {
             Command::Session(session::Control::Run { .. }) => Some("session run"),
             Command::Key(_) => Some("key"),
+            Command::Signup(_) => Some("signup"),
             Command::Init(_) => Some("init"),
             Command::Setup(_) => Some("setup"),
             Command::Authority(AuthorityCommand::Status) => Some("authority status"),
@@ -2669,6 +2687,9 @@ fn run(
         let target = session::Target::new(options.origin.as_deref(), options.project.as_deref())?;
         return session::attach_worker(&target, profile, expected_key, pid);
     }
+    if let Command::Signup(command) = &options.command {
+        return command.run(&options, explicit_signer);
+    }
     let supplied_profile = options.profile.clone();
     let mut pointer_credentials = None;
     let pointer = if let Some(path) = options.identity_file.as_deref() {
@@ -2738,6 +2759,7 @@ fn run(
         lifecycle::attach(options.profile.as_deref(), std::process::id())?;
     }
     if !starting_session
+        && !matches!(options.command, Command::Whoami)
         && !session::active()
         // A provisioning retry must reserve its existing worker before a
         // sweep can decide that the previous launch has expired.
@@ -2861,6 +2883,9 @@ fn run(
             if options.identity_file.is_none()
                 && let Some(profile) = federation::Profile::load(name)? =>
         {
+            if matches!(options.command, Command::Whoami) {
+                return Err(input_error("whoami requires a Nostr signing profile"));
+            }
             origin.get_or_insert_with(|| profile.origin().to_owned());
             execution_trace::bind_recovery(origin.as_deref(), options.project.as_deref());
             profile.credentials(name, origin.as_deref())
@@ -2917,6 +2942,14 @@ fn run(
         };
     }
 
+    if matches!(options.command, Command::Whoami) {
+        let site_profile = site.as_ref().map(|site| site.profile(false));
+        let profile = options.profile.as_deref().or(site_profile.as_deref());
+        let profile =
+            profile.or_else(|| (!init::has_env_credentials()).then_some(keystore::DEFAULT_PROFILE));
+        let key = credentials.public_key().map_err(input_error)?;
+        return human_identity::print(profile, &key);
+    }
     if matches!(options.command, Command::Pubkey) {
         let key = credentials.public_key().map_err(input_error)?;
         return writeln!(io::stdout().lock(), "{key}").map_err(failure);

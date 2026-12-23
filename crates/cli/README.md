@@ -435,33 +435,45 @@ deliver turn updates after the agent claims a tix.
 
 ## Nostr signing identities
 
-The CLI stores named Nostr signing keys in macOS Keychain or a Linux Secret
-Service collection. It uses the `default` profile when you supply no
-authentication environment variables or `--profile`. Generate that identity locally.
+The CLI stores named Nostr signing keys in macOS Keychain or Linux Secret Service.
+Create or reuse a human signing profile and inspect its public identity locally.
 
 ```sh
-tixology key generate
-tixology pubkey
+tix --profile operator signup
+tix --profile operator whoami
 ```
 
-To keep separate signing identities, use `--profile NAME` on both creation and
-subsequent commands. Profile names use 1 to 32 lowercase letters, digits, hyphens
-or underscores and start with a letter or digit.
+Both commands return JSON with the selected profile, the canonical hexadecimal
+`public_key`, and its `npub`. Signup requires an explicit `--profile` and runs
+outside managed signing sessions. Profile names use 1 to 32 lowercase letters,
+digits, hyphens or underscores and start with a letter or digit. Whoami follows
+the ordinary profile selection rules, including pinned checkout bindings and
+the active signing session. An explicit profile takes precedence over the
+checkout, subject to any restrictions of the active session. Outside a checkout
+or session, the CLI uses its configured profile or `default` when it has no other
+credential selection. For a legacy Nostr environment key, whoami reports a null
+profile.
+
+Migrate an existing identity from a private file using redirected standard input.
+Provide its public identity as an npub or canonical lowercase hex to check the
+secret before storing it.
 
 ```sh
-tixology --profile operator key import < /secure/path/operator.hex
-tixology --profile operator pubkey
-export TIXOLOGY_ORIGIN=http://127.0.0.1:8787
-export TIXOLOGY_PROJECT=my-project
-tixology --profile operator bootstrap
+tix --profile operator signup --public-key "$OPERATOR_NPUB" --import-stdin < /secure/path/operator.nsec
 ```
 
-Import reads a 32-byte hex Nostr secret from redirected standard input, with an
-optional newline. Both creation commands print only the public key and refuse
-to replace an existing profile. Create or obtain a securely backed-up key and
-import it if you need to recover the identity on another machine, especially
-for a deployed operator. A generated key is recoverable only through the
-credential store and its backups.
+The redirected input accepts one nsec or a 32-byte hexadecimal secret with an
+optional newline. Keep the file private and pass the secret through standard
+input, never as a command argument. An expected public key alone can only check
+an existing local signer. A mismatch, unreadable store, or locked store that
+cannot be opened causes the command to fail. Signup never replaces a key.
+Both commands run locally. They send no key to a server, grant no project access,
+and create no server backup. Keep any required recovery copy under your control.
+
+The low-level `tix key generate`, `tix key import`, and `tix pubkey` commands
+continue to print the hexadecimal public key. The key creation commands refuse
+to replace an existing profile. `tix key import` also reads the secret from
+redirected standard input.
 
 To rotate a signing key, create or import a new profile and configure the
 server operator public key or project grants for that new identity. Switch

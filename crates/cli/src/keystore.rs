@@ -150,7 +150,51 @@ pub(crate) fn generate_recorded(
 pub(crate) fn import(name: &str, input: impl Read) -> Result<String, CliError> {
     require_native()?;
     let name = profile_name(name)?;
-    // Allow 64 hex bytes and one optional LF or CRLF.
+    let (secret, public) = read_import(input)?;
+    store(name, &secret, public, None)
+}
+
+pub(crate) fn signup(
+    name: &str,
+    expected: Option<&str>,
+    input: Option<impl Read>,
+) -> Result<String, CliError> {
+    let existing = find(name, None)?
+        .map(|secret| public_key(&secret).map_err(input_error))
+        .transpose()?;
+    if let Some(input) = input {
+        let (secret, public) = read_import(input)?;
+        check_expected(expected, &public)?;
+        check_expected(existing.as_deref(), &public)?;
+        return if existing.is_some() {
+            Ok(public)
+        } else {
+            store(name, &secret, public, None)
+        };
+    }
+    if let Some(public) = existing {
+        check_expected(expected, &public)?;
+        return Ok(public);
+    }
+    if expected.is_some() {
+        return Err(input_error(
+            "no local signing key for this identity; use --import-stdin to migrate it",
+        ));
+    }
+    generate(name)
+}
+
+fn check_expected(expected: Option<&str>, actual: &str) -> Result<(), CliError> {
+    if expected.is_some_and(|key| key != actual) {
+        return Err(input_error(
+            "the signing key does not match the expected identity or the existing profile",
+        ));
+    }
+    Ok(())
+}
+
+fn read_import(input: impl Read) -> Result<(Secret, String), CliError> {
+    // Allow 64 hex bytes or a 63-byte nsec and one optional LF or CRLF.
     let mut data = Zeroizing::new(Vec::with_capacity(68));
     input.take(67).read_to_end(&mut data).map_err(failure)?;
     if data.len() > 66 {
@@ -162,12 +206,24 @@ pub(crate) fn import(name: &str, input: impl Read) -> Result<String, CliError> {
         &data
     };
     let mut secret = Secret::default();
-    hex::decode_to_slice(encoded, secret.as_mut())
-        .map_err(|_| input_error("invalid Nostr secret key"))?;
-    let encoded =
-        std::str::from_utf8(encoded).map_err(|_| input_error("invalid Nostr secret key"))?;
-    let public = public_key(encoded).map_err(input_error)?;
-    store(name, &secret, public, None)
+    let invalid = || input_error("invalid Nostr secret key");
+    if encoded.len() == 63 && encoded.starts_with(b"nsec1") {
+        use bech32::{Bech32, primitives::decode::CheckedHrpstring};
+        let encoded = std::str::from_utf8(encoded).map_err(|_| invalid())?;
+        let checked = CheckedHrpstring::new::<Bech32>(encoded).map_err(|_| invalid())?;
+        checked.validate_segwit_padding().map_err(|_| invalid())?;
+        let bytes = checked.byte_iter();
+        if bytes.len() != secret.len() {
+            return Err(invalid());
+        }
+        for (destination, byte) in secret.iter_mut().zip(bytes) {
+            *destination = byte;
+        }
+    } else {
+        hex::decode_to_slice(encoded, secret.as_mut()).map_err(|_| invalid())?;
+    }
+    let public = public_key(&Zeroizing::new(hex::encode(secret.as_ref()))).map_err(input_error)?;
+    Ok((secret, public))
 }
 
 fn store(
