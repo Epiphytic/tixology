@@ -14,7 +14,7 @@
     const version = generation;
     attachments.configure({
       account: state.account, session: state.session, source: project, personal: state.personal,
-      projectWrites: state.intent?.mode !== "read-only",
+      projectWrites: ["read-write", "admin"].includes(state.intent?.mode),
       thread: async () => {
         if (version !== generation) throw obsolete;
         await ensureThread(project, branch);
@@ -41,6 +41,7 @@
   let expiryTimer;
   let stopping = false;
   let pendingMessage;
+  const pendingModel = new Map();
   let generation = 0;
   let cursor = 0;
   let busy = false;
@@ -534,15 +535,25 @@
     byId("chat-target").disabled = byId("chat-branch").disabled = true;
     try {
       await ensureThread(project, branch);
-      if (!pendingMessage || pendingMessage.text !== text) pendingMessage = {id: crypto.randomUUID(), text};
+      if (!pendingMessage || pendingMessage.text !== text) {
+        pendingMessage = {id: crypto.randomUUID(), text};
+        pendingModel.clear();
+      }
       await signed(conversations + state.thread + "/messages", pendingMessage);
-      for (const [attachment, digest] of attachments.modelSelection()) {
-        await signed(conversations + state.thread + "/attachment-model/grant", {
-          attachment, digest, session: state.session, message: pendingMessage.id,
-        });
+      const modelAccess = new Map(attachments.modelSelection());
+      const modelRoute = conversations + state.thread + "/attachment-model/";
+      for (const [attachment, digest] of pendingModel) {
+        if (modelAccess.get(attachment) === digest) continue;
+        await signed(modelRoute + "revoke", {attachment,digest,session:state.session,message:pendingMessage.id});
+        pendingModel.delete(attachment);
+      }
+      for (const [attachment, digest] of modelAccess) {
+        await signed(modelRoute + "grant", {attachment,digest,session:state.session,message:pendingMessage.id});
+        pendingModel.set(attachment,digest);
       }
       await pairing("enqueue", {session: state.session, project, conversation: state.thread, message: pendingMessage.id});
       pendingMessage = undefined;
+      pendingModel.clear();
       attachments.clearModelSelection();
       if (box.value === text) box.value = "";
       status("Waiting for the agent’s reply.");

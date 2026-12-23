@@ -42,6 +42,7 @@
     #operation;
     #rows;
     #selected = new Map();
+    #catalog;
 
     connectedCallback() {
       if (this.querySelector("section")) return;
@@ -55,6 +56,11 @@
             <p data-kind="file">Files up to 16 MiB. Reselect the same file to resume interrupted uploads.</p>
             <label data-kind="url" hidden>HTTPS URL<input name="url" type="url"></label>
             <label data-kind="archive" hidden>Archive object ID<input name="archive"></label>
+            <div data-kind="archive" hidden>
+              <button type="button" data-browse>Find archive objects</button>
+              <button type="button" data-more hidden>More archive objects</button>
+              <label>Discovered objects<select name="catalog"><option value="">Choose an object</option></select></label>
+            </div>
             <fieldset><legend>Destinations</legend>
               <label class="check" data-conversation hidden><input name="conversation" type="checkbox">Conversation</label>
               <label class="check"><input name="ticket" type="checkbox">Ticket</label>
@@ -78,11 +84,18 @@
           <progress max="1" value="0" aria-label="Attachment transfer progress" hidden></progress>
           <p role="status" data-progress></p>
           <p role="alert" data-error></p>
+          <ul aria-label="Destination results"></ul>
           <ul aria-label="Attachment previews"></ul>
         </section>`;
-      this.#rows = this.querySelector("ul");
+      this.#rows = this.querySelector('[aria-label="Attachment previews"]');
       const form = this.querySelector("form");
-      form.addEventListener("change", () => this.#fields());
+      form.addEventListener("change", event => {
+        if (event.target === form.elements.catalog && event.target.value) form.elements.archive.value = event.target.value;
+        if (event.target === form.elements.source) this.#resetCatalog();
+        this.#fields();
+      });
+      this.querySelector("[data-browse]").addEventListener("click", () => this.#browse(false));
+      this.querySelector("[data-more]").addEventListener("click", () => this.#browse(true));
       form.addEventListener("submit", event => {
         event.preventDefault();
         this.#submit(event.currentTarget);
@@ -103,7 +116,9 @@
       this.#operation = undefined;
       this.#selected.clear();
       this.#rows.replaceChildren();
+      this.querySelector('[aria-label="Destination results"]').replaceChildren();
       this.querySelector("form").reset();
+      this.#resetCatalog();
       this.querySelector("[data-progress]").textContent = "";
       this.querySelector("[data-error]").textContent = "";
       this.#context = undefined;
@@ -119,6 +134,52 @@
         form.elements[name].disabled = readonly;
         if (readonly) form.elements[name].checked = false;
         this.querySelector('[data-target="' + name + '"]').hidden = !form.elements[name].checked;
+      }
+    }
+
+    #resetCatalog() {
+      this.#catalog = undefined;
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "Choose an object";
+      this.querySelector('select[name="catalog"]').replaceChildren(option);
+      this.querySelector("[data-more]").hidden = true;
+    }
+
+    async #browse(next) {
+      if (this.#operation) return;
+      const ctl = new AbortController();
+      this.#operation = ctl;
+      this.#busy(true);
+      const form = this.querySelector("form");
+      const error = this.querySelector("[data-error]");
+      error.textContent = "";
+      try {
+        if (!next) this.#resetCatalog();
+        const account = this.#context?.account || await window.nostr?.getPublicKey?.();
+        const source = form.elements.source.value.trim();
+        const suffix = next && this.#catalog?.source === source && this.#catalog.after
+          ? "?after=" + encodeURIComponent(this.#catalog.after) : "";
+        const response = await signedRequest(account,"GET",projectPath(source) + "/artifacts" + suffix,undefined,ctl.signal);
+        const page = await response.json();
+        if (ctl.signal.aborted || form.elements.source.value.trim() !== source) return;
+        for (const item of page.artifacts || []) {
+          const option = document.createElement("option");
+          option.value = item.id;
+          option.textContent = [item.id, item.media_type, Number.isFinite(item.size) ? item.size + " bytes" : item.url].filter(Boolean).join(" · ");
+          form.elements.catalog.append(option);
+        }
+        this.#catalog = {source,after:page.after};
+        this.querySelector("[data-more]").hidden = !page.after;
+        this.querySelector("[data-progress]").textContent = page.artifacts?.length
+          ? "Choose an authorized archive object." : "No archive objects on this page.";
+      } catch (failure) {
+        if (!ctl.signal.aborted) error.textContent = failure.message;
+      } finally {
+        if (this.#operation === ctl) {
+          this.#operation = undefined;
+          this.#busy(false);
+        }
       }
     }
 
@@ -142,8 +203,10 @@
       let finalized = false;
       let account;
       let key;
-      const send = async (method, route, data, credentials) =>
-        (await signedRequest(account,method,route,data,ctl.signal,credentials)).json();
+      const send = async (method, route, data, credentials) => {
+        const response = await signedRequest(account,method,route,data,ctl.signal,credentials);
+        return response.headers.get("content-type")?.includes("application/json") ? response.json() : {};
+      };
       try {
         account = context?.account || await window.nostr?.getPublicKey?.();
         const fields = new FormData(form);
@@ -155,8 +218,9 @@
         let artifact;
         let metadata;
         const kind = fields.get("kind");
-        if (context?.projectWrites === false && !context.personal && kind !== "archive") {
-          throw new Error("A read-only project session can attach existing archive objects.");
+        if (context?.projectWrites === false && kind !== "archive"
+          && (!context.personal || source !== context.source || !/^home-[0-9a-f]{32}$/.test(source))) {
+          throw new Error("A read-only session can attach existing archive objects or upload to its own private home.");
         }
         let bytes;
         let url;
@@ -213,31 +277,64 @@
         }
         finalized = true;
         const reference = {source_project:source,artifact,relation:"references"};
-        if (fields.has("conversation")) {
+        const results = this.querySelector('[aria-label="Destination results"]');
+        results.replaceChildren();
+        let incomplete = false;
+        const destination = async (label, action) => {
+          ctl.signal.throwIfAborted();
+          const row = document.createElement("li");
+          try { row.textContent = label + " · " + await action(); }
+          catch (failure) {
+            ctl.signal.throwIfAborted();
+            incomplete = true;
+            row.textContent = label + " · " + failure.message;
+          }
+          results.append(row);
+        };
+        if (fields.has("conversation")) await destination("Conversation", async () => {
           if (!context?.thread) throw new Error("Open the conversation before attaching.");
           const thread = await context.thread();
           ctl.signal.throwIfAborted();
           const base = "/v1/passkeys/conversations/" + id(thread,"conversation") + "/attachments";
-          await send("POST", base + "/attach", {id:artifact,source_project:source,artifact}, "same-origin");
+          const key = this.#linkKey(account, reference, base);
+          let attachment = sessionStorage.getItem(key) || freshId();
+          sessionStorage.setItem(key, attachment);
+          const input = {source_project:source, artifact};
+          try {
+            await send("POST", base + "/attach", {...input,id:attachment}, "same-origin");
+          } catch (failure) {
+            if (failure.status && failure.status < 500 && failure.status !== 409) throw failure;
+            let settlement;
+            try { settlement = await send("POST", base + "/" + attachment + "/reconcile", input, "same-origin"); }
+            catch { throw failure; }
+            if (settlement.detached === 1) {
+              attachment = freshId();
+              sessionStorage.setItem(key, attachment);
+              await send("POST", base + "/attach", {...input,id:attachment}, "same-origin");
+            } else if (settlement.detached !== 0) {
+              throw failure;
+            }
+          }
           await this.refresh(thread);
-        }
-        if (fields.has("ticket")) {
-          const route = projectPath(fields.get("ticketProject")) + "/nodes/" + id(fields.get("ticketId"),"ticket") + "/artifact-links/" + artifact;
+          return attachment;
+        });
+        if (fields.has("ticket")) await destination("Ticket", async () => {
+          const route = projectPath(fields.get("ticketProject")) + "/nodes/" + id(fields.get("ticketId"),"ticket") + "/artifact-links";
           const revision = fields.get("revision");
           const lease = fields.get("lease");
           const claimed = revision || lease;
           if (claimed && (!revision || !lease)) throw new Error("Enter the current ticket revision and claim lease together.");
-          await this.#link(send, route, {...reference,...(claimed ? {revision:Number(revision),lease_token:lease} : {})});
-        }
-        if (fields.has("ontology")) {
-          const route = projectPath(fields.get("graphProject")) + "/ontology-artifact-links/" + artifact;
-          await this.#link(send, route, {artifact_link:reference,graph:{
-            destination:fields.get("graphBranch"),graph_source:fields.get("graphSource"),
-            graph_version:Number(fields.get("graphVersion")),
-          }});
-        }
+          return this.#link(send, account, reference, route, {...reference,...(claimed ? {revision:Number(revision),lease_token:lease} : {})});
+        });
+        if (fields.has("ontology")) await destination("Ontology", async () => {
+          const route = projectPath(fields.get("graphProject")) + "/ontology-artifact-links";
+          const graph = {destination:fields.get("graphBranch"),graph_source:fields.get("graphSource"),
+            graph_version:Number(fields.get("graphVersion"))};
+          return this.#link(send, account, reference, route, {artifact_link:reference,graph}, graph);
+        });
         if (!fields.has("conversation")) this.#render([{...metadata,source_project:source,artifact}]);
-        status.textContent = "Attached archive object " + artifact + ".";
+        status.textContent = (incomplete ? "Archived object " : "Attached archive object ") + artifact
+          + (incomplete ? ". Retry unfinished destinations." : ".");
         form.elements.lease.value = "";
       } catch (failure) {
         if (ctl.signal.aborted) {
@@ -261,15 +358,32 @@
       }
     }
 
-    async #link(send, route, body) {
-      try { await send("PUT", route, body); }
-      catch (failure) {
-        try { await send("POST", route + "/reconcile", body); }
-        catch { throw failure; }
+    #linkKey(account, reference, route, coordinates) {
+    return JSON.stringify(["attachment-destination",account,reference.source_project,reference.artifact,route,coordinates]);
+  }
+
+  async #link(send, account, reference, route, body, coordinates) {
+    const key = this.#linkKey(account, reference, route, coordinates);
+    let link = sessionStorage.getItem(key) || freshId();
+    sessionStorage.setItem(key, link);
+    try { await send("PUT", route + "/" + link, body); }
+    catch (failure) {
+      if (failure.status && failure.status < 500 && failure.status !== 409) throw failure;
+      let settlement;
+      try { settlement = await send("POST", route + "/" + link + "/reconcile", body); }
+      catch { throw failure; }
+      if (settlement.state === "released") {
+        link = freshId();
+        sessionStorage.setItem(key, link);
+        await send("PUT", route + "/" + link, body);
+      } else if (settlement.state !== "confirmed") {
+        throw failure;
       }
     }
+    return link;
+  }
 
-    async refresh(thread) {
+  async refresh(thread) {
       const context = this.#context;
       if (!context || !thread) return;
       const response = await signedRequest(context.account,"POST",
@@ -333,6 +447,8 @@
             try {
               await signedRequest(context.account,"POST","/v1/passkeys/conversations/" + thread +
                 "/attachments/" + id(item.id,"attachment") + "/detach",{},undefined,"same-origin");
+              sessionStorage.removeItem(this.#linkKey(context.account, item,
+                "/v1/passkeys/conversations/" + thread + "/attachments"));
               if (context === this.#context) await this.refresh(thread);
             } catch (failure) { this.querySelector("[data-error]").textContent = failure.message; }
           });

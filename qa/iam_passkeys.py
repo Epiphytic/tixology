@@ -52,6 +52,7 @@ def local_origin(launch, root, *, with_listener=False, drop_reply=None, fail_req
         do_POST = do_GET
         do_PATCH = do_GET
         do_PUT = do_GET
+        do_DELETE = do_GET
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as proxy:
         origin = f"http://localhost:{proxy.server_port}"
