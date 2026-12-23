@@ -1045,8 +1045,13 @@ fn run(
                 let text = prompt["text"]
                     .as_str()
                     .ok_or_else(|| why("invalid conversation delivery"))?;
-                let input = model_attachments::deliver(origin, &secret, &route, &delivery, text)?;
-                let output = execute(&input)?;
+                let output = if model_attachments::advertised(&prompt)? {
+                    let input =
+                        model_attachments::deliver(origin, &secret, &route, &delivery, text)?;
+                    execute(&input)?
+                } else {
+                    execute(text)?
+                };
                 let reply: ConversationReply = serde_json::from_str(&output)?;
                 let run = reserve["run"]
                     .as_str()
