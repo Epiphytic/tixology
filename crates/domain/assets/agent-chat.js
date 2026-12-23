@@ -88,7 +88,10 @@
     poll = setTimeout(async () => {
       if (busy || polling) return schedule();
       polling = true;
-      try { await refresh(version); }
+      let next = 1800;
+      try {
+        if (await refresh(version)) next = 100;
+      }
       catch (error) {
         if (version === generation) {
           errorMessage(error);
@@ -96,7 +99,7 @@
         }
       } finally {
         polling = false;
-        if (version === generation) schedule();
+        if (version === generation) schedule(next);
       }
     }, delay);
   }
@@ -178,7 +181,8 @@
     showActive();
   }
   async function refresh(version) {
-    if (state.expires && Date.now() >= state.expires * 1000) {
+    const expiry = state.expires || state.pairingExpires;
+    if (expiry && Date.now() >= expiry * 1000) {
       clear("Chat session expired. Pair again to continue.");
       return;
     }
@@ -208,6 +212,10 @@
       reviewed = approval;
       showReview(JSON.parse(approval.manifest));
     }
+    if (state.session && current.state === "ready" && !current.session) {
+      clear("Chat session ended. Pair again to continue.");
+      return;
+    }
     if (!state.session && current.session) {
       state.session = current.session;
       state.review = undefined;
@@ -220,7 +228,7 @@
     if (version !== generation || !state.session) return;
     status(current.job?.state === "running" || current.job?.state === "queued"
       ? "Waiting for the agent’s reply." : "Chat connected to the local listener.");
-    if (state.thread) await readEvents(version);
+    if (state.thread) return readEvents(version);
   }
   async function readEvents(version) {
     const thread = state.thread;
@@ -252,7 +260,7 @@
       byId("chat-history").append(row);
     }
     cursor = page.after;
-    if (page.more) schedule(100);
+    return page.more;
   }
   async function ensureThread(project, branch) {
     if (state.thread && state.target === project && state.branch === branch) return;
@@ -294,9 +302,9 @@
     if (!/^[0-9a-f]{32}$/.test(code)) throw new Error("Enter the 32-character code shown by the listener.");
     const version = generation;
     const {pairing: id, ticket} = invitation;
-    await signed(pairingApi + "claim", {pairing: id, code, ticket}, account);
+    const claimed = await signed(pairingApi + "claim", {pairing: id, code, ticket}, account);
     if (version !== generation) return;
-    state = {account, pairing: id};
+    state = {account, pairing: id, pairingExpires: claimed.expires_at};
     invitation = null;
     byId("chat-compare-code").value = "";
     byId("chat-pair").hidden = byId("chat-code").hidden = byId("chat-code-label").hidden = true;
